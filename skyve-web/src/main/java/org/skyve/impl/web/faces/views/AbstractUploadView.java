@@ -33,9 +33,10 @@ public abstract class AbstractUploadView extends LocalisableView {
 	private static final long serialVersionUID = 8618349823087627588L;
 
 	/**
-	 * Number of bytes in one megabyte.
+	 * Number of bytes in one megabyte: {@link UploadChecks#MB_IN_BYTES}, the one figure the browser's and the agent's
+	 * upload checks share.
 	 */
-	public static final long MB_IN_BYTES = 1024L * 1024L;
+	public static final long MB_IN_BYTES = UploadChecks.MB_IN_BYTES;
 
 	/**
 	 * The callback parameter that carries a page's messages to the view that opened it, when the page closes itself

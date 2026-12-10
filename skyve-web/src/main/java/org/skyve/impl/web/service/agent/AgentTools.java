@@ -392,8 +392,8 @@ final class AgentTools {
 										"(such as asynchronous work, mail or calls to other systems) is not undone and " +
 										"runs again with the answer. " +
 										"Ask your user, and do not guess: then answer with the button they chose, " +
-										"which runs the call again. Until then only observe, get, find, rows, answer " +
-										"and cancel work on the conversation.";
+										"which runs the call again. Until then only observe, get, find, rows, download, " +
+										"answer and cancel work on the conversation.";
 
 	/** The tools, in the order they are listed. */
 	private static final List<AgentTool> TOOLS = conversationTools(List.of(describeSystem(), describeDocument(), searchMetadata(), query()));
@@ -890,12 +890,17 @@ final class AgentTools {
 	}
 
 	/**
-	 * Adds the two tools of content fields: {@value #ATTACH} and {@value #DOWNLOAD}.
+	 * Adds the two tools of content fields: {@value #ATTACH} and {@value #DOWNLOAD}. The base64 an {@value #ATTACH}
+	 * takes is at most that of a file at the content upload limit, as the tools are first built, so that a client can
+	 * refuse a larger file before sending it.
 	 *
 	 * @param result the tools so far, to add to; never {@code null}
 	 * @param observation the schema of an observation; never {@code null}
 	 */
 	private static void contentTools(@Nonnull List<AgentTool> result, @Nonnull Map<String, Object> observation) {
+		// the base64 of a file at the content upload limit, the most a write token's body carries
+		Map<String, Object> base64 = string();
+		base64.put("maxLength", Integer.valueOf((int) Math.min(AgentContent.maximumAttachBase64Length(), Integer.MAX_VALUE)));
 		result.add(write(ATTACH,
 							"Attach a file",
 							"Stores a file (fileName, contentType, and its bytes as base64) and sets a content or " +
@@ -906,13 +911,14 @@ final class AgentTools {
 								"record points to is removed by Skyve later. Clear a field by setting it to null. Not " +
 								"for a signature (notForAgents).",
 							object(map(CONVERSATION_KEY, string(), BINDING_KEY, string(), AgentContent.FILE_NAME_KEY, string(),
-											AgentContent.CONTENT_TYPE_KEY, string(), BASE64_KEY, string()),
+											AgentContent.CONTENT_TYPE_KEY, string(), BASE64_KEY, base64),
 									CONVERSATION_KEY, BINDING_KEY, AgentContent.FILE_NAME_KEY, AgentContent.CONTENT_TYPE_KEY, BASE64_KEY),
 							observation));
 		result.add(write(DOWNLOAD,
 							"Download a file",
 							"Answers the file of a content or image field the view shows: a PNG, JPEG, GIF or " +
-								"WebP image as an image, any other file as an embedded resource, with its binding, " +
+								"WebP image as an image, a text, JSON, XML or CSV file in UTF-8 as an embedded resource " +
+								"with its text, any other file as an embedded resource with its bytes; with its binding, " +
 								"fileName, contentType and size. At most " + AgentContent.DOWNLOAD_MAXIMUM_BYTES +
 								" bytes (tooLarge). Changes nothing.",
 							object(map(CONVERSATION_KEY, string(), BINDING_KEY, string()), CONVERSATION_KEY, BINDING_KEY),

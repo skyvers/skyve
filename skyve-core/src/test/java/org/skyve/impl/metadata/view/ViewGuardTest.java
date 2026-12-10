@@ -206,7 +206,7 @@ class ViewGuardTest {
 	}
 
 	@Test
-	void onlyTextWidgetsAreDisabledWhenNotEditable() {
+	void onlyTextWidgetsAndContentUploadsAreDisabledWhenNotEditable() {
 		TextField text = textField("text");
 		text.setEditable(Boolean.FALSE);
 		TextArea area = new TextArea();
@@ -215,17 +215,25 @@ class ViewGuardTest {
 		spinner.setEditable(Boolean.FALSE);
 		TextField editable = textField("editable");
 		editable.setEditable(Boolean.TRUE);
+		ContentUpload content = new ContentUpload();
+		content.setEditable(Boolean.FALSE);
+		ContentUpload editableContent = new ContentUpload();
+		editableContent.setEditable(Boolean.TRUE);
 		ViewImpl view = editView();
 		List<SerializableMetaData> contained = view.getContained();
 		contained.add(form(text));
 		contained.add(form(area, "area"));
 		contained.add(form(spinner, "spinner"));
 		contained.add(form(editable));
+		contained.add(form(content, "content"));
+		contained.add(form(editableContent, "editableContent"));
 
 		assertAll(() -> assertState(view, Set.of(), "text", true, false),
 					() -> assertState(view, Set.of(), "area", true, false),
 					() -> assertState(view, Set.of(), "spinner", true, true),
-					() -> assertState(view, Set.of(), "editable", true, true));
+					() -> assertState(view, Set.of(), "editable", true, true),
+					() -> assertState(view, Set.of(), "content", true, false),
+					() -> assertState(view, Set.of(), "editableContent", true, true));
 	}
 
 	@Test

@@ -808,8 +808,8 @@ public class DefaultAgentService implements AgentService {
 
 	/**
 	 * Refuses a call that would change the conversation while a question waits, as the browser's dialog is modal: only
-	 * {@value AgentTools#OBSERVE}, {@value AgentTools#GET}, {@value AgentTools#FIND}, {@value AgentTools#ROWS} and
-	 * {@value AgentTools#CANCEL} work (and the answer). A cancel drops the question, which goes with what it cancels;
+	 * {@value AgentTools#OBSERVE}, {@value AgentTools#GET}, {@value AgentTools#FIND}, {@value AgentTools#ROWS},
+	 * {@value AgentTools#DOWNLOAD} and {@value AgentTools#CANCEL} work (and the answer). A cancel drops the question, which goes with what it cancels;
 	 * a refused cancel is rolled back, and the question with it.
 	 *
 	 * @param context the conversation; never {@code null}
@@ -822,7 +822,7 @@ public class DefaultAgentService implements AgentService {
 			return;
 		}
 		switch (tool) {
-			case AgentTools.OBSERVE, AgentTools.GET, AgentTools.FIND, AgentTools.ROWS -> {
+			case AgentTools.OBSERVE, AgentTools.GET, AgentTools.FIND, AgentTools.ROWS, AgentTools.DOWNLOAD -> {
 				// reads work while a question waits
 			}
 			case AgentTools.CANCEL -> context.setPendingQuestion(null);

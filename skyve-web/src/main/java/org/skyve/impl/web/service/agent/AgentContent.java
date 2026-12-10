@@ -1,5 +1,10 @@
 package org.skyve.impl.web.service.agent;
 
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.Locale;
@@ -8,6 +13,7 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 import org.skyve.content.AttachmentContent;
+import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.web.content.UploadChecks;
 import org.skyve.impl.web.faces.views.UnifiedUploadState.UploadCategory;
 
@@ -20,11 +26,14 @@ import jakarta.annotation.Nullable;
  * {@code attach} passes before it is stored, and what {@code download} answers.
  *
  * <p>{@code download}'s result holds the file's bytes in base64 under {@value #DATA_KEY}, which the MCP transport moves
- * into an image content block or an embedded resource ({@link #isImageBlock}); its structured content is the rest.
+ * into an image content block ({@link #isImageBlock}) or an embedded resource, with the file's text when it is text
+ * ({@link #text}); its structured content is the rest.
  *
  * <p>Threading: thread-safe; stateless.
  */
 public final class AgentContent {
+	/** The name of the tool that downloads a file, whose result the MCP transport makes into a content block. */
+	public static final String DOWNLOAD_TOOL = AgentTools.DOWNLOAD;
 	/** The key of a downloaded file's field binding. */
 	public static final String BINDING_KEY = AgentTools.BINDING_KEY;
 	/** The key of a file's name. */
@@ -40,10 +49,25 @@ public final class AgentContent {
 	/** The media type of a file whose stored type is unknown. */
 	static final String UNKNOWN_CONTENT_TYPE = "application/octet-stream";
 
-	/** The image types an MCP client can show as an image block, as the model APIs take them. */
-	private static final Set<String> IMAGE_BLOCK_TYPES = Set.of("image/png", "image/jpeg", "image/gif", "image/webp");
-	/** A media type, {@code type/subtype}, with optional parameters. */
-	private static final Pattern MEDIA_TYPE = Pattern.compile("[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*(\\s*;.*)?");
+	/** The first bytes of a PNG image. */
+	private static final byte[] PNG = {(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
+	/** The first bytes of a JPEG image. */
+	private static final byte[] JPEG = {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF};
+	/** The first bytes of a GIF image of the earlier version. */
+	private static final byte[] GIF87A = {'G', 'I', 'F', '8', '7', 'a'};
+	/** The first bytes of a GIF image of the later version. */
+	private static final byte[] GIF89A = {'G', 'I', 'F', '8', '9', 'a'};
+	/** The first bytes of a RIFF file, of which a WebP image is one. */
+	private static final byte[] RIFF = {'R', 'I', 'F', 'F'};
+	/** The RIFF form type of a WebP image, at byte 8. */
+	private static final byte[] WEBP = {'W', 'E', 'B', 'P'};
+	/** The application media types, besides {@code text/*} and the {@code +json} and {@code +xml} suffixes, that are text. */
+	private static final Set<String> TEXT_APPLICATION_TYPES = Set.of("application/json", "application/xml", "application/csv");
+	/**
+	 * A media type, {@code type/subtype}, with optional parameters of printable ASCII, so that no control character is
+	 * stored in a type the content servlet later sends as a header.
+	 */
+	private static final Pattern MEDIA_TYPE = Pattern.compile("[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*( *;[\\x20-\\x7E]*)?");
 
 	/**
 	 * Prevents instances: the operations are static.
@@ -52,14 +76,79 @@ public final class AgentContent {
 	}
 
 	/**
-	 * Decides whether a file goes back to an MCP client as an image content block: a PNG, JPEG, GIF or WebP image.
-	 * Any other file, an SVG image included, goes back as an embedded resource.
+	 * Decides whether a file goes back to an MCP client as an image content block: a PNG, JPEG, GIF or WebP image whose
+	 * bytes start with that format's signature. The stored type is what the uploader said, and a model API refuses an
+	 * image block whose bytes are not the image it claims, so a file whose bytes do not match its type, and any other
+	 * file, an SVG image included, goes back as an embedded resource.
 	 *
 	 * @param contentType the file's media type, with any parameters, or {@code null} when unknown
+	 * @param bytes the file's bytes; must not be {@code null}
 	 * @return {@code true} for an image block
 	 */
-	public static boolean isImageBlock(@Nullable String contentType) {
-		return IMAGE_BLOCK_TYPES.contains(mediaType(contentType));
+	public static boolean isImageBlock(@Nullable String contentType, @Nonnull byte[] bytes) {
+		return switch (mediaType(contentType)) {
+			case "image/png" -> startsWith(bytes, 0, PNG);
+			case "image/jpeg" -> startsWith(bytes, 0, JPEG);
+			case "image/gif" -> startsWith(bytes, 0, GIF87A) || startsWith(bytes, 0, GIF89A);
+			case "image/webp" -> startsWith(bytes, 0, RIFF) && startsWith(bytes, 8, WEBP);
+			default -> false;
+		};
+	}
+
+	/**
+	 * Returns a file's text, for an embedded resource's {@code text}, so that a client shows a model the words rather
+	 * than a blob it may only save: for a {@code text/*} type, JSON, XML or CSV ({@code application/json},
+	 * {@code application/xml}, {@code application/csv}, or a {@code +json} or {@code +xml} type) whose bytes are valid
+	 * UTF-8, decoded strictly. Any other file, and a text file that is not valid UTF-8 (whatever charset its type
+	 * names), goes back as a {@code blob}.
+	 *
+	 * <p>Complexity: O(n) time and space in the file's size, which {@code download} caps at
+	 * {@value #DOWNLOAD_MAXIMUM_BYTES} bytes.
+	 *
+	 * @param contentType the file's media type, with any parameters, or {@code null} when unknown
+	 * @param bytes the file's bytes; must not be {@code null}
+	 * @return the text, or {@code null} for a blob
+	 */
+	public static @Nullable String text(@Nullable String contentType, @Nonnull byte[] bytes) {
+		String type = mediaType(contentType);
+		if (! (type.startsWith("text/") || TEXT_APPLICATION_TYPES.contains(type) || type.endsWith("+json") || type.endsWith("+xml"))) {
+			return null;
+		}
+		try {
+			return StandardCharsets.UTF_8.newDecoder()
+						.onMalformedInput(CodingErrorAction.REPORT)
+						.onUnmappableCharacter(CodingErrorAction.REPORT)
+						.decode(ByteBuffer.wrap(bytes))
+						.toString();
+		}
+		catch (@SuppressWarnings("unused") CharacterCodingException e) {
+			return null;
+		}
+	}
+
+	/**
+	 * Decides whether bytes hold a signature at an offset.
+	 *
+	 * @param bytes the bytes; must not be {@code null}
+	 * @param offset where the signature starts
+	 * @param signature the signature; must not be {@code null}
+	 * @return {@code true} if the bytes are long enough and hold it there
+	 */
+	private static boolean startsWith(@Nonnull byte[] bytes, int offset, @Nonnull byte[] signature) {
+		int end = offset + signature.length;
+		return (bytes.length >= end) && Arrays.equals(bytes, offset, end, signature, 0, signature.length);
+	}
+
+	/**
+	 * Returns the length of the base64 of a file at the content upload limit ({@code UPLOADS_CONTENT_MAXIMUM_SIZE_IN_MB}):
+	 * 4 characters for every 3 bytes, padded. It is the longest base64 {@code attach} takes in a request's body, whose
+	 * limit for a {@code write} token is made from it.
+	 *
+	 * @return the number of characters
+	 */
+	public static long maximumAttachBase64Length() {
+		long file = UtilImpl.UPLOADS_CONTENT_MAXIMUM_SIZE_IN_MB * UploadChecks.MB_IN_BYTES;
+		return 4L * ((file + 2L) / 3L);
 	}
 
 	/**
@@ -96,7 +185,8 @@ public final class AgentContent {
 	 * Checks a file given to {@code attach} for a content field, as the browser's upload page checks one for the same
 	 * upload category ({@link UploadChecks}), and decodes it: its size against the category's limit (counted from the
 	 * base64's length, before anything is decoded), its name against the category's whitelist and for hidden segments,
-	 * and for an image or video category its media kind. Its media type must be a media type, and its base64 valid.
+	 * and for an image or video category its media kind. Its name may hold no control character (which the browser
+	 * cannot send, and the store refuses as a failure), its media type must be a media type, and its base64 valid.
 	 *
 	 * @param binding the field's binding, for the messages; must not be {@code null}
 	 * @param fileName the file's name; must not be {@code null}
@@ -104,8 +194,8 @@ public final class AgentContent {
 	 * @param base64 the file's bytes in base64 (RFC 4648, without line breaks); must not be {@code null}
 	 * @param category the upload category the field's widget selects; must not be {@code null}
 	 * @return the file's bytes; never {@code null}
-	 * @throws AgentRefusal {@value AgentRefusal#BAD_REQUEST} for a blank name, a media type that is not one, a name the category does
-	 * 			not allow, or base64 that is not valid; {@value AgentRefusal#TOO_LARGE} for a file over the category's
+	 * @throws AgentRefusal {@value AgentRefusal#BAD_REQUEST} for a blank name, a name with a control character, a media
+	 * 			type that is not one, a name the category does not allow, or base64 that is not valid; {@value AgentRefusal#TOO_LARGE} for a file over the category's
 	 * 			limit; {@value AgentRefusal#TYPE_MISMATCH} for a file of the wrong media kind
 	 */
 	static @Nonnull byte[] checkedFile(@Nonnull String binding,
@@ -115,6 +205,9 @@ public final class AgentContent {
 										@Nonnull UploadCategory category) {
 		if (fileName.isBlank()) {
 			throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "The fileName is blank");
+		}
+		if (fileName.chars().anyMatch(Character::isISOControl)) {
+			throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "The fileName holds a control character");
 		}
 		if (! MEDIA_TYPE.matcher(contentType).matches()) {
 			throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "The contentType " + contentType + " is not a media type such as image/png");

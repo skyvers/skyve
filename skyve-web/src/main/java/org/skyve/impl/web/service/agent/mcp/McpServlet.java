@@ -6,6 +6,7 @@ import java.io.PrintWriter;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -25,7 +26,6 @@ import org.skyve.domain.messages.SecurityException;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.web.WebErrorUtil;
-import org.skyve.impl.web.content.UploadChecks;
 import org.skyve.impl.web.service.agent.AgentContent;
 import org.skyve.impl.web.service.agent.AgentRefusal;
 import org.skyve.impl.web.service.agent.FixedWindowCounter;
@@ -682,7 +682,7 @@ public class McpServlet extends HttpServlet {
 		Map<String, Object> result = new LinkedHashMap<>();
 		Map<String, Object> structured = answer.result();
 		List<Map<String, Object>> content = new ArrayList<>(2);
-		if ((structured != null) && (structured.get(AgentContent.DATA_KEY) instanceof String data)) {
+		if (AgentContent.DOWNLOAD_TOOL.equals(name) && (structured != null) && (structured.get(AgentContent.DATA_KEY) instanceof String data)) {
 			// a download: its file is a block of its own, not structured content
 			structured = new LinkedHashMap<>(structured);
 			structured.remove(AgentContent.DATA_KEY);
@@ -699,9 +699,10 @@ public class McpServlet extends HttpServlet {
 	}
 
 	/**
-	 * Makes the content block of a downloaded file: an {@code image} block for an image an MCP client shows as one
-	 * ({@link AgentContent#isImageBlock}), else an embedded {@code resource} with a {@code blob}, whose URI names the
-	 * field and the file under {@value #CONTENT_URI_PREFIX}.
+	 * Makes the content block of a downloaded file: an {@code image} block for an image an MCP client shows as one,
+	 * whose bytes are the image its type claims ({@link AgentContent#isImageBlock}), else an embedded {@code resource},
+	 * whose URI names the field and the file under {@value #CONTENT_URI_PREFIX}, with the file's {@code text} when it is
+	 * text in UTF-8 ({@link AgentContent#text}), so that a client shows a model the words, else its {@code blob}.
 	 *
 	 * @param structured the download's structured content: its binding, file name and media type; must not be
 	 * 			{@code null}
@@ -710,8 +711,9 @@ public class McpServlet extends HttpServlet {
 	 */
 	static @Nonnull Map<String, Object> file(@Nonnull Map<String, Object> structured, @Nonnull String data) {
 		String contentType = AgentContent.mediaType((String) structured.get(AgentContent.CONTENT_TYPE_KEY));
+		byte[] bytes = Base64.getDecoder().decode(data);
 		Map<String, Object> result = new LinkedHashMap<>();
-		if (AgentContent.isImageBlock(contentType)) {
+		if (AgentContent.isImageBlock(contentType, bytes)) {
 			result.put(TYPE, "image");
 			result.put("data", data);
 			result.put("mimeType", contentType);
@@ -721,7 +723,13 @@ public class McpServlet extends HttpServlet {
 		resource.put("uri", CONTENT_URI_PREFIX + uriSegment(String.valueOf(structured.get(AgentContent.BINDING_KEY))) + '/' +
 								uriSegment(String.valueOf(structured.get(AgentContent.FILE_NAME_KEY))));
 		resource.put("mimeType", contentType);
-		resource.put("blob", data);
+		String text = AgentContent.text(contentType, bytes);
+		if (text == null) {
+			resource.put("blob", data);
+		}
+		else {
+			resource.put("text", text);
+		}
 		result.put(TYPE, "resource");
 		result.put("resource", resource);
 		return result;
@@ -1092,8 +1100,7 @@ public class McpServlet extends HttpServlet {
 		if (! principal.scopes().contains(AgentScope.write)) {
 			return MAXIMUM_BODY_BYTES;
 		}
-		long file = UtilImpl.UPLOADS_CONTENT_MAXIMUM_SIZE_IN_MB * UploadChecks.MB_IN_BYTES;
-		long base64 = 4L * ((file + 2L) / 3L);
+		long base64 = AgentContent.maximumAttachBase64Length();
 		return (int) Math.min(MAXIMUM_BODY_BYTES + base64 + (base64 / 16L), Integer.MAX_VALUE - 1L);
 	}
 

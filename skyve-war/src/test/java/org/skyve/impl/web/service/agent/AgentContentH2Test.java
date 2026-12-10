@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
@@ -17,7 +18,9 @@ import static org.skyve.impl.web.service.agent.AgentConversationClient.AGENT_USE
 import static org.skyve.impl.web.service.agent.AgentConversationClient.args;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.assertRefused;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.c;
+import static org.skyve.impl.web.service.agent.AgentConversationClient.bizId;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.field;
+import static org.skyve.impl.web.service.agent.AgentConversationClient.open;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.ok;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.value;
 import static org.skyve.impl.web.service.agent.AgentFixtures.DEV;
@@ -33,17 +36,22 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Random;
+import java.util.UUID;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.skyve.EXT;
 import org.skyve.agent.AgentAnswer;
 import org.skyve.agent.AgentConfirmation;
 import org.skyve.content.AttachmentContent;
+import org.skyve.content.ContentManager;
+import org.skyve.dialog.Question;
 import org.skyve.domain.Bean;
 import org.skyve.impl.content.AbstractContentManager;
 import org.skyve.impl.content.FileSystemContentManager;
+import org.skyve.impl.dialog.DialogsStaticSingleton;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.view.ViewGuard.Refusal;
 import org.skyve.impl.metadata.view.ViewImpl;
@@ -55,6 +63,7 @@ import org.skyve.impl.metadata.view.widget.bound.input.ContentUpload;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.util.XMLMetaData;
+import org.skyve.impl.web.WebContainer;
 import org.skyve.metadata.controller.AgentPolicy;
 import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
@@ -64,18 +73,25 @@ import org.skyve.metadata.router.UxUi;
 import org.skyve.metadata.user.User;
 import org.skyve.metadata.user.UserAccess;
 import org.skyve.web.WebContext;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
 
+import modules.admin.domain.Contact;
 import modules.kitchensink.domain.ConditionsFixture;
+import modules.kitchensink.domain.ConditionsFixtureRow;
 import modules.kitchensink.domain.UploadFixture;
 import modules.test.AbstractSkyveTest;
+import util.TestDialogs;
 
 /**
  * Drives content fields through the agent service: a file attached, observed (its name, type and size, never its bytes
  * or its id), got and downloaded with the same bytes; the browser upload's size, name and media-kind checks for the
  * category the widget selects, with nothing stored when one refuses; the 1 MiB download cap; the view guard; a
  * signature refused; the two access checks the content servlet makes, on attach and download, and a file the user may
- * not access left out of the observation; a field cleared with {@code null}, running its handlers; an attach held for
- * the person before its file is stored; and the actions that move files or run reports, refused naming their kind.
+ * not access left out of the observation, on the stored file's own owner and on an associated record that owns it; the
+ * right to save the record before anything is stored; a field cleared with {@code null}, running its handlers; an
+ * attach held for the person before its file is stored, and one whose handler asks a question, answered; and the
+ * actions that move files or run reports, refused naming their kind.
  *
  * <p>Files are stored by the file system content manager in the test's content directory, whose files are counted to
  * show what was stored. Content widgets take no handlers in view metadata, so the tests of handlers build a view in
@@ -92,6 +108,8 @@ class AgentContentH2Test extends AbstractSkyveTest {
 	private static final String SIGNATURE = ConditionsFixture.contentSignature1PropertyName;
 	private static final String HANDLER = "ConditionsAction1";
 	private static final String PDF = "application/pdf";
+	private static final String ADMIN = "admin";
+	private static final String CONTACT_MANAGER = "admin.ContactManager";
 	private static final int MB = 1024 * 1024;
 
 	/** A view of the conditions fixture whose content field's changed handler runs Conditions Action 1. */
@@ -106,6 +124,18 @@ class AgentContentH2Test extends AbstractSkyveTest {
 				<defaults />
 				<action className="ConditionsAction1" displayName="Conditions Action 1" inActionPanel="false" />
 				<download className="ConditionsDownload" name="Download1" displayName="Download 1" />
+			</actions>
+			""";
+
+	/** A view of the conditions fixture whose toolbar offers Conditions Action 1, for a test to run it directly. */
+	private static final String OFFERING_VIEW = """
+			<form>
+				<column />
+				<row><item><content binding="content1" /></item></row>
+			</form>
+			<actions>
+				<defaults />
+				<action className="ConditionsAction1" displayName="Conditions Action 1" />
 			</actions>
 			""";
 
@@ -131,6 +161,16 @@ class AgentContentH2Test extends AbstractSkyveTest {
 		@Override
 		public AttachmentContent getAttachment(String contentId) throws IOException {
 			throw new IOException("the disk failed");
+		}
+	}
+
+	/** A content store that has each file's record and owner but lost its bytes: its length is -1. */
+	public static final class BytelessContentManager extends FileSystemContentManager {
+		@Override
+		public AttachmentContent getAttachment(String contentId) throws Exception {
+			AttachmentContent stored = Objects.requireNonNull(super.getAttachment(contentId), contentId);
+			return new AttachmentContent(stored.getBizCustomer(), stored.getBizModule(), stored.getBizDocument(), stored.getBizDataGroupId(),
+											stored.getBizUserId(), stored.getBizId(), stored.getAttributeName());
 		}
 	}
 
@@ -256,8 +296,9 @@ class AgentContentH2Test extends AbstractSkyveTest {
 
 	/**
 	 * The browser's name and media-kind checks refuse a blocked name, a hidden name, an image for a video field and a
-	 * PDF for an image field; a media type that is not one, base64 that is not valid and a blank name are refused as
-	 * bad requests. Nothing is stored for any of them.
+	 * PDF for an image field; a media type that is not one (or whose parameters hold a control character), base64 that
+	 * is not valid, a blank name and a name with a control character (NUL, which the store would fail on, or another)
+	 * are refused as bad requests. Nothing is stored for any of them.
 	 */
 	@Test
 	void namesKindsAndMalformedFilesAreRefusedAndNothingIsStored() {
@@ -271,6 +312,9 @@ class AgentContentH2Test extends AbstractSkyveTest {
 		AgentAnswer notImage = client.attach(conversation, IMAGE, "receipt.pdf", PDF, bytes);
 		AgentAnswer notAType = client.attach(conversation, LINK, "receipt.pdf", "pdf", bytes);
 		AgentAnswer blank = client.attach(conversation, LINK, " ", PDF, bytes);
+		AgentAnswer nul = client.attach(conversation, LINK, "a\u0000b.pdf", PDF, bytes);
+		AgentAnswer bell = client.attach(conversation, LINK, "a\u0007b.pdf", PDF, bytes);
+		AgentAnswer controlledType = client.attach(conversation, LINK, "receipt.pdf", "application/pdf; x=\u0001", bytes);
 		AgentAnswer notBase64 = client.call(AgentTools.ATTACH, args(conversation, AgentTools.BINDING_KEY, LINK, AgentContent.FILE_NAME_KEY, "a.pdf",
 																		AgentContent.CONTENT_TYPE_KEY, PDF, AgentTools.BASE64_KEY, "not*base64"));
 
@@ -283,6 +327,10 @@ class AgentContentH2Test extends AbstractSkyveTest {
 					() -> assertEquals("Filename receipt.pdf is not an image, which contentImageNone takes", notImage.message()),
 					() -> assertRefused(notAType, AgentRefusal.BAD_REQUEST),
 					() -> assertRefused(blank, AgentRefusal.BAD_REQUEST),
+					() -> assertRefused(nul, AgentRefusal.BAD_REQUEST),
+					() -> assertEquals("The fileName holds a control character", nul.message()),
+					() -> assertRefused(bell, AgentRefusal.BAD_REQUEST),
+					() -> assertRefused(controlledType, AgentRefusal.BAD_REQUEST),
 					() -> assertRefused(notBase64, AgentRefusal.BAD_REQUEST),
 					() -> assertEquals("The base64 of a.pdf is not valid base64", notBase64.message()),
 					() -> assertEquals(before, storedFiles(), "nothing stored"));
@@ -386,8 +434,9 @@ class AgentContentH2Test extends AbstractSkyveTest {
 	}
 
 	/**
-	 * A file the user may not access ({@code canAccessContent}) is refused on attach, before anything is stored, and on
-	 * download and get; the observation shows the field without its value.
+	 * A file the user may not access ({@code canAccessContent}) is refused on attach, before anything is stored and
+	 * before the file is checked or decoded (invalid base64 is refused security too), and on download and get; the
+	 * observation shows the field without its value.
 	 */
 	@Test
 	void aFileTheUserMayNotAccessIsRefusedAndLeftOutOfTheObservation() {
@@ -398,11 +447,14 @@ class AgentContentH2Test extends AbstractSkyveTest {
 		int before = storedFiles();
 
 		AgentAnswer attached = client.attach(conversation, LINK, "other.pdf", PDF, bytes(10));
+		AgentAnswer notBase64 = client.call(AgentTools.ATTACH, args(conversation, AgentTools.BINDING_KEY, LINK, AgentContent.FILE_NAME_KEY, "a.pdf",
+																		AgentContent.CONTENT_TYPE_KEY, PDF, AgentTools.BASE64_KEY, "not*base64"));
 		AgentAnswer downloaded = client.download(conversation, LINK);
 		AgentAnswer got = client.get(conversation, LINK);
 		Map<String, Object> observed = Objects.requireNonNull(field(ok(client.observe(conversation)), LINK));
 
 		assertAll(() -> assertRefused(attached, AgentRefusal.SECURITY),
+					() -> assertRefused(notBase64, AgentRefusal.SECURITY),
 					() -> assertEquals(before, storedFiles(), "nothing stored"),
 					() -> assertRefused(downloaded, AgentRefusal.SECURITY),
 					() -> assertRefused(got, AgentRefusal.SECURITY),
@@ -411,7 +463,8 @@ class AgentContentH2Test extends AbstractSkyveTest {
 
 	/**
 	 * Access to a field's content in the user's UX/UIs ({@code UserAccess.content}) is needed to attach and to download,
-	 * as the content servlet and the browser's upload page need it.
+	 * as the content servlet and the browser's upload page need it; it is checked before the file, so a user without it
+	 * learns nothing of the file's checks (a blocked name is refused security).
 	 */
 	@Test
 	void contentAccessTheUserLacksIsRefusedOnAttachAndDownload() {
@@ -422,9 +475,11 @@ class AgentContentH2Test extends AbstractSkyveTest {
 		int before = storedFiles();
 
 		AgentAnswer attached = client.attach(conversation, LINK, "other.pdf", PDF, bytes(10));
+		AgentAnswer blocked = client.attach(conversation, LINK, "run.exe", "application/octet-stream", bytes(10));
 		AgentAnswer downloaded = client.download(conversation, LINK);
 
 		assertAll(() -> assertRefused(attached, AgentRefusal.SECURITY),
+					() -> assertRefused(blocked, AgentRefusal.SECURITY),
 					() -> assertEquals(before, storedFiles(), "nothing stored"),
 					() -> assertRefused(downloaded, AgentRefusal.SECURITY));
 	}
@@ -500,6 +555,181 @@ class AgentContentH2Test extends AbstractSkyveTest {
 	}
 
 	/**
+	 * A user who may not save the record is refused before the file is stored, as the save would be refused: a new
+	 * record needs create and a saved one update. Each right is checked for its own case only.
+	 */
+	@Test
+	void aUserWhoMayNotSaveTheRecordIsRefusedAndNothingIsStored() {
+		AgentConversationClient contacts = new AgentConversationClient(u, agentUser(AGENT_USER, CONTACT_MANAGER));
+		String created = c(ok(contacts.open(open(ADMIN, Contact.DOCUMENT_NAME, null))));
+		String saved = c(ok(contacts.call(AgentTools.SAVE, args(contacts.setOk(created, Contact.namePropertyName, "Saved Holder")))));
+		String unsaved = c(ok(contacts.open(open(ADMIN, Contact.DOCUMENT_NAME, null))));
+		User user = contacts.principal().user();
+		User noCreate = spy(user);
+		doReturn(Boolean.FALSE).when(noCreate).canCreateDocument(any());
+		User noUpdate = spy(user);
+		doReturn(Boolean.FALSE).when(noUpdate).canUpdateDocument(any());
+		String image = Contact.imagePropertyName;
+
+		contacts.actAs(noCreate);
+		int before = storedFiles();
+		AgentAnswer newRefused = contacts.attach(unsaved, image, "a.png", "image/png", bytes(10));
+		int afterNewRefused = storedFiles();
+		Map<String, Object> savedAllowed = ok(contacts.attach(saved, image, "b.png", "image/png", bytes(10)));
+		contacts.actAs(noUpdate);
+		int beforeSavedRefused = storedFiles();
+		AgentAnswer savedRefused = contacts.attach(saved, image, "c.png", "image/png", bytes(10));
+		int afterSavedRefused = storedFiles();
+		Map<String, Object> newAllowed = ok(contacts.attach(unsaved, image, "d.png", "image/png", bytes(10)));
+
+		assertAll(() -> assertRefused(newRefused, AgentRefusal.SECURITY),
+					() -> assertEquals(before, afterNewRefused, "nothing stored for the new record"),
+					() -> assertEquals("b.png", fileName(value(savedAllowed, image)), "update is enough for a saved record"),
+					() -> assertRefused(savedRefused, AgentRefusal.SECURITY),
+					() -> assertEquals(beforeSavedRefused, afterSavedRefused, "nothing stored for the saved record"),
+					() -> assertEquals("d.png", fileName(value(newAllowed, image)), "create is enough for a new record"));
+	}
+
+	/**
+	 * A content store that has a file's record but not its bytes (a length of -1) shows the file with no size, and
+	 * download refuses it notFound rather than failing.
+	 */
+	@Test
+	void aFileWithoutBytesIsNotFound() {
+		String conversation = c(ok(client.attach(client.conversation(UPLOAD), LINK, "receipt.pdf", PDF, bytes(10))));
+		AbstractContentManager.IMPLEMENTATION_CLASS = BytelessContentManager.class;
+
+		Object observed = value(ok(client.observe(conversation)), LINK);
+		AgentAnswer downloaded = client.download(conversation, LINK);
+
+		assertAll(() -> assertEquals(Long.valueOf(0L), size(observed)),
+					() -> assertRefused(downloaded, AgentRefusal.NOT_FOUND),
+					() -> assertEquals("The file of " + LINK + " has no content in the content store", downloaded.message()));
+	}
+
+	/**
+	 * An attach whose field's handler asks a question is refused with it, after the file was stored and set; while it
+	 * waits, download still gives the field's file as it was. The agent's answer runs the attach again, which stores
+	 * the file again and sets it: two copies are stored for one attach that asked once, and the asking call's copy is
+	 * left for the content clean-up (as the tool's description says).
+	 */
+	@Test
+	void anAttachWhoseHandlerAsksIsAnsweredAndStoresTheFileAgain() {
+		DialogsStaticSingleton.setDefault();
+		WebContainer.setHttpServletRequestResponse(new MockHttpServletRequest("POST", "/mcp"), new MockHttpServletResponse());
+		try {
+			handledView(HANDLER);
+			int[] runs = new int[1];
+			boolean[] asking = new boolean[1];
+			substituteHandler((bean, webContext) -> {
+				runs[0]++;
+				if (asking[0]) {
+					EXT.getDialogs().ask(Question.okCancel("AgentContentH2Test.attach", "Attach", "Keep the file?").cancelAborts());
+				}
+				return new ServerSideActionResult<>(bean);
+			});
+			byte[] first = bytes(20);
+			String conversation = c(ok(client.attach(client.conversation(CONDITIONS), CONTENT, "first.pdf", PDF, first)));
+			asking[0] = true;
+			int before = storedFiles();
+
+			AgentAnswer asked = client.attach(conversation, CONTENT, "second.pdf", PDF, bytes(30));
+			int storedByTheAsk = storedFiles() - before;
+			Map<String, Object> waitingDownload = ok(client.download(conversation, CONTENT));
+			Map<?, ?> question = (Map<?, ?>) Objects.requireNonNull(assertRefused(asked, AgentRefusal.QUESTION_PENDING).get(AgentRefusal.PENDING_QUESTION_KEY));
+			Map<String, Object> answered = ok(client.answer(conversation, (String) question.get(AgentTools.ID_KEY), "OK"));
+
+			assertAll(() -> assertTrue(storedByTheAsk > 0, "the asking call stored its file"),
+						() -> assertEquals("first.pdf", waitingDownload.get(AgentContent.FILE_NAME_KEY), "download works while the question waits"),
+						() -> assertEquals(Base64.getEncoder().encodeToString(first), waitingDownload.get(AgentContent.DATA_KEY)),
+						() -> assertEquals("second.pdf", fileName(value(answered, CONTENT))),
+						() -> assertEquals(2 * storedByTheAsk, storedFiles() - before, "the answer's replay stored the file again"),
+						() -> assertEquals(3, runs[0], "the first attach, the asking one and its replay"));
+		}
+		finally {
+			WebContainer.clear();
+			DialogsStaticSingleton.set(new TestDialogs());
+		}
+	}
+
+	/**
+	 * A content field through an association is attached to the associated record, which is made for it when there
+	 * is none; once there is one, a file the user may not access on it, though they may on the view's record, is
+	 * refused before the field's handlers are checked (so the person is not asked about an attach that storing the
+	 * file would refuse) and before anything is stored.
+	 */
+	@Test
+	void aCompoundContentFieldIsCheckedOnTheRecordThatOwnsIt() {
+		String nested = "nested." + CONTENT;
+		HandledContent upload = new HandledContent();
+		upload.setBinding(nested);
+		ServerSideActionEventAction server = new ServerSideActionEventAction();
+		server.setActionName(HANDLER);
+		upload.getChangedActions().add(server);
+		conditionsView(0, upload);
+		AgentPolicy[] policy = {AgentPolicy.allow};
+		substituteHandler(new ServerSideAction<>() {
+			@Override
+			public ServerSideActionResult<Bean> execute(Bean bean, WebContext webContext) {
+				return new ServerSideActionResult<>(bean);
+			}
+
+			@Override
+			public AgentPolicy getAgentPolicy() {
+				return policy[0];
+			}
+		});
+		Map<String, Object> opened = ok(client.open(open(CONDITIONS)));
+		String top = bizId(opened);
+
+		Map<String, Object> made = ok(client.attach(c(opened), nested, "made.pdf", PDF, bytes(10)));
+		policy[0] = AgentPolicy.human;
+		User restricted = spy(client.principal().user());
+		doReturn(Boolean.FALSE).when(restricted).canAccessContent(argThat((String bizId) -> ! top.equals(bizId)), any(), any(), any(), any(), any(), eq(CONTENT));
+		client.actAs(restricted);
+		int before = storedFiles();
+		AgentAnswer refused = client.attach(c(made), nested, "other.pdf", PDF, bytes(10));
+
+		assertAll(() -> assertEquals("made.pdf", fileName(value(made, nested)), "the owner was made for the file"),
+					() -> assertRefused(refused, AgentRefusal.SECURITY),
+					() -> assertNull(refused.confirmation(), "the person is not asked"),
+					() -> assertEquals(before, storedFiles(), "nothing stored"));
+	}
+
+	/**
+	 * A field whose file is owned by a record in another customer, which the user may not read, is left out of the
+	 * observation, and get and download refuse it, with no spy on the user: the file's own owner, as the content
+	 * store keeps it, is what is checked, not the view's record (whose content the kitchen sink's role grants
+	 * outright). A file of the user's customer owned by such a record, in a data group and of a user that are not
+	 * theirs (which their role's data group scope does not check for a user in no data group), downloads.
+	 */
+	@Test
+	void aFileOwnedOutsideTheUsersScopeIsRefusedOnTheStoredOwner() throws Exception {
+		byte[] bytes = bytes(10);
+		String elsewhere = plant("elsewhere", null, "someoneElse", bytes);
+		String inScope = plant(c.getName(), "anotherGroup", "someoneElse", bytes);
+		String[] planted = new String[1];
+		substituteView(OFFERING_VIEW);
+		substituteHandler((bean, webContext) -> {
+			((ConditionsFixture) bean).setContent1(planted[0]);
+			return new ServerSideActionResult<>(bean);
+		});
+		String conversation = client.conversation(CONDITIONS);
+
+		planted[0] = elsewhere;
+		Map<String, Object> observed = Objects.requireNonNull(field(ok(client.action(conversation, HANDLER)), CONTENT));
+		AgentAnswer got = client.get(conversation, CONTENT);
+		AgentAnswer downloaded = client.download(conversation, CONTENT);
+		planted[0] = inScope;
+		Map<String, Object> inScopeDownload = ok(client.download(c(ok(client.action(conversation, HANDLER))), CONTENT));
+
+		assertAll(() -> assertFalse(observed.containsKey(AgentTools.VALUE_KEY), observed.toString()),
+					() -> assertRefused(got, AgentRefusal.SECURITY),
+					() -> assertRefused(downloaded, AgentRefusal.SECURITY),
+					() -> assertArrayEquals(bytes, Base64.getDecoder().decode((String) inScopeDownload.get(AgentContent.DATA_KEY))));
+	}
+
+	/**
 	 * Download, upload, BizPort export and import, report and print actions are refused, by class or by name, offered
 	 * or not, naming their kind and saying that nothing ran; so is a handler that would run one.
 	 */
@@ -544,12 +774,48 @@ class AgentContentH2Test extends AbstractSkyveTest {
 	 * Puts in place a view of the conditions fixture ({@link #HANDLED_VIEW}) with a widget in place of one row's.
 	 */
 	private void conditionsView(int row, ContentUpload widget) {
-		String xml = "<view name=\"edit\" title=\"" + CONDITIONS + "\" xmlns=\"http://www.skyve.org/xml/view\">" + HANDLED_VIEW + "</view>";
-		ViewImpl view = XMLMetaData.unmarshalViewString(xml).convert(CONDITIONS + "'s edit view in a test");
+		ViewImpl view = view(HANDLED_VIEW);
 		((Form) view.getContained().get(0)).getRows().get(row).getItems().get(0).setWidget(widget);
+		substitute(view);
+	}
+
+	/**
+	 * Puts in place a view of the conditions fixture made from its XML's contents.
+	 */
+	private void substituteView(String contents) {
+		substitute(view(contents));
+	}
+
+	/**
+	 * Makes an edit view of the conditions fixture from its XML's contents, unresolved.
+	 */
+	private static ViewImpl view(String contents) {
+		String xml = "<view name=\"edit\" title=\"" + CONDITIONS + "\" xmlns=\"http://www.skyve.org/xml/view\">" + contents + "</view>";
+		return XMLMetaData.unmarshalViewString(xml).convert(CONDITIONS + "'s edit view in a test");
+	}
+
+	/**
+	 * Resolves a view of the conditions fixture and puts it in place.
+	 */
+	private void substitute(ViewImpl view) {
 		Module module = c.getModule(AgentConversationClient.KITCHEN_SINK);
 		view.resolve(UxUi.AGENT_NAME, c, module, module.getDocument(c, CONDITIONS), false);
 		AgentFixtures.substituteView(CONDITIONS, view);
+	}
+
+	/**
+	 * Stores a file as the content store keeps one, owned by a conditions fixture row that is not in the database (a
+	 * document the kitchen sink's role reads in its data group, granting none of its content outright), in a customer,
+	 * data group and user, and returns its content id.
+	 */
+	private static String plant(String customerName, String dataGroupId, String bizUserId, byte[] bytes) throws Exception {
+		AttachmentContent content = new AttachmentContent(customerName, AgentConversationClient.KITCHEN_SINK, ConditionsFixtureRow.DOCUMENT_NAME,
+															dataGroupId, bizUserId, UUID.randomUUID().toString(), CONTENT);
+		content.attachment("planted.pdf", PDF, bytes);
+		try (ContentManager contentManager = EXT.newContentManager()) {
+			contentManager.put(content);
+		}
+		return Objects.requireNonNull(content.getContentId());
 	}
 
 	/**
@@ -577,6 +843,13 @@ class AgentContentH2Test extends AbstractSkyveTest {
 				return policy;
 			}
 		};
+	}
+
+	/**
+	 * Returns a file's name from a content field's observed value.
+	 */
+	private static Object fileName(Object value) {
+		return ((Map<?, ?>) Objects.requireNonNull(value, "a file")).get(AgentContent.FILE_NAME_KEY);
 	}
 
 	/**

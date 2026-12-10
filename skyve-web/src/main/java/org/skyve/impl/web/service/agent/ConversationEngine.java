@@ -240,7 +240,7 @@ final class ConversationEngine {
 	/**
 	 * Indicates whether an operation changed the conversation, which the caller then keeps.
 	 *
-	 * @return {@code true} once an operation other than observe, get, find or rows has answered
+	 * @return {@code true} once an operation other than observe, get, find, rows or download has answered
 	 */
 	boolean isChanged() {
 		return changed;
@@ -872,13 +872,15 @@ final class ConversationEngine {
 	 * the call's transaction, as a new file owned by the field's bean, and then set through {@link #set}, so that its
 	 * handlers run as for any value.
 	 *
-	 * <p>Nothing is stored when anything refuses first: the binding is to a {@code secret} attribute (as not on the
-	 * view), the guard refuses setting the field, its widget is not a content upload (a signature is a person's act),
-	 * the file is refused by its checks, the user may not access the field's content ({@link UserAccess#content} and
-	 * {@link User#canAccessContent}), or the field's handlers would be refused or held for the person (as {@link #set}
-	 * would hold them, the hold titled from the record as it is). A call that is refused or rolled back after the file
-	 * is stored, and a confirmation's or question's replay, which stores it again, leave a file no record points to,
-	 * which the content garbage collector removes.
+	 * <p>Nothing is stored when anything refuses first, in this order: the binding is to a {@code secret} attribute (as
+	 * not on the view), the guard refuses setting the field, its widget is not a content upload (a signature is a
+	 * person's act), the user may not access the field's content ({@link UserAccess#content} and
+	 * {@link User#canAccessContent}), the user may not save the record (create it, or update it once saved, as
+	 * {@link #save} would need), the file is refused by its checks (only then is its base64 decoded), or the field's
+	 * handlers would be refused or held for the person (as {@link #set} would hold them, the hold titled from the
+	 * record as it is). A call that is refused or rolled back after the file is stored, and a confirmation's or
+	 * question's replay, which stores it again, leave a file no record points to, which the content garbage collector
+	 * removes.
 	 *
 	 * @param binding the field's binding as the view declares it; must not be {@code null}
 	 * @param fileName the file's name; must not be {@code null}
@@ -886,7 +888,7 @@ final class ConversationEngine {
 	 * @param base64 the file's bytes in base64; must not be {@code null}
 	 * @return the observation; never {@code null}
 	 * @throws AgentRefusal as the checks above refuse, or as {@link #set} refuses
-	 * @throws SecurityException if the user may not access the field's content
+	 * @throws SecurityException if the user may not access the field's content, or may not save the record
 	 * @throws Exception if application code or the content store fails
 	 */
 	@Nonnull Map<String, Object> attach(@Nonnull String binding,
@@ -904,10 +906,11 @@ final class ConversationEngine {
 		if ((! AgentValues.isContent(attribute.getAttributeType())) || (! (field.getWidget() instanceof ContentUpload upload))) {
 			throw new AgentRefusal(AgentRefusal.UNSUPPORTED, binding + " is not a content field: attach takes a file only for one");
 		}
-		UploadCategory category = UploadChecks.boundCategory(upload.getResolvedDisplay(), upload.getResolvedCapture());
-		byte[] bytes = AgentContent.checkedFile(binding, fileName, contentType, base64, category);
 		checkContentAccess(document, binding);
 		refuseInaccessibleOwner(bean, binding, attribute);
+		refuseUnsavable(document, bean);
+		UploadCategory category = UploadChecks.boundCategory(upload.getResolvedDisplay(), upload.getResolvedCapture());
+		byte[] bytes = AgentContent.checkedFile(binding, fileName, contentType, base64, category);
 		// held before the file is stored, so that a held call stores nothing and its confirmed replay stores it once
 		gate.checkHandlers(binding, document, bean, view, reached(field, false));
 		AttachmentContent content = FacesContentUtil.handleFileUpload(fileName, bytes, contentType, bean, binding);
@@ -926,8 +929,8 @@ final class ConversationEngine {
 	 * 			never {@code null}
 	 * @throws AgentRefusal if the binding is to a {@code secret} attribute (as not on the view), the guard refuses it,
 	 * 			{@value AgentRefusal#UNSUPPORTED} if it is not a content or image field, {@value AgentRefusal#NOT_FOUND}
-	 * 			if it has no file or its file is not in the content store, or {@value AgentRefusal#TOO_LARGE} if the
-	 * 			file is over {@value AgentContent#DOWNLOAD_MAXIMUM_BYTES} bytes
+	 * 			if it has no file, its file is not in the content store or the store has no bytes for it, or
+	 * 			{@value AgentRefusal#TOO_LARGE} if the file is over {@value AgentContent#DOWNLOAD_MAXIMUM_BYTES} bytes
 	 * @throws SecurityException if the user may not access the field's content or the file
 	 * @throws IOException if the file's bytes cannot be read
 	 */
@@ -957,6 +960,10 @@ final class ConversationEngine {
 			throw new SecurityException(binding, user.getName());
 		}
 		long size = content.getContentLength();
+		if (size < 0L) {
+			// the store has the file's record but no bytes to give
+			throw new AgentRefusal(AgentRefusal.NOT_FOUND, "The file of " + binding + " has no content in the content store");
+		}
 		if (size > AgentContent.DOWNLOAD_MAXIMUM_BYTES) {
 			throw new AgentRefusal(AgentRefusal.TOO_LARGE,
 									"The file of " + binding + " is " + size + " bytes, over the download limit of " +
@@ -1019,6 +1026,23 @@ final class ConversationEngine {
 											owner.getBizUserId(),
 											attribute.getName()))) {
 			throw new SecurityException("upload this content", user.getName());
+		}
+	}
+
+	/**
+	 * Refuses storing a file for a record the user may not save, as {@link #persist} would refuse it at the save: one
+	 * already saved needs update, any other create, on the view's document. A cell's row needs update too, which
+	 * {@link #settableField} checks. Without it a user who may only read a record could fill the content store, which
+	 * no rollback empties.
+	 *
+	 * @param document the view's document; must not be {@code null}
+	 * @param bean the view's bean; must not be {@code null}
+	 * @throws SecurityException if the user may not
+	 */
+	private void refuseUnsavable(@Nonnull Document document, @Nonnull Bean bean) {
+		boolean persisted = (bean instanceof PersistentBean persistent) && persistent.isPersisted();
+		if (! (persisted ? user.canUpdateDocument(document) : user.canCreateDocument(document))) {
+			throw new SecurityException(persisted ? UPDATE_THIS_DATA : CREATE_THIS_DATA, user.getName());
 		}
 	}
 
