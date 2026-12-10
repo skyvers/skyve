@@ -223,6 +223,30 @@ final class AgentConversationClient {
 	}
 
 	/**
+	 * Answers a conversation's pending question as the agent, through the {@value AgentTools#ANSWER} tool.
+	 */
+	AgentAnswer answer(String c, String id, String code) {
+		return call(AgentTools.ANSWER, args(c, AgentTools.ID_KEY, id, AgentTools.CODE_KEY, code));
+	}
+
+	/**
+	 * Answers the question a call asked as the person, as the transport does when it retries the call with the
+	 * person's choice ({@code null} for a decline).
+	 */
+	AgentAnswer personAnswers(String id, String code, String tool, Map<String, Object> arguments) {
+		AbstractPersistence p = AbstractPersistence.get();
+		p.setUser(principal.user());
+		try {
+			return EXT.getAgentService().answer(principal, id, code, tool, arguments);
+		}
+		finally {
+			p.setUser(testUser);
+			// the call rolled back the thread's transaction, where the transport's request would then end
+			p.begin();
+		}
+	}
+
+	/**
 	 * Asserts an answer is a result, checks it against its tool's output schema, and returns it. The tool is told by
 	 * the result's keys: a delete's, a cancel's, an ok's, a find's, a get's, else an observation.
 	 */

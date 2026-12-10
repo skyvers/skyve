@@ -17,6 +17,7 @@ import org.skyve.domain.PersistentBean;
 import org.skyve.impl.agent.AgentTokens;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.persistence.AbstractPersistence;
+import org.skyve.impl.web.WebContainer;
 import org.skyve.metadata.user.User;
 import org.skyve.persistence.Persistence;
 import org.skyve.util.DataBuilder;
@@ -248,14 +249,17 @@ final class McpClient {
 	}
 
 	/**
-	 * Posts a request to a new servlet, and gives the thread's persistence back to the test.
+	 * Posts a request to a new servlet, with the request on the thread as Skyve's request filter puts it there (which
+	 * server-side questions need), and gives the thread's persistence back to the test.
 	 */
 	MockHttpServletResponse post(MockHttpServletRequest request) {
 		MockHttpServletResponse result = new MockHttpServletResponse();
+		WebContainer.setHttpServletRequestResponse(request, result);
 		try {
 			new McpServlet().doPost(request, result);
 		}
 		finally {
+			WebContainer.clear();
 			AbstractPersistence p = AbstractPersistence.get();
 			p.setUser(testUser);
 			p.begin();

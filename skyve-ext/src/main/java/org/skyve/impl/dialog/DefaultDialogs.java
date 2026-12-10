@@ -5,6 +5,7 @@ import org.skyve.dialog.Question;
 import org.skyve.dialog.Question.Button;
 import org.skyve.dialog.QuestionException;
 import org.skyve.impl.bind.BindUtil;
+import org.skyve.impl.dialog.DialogsProtocol.Answer;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.web.WebContainer;
 import org.skyve.util.JSON;
@@ -30,11 +31,6 @@ import jakarta.servlet.http.HttpServletRequest;
  */
 public class DefaultDialogs implements Dialogs {
 	/**
-	 * The request attribute caching the parsed answers, so that the parameter is parsed once per request.
-	 */
-	private static final String ANSWERS_ATTRIBUTE_NAME = "skyve.dialogs.answers";
-
-	/**
 	 * The most answers one gesture can collect. A question whose text changes on every run never matches
 	 * its answers, and without this limit it would be asked forever.
 	 */
@@ -54,22 +50,13 @@ public class DefaultDialogs implements Dialogs {
 	}
 
 	/**
-	 * One answer sent by the client: the id of the question and the code of the chosen button.
-	 *
-	 * @param id	The question id; {@code null} only in malformed input.
-	 * @param code	The button code; {@code null} only in malformed input.
-	 */
-	private record Answer(@Nullable String id, @Nullable String code) {
-		// nothing to see here
-	}
-
-	/**
 	 * Returns the code of the user's answer from the current request, or throws to ask the question.
 	 *
 	 * <p>An answer counts only when its id is this question's id and its code is one of this question's
 	 * buttons that does not abort. Other answers are ignored.
 	 *
-	 * <p>Side effects: on the first call in a request, parses the {@value DialogsProtocol#ANSWERS_PARAMETER_NAME}
+	 * <p>Side effects: on the first call in a request, unless the answers were set on it
+	 * ({@link DialogsProtocol#setAnswers(java.util.List)}), parses the {@value DialogsProtocol#ANSWERS_PARAMETER_NAME}
 	 * parameter and caches the result as a request attribute. Malformed input is ignored as a whole, with one
 	 * warning logged per request. When the question is asked, its key is logged in one line at info level.
 	 *
@@ -151,7 +138,8 @@ public class DefaultDialogs implements Dialogs {
 	}
 
 	/**
-	 * Returns the answers sent with a request, parsing them on the first call and caching them on the request.
+	 * Returns the answers of a request: those set on it, else those sent with it, parsing them on the first call and
+	 * caching them on the request.
 	 *
 	 * <p>Side effects: sets a request attribute; logs a warning when the parameter is malformed.
 	 *
@@ -159,10 +147,10 @@ public class DefaultDialogs implements Dialogs {
 	 * @return	The answers, empty when there are none or the parameter is malformed; never {@code null}.
 	 */
 	private static @Nonnull Answer[] answers(@Nonnull HttpServletRequest request) {
-		Answer[] result = (Answer[]) request.getAttribute(ANSWERS_ATTRIBUTE_NAME);
+		Answer[] result = (Answer[]) request.getAttribute(DialogsProtocol.ANSWERS_ATTRIBUTE_NAME);
 		if (result == null) {
 			result = parse(UtilImpl.processStringValue(request.getParameter(DialogsProtocol.ANSWERS_PARAMETER_NAME)));
-			request.setAttribute(ANSWERS_ATTRIBUTE_NAME, result);
+			request.setAttribute(DialogsProtocol.ANSWERS_ATTRIBUTE_NAME, result);
 		}
 		return result;
 	}

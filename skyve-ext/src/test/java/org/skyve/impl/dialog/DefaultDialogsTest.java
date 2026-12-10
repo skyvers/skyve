@@ -213,6 +213,26 @@ class DefaultDialogsTest {
 	}
 
 	/**
+	 * Answers set on the request, as the agent service sets them, are the request's answers: they answer in place of the
+	 * parameter, which is not read, and none set means a question is asked whatever the parameter holds.
+	 */
+	@Test
+	void answersSetOnTheRequestAreUsedInPlaceOfTheParameter() {
+		Question question = Question.okCancel("key", "title", "message");
+		String id = idOf(question);
+		HttpServletRequest answering = askableRequest(answers(id, "CANCEL"));
+		DialogsProtocol.setAnswers(List.of(new DialogsProtocol.Answer(id, "OK")));
+		String answered = dialogs.ask(question);
+		askableRequest(answers(id, "OK"));
+		DialogsProtocol.setAnswers(List.of());
+		QuestionException asked = assertThrows(QuestionException.class, () -> dialogs.ask(question));
+
+		assertAll(() -> assertEquals("OK", answered),
+					() -> verify(answering, times(0)).getParameter(DialogsProtocol.ANSWERS_PARAMETER_NAME),
+					() -> assertEquals(id, asked.getId()));
+	}
+
+	/**
 	 * Asserts that a question is asked rather than answered by a request with the given answers parameter.
 	 */
 	private void assertAsked(Question question, String answers) {

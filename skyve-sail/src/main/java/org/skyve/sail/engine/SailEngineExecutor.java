@@ -222,6 +222,8 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	/** The most times one call is confirmed for the person before the step fails: each hold after the first is a replay
 	 * that reached more runs than the engine counted. */
 	private static final int MAX_CONFIRMATIONS = 5;
+	/** The most questions one call answers before the step fails: as many answers as a browser's request carries. */
+	private static final int MAX_QUESTIONS = 20;
 	/** The tool that observes the conversation's view. */
 	private static final String OBSERVE = "observe";
 	/** The argument that says the user confirmed. */
@@ -1628,13 +1630,15 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 * Calls the tool of a step that has a {@code confirm}, answering the confirmations it meets as the step says.
 	 *
 	 * <p>With {@code confirm} absent or {@code true} every confirmation is confirmed, as a person clicking OK: the view
-	 * action's own confirmation text (the call carries {@code confirmed}), and each hold the engine keeps for the
-	 * person, through {@link #call}. With {@code confirm="false"} the step declines every confirmation it meets, as a
-	 * browser's No does, and what it asked for does not run: an action whose view confirmation text the observation
-	 * shows is not called; otherwise the call is made and its hold is left unconfirmed (the service has no decline
-	 * call: the hold expires with its conversation unused), and the conversation is observed before and after to check
-	 * that nothing ran. A step that declines and meets no confirmation fails, as a browser step fails when no
-	 * confirmation shows. Each confirmation is recorded in the step's result.
+	 * action's own confirmation text (the call carries {@code confirmed}), each hold the engine keeps for the
+	 * person, and each server-side question, answered Yes or OK, through {@link #call}. With {@code confirm="false"} the
+	 * step declines every confirmation it meets, as a browser's No does: an action whose view confirmation text the
+	 * observation shows is not called; otherwise the call is made, and its hold is left unconfirmed (the service has no
+	 * decline call: the hold expires with its conversation unused), or its question is answered No or Cancel
+	 * ({@code Save.setConfirm}'s rule for the browsers). Where nothing ran (a hold, or a Cancel that ends the call), the
+	 * conversation is observed before and after to check that nothing changed; a No that goes on runs the call, and its
+	 * answer is the step's. A step that declines and meets no confirmation or question fails, as a browser step fails
+	 * when no confirmation shows. Each confirmation and question is recorded in the step's result.
 	 *
 	 * @param confirm the step's {@code confirm}, or {@code null}
 	 * @param conversation the conversation; never {@code null}
@@ -1663,13 +1667,18 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 			}
 		}
 		if (! declining) {
-			return call(tool, arguments, true);
+			return call(tool, arguments, true).answer();
 		}
 		Map<String, Object> before = observation(conversation);
-		AgentAnswer answer = call(tool, arguments, false);
-		if (answer.confirmation() == null) {
+		Called called = call(tool, arguments, false);
+		AgentAnswer answer = called.answer();
+		Declined declined = called.declined();
+		if (declined == Declined.ANSWERED_NO) {
+			return answer;
+		}
+		if (declined == Declined.NOTHING) {
 			refuseEngineGap(answer);
-			throw new IllegalStateException("Nothing was held for <" + tool + "/> to decline: " + describeAnswer(answer));
+			throw new IllegalStateException("Nothing was held or asked for <" + tool + "/> to decline: " + describeAnswer(answer));
 		}
 		Map<String, Object> after = observation(conversation);
 		if (! before.equals(after)) {
@@ -1686,7 +1695,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 * @throws IllegalStateException if the engine refuses
 	 */
 	private @Nonnull Map<String, Object> observation(@Nonnull EngineContext.Conversation conversation) {
-		AgentAnswer answer = call(OBSERVE, conversationArguments(conversation), true);
+		AgentAnswer answer = call(OBSERVE, conversationArguments(conversation), true).answer();
 		Map<String, Object> result = answer.result();
 		if (result == null) {
 			throw new IllegalStateException("The view cannot be observed: " + describeAnswer(answer));
@@ -2623,48 +2632,220 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 * 			confirmations
 	 */
 	private @Nonnull AgentAnswer call(@Nonnull String tool, @Nonnull Map<String, Object> arguments) {
-		return call(tool, arguments, true);
+		return call(tool, arguments, true).answer();
 	}
+
+	/**
+	 * What a step that declines met, which says whether its call ran.
+	 */
+	private enum Declined {
+		/** Nothing to decline: no hold and no question. */
+		NOTHING,
+		/** A hold left unconfirmed, or a question's button that ends the call: nothing ran. */
+		NOTHING_RAN,
+		/** A question answered No, which goes on: the call ran. */
+		ANSWERED_NO
+	}
+
+	/**
+	 * What a call answered, and what a step that declines met on the way.
+	 *
+	 * @param answer the answer, as an MCP client reads it; never {@code null}
+	 * @param declined what was declined; never {@code null}
+	 */
+	private record Called(@Nonnull AgentAnswer answer, @Nonnull Declined declined) {}
 
 	/**
 	 * Calls a tool as {@link #call(String, Map)} does, but, if {@code confirming} is {@code false}, leaves a hold
 	 * unconfirmed and answers the held refusal: a person's No. The service has no decline call, so the hold is not used
-	 * and expires with the conversation. Each hold met is recorded in the step's result, never with its id.
+	 * and expires with the conversation. A question the call asks ({@value AgentRefusal#QUESTION_PENDING} with
+	 * {@code asked}) is answered as the person would answer its form, through
+	 * {@link org.skyve.agent.AgentService#answer}, this executor standing in for the person: Yes or OK when confirming,
+	 * else No or Cancel; a button that ends the call is sent as the form's decline. The call runs again on each answer,
+	 * and may ask again, at most {@value #MAX_QUESTIONS} times. Each hold and question met is recorded in the step's
+	 * result, never with its id.
 	 *
 	 * @param tool the tool; never {@code null}
 	 * @param arguments the arguments; never {@code null}
-	 * @param confirming {@code true} to confirm each hold, {@code false} to decline the first
-	 * @return the answer, as an MCP client reads it; the held refusal if declined; never {@code null}
+	 * @param confirming {@code true} to confirm each hold and answer each question Yes or OK, {@code false} to decline
+	 * @return the answer, as an MCP client reads it (the held refusal if a hold was declined), and what was declined;
+	 * 			never {@code null}
 	 * @throws IllegalStateException if no one is signed in, or the engine still holds the call after the most
-	 * 			confirmations
+	 * 			confirmations, or still asks after the most questions
 	 */
-	private @Nonnull AgentAnswer call(@Nonnull String tool, @Nonnull Map<String, Object> arguments, boolean confirming) {
+	private @Nonnull Called call(@Nonnull String tool, @Nonnull Map<String, Object> arguments, boolean confirming) {
 		AgentPrincipal agent = signedIn();
 		AgentAnswer answer = keep(inTransaction(agent, () -> EXT.getAgentService().call(agent, tool, json(arguments))));
-		AgentConfirmation confirmation = answer.confirmation();
+		Declined declined = Declined.NOTHING;
 		int confirmed = 0;
-		while (confirmation != null) {
-			HoldAnswer answered = confirming ? HoldAnswer.CONFIRMED : HoldAnswer.DECLINED;
-			holds.add(new EngineStepResult.Hold(DELETE.equals(tool) ? HoldKind.DELETE : HoldKind.HUMAN_ACTION,
-													tool,
-													confirmation.title(),
-													confirmation.message(),
-													answered));
-			LOGGER.info("Hold of {} {}", tool, answered);
-			if (! confirming) {
-				return answer;
+		int questions = 0;
+		while (true) {
+			AgentConfirmation confirmation = answer.confirmation();
+			Map<String, Object> question = asked(answer);
+			if (confirmation != null) {
+				held(tool, confirmation, confirming);
+				if (! confirming) {
+					LOGGER.info("Hold of {} {}", tool, HoldAnswer.DECLINED);
+					return new Called(answer, Declined.NOTHING_RAN);
+				}
+				answer = confirmHold(agent, tool, arguments, confirmation, confirmed);
+				confirmed++;
 			}
-			// a replay that reaches more runs than the engine counted is held again, with the count raised
-			if (confirmed == MAX_CONFIRMATIONS) {
-				throw new IllegalStateException(String.format("The engine held %s again after %d confirmations: %s",
-																tool, Integer.valueOf(confirmed), confirmation.message()));
+			else if (question != null) {
+				Called called = answerQuestion(agent, tool, arguments, question, confirming, questions);
+				questions++;
+				answer = called.answer();
+				Declined outcome = called.declined();
+				if (outcome == Declined.NOTHING_RAN) {
+					return called;
+				}
+				if (outcome == Declined.ANSWERED_NO) {
+					declined = outcome;
+				}
 			}
-			confirmed++;
-			String id = confirmation.id();
-			answer = keep(inTransaction(agent, () -> EXT.getAgentService().confirm(agent, id, tool, json(arguments))));
-			confirmation = answer.confirmation();
+			else {
+				return new Called(answer, declined);
+			}
 		}
-		return answer;
+	}
+
+	/**
+	 * Records a hold the call met in the step's result, never with its id.
+	 *
+	 * @param tool the held call's tool; never {@code null}
+	 * @param confirmation the hold; never {@code null}
+	 * @param confirming {@code true} if the hold is confirmed, {@code false} if declined
+	 */
+	private void held(@Nonnull String tool, @Nonnull AgentConfirmation confirmation, boolean confirming) {
+		holds.add(new EngineStepResult.Hold(DELETE.equals(tool) ? HoldKind.DELETE : HoldKind.HUMAN_ACTION,
+												tool,
+												confirmation.title(),
+												confirmation.message(),
+												confirming ? HoldAnswer.CONFIRMED : HoldAnswer.DECLINED));
+	}
+
+	/**
+	 * Confirms a hold for the person, as the person's Yes would through the transport.
+	 *
+	 * @param agent the signed-in agent; never {@code null}
+	 * @param tool the held call's tool; never {@code null}
+	 * @param arguments the held call's arguments; never {@code null}
+	 * @param confirmation the hold; never {@code null}
+	 * @param confirmed how many times the call was confirmed before this
+	 * @return the answer to the call run again; never {@code null}
+	 * @throws IllegalStateException if the call was confirmed the most times already
+	 */
+	private @Nonnull AgentAnswer confirmHold(@Nonnull AgentPrincipal agent,
+												@Nonnull String tool,
+												@Nonnull Map<String, Object> arguments,
+												@Nonnull AgentConfirmation confirmation,
+												int confirmed) {
+		LOGGER.info("Hold of {} {}", tool, HoldAnswer.CONFIRMED);
+		// a replay that reaches more runs than the engine counted is held again, with the count raised
+		if (confirmed == MAX_CONFIRMATIONS) {
+			throw new IllegalStateException(String.format("The engine held %s again after %d confirmations: %s",
+															tool, Integer.valueOf(confirmed), confirmation.message()));
+		}
+		String id = confirmation.id();
+		return keep(inTransaction(agent, () -> EXT.getAgentService().confirm(agent, id, tool, json(arguments))));
+	}
+
+	/**
+	 * Answers a question the call asked, as the person would answer its form through the transport: Yes or OK when
+	 * confirming, else No or Cancel; a button that ends the call is sent as the form's decline.
+	 *
+	 * @param agent the signed-in agent; never {@code null}
+	 * @param tool the tool of the call that asked; never {@code null}
+	 * @param arguments the arguments of the call that asked; never {@code null}
+	 * @param question the pending question; never {@code null}
+	 * @param confirming {@code true} to answer Yes or OK, {@code false} No or Cancel
+	 * @param questions how many questions the call was asked before this
+	 * @return the answer, and {@link Declined#NOTHING_RAN} for a button that ends the call,
+	 * 			{@link Declined#ANSWERED_NO} for a negative button that goes on, else {@link Declined#NOTHING}; never
+	 * 			{@code null}
+	 * @throws IllegalStateException if the call was asked the most questions already, or the question has no button
+	 * 			to choose
+	 */
+	private @Nonnull Called answerQuestion(@Nonnull AgentPrincipal agent,
+											@Nonnull String tool,
+											@Nonnull Map<String, Object> arguments,
+											@Nonnull Map<String, Object> question,
+											boolean confirming,
+											int questions) {
+		String message = String.valueOf(question.get(Observations.MESSAGE));
+		holds.add(new EngineStepResult.Hold(HoldKind.QUESTION,
+												tool,
+												String.valueOf(question.get(Observations.TITLE)),
+												message,
+												confirming ? HoldAnswer.CONFIRMED : HoldAnswer.DECLINED));
+		if (questions == MAX_QUESTIONS) {
+			throw new IllegalStateException(String.format("The engine asked %s again after %d answers: %s",
+															tool, Integer.valueOf(questions), message));
+		}
+		String code = button(question, confirming);
+		boolean ends = strings(question.get(Observations.ABORTS)).contains(code);
+		LOGGER.info("Question of {} answered {}", tool, code);
+		String id = String.valueOf(question.get(Observations.ID));
+		String sent = ends ? null : code;
+		AgentAnswer answer = keep(inTransaction(agent, () -> EXT.getAgentService().answer(agent, id, sent, tool, json(arguments))));
+		if (ends) {
+			return new Called(answer, Declined.NOTHING_RAN);
+		}
+		return new Called(answer, confirming ? Declined.NOTHING : Declined.ANSWERED_NO);
+	}
+
+	/**
+	 * Returns the question a call asked, if its answer is the refusal of one ({@value AgentRefusal#QUESTION_PENDING}
+	 * with {@code asked}); not one an earlier call asked, which this call cannot answer.
+	 *
+	 * @param answer the answer; never {@code null}
+	 * @return the pending question, or {@code null} if the call asked none
+	 */
+	@SuppressWarnings("unchecked") // the agent tools' answers are maps, lists and scalars
+	private static @Nullable Map<String, Object> asked(@Nonnull AgentAnswer answer) {
+		Map<String, Object> detail = answer.detail();
+		if (AgentRefusal.QUESTION_PENDING.equals(answer.code()) &&
+				(detail != null) &&
+				Boolean.TRUE.equals(detail.get(AgentRefusal.ASKED_KEY)) &&
+				(detail.get(AgentRefusal.PENDING_QUESTION_KEY) instanceof Map<?, ?> question)) {
+			return (Map<String, Object>) question;
+		}
+		return null;
+	}
+
+	/**
+	 * Returns the button a step's {@code confirm} chooses of a question's, as {@code Save.setConfirm} says for the
+	 * browsers: Yes, else OK, when confirming; No, else Cancel, when not.
+	 *
+	 * @param question the pending question; never {@code null}
+	 * @param confirming {@code true} for the affirmative button, {@code false} for the negative
+	 * @return the button's code; never {@code null}
+	 * @throws IllegalStateException if the question has neither
+	 */
+	private static @Nonnull String button(@Nonnull Map<String, Object> question, boolean confirming) {
+		List<String> buttons = strings(question.get(Observations.BUTTONS));
+		for (String code : confirming ? List.of("YES", "OK") : List.of("NO", "CANCEL")) {
+			if (buttons.contains(code)) {
+				return code;
+			}
+		}
+		throw new IllegalStateException("The question has no " + (confirming ? "Yes or OK" : "No or Cancel") + " button: " + buttons);
+	}
+
+	/**
+	 * Returns a list of strings from an answer, as JSON gives it.
+	 *
+	 * @param value the value, a list of strings or {@code null}
+	 * @return the strings, empty for {@code null}; never {@code null}
+	 */
+	private static @Nonnull List<String> strings(@Nullable Object value) {
+		List<String> result = new ArrayList<>();
+		if (value instanceof List<?> list) {
+			for (Object item : list) {
+				result.add(String.valueOf(item));
+			}
+		}
+		return result;
 	}
 
 	/**

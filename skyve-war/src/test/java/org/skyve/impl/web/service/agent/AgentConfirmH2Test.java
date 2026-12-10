@@ -290,7 +290,7 @@ class AgentConfirmH2Test extends AbstractSkyveTest {
 	}
 
 	/**
-	 * A confirmation expires {@value ConversationEngine#CONFIRMATION_MILLIS} milliseconds after it was asked for.
+	 * A confirmation expires {@value PolicyGate.CONFIRMATION_MILLIS} milliseconds after it was asked for.
 	 */
 	@Test
 	void aConfirmationExpires() {
@@ -300,7 +300,7 @@ class AgentConfirmH2Test extends AbstractSkyveTest {
 		AgentConfirmation confirmation = held(arguments);
 		PendingConfirmation pending = expire(conversation);
 		AgentAnswer expired = client.confirm(confirmation.id(), arguments);
-		assertAll(() -> assertTrue(Math.abs(pending.expires() - ConversationEngine.CONFIRMATION_MILLIS - System.currentTimeMillis()) < 60_000L,
+		assertAll(() -> assertTrue(Math.abs(pending.expires() - PolicyGate.CONFIRMATION_MILLIS - System.currentTimeMillis()) < 60_000L,
 									"asked for a few moments ago"),
 					() -> assertRefused(expired, EXPIRED),
 					() -> assertNotNull(AgentFixtures.retrieve(u, bizId), "kept"));

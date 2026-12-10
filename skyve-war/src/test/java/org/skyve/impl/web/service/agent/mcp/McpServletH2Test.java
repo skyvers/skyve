@@ -59,6 +59,7 @@ import org.w3c.dom.Element;
 import org.w3c.dom.NodeList;
 
 import jakarta.annotation.Nonnull;
+import jakarta.annotation.Nullable;
 import jakarta.servlet.ServletInputStream;
 import jakarta.servlet.http.HttpServletResponse;
 import modules.admin.Configuration.ConfigurationExtension;
@@ -597,6 +598,15 @@ class McpServletH2Test extends AbstractH2TestTruncate {
 											@Nonnull Map<String, Object> arguments) {
 			return delegate.confirm(principal, id, tool, arguments);
 		}
+
+		@Override
+		public @Nonnull AgentAnswer answer(@Nonnull AgentPrincipal principal,
+											@Nonnull String id,
+											@Nullable String code,
+											@Nonnull String tool,
+											@Nonnull Map<String, Object> arguments) {
+			return delegate.answer(principal, id, code, tool, arguments);
+		}
 	}
 
 	/**
@@ -634,6 +644,15 @@ class McpServletH2Test extends AbstractH2TestTruncate {
 											@Nonnull String tool,
 											@Nonnull Map<String, Object> arguments) {
 			return delegate.confirm(principal, id, tool, arguments);
+		}
+
+		@Override
+		public @Nonnull AgentAnswer answer(@Nonnull AgentPrincipal principal,
+											@Nonnull String id,
+											@Nullable String code,
+											@Nonnull String tool,
+											@Nonnull Map<String, Object> arguments) {
+			return delegate.answer(principal, id, code, tool, arguments);
 		}
 	}
 
@@ -676,6 +695,15 @@ class McpServletH2Test extends AbstractH2TestTruncate {
 		@Override
 		public @Nonnull AgentAnswer confirm(@Nonnull AgentPrincipal principal,
 											@Nonnull String id,
+											@Nonnull String tool,
+											@Nonnull Map<String, Object> arguments) {
+			return refusal;
+		}
+
+		@Override
+		public @Nonnull AgentAnswer answer(@Nonnull AgentPrincipal principal,
+											@Nonnull String id,
+											@Nullable String code,
 											@Nonnull String tool,
 											@Nonnull Map<String, Object> arguments) {
 			return refusal;
@@ -728,6 +756,15 @@ class McpServletH2Test extends AbstractH2TestTruncate {
 		@Override
 		public @Nonnull AgentAnswer confirm(@Nonnull AgentPrincipal principal,
 											@Nonnull String id,
+											@Nonnull String tool,
+											@Nonnull Map<String, Object> arguments) {
+			throw failure;
+		}
+
+		@Override
+		public @Nonnull AgentAnswer answer(@Nonnull AgentPrincipal principal,
+											@Nonnull String id,
+											@Nullable String code,
 											@Nonnull String tool,
 											@Nonnull Map<String, Object> arguments) {
 			throw failure;

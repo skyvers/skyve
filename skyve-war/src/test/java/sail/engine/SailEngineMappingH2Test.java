@@ -91,6 +91,12 @@ class SailEngineMappingH2Test extends AbstractEngineSail {
 			return next(tool);
 		}
 
+		@Override
+		public AgentAnswer answer(AgentPrincipal principal, String id, String code, String tool, Map<String, Object> arguments) {
+			calls.add("answer " + id + ' ' + code + ' ' + tool + ' ' + new TreeMap<>(arguments));
+			return next(tool);
+		}
+
 		/**
 		 * Takes the next answer.
 		 *
@@ -496,7 +502,7 @@ class SailEngineMappingH2Test extends AbstractEngineSail {
 		EngineRun run = engineString("mapping", automation("<action name=\"Hold\" confirm=\"false\" />"));
 		String reason = run.steps().get(2).reason();
 		assertAll(() -> assertEquals(Outcome.FAILED, run.steps().get(2).outcome(), run.table()),
-					() -> assertTrue(Objects.requireNonNull(reason).startsWith("IllegalStateException: Nothing was held for <action/> to decline: "), reason),
+					() -> assertTrue(Objects.requireNonNull(reason).startsWith("IllegalStateException: Nothing was held or asked for <action/> to decline: "), reason),
 					() -> assertEquals(List.of(), holds(run), run.table()));
 	}
 
@@ -524,7 +530,7 @@ class SailEngineMappingH2Test extends AbstractEngineSail {
 			EngineStepResult last = run.steps().get(run.steps().size() - 1);
 			reasons.put(step.getKey(), last.outcome() + " " + last.reason() + " " + last.holds());
 		}
-		String nothing = "FAILED IllegalStateException: Nothing was held for <";
+		String nothing = "FAILED IllegalStateException: Nothing was held or asked for <";
 		assertEquals(List.of(nothing + "action/> to decline: it answered with the messages [] []",
 								nothing + "save/> to decline: it answered with the messages [] []",
 								nothing + "ok/> to decline: it answered with the messages [] []",

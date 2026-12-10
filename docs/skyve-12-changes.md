@@ -1699,7 +1699,7 @@ more. Four tools read, with any token:
 A document or list the user cannot see is answered as one that does not exist. A read changes no data: its
 request ends in a rollback.
 
-Sixteen more tools work on records, with a `write` token only (a `read` token does not list them, and calling one
+Seventeen more tools work on records, with a `write` token only (a `read` token does not list them, and calling one
 answers "Unknown tool"). Each works through the record's view, which is the guard: an agent sees and changes only
 what the view shows the user and lets the user change, and runs only the actions the view offers.
 
@@ -1764,8 +1764,8 @@ Views are chosen for the UX/UI name `agent`: until Skyve has that UX/UI, an agen
 application's own `views/agent/` view, if it has one: rename any such folder that means something else), and the
 user's access to a document is checked in any UX/UI. An agent never sees or sets an attribute marked `secret` (such
 as a password), which is answered as a field the view does not show, nor a grid column bound to one, and cannot open
-`admin.AgentToken`. Content, background tasks, client-only event actions, a list grid's remove and bizlet questions are
-not available to agents yet: they are refused, and the agent is told why.
+`admin.AgentToken`. Content, background tasks, client-only event actions and a list grid's remove are not available to
+agents yet: they are refused, and the agent is told why.
 
 **Confirmations.** An action or a save whose view asks the user to confirm it (`confirm="..."`, which the observation
 shows with the action) is refused `confirmationRequired`, with the text, until the agent calls it again with `confirmed:
@@ -1789,6 +1789,26 @@ then answers (a retry of a delete without `confirmed: true` uses it up and delet
 minutes. **Form elicitation is not proof of a person**: the MCP client relays the answer, and a client could answer by
 itself. It guards against a model's mistake or a prompt injection, not against a client that lies; a token is only as
 trustworthy as the client its user gives it to.
+
+**Questions.** A bizlet or action that asks with `EXT.getDialogs().ask(...)` or `confirm(...)` (as the kitchen sink's
+Dialogs Fixture does) asks the agent as it asks a browser's user. `set`, `action`, `save`, `ok`, `delete`, `add`,
+`remove`, `select` and `zoomOut` can ask, as SmartClient's requests can; `open`, `zoomIn` and reads cannot (a form load
+cannot ask in either browser). The call that asks keeps nothing: it is rolled back, so no later handler, background
+task or after-commit work of it runs, and it is refused `questionPending` with the question (`pendingQuestion`: its id,
+the record's title, the question's title and message as text, its buttons, and which of them end the call), which
+`observe` also shows while it waits. Until it is answered or the conversation cancelled, every call that would change
+the conversation is refused `questionPending`; `observe`, `get`, `find` and `rows` work. The agent answers with
+`answer` (the conversation, the question's id and a button's code), having asked its user: the call that asked runs
+again with every answer so far, from the conversation as it was, as a browser resends its request; a call that asks
+again (Ask Twice) is refused with its next question. A button that ends the call (Cancel, when the question says so)
+runs nothing. A client of MCP revision 2026-07-28 that declares form elicitation asks the person instead
+(`input_required`, a form with the question as its message and one choice of the buttons that go on, titled with the
+record); the person's choice runs the call again, and a decline or cancel answers `humanDeclined` and runs nothing. An
+answer is for that conversation's question only, from the token that asked, on the record as it was asked, for 5
+minutes, once; otherwise it is refused `confirmationExpired` and the agent calls again to be asked again. A delete or
+`human` action that also asks is confirmed by the person first, and then asks; the person is not asked to confirm it
+again. A question where a browser could not ask (in `newInstance`, `postRender`, an option list, or after
+`cacheConversationAndCycleTransaction()`) fails the call, as it does in a browser.
 
 **Conversations.** An agent's conversations are kept in the `agentConversations` cache (below), each owned by the token
 that opened it: another token, even of the same user, is told the conversation has ended. A token keeps at most 20 open
