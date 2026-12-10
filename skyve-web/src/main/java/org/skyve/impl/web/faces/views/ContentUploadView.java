@@ -35,8 +35,8 @@ import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.web.AbstractWebContext;
 import org.skyve.impl.web.UserAgent;
 import org.skyve.impl.web.WebErrorUtil;
+import org.skyve.impl.web.content.UploadChecks;
 import org.skyve.impl.web.content.ContentMediaClassifier;
-import org.skyve.impl.web.content.ContentMediaClassifier.ContentMediaKind;
 import org.skyve.impl.web.faces.FacesAction;
 import org.skyve.impl.web.faces.FacesWebContext;
 import org.skyve.impl.web.faces.views.UnifiedUploadState.UploadAffordance;
@@ -398,7 +398,8 @@ public class ContentUploadView extends AbstractUploadView {
 	}
 
 	/**
-	 * Validates the uploaded file against the active upload route.
+	 * Validates the uploaded file against the active upload route, with the checks {@link UploadChecks} shares with
+	 * the agent's {@code attach}.
 	 *
 	 * <p>Side effects: delegates to the base upload validation, which may enqueue a
 	 * Faces message. Adds a media-specific validation message when an image-capable
@@ -414,16 +415,17 @@ public class ContentUploadView extends AbstractUploadView {
 		if (! super.validFile(file, fc)) {
 			return false;
 		}
-		ContentMediaKind mediaKind = ContentMediaClassifier.classify(file.getContentType(), file.getFileName());
-		if (isImageUpload() && (! ContentMediaKind.image.equals(mediaKind))) {
-			LOGGER.warn("FileUpload - Filename {} is not an image upload", file.getFileName());
-			FacesMessage msg = new FacesMessage("Failure", "Filename " + OWASP.escapeHtml(file.getFileName()) + " is not an image");
+		String contentType = file.getContentType();
+		String fileName = file.getFileName();
+		if (isImageUpload() && (! UploadChecks.isMediaKindAllowed(UploadCategory.image, contentType, fileName))) {
+			LOGGER.warn("FileUpload - Filename {} is not an image upload", fileName);
+			FacesMessage msg = new FacesMessage("Failure", "Filename " + OWASP.escapeHtml(fileName) + " is not an image");
 			fc.addMessage(null, msg);
 			return false;
 		}
-		if (isVideoUpload() && (! ContentMediaKind.video.equals(mediaKind))) {
-			LOGGER.warn("FileUpload - Filename {} is not a video upload", file.getFileName());
-			FacesMessage msg = new FacesMessage("Failure", "Filename " + OWASP.escapeHtml(file.getFileName()) + " is not a video");
+		if (isVideoUpload() && (! UploadChecks.isMediaKindAllowed(UploadCategory.video, contentType, fileName))) {
+			LOGGER.warn("FileUpload - Filename {} is not a video upload", fileName);
+			FacesMessage msg = new FacesMessage("Failure", "Filename " + OWASP.escapeHtml(fileName) + " is not a video");
 			fc.addMessage(null, msg);
 			return false;
 		}
@@ -1012,7 +1014,7 @@ public class ContentUploadView extends AbstractUploadView {
 
 	/**
 	 * Applies filename whitelist and maximum-size limits for the selected upload
-	 * category.
+	 * category, as {@link UploadChecks} gives them.
 	 *
 	 * <p>Side effects: mutates the request-scoped upload validation limits used by
 	 * {@link #validFile(UploadedFile, FacesContext)}.
@@ -1020,18 +1022,7 @@ public class ContentUploadView extends AbstractUploadView {
 	 * @param category selected upload category; must not be {@code null}
 	 */
 	private void applyUploadLimits(@Nonnull UploadCategory category) {
-		if (UploadCategory.image.equals(category)) {
-			setUploadLimits(UtilImpl.UPLOADS_IMAGE_WHITELIST_REGEX, UtilImpl.UPLOADS_IMAGE_MAXIMUM_SIZE_IN_MB);
-		}
-		else if (UploadCategory.video.equals(category)) {
-			setUploadLimits(UtilImpl.UPLOADS_VIDEO_WHITELIST_REGEX, UtilImpl.UPLOADS_VIDEO_MAXIMUM_SIZE_IN_MB);
-		}
-		else if (UploadCategory.file.equals(category)) {
-			setUploadLimits(UtilImpl.UPLOADS_FILE_WHITELIST_REGEX, UtilImpl.UPLOADS_FILE_MAXIMUM_SIZE_IN_MB);
-		}
-		else {
-			setUploadLimits(UtilImpl.UPLOADS_CONTENT_WHITELIST_REGEX, UtilImpl.UPLOADS_CONTENT_MAXIMUM_SIZE_IN_MB);
-		}
+		setUploadLimits(UploadChecks.whitelistRegex(category), UploadChecks.maximumSizeInMB(category));
 	}
 
 	/**

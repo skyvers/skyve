@@ -393,21 +393,25 @@ class AgentConversationH2Test extends AbstractSkyveTest {
 	}
 
 	/**
-	 * A content attribute is shown without a value and refused, as is saving a transient document, changing nothing.
+	 * A content attribute with no file reads as null and clears with null (phase 2b; before, it was refused), and
+	 * saving a transient document is refused, changing nothing.
 	 */
 	@Test
-	void unsupportedTypesAndTransientSavesAreRefused() {
+	void anEmptyContentFieldReadsNullAndTransientSavesAreRefused() {
 		String conversation = client.conversation(KITCHEN_SINK_DOCUMENT);
 		Map<String, Object> observed = ok(client.observe(conversation));
-		AgentAnswer get = client.get(conversation, "contentImage");
-		AgentAnswer set = client.set(conversation, "contentImage", null);
+		Map<String, Object> got = ok(client.get(conversation, "contentImage"));
+		Map<String, Object> cleared = ok(client.set(conversation, "contentImage", null));
+		AgentAnswer text = client.set(conversation, "contentImage", "a content id");
 		AgentAnswer save = client.call(AgentTools.SAVE, args(conversation));
 		Map<String, Object> after = ok(client.observe(conversation));
 		Map<String, Object> image = field(observed, "contentImage");
-		assertAll(() -> assertRefused(get, UNSUPPORTED),
-					() -> assertRefused(set, UNSUPPORTED),
-					() -> assertTrue(image.containsKey(AgentTools.TYPE_KEY), "shown without a value"),
-					() -> assertFalse(image.containsKey(AgentTools.VALUE_KEY), "shown without a value"),
+		assertAll(() -> assertTrue(got.containsKey(AgentTools.VALUE_KEY), "got null"),
+					() -> assertNull(got.get(AgentTools.VALUE_KEY), "got null"),
+					() -> assertNull(field(cleared, "contentImage").get(AgentTools.VALUE_KEY), "cleared"),
+					() -> assertRefused(text, UNSUPPORTED),
+					() -> assertTrue(image.containsKey(AgentTools.VALUE_KEY), "shown as null"),
+					() -> assertNull(image.get(AgentTools.VALUE_KEY), "shown as null"),
 					() -> assertRefused(save, UNSUPPORTED),
 					() -> assertEquals(observed.get(AgentConversationClient.FIELDS), after.get(AgentConversationClient.FIELDS), "the refusals changed nothing"),
 					() -> assertEquals(Boolean.FALSE, after.get("persisted"), "nothing was saved"));
