@@ -1,6 +1,6 @@
 # Plan: Agent phase 3 - Tasks
 
-11 December 2026. **Proposed; awaiting Mike's answers to P1 to P22** (P3, P15 and P23 answered). Once answered, they become numbered decisions of
+11 December 2026. **Mike answered P1 to P23 except P21 (under discussion) on 11 December.** Once answered, they become numbered decisions of
 [plan_agent_mcp.md](plan_agent_mcp.md), after those that FOR-MIKE-2c 11 to 16 become when stream 2c-tabs records them
 (Mike answered all six (a) on 11 December; at this plan's base they are not yet numbered in the programme plan, so this
 plan cites them as FOR-MIKE-2c 11 to 16). Research notes, read from `cockpit`
@@ -169,7 +169,7 @@ which does nothing for a customer with no agent roles.
 
 Each has options and a recommendation. "Accept all recommendations" settles them all.
 
-**P1. Split phase 3 into 3a, 3b and 3c.**
+**P1. Split phase 3 into 3a, 3b and 3c.** **Answered by Mike on 11 December: (a).**
 
 - (a) **Three sub-phases** as in the Summary, each with its own streams, phase gate and report. 3a carries the risk
   (the validator, the runner, the expression restriction); 3b's two halves (waits and saved tasks) touch different
@@ -179,7 +179,7 @@ Each has options and a recommendation. "Accept all recommendations" settles them
 - (c) One phase: too much for one review, as phase 2 found.
 - *Recommended: (a).*
 
-**P2. Where a task file lives** (R1.3).
+**P2. Where a task file lives** (R1.3). **Answered by Mike on 11 December: (a).**
 
 - (a) **`modules/<module>/tasks/<Name>.xml`**, overridden or added per customer under the customer's module folder.
   The location gives the module, so the plan's `module="cashbook"` attribute goes. A task spans documents, so no
@@ -205,7 +205,7 @@ the released `behaviour.xsd` changes on this line only by `forEach` (P4).
   existing actions and Skyve Flows are unchanged. Each schema gives exact feedback for its host.
 - *Recommended: (b).* It shares the meaning and the code paths, not the JAXB classes.
 
-**P4. Behaviour `forEach`: its meaning, and which line it ships on** (R1.4.2).
+**P4. Behaviour `forEach`: its meaning, and which line it ships on** (R1.4.2). **Answered by Mike on 11 December: the meaning above, and (a).**
 
 - Meaning (recommended): `<forEach binding="lines">` iterates a snapshot of the collection; each element becomes the
   current bean of the body (`set binding="amount"` sets the element's), as a zoom does; `var` names the element and
@@ -218,7 +218,7 @@ the released `behaviour.xsd` changes on this line only by `forEach` (P4).
   there (it is refused with a message, as `plan_agent_mcp.md`'s Backward compatibility section asks).
 - *Recommended: the meaning above, and (a).*
 
-**P5. The expression language of a task** (R2.2, R3 risks, [Current state observed](#current-state-observed)).
+**P5. The expression language of a task** (R2.2, R3 risks, [Current state observed](#current-state-observed)). **Answered by Mike on 11 December: (a).**
 
 Skyve's `{el:}` is Jakarta EL, which calls methods on any object and static methods of `java.lang` classes:
 `{el:Runtime.getRuntime()...}` runs. In a file that is deployed code; in a saved task it would let any user with an
@@ -254,7 +254,7 @@ agent role run code on the server.
   behaviour XML in the database; F2 must apply this restriction to runtime behaviours before it ships.
 - *Recommended: (a).* The plan's example keeps its form: `{el:receiptDate}` is the input.
 
-**P6. Does `generateDomain` validate behaviour action files fully too?** (R1.2.3, R1.9)
+**P6. Does `generateDomain` validate behaviour action files fully too?** (R1.2.3, R1.9) **Answered by Mike on 11 December: (b).**
 
 Today a behaviour action is checked for shape only, and a file no view or privilege names is never loaded.
 
@@ -264,7 +264,7 @@ Today a behaviour action is checked for shape only, and a file no view or privil
   is what "fail loudly" asks.
 - *Recommended: (b).* Small once the walker exists.
 
-**P7. How tasks reach an agent** (R4.1.5).
+**P7. How tasks reach an agent** (R4.1.5). **Answered by Mike on 11 December: (c).**
 
 - (a) Each task as a tool of its own: typed schemas, one call, but the server is stateless (`listChanged` false,
   no channel to push a change), so a task saved during a session would not appear in a client's tool list; and the
@@ -276,7 +276,7 @@ Today a behaviour action is checked for shape only, and a file no view or privil
 - *Recommended: (c).* A 3c stream measures the tool list's size in characters before and after, so the cost is
   known.
 
-**P8. Which principal key a run's conversations use** (R2.3).
+**P8. Which principal key a run's conversations use** (R2.3). **Answered by Mike on 11 December: (a).**
 
 - (a) **The caller's own.** A previewed conversation is then one the caller can `observe`, `set` or `cancel` with
   the ordinary tools. The cap of 20 evicts the first-inserted conversation silently, not refuses
@@ -288,14 +288,14 @@ Today a behaviour action is checked for shape only, and a file no view or privil
 - (c) One task key per principal: the caller cannot reach a preview.
 - *Recommended: (a).*
 
-**P9. Can a `read` token run a task?** (R4.3.5, R2.9 Q3)
+**P9. Can a `read` token run a task?** (R4.3.5, R2.9 Q3) **Answered by Mike on 11 December: (a).**
 
 - (a) **No: `runTask` is `write`.** `searchTasks` and `describeTask` are `read`, so a read token can see the catalogue.
   One rule, no privilege boundary inside a run.
 - (b) A task whose derived effect is `reads` runs for a read token, the runner holding the write scope for it.
 - *Recommended: (a) in phase 3;* (b) can follow with a `query`-only task form that never opens a conversation.
 
-**P10. Confirmation: once per run, or once per hold?** (R4.3.4, R2.4; review B3, M2, M4)
+**P10. Confirmation: once per run, or once per hold?** (R4.3.4, R2.4; review B3, M2, M4) **Answered by Mike on 11 December: (a).**
 
 This changes how decisions 69 and 78's holds are met inside a task, so it needs Mike's word.
 
@@ -321,7 +321,7 @@ This changes how decisions 69 and 78's holds are met inside a task, so it needs 
   `describeTask`'s `holds` check Java actions too.
 - *Recommended: (a).*
 
-**P11. Preview, commit, and decision 27** (R2.7).
+**P11. Preview, commit, and decision 27** (R2.7). **Answered by Mike on 11 December: commit by resuming, and (a).**
 
 - Commit (recommended): keep the run and its conversations open; `endTask {run, commit: true}` runs the rest from where
   it stopped, so what is committed is what was previewed, plus any change the caller made in between with the
@@ -335,7 +335,7 @@ This changes how decisions 69 and 78's holds are met inside a task, so it needs 
   the replay too. (c) Drop the promise for tasks.
 - *Recommended: commit by resuming, and (a).*
 
-**P12. What an `ask` can take as an answer** (R2.9 Q7).
+**P12. What an `ask` can take as an answer** (R2.9 Q7). **Answered by Mike on 11 December: (a).**
 
 - (a) **A choice among labelled options.** The existing form cannot carry them as it is (review B1): the `answer` tool
   needs `c` and takes only Skyve's `Button` codes (`AgentTools.java:587-599`), and the person's form lists codes with no
@@ -348,7 +348,10 @@ This changes how decisions 69 and 78's holds are met inside a task, so it needs 
 - (b) Typed and free-text answers as well: a larger change to the same classes.
 - *Recommended: (a).*
 
-**P13. How the audit names a task run** (R2.3, R2.9 Q8).
+**P13. How the audit names a task run** (R2.3, R2.9 Q8). **Answered by Mike on 11 December: (b).** `admin.Audit`
+gains a text attribute `taskRun` (`ADM_Audit.taskRun`), set through the audit context beside `actionName` and
+`conversationId` (`AbstractPersistence.setAuditContext`, decision 74): the outermost task's key and the run's id, so
+mining can group a run's rows. `actedBy` is unchanged. The exact form of the value is fixed by S4 with the runner.
 
 - (a) **A suffix on `actedBy`** for the run: `agent token Claude (3f9c1a2b) via task cashbook.UploadExpenseClaim`, or
   `via saved task 4c1e9a07` (the row's bizId prefix) for a saved task, cut to the column's 254 characters. No schema
@@ -357,7 +360,7 @@ This changes how decisions 69 and 78's holds are met inside a task, so it needs 
 - (b) A fourth `ADM_Audit` column for the task or a run id: one more upgrade note, and mining could group a run's rows.
 - *Recommended: (a);* (b) only if phase 5 needs it.
 
-**P14. The runner's budget** (R2.8).
+**P14. The runner's budget** (R2.8). **Answered by Mike on 11 December: (a).**
 
 - (a) **`skyve.json` settings** under `agent.task`: `maxSteps` 500 (engine calls), `maxIterations` 200 (per task
   loop; a behaviour `forEach` keeps its own `max`, default 1,000, because it runs Bizlet-side with no engine call per
@@ -388,7 +391,7 @@ database's constraints do what (a) would leave to `kind` checks in the Bizlet.
   [Facts to settle by running](#facts-to-settle-by-running)).
 - *Recommended at first: (a).* Mike chose (d).
 
-**P16. Sharing, and who may share how widely** (R3.3).
+**P16. Sharing, and who may share how widely** (R3.3). **Answered by Mike on 11 December: one target per row, and (a).**
 
 - Targets (recommended): one per row: a user, a group, a role or the whole customer. The task stays one definition,
   fixed once (copying, as `Snapshot` and `Tag` do, leaves forty copies to fix). Several targets per row would need a
@@ -403,7 +406,7 @@ database's constraints do what (a) would leave to `kind` checks in the Bizlet.
   save, so an administrator's agent cannot rewrite what every user's agent runs without a person (review M11).
 - *Recommended: one target per row, and (a).*
 
-**P17. An invalid administrator override** (R3.4, decision 12, Mike's fail-loudly rule).
+**P17. An invalid administrator override** (R3.4, decision 12, Mike's fail-loudly rule). **Answered by Mike on 11 December: (a).**
 
 - (a) **Mark it invalid, refuse the task (`taskInvalid` with the problems), never fall back to the file, and keep the
   server up.** The override was made on purpose, often to restrict the file task; running the file would run what the
@@ -414,7 +417,7 @@ database's constraints do what (a) would leave to `kind` checks in the Bizlet.
 - (c) Fall back to the file with a warning: silent masking.
 - *Recommended: (a).* The same applies to an invalid saved task: marked, listed, its owner told, every run refused.
 
-**P18. What a saved task may not do that a file task may** (R3.2, R5.5, R2.9 Q4).
+**P18. What a saved task may not do that a file task may** (R3.2, R5.5, R2.9 Q4). **Answered by Mike on 11 December: (a).**
 
 A task has no rights of its own, so "trust is not inherited" (decision 43) means:
 
@@ -435,7 +438,7 @@ A task has no rights of its own, so "trust is not inherited" (decision 43) means
 - (b) Only the Java class rule, relying on the guard for the rest.
 - *Recommended: (a).*
 
-**P19. The session log and the draft** (R5.1.5, R5.2.1).
+**P19. The session log and the draft** (R5.1.5, R5.2.1). **Answered by Mike on 11 December: (a), (a), (a).**
 
 - Where: (a) **node memory per principal key**, idle 30 minutes like the agent conversations, at most 500 entries,
   never persisted or logged, read only by the key that made it; (b) in the conversation's cache entry (lost at `ok`,
@@ -446,7 +449,7 @@ A task has no rights of its own, so "trust is not inherited" (decision 43) means
   raw log (free XML, leaked values).
 - *Recommended: (a), (a), (a).*
 
-**P20. The SAIL converter** (R5.4).
+**P20. The SAIL converter** (R5.4). **Answered by Mike on 11 December: (a).**
 
 - (a) **In 3c: a static mapper in `skyve-sail`** (where `DisplayText` and the executor's menu and row logic are), with
   its report, and a test that its statements equal the calls the engine executor makes for every convertible step
@@ -464,7 +467,7 @@ A task has no rights of its own, so "trust is not inherited" (decision 43) means
   scaffold looks unreachable (`ViewGenerator.generate` throws for it). A 1-2 day spike in F3 can test it.
 - *Recommended: (a);* phase 3 fixes the `describeTask` contract with that in mind.
 
-**P22. The contract on an existing action** (R4.4, R1 Q8).
+**P22. The contract on an existing action** (R4.4, R1 Q8). **Answered by Mike on 11 December: (a).**
 
 "The same contract can sit on an existing action, which makes a single-document job a task with no steps."
 
@@ -501,10 +504,10 @@ stored behaviour, and saved tasks. Each runs the full EL the probe showed.
 
 | Module | What phase 3 changes |
 |---|---|
-| `skyve-core` | `task.xsd` model (`org.skyve.impl.metadata.repository.task`), `TaskImplementation` and `TaskContext` (`org.skyve.metadata.task`), the repository's task path, `StatementHost` and behaviour `forEach`, the restricted EL context, `TaskValidator` and its hook in `LocalDesignRepository`/`DomainGenerator`, `XMLMetaData` |
+| `skyve-core` | `task.xsd` model (`org.skyve.impl.metadata.repository.task`), `TaskImplementation` and `TaskContext` (`org.skyve.metadata.task`), the repository's task path, `StatementHost` and behaviour `forEach`, the task rules on P23's restricted mode, `TaskValidator` and its hook in `LocalDesignRepository`/`DomainGenerator`, `XMLMetaData`, the audit context's `taskRun` (`AbstractPersistence.setAuditContext`, P13) |
 | `skyve-ext` | `TaskRunner`, `TaskCatalogue` (`org.skyve.agent`), `EXT.getTaskRunner()`; `AgentQuestion` gains `options` and `AgentConfirmation` gains `operations` (3b); the stored-task store and the startup job; the `agent.task` settings |
 | `skyve-web` | `DefaultTaskRunner` and its run store, expressions and values in the agent package; the catalogue tools; `observe` with `changes`; `AgentConversations.count`; the `answer` tool's schema (3b); the session log and `draftTask`; surfaced tools and annotations; `McpServlet`: titled choices in the question form (3b) and annotations (3c) |
-| `skyve-war` | Both schema copies; `admin.StoredDefinition` (mapped base) and `admin.Task` with its Bizlet, views, roles and menu; kitchen-sink fixture tasks; H2 tests; `skyve.json` |
+| `skyve-war` | Both schema copies; `admin.StoredDefinition` (mapped base) and `admin.Task` with its Bizlet, views, roles and menu; `admin.Audit.taskRun` and `RDBMSAuditInterceptor` (P13); kitchen-sink fixture tasks; H2 tests; `skyve.json` |
 | `skyve-sail` | The SAIL-to-task converter (3c) |
 | `skyve-maven-plugin` | `validateStoredDefinitions`; `newTask` scaffold (optional) |
 | docs | `docs/architecture-design.md` (a Tasks section), a developer guide page for task files, `docs/sail.md` (the converter), `docs/skyve-12-changes.md`, this plan |
@@ -528,6 +531,8 @@ stored behaviour, and saved tasks. Each runs the full EL the probe showed.
   `admin.StoredDefinition` has no table). `ddlSync` adds it; the upgrade note gives the DDL for sites without it. Enum
   columns are sized for every value planned, as `AgentToken.scope` had to be widened once.
 - **One new role, `admin.AgentAdministrator`.** Additive.
+- **One new column, `ADM_Audit.taskRun`** (P13). `ddlSync` adds it; the upgrade note gives the DDL. Null for every row
+  not written by a task run.
 - **`generateDomain` validates behaviour action files fully** (P6 b). A project with an action file that names a
   missing binding, or a broken expression, now fails its build. The release note says so.
 - **`behaviour.xsd` gains `forEach`.** Existing files stay valid. A file using it does not load on Skyve 10 (P4).
@@ -853,7 +858,7 @@ nodes with the scheduler on do not both notify (review minor 18).
   Java actions are read at startup, before a run and in `describeTask` (P10). One bad fixture per check, each asserting
   `generateDomain` fails, and one unreferenced bad file.
 - **The runner** (R2.1, R2.3). The interpreter, scopes, the conversation stack following `c`, `forEach` snapshots,
-  `find`, `call`, `onFailure`, `fail`, the budget, the codes, the `actedBy` suffix restored in `finally`. A run that
+  `find`, `call`, `onFailure`, `fail`, the budget, the codes, the audit context's `taskRun` (P13) restored in `finally`. A run that
   meets a hold or a question in 3a fails `taskFailed` with the inner refusal in its detail and cancels its
   conversations; a task with `confirm` other than `none` answers `unsupported`. 3b makes both resumable.
 - **The catalogue**: `TaskCatalogue` with its file-only implementation, the three tools, the schema mapper,
@@ -906,7 +911,7 @@ commit by the orchestrator or the first stream (interfaces, empty classes, the X
 | 3a | S1 `3a-model` | The seam (below), then: `task.xsd`, JAXB model, `XMLMetaData`, the repository path, `StatementHost`, behaviour `forEach`; fixture task files | skyve-core `repository/task`, `repository/behaviour`, `metadata/behaviour`, `metadata/task`, `XMLMetaData`; `ProvidedRepository`, `OnDemandRepository`, `MutableRepository`, `FileSystemRepository`, `MutableCachedRepository`, the delegating, no-op and dynamic repositories; both schema copies; kitchen-sink `tasks/` |
 | 3a | S2 `3a-expressions` | The task rules on P23's restricted data mode (run and validation), their red tests | skyve-core `impl/bind` additions (package access to the fixed functions); skyve-web `TaskExpressions`, `TaskValues` |
 | 3a | S3 `3a-validator` | `TaskValidator` and `TaskScan`, the `generateDomain` hook, behaviour action validation, bad fixtures | skyve-core `TaskValidator`, `TaskScan`, `LocalDesignRepository`, `DomainGenerator`; skyve-war bad-fixture test resources |
-| 3a | S4 `3a-runner` | `TaskRunner`, `TaskCatalogue` (file half), `DefaultTaskRunner` (straight-through), the three tools, the schema mapper, `describeSystem`'s `tasks`, Java tasks, H2 and MCP tests, the claim task | skyve-ext `org.skyve.agent`; skyve-web agent package (new files, `gate`, `AgentTools`, `AgentToolNames`, `AgentDiscovery`'s `tasks`) |
+| 3a | S4 `3a-runner` | `TaskRunner`, `TaskCatalogue` (file half), `DefaultTaskRunner` (straight-through), the three tools, the schema mapper, `describeSystem`'s `tasks`, Java tasks, the audit's `taskRun` (P13), H2 and MCP tests, the claim task | skyve-core `AbstractPersistence`'s audit context; skyve-war `admin.Audit` and `RDBMSAuditInterceptor`; skyve-ext `org.skyve.agent`; skyve-web agent package (new files, `gate`, `AgentTools`, `AgentToolNames`, `AgentDiscovery`'s `tasks`) |
 | 3b | S5 `3b-runs` | The run store, waits, the labelled question form, the task-level confirmation, preview, `endTask`, `observe` with `changes`, the conversation caps | skyve-web agent package: runner and run store, `ConversationEngine` (`changes` only), `AgentConversations`, `DefaultAgentService` (`confirm`/`answer` routing), `AgentTools` (`answer`, `endTask`), `McpServlet` (question form); skyve-ext `AgentQuestion`, `AgentConfirmation`; skyve-sail endpoints for the new question shape |
 | 3b | S6 `3b-store` | `StoredDefinition` (mapped base), `Task`, Bizlet, `Share` and `Override`, roles, menu, `TaskCatalogue`'s database half, resolver, startup job, notices, run-time check, export, Maven goal | skyve-war admin `StoredDefinition` and `Task`, and `admin.xml`; skyve-ext store, catalogue implementation and job; `QuartzJobScheduler`; skyve-maven-plugin |
 | 3c | S7 `3c-session` | Session log, `draftTask`, the shared draft builder | skyve-web agent package (log, draft); the builder package |
@@ -958,7 +963,7 @@ As phase 2, with the lighter-gates rules:
 - [ ] Behaviour `forEach` over a collection sets each element, and `max` fails loudly.
 - [ ] A claim task with `confirm="none"` runs through `runTask` on `kitchensink.AgentFixture`: 22.00 at 10 percent
       gives 20.00 and 2.00, its `tax` output is 2.00, the record is saved and `Approve` runs. Its audit rows equal those
-      of the same steps made by hand through the tools, apart from `actedBy`'s suffix.
+      of the same steps made by hand through the tools, apart from `taskRun`, which names the task and the run.
 - [ ] A task with `confirm="preview"` or `"human"` answers `unsupported` in 3a; a hold or question met inside a run
       fails `taskFailed` with no confirmation or question attached, and no transport asks a person.
 - [ ] Every statement runs in a kitchen-sink task: `new`, `open`, `zoomIn`, `zoomOut`, `add`, `remove`, `select`,
