@@ -4493,7 +4493,8 @@ it the backup and the two restores. A SmartClient leg needs the desktop
    it; then reads its audit rows. The executor reads the metadata as a user
    of the server's customer (`parity.customer`), not the test's H2 customer
    (`bizhub`), whose modules and roles differ, so a per-customer difference
-   is the server's.
+   is the server's. The browser leg's harness builds its views as a user of
+   the server's customer too.
 7. Revokes the token through the UI (`parity-revoke-token.xml`), whether or
    not the leg failed, and checks that it answers 401.
 8. Restores the backup again, whether or not a leg failed, and deletes it
@@ -4507,7 +4508,10 @@ it the backup and the two restores. A SmartClient leg needs the desktop
    `target/sail/parity/<script path>.txt`, such as
    `admin-sc-02-contacts-communications.txt` (with the normalisations and the
    engine's step table), and fails on any difference that the IT's table of
-   known differences does not accept, on any engine row whose `actedBy` is
+   known differences does not accept, on engine leg outcome counts other
+   than the IT's (those of the member's layer 1 run, so a leg cut short is
+   never green), on any engine step that failed for the transport (a `429`,
+   a request not answered), on any engine row whose `actedBy` is
    not this run's token (`agent token SAIL parity <time> (<id>)`), and on any
    browser row with an `actedBy`.
 

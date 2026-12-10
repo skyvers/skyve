@@ -11,10 +11,13 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Tag;
@@ -33,6 +36,7 @@ import org.skyve.sail.SailSettings;
 import org.skyve.sail.SailViewRoles;
 import org.skyve.sail.engine.AgentEndpoint;
 import org.skyve.sail.engine.EngineStepResult;
+import org.skyve.sail.engine.EngineStepResult.Outcome;
 import org.skyve.sail.engine.McpAgentEndpoint;
 import org.skyve.sail.engine.SailEngineExecutor;
 import org.skyve.web.UserAgentType;
@@ -57,7 +61,8 @@ import util.AbstractInterpretedSailScenario;
  * <li>Checks that the customer audits its writes ({@link AuditReader#requireAuditInterceptor}).</li>
  * <li>Backs up the data ({@code parity-backup.xml}, in PrimeFaces).</li>
  * <li>The browser leg: runs {@code parity-run-token-<device>.xml}, whose call ({@link TakeRunToken}) notes the run token,
- * then the script, unchanged, through the SAIL browser harness, as one run; and reads the audit rows written after the
+ * then the script, unchanged, through the SAIL browser harness, as one run, its views built as a user of the server's
+ * customer ({@link #asUserOf}); and reads the audit rows written after the
  * watermark taken before it ({@link AuditReader#written}).</li>
  * <li>Restores the backup ({@code parity-restore.xml}, in SmartClient), so that the engine leg starts from the same
  * data, its document numbers included.</li>
@@ -73,8 +78,9 @@ import util.AbstractInterpretedSailScenario;
  * on it.</li>
  * <li>Normalises both legs' rows ({@link AuditNormaliser}) and compares them ({@link AuditComparison}) with the IT's
  * table of known differences; writes the report to {@code target/sail/parity/<script path>.txt} with the normalisations and
- * the engine's step table; fails on any unexpected difference, on any engine row not written by this run's token, and
- * on any browser row written by an agent.</li>
+ * the engine's step table; fails on any unexpected difference, on any engine row not written
+ * by this run's token, on any browser row written by an agent, on engine outcome counts other than the IT's (those of
+ * the member's layer 1 run), and on any engine step that failed for the transport ({@link #engineStepProblems}).</li>
  * </ol>
  *
  * <p><b>What it cannot see</b>: the audit detail ({@code AuditJSONGenerator}) leaves out relations, so an association's
@@ -120,6 +126,8 @@ public abstract class AbstractParitySail extends AbstractInterpretedSailScenario
 	private static final Duration TIMEOUT = Duration.ofSeconds(120);
 	/** Where the reports are written. */
 	private static final Path REPORTS = Path.of("target", "sail", "parity");
+	/** A step's reason that says the transport failed it: the server's rate limit, or a request that was not answered. */
+	private static final Pattern TRANSPORT = Pattern.compile("HTTP 429|over the user's rate limit|Could not send|Interrupted sending");
 
 	/**
 	 * What a leg wrote.
@@ -128,8 +136,9 @@ public abstract class AbstractParitySail extends AbstractInterpretedSailScenario
 	 * @param rows the audit rows it wrote; never {@code null}
 	 * @param actedBy how each row's {@code actedBy} starts, naming the leg's agent token, or {@code null} if a person
 	 * 			wrote them, so none may have one
+	 * @param steps the engine's step results, or empty for the browser leg; never {@code null}
 	 */
-	private record Written(@Nonnull Leg leg, @Nonnull List<AuditRow> rows, @Nullable String actedBy) {
+	private record Written(@Nonnull Leg leg, @Nonnull List<AuditRow> rows, @Nullable String actedBy, @Nonnull List<EngineStepResult> steps) {
 		/**
 		 * Describes each row whose {@code actedBy} is not the leg's.
 		 *
@@ -157,17 +166,31 @@ public abstract class AbstractParitySail extends AbstractInterpretedSailScenario
 	}
 
 	/**
+	 * What running a leg's script answered.
+	 *
+	 * @param runToken the run token the script ran with; never {@code null}
+	 * @param steps the engine's step results, or empty for the browser leg; never {@code null}
+	 */
+	record LegRun(@Nonnull String runToken, @Nonnull List<EngineStepResult> steps) {
+	}
+
+	/**
 	 * Runs a parity run of a script and compares its legs, as the class describes.
 	 *
 	 * @param member the script's test classpath resource, such as {@code sail/kitchenSink/pf/pf-converters-dates.xml};
 	 * 			never {@code null}
 	 * @param known the IT's table of known differences, each with its kind and reason; never {@code null}
+	 * @param engineOutcomes how many of the engine leg's steps have each outcome, as the member's layer 1 run has them
+	 * 			(an outcome not given is expected 0 times); never {@code null}
 	 * @return the comparison; never {@code null}
 	 * @throws AssertionError if the browser leg fails, the token does not answer 401 once revoked, the comparison finds
-	 * 			an unexpected difference, an engine row was not written by this run's token, or a browser row by an agent
+	 * 			an unexpected difference, an engine row was not written by this run's token, a browser row by an agent,
+	 * 			the engine leg's outcomes are not those expected, or an engine step failed for the transport (a 429)
 	 * @throws IllegalStateException if a leg wrote no audit rows, or the browser leg's run token was not noted
 	 */
-	protected final @Nonnull Report parity(@Nonnull String member, @Nonnull List<KnownDifference> known) {
+	protected final @Nonnull Report parity(@Nonnull String member,
+											@Nonnull List<KnownDifference> known,
+											@Nonnull Map<Outcome, Integer> engineOutcomes) {
 		String url = System.getProperty(JDBC_URL);
 		Assumptions.assumeTrue((url != null) && (! url.isBlank()),
 								"Parity layer 2 reads the deployed server's audit rows from its database: set -D" + JDBC_URL);
@@ -190,7 +213,7 @@ public abstract class AbstractParitySail extends AbstractInterpretedSailScenario
 		URI mcp = URI.create(baseUrl + "mcp");
 		Legs legs = ParityBracket.run(() -> sailScenario(BACKUP),
 										() -> {
-											Written browser = browserLeg(member, sail, reader);
+											Written browser = browserLeg(member, sail, reader, customerName);
 											sailScenario(RESTORE);
 											return new Legs(browser, engineLeg(member, sail, variables, reader, mcp, customerName, steps));
 										},
@@ -206,9 +229,11 @@ public abstract class AbstractParitySail extends AbstractInterpretedSailScenario
 		List<Difference> unexpected = result.unexpected();
 		List<String> engineNotByItsToken = engine.notActedByTheLeg();
 		List<String> browserByAnAgent = browser.notActedByTheLeg();
+		List<String> engineSteps = engineStepProblems(engine.steps(), engineOutcomes);
 		assertAll(() -> assertEquals(List.of(), unexpected, text),
 					() -> assertEquals(List.of(), engineNotByItsToken, "Engine leg rows not written by " + engine.actedBy() + "...)"),
-					() -> assertEquals(List.of(), browserByAnAgent, "Browser leg rows written by an agent"));
+					() -> assertEquals(List.of(), browserByAnAgent, "Browser leg rows written by an agent"),
+					() -> assertEquals(List.of(), engineSteps, "The engine leg did not run as the member's layer 1 run does (see " + member + "'s report)"));
 		return result;
 	}
 
@@ -218,15 +243,20 @@ public abstract class AbstractParitySail extends AbstractInterpretedSailScenario
 	 * @param member the script's resource; never {@code null}
 	 * @param sail the script; never {@code null}
 	 * @param reader the audit reader; never {@code null}
+	 * @param customerName the server's customer, whose metadata the harness reads for its views; never {@code null}
 	 * @return the leg and its rows; never {@code null}
 	 * @throws IllegalStateException if the run token was not noted, or the leg wrote no audit rows
 	 */
-	private @Nonnull Written browserLeg(@Nonnull String member, @Nonnull String sail, @Nonnull AuditReader reader) {
+	private @Nonnull Written browserLeg(@Nonnull String member, @Nonnull String sail, @Nonnull AuditReader reader, @Nonnull String customerName) {
 		String tokenScript = runTokenScript(member, sail);
 		return leg("browser", reader, () -> {
 			String result;
 			try {
-				sailScenario(tokenScript, member);
+				// the harness builds its views as an every-role user like the thread's: the server's customer's, as the engine leg's
+				asUserOf(customerName, () -> {
+					sailScenario(tokenScript, member);
+					return null;
+				});
 			}
 			finally {
 				// taken even when the member fails, so that no later leg reads this one's
@@ -235,7 +265,7 @@ public abstract class AbstractParitySail extends AbstractInterpretedSailScenario
 			if (result == null) {
 				throw new IllegalStateException(tokenScript + " ran without noting the browser leg's run token");
 			}
-			return result;
+			return new LegRun(result, List.of());
 		}, null);
 	}
 
@@ -262,20 +292,20 @@ public abstract class AbstractParitySail extends AbstractInterpretedSailScenario
 	 *
 	 * @param name the leg's name; never {@code null}
 	 * @param reader the audit reader; never {@code null}
-	 * @param run runs the leg and answers its run token; never {@code null}
+	 * @param run runs the leg and answers its run token and steps; never {@code null}
 	 * @param actedBy how each row's {@code actedBy} starts, or {@code null} if a person wrote them
 	 * @return the leg and its rows; never {@code null}
 	 * @throws IllegalStateException if the leg wrote no audit rows
 	 */
 	private static @Nonnull Written leg(@Nonnull String name,
 										@Nonnull AuditReader reader,
-										@Nonnull Supplier<String> run,
+										@Nonnull Supplier<LegRun> run,
 										@Nullable String actedBy) {
 		long watermark = reader.watermark();
 		long start = System.currentTimeMillis();
-		String runToken = run.get();
-		Leg leg = new Leg(name, start, System.currentTimeMillis(), runToken);
-		return new Written(leg, reader.written(watermark, name), actedBy);
+		LegRun ran = run.get();
+		Leg leg = new Leg(name, start, System.currentTimeMillis(), ran.runToken());
+		return new Written(leg, reader.written(watermark, name), actedBy, ran.steps());
 	}
 
 	/**
@@ -324,9 +354,9 @@ public abstract class AbstractParitySail extends AbstractInterpretedSailScenario
 	 * @param endpoint the endpoint; never {@code null}
 	 * @param customerName the server's customer; never {@code null}
 	 * @param steps where the step table is put, with the failure of each automation that failed; never {@code null}
-	 * @return the run token the script ran with; never {@code null}
+	 * @return the run token the script ran with, and its step results; never {@code null}
 	 */
-	static @Nonnull String engineRun(@Nonnull String member,
+	static @Nonnull LegRun engineRun(@Nonnull String member,
 										@Nonnull String sail,
 										@Nonnull Map<String, String> variables,
 										@Nonnull AgentEndpoint endpoint,
@@ -340,14 +370,7 @@ public abstract class AbstractParitySail extends AbstractInterpretedSailScenario
 		executor.shareRun(run);
 		executor.useTestStrategy(TestStrategy.Verify);
 		StringBuilder failures = new StringBuilder();
-		AbstractPersistence persistence = AbstractPersistence.get();
-		User testUser = persistence.getUser();
-		SuperUser serverUser = new SuperUser();
-		serverUser.setCustomerName(customerName);
-		serverUser.setName(ADMIN);
-		serverUser.setId(ADMIN);
-		persistence.setUser(serverUser);
-		try {
+		asUserOf(customerName, () -> {
 			for (Automation automation : scenario.getAutomations()) {
 				try {
 					automation.execute(executor);
@@ -357,14 +380,78 @@ public abstract class AbstractParitySail extends AbstractInterpretedSailScenario
 					failures.append("An engine leg automation ended with: ").append(e.getMessage()).append('\n');
 				}
 			}
+			return null;
+		});
+		List<EngineStepResult> results = executor.getResults();
+		String table = EngineStepResult.table(results);
+		LOGGER.info("Parity engine leg of {}:\n{}", member, table);
+		steps.append(table).append('\n').append(failures);
+		return new LegRun(run.getRunToken(), List.copyOf(results));
+	}
+
+	/**
+	 * Does some work with the thread's persistence user a user of the server's customer, and puts the test's user back
+	 * after. Both legs' executors read the metadata (menus, views, attributes, display values) as the thread's user's
+	 * customer, so this makes them read the server's customer's, not the test's H2 customer's ({@code bizhub}), whose
+	 * modules and roles differ.
+	 *
+	 * @param <T> what the work answers
+	 * @param customerName the server's customer; never {@code null}
+	 * @param work the work; never {@code null}
+	 * @return what the work answered
+	 */
+	static <T> T asUserOf(@Nonnull String customerName, @Nonnull Supplier<T> work) {
+		AbstractPersistence persistence = AbstractPersistence.get();
+		User testUser = persistence.getUser();
+		SuperUser serverUser = new SuperUser();
+		serverUser.setCustomerName(customerName);
+		serverUser.setName(ADMIN);
+		serverUser.setId(ADMIN);
+		persistence.setUser(serverUser);
+		try {
+			return work.get();
 		}
 		finally {
 			persistence.setUser(testUser);
 		}
-		String table = EngineStepResult.table(executor.getResults());
-		LOGGER.info("Parity engine leg of {}:\n{}", member, table);
-		steps.append(table).append('\n').append(failures);
-		return run.getRunToken();
+	}
+
+	/**
+	 * Returns what is wrong with the engine leg's steps: any step that failed for the transport (a request over the
+	 * rate limit, or one that could not be sent), whatever the IT expects; and outcome counts other than those the IT
+	 * expects, with each step that did not pass. So a leg cut short (a step that failed and those not run after it) is
+	 * never green, even when what it saved matches.
+	 *
+	 * @param steps the engine leg's step results; never {@code null}
+	 * @param expected how many steps the IT expects with each outcome, an outcome not given 0 times; never {@code null}
+	 * @return the problems, or empty if none; never {@code null}
+	 */
+	static @Nonnull List<String> engineStepProblems(@Nonnull List<EngineStepResult> steps, @Nonnull Map<Outcome, Integer> expected) {
+		List<String> result = new ArrayList<>();
+		Map<Outcome, Integer> counts = new EnumMap<>(Outcome.class);
+		Map<Outcome, Integer> expectedCounts = new EnumMap<>(Outcome.class);
+		for (Outcome outcome : Outcome.values()) {
+			counts.put(outcome, Integer.valueOf(0));
+			expectedCounts.put(outcome, expected.getOrDefault(outcome, Integer.valueOf(0)));
+		}
+		List<String> notPassed = new ArrayList<>();
+		for (EngineStepResult step : steps) {
+			Outcome outcome = step.outcome();
+			counts.merge(outcome, Integer.valueOf(1), Integer::sum);
+			String reason = step.reason();
+			String line = outcome + " " + step.procedure() + " #" + step.number() + ' ' + step.step() + ((reason == null) ? "" : (" -- " + reason));
+			if ((reason != null) && TRANSPORT.matcher(reason).find()) {
+				result.add("failed for the transport: " + line);
+			}
+			if (outcome != Outcome.PASSED) {
+				notPassed.add(line);
+			}
+		}
+		if (! counts.equals(expectedCounts)) {
+			result.add("outcomes " + counts + ", where the IT expects " + expectedCounts + "; the steps that did not pass:");
+			result.addAll(notPassed);
+		}
+		return result;
 	}
 
 	/**

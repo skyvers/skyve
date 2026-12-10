@@ -1,9 +1,11 @@
 package sail.parity;
 
 import java.util.List;
+import java.util.Map;
 
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.skyve.sail.engine.EngineStepResult.Outcome;
 
 import sail.parity.AuditComparison.Kind;
 import sail.parity.AuditComparison.KnownDifference;
@@ -29,12 +31,17 @@ import sail.parity.AuditComparison.KnownDifference;
 class AdminContactsParitySailIT extends AbstractParitySail {
 	/**
 	 * The generated contact's random values, in both admin contacts ITs: its name, email, mobile, contact type and
-	 * business key, where the browser's value is not the scripted contact's, in at most its three rows.
+	 * business key, only in the generated contact's own rows (aligned #11 to #13 in both legs: its insert, update and
+	 * delete, after the scripted contact's four rows, the template's three and the communication's four), and only
+	 * where both legs saved a value. So a scripted contact's value never matches, nor a generated field the engine left
+	 * empty (a {@code testDataEnter} defect). The pattern can match only those 18 cells (3 rows of 6 values), each at
+	 * most one line, so its cap of 18 is the number of cells: when a random value happens to agree (the contact type, about
+	 * half the time), the slot it leaves cannot accept anything else.
 	 */
 	static final KnownDifference GENERATED_CONTACT =
 			new KnownDifference(Kind.NORMALISATION,
 								"testDataEnter enters random values (DataBuilder's sail fixture), so the generated contact's name, email, mobile, type and business key differ between any two runs",
-								"^browser #\\d+ engine #\\d+ [IUD] admin\\.Contact (column auditBizKey|value (bizKey|name|email1|mobile|contactType)): browser \"(?!SAIL Contact |sail\\.|0400 111 222\"|0400 333 444\")",
+								"^browser #(1[123]) engine #\\1 [IUD] admin\\.Contact (column auditBizKey|value (bizKey|name|email1|mobile|contactType)): browser \"[^\"]*\" engine \"[^\"]*\"$",
 								18);
 
 	/**
@@ -55,7 +62,7 @@ class AdminContactsParitySailIT extends AbstractParitySail {
 	 * 		business key built from them, in its insert, update and delete</td><td>{@code testDataEnter} enters random
 	 * 		values ({@code DataBuilder}'s {@code sail} fixture, in each leg's executor), so they differ between any two runs;
 	 * 		the contact's rows still align, and every other value of theirs is compared. Narrowed to those six values, to
-	 * 		browser values that are not the scripted contact's ({@code SAIL Contact {run}}), and to 18 lines (3 rows of 6)
+	 * 		the generated contact's own three rows, to values both legs saved, and to 18 lines, its 18 cells
 	 * 		({@link #GENERATED_CONTACT})</td></tr>
 	 * </table>
 	 */
@@ -66,12 +73,15 @@ class AdminContactsParitySailIT extends AbstractParitySail {
 								12),
 			GENERATED_CONTACT);
 
+	/** How many of the engine leg's steps have each outcome: as in layer 1 ({@code AdminSuiteEngineH2Test}, its table {@code PF_02}: 76 passed, 4 not supported, 2 vacuous). */
+	private static final Map<Outcome, Integer> ENGINE_OUTCOMES = Map.of(Outcome.PASSED, Integer.valueOf(76), Outcome.NOT_SUPPORTED, Integer.valueOf(4), Outcome.VACUOUS, Integer.valueOf(2));
+
 	/**
 	 * Compares what the browser and the engine save for the script.
 	 */
 	@Test
-	@SuppressWarnings("java:S2699") // parity() asserts: no unexpected difference, every row by its leg's actor
+	@SuppressWarnings("java:S2699") // parity() asserts: no unexpected difference, every row by its leg's actor, the engine's outcomes
 	void parity() {
-		parity("sail/admin/pf/02-contacts-communications.xml", KNOWN);
+		parity("sail/admin/pf/02-contacts-communications.xml", KNOWN, ENGINE_OUTCOMES);
 	}
 }

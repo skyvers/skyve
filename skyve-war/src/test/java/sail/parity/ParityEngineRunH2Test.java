@@ -12,6 +12,8 @@ import org.junit.jupiter.api.Test;
 import org.skyve.CORE;
 import org.skyve.agent.AgentAnswer;
 import org.skyve.sail.engine.AgentEndpoint;
+import org.skyve.sail.engine.EngineStepResult;
+import org.skyve.sail.engine.EngineStepResult.Outcome;
 
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
@@ -20,7 +22,7 @@ import util.AbstractH2Test;
 /**
  * Tests the parity engine leg's run ({@link AbstractParitySail#engineRun}) with an endpoint that only notes what it is
  * asked: the executor runs as a user of the server's customer, whose metadata it reads, not as the test's H2 customer
- * ({@code bizhub}); the thread's user is put back after; and the run answers the run token it ran with.
+ * ({@code bizhub}); the thread's user is put back after; and the run answers the run token it ran with and its steps.
  */
 @SuppressWarnings("static-method") // tests are instance methods
 class ParityEngineRunH2Test extends AbstractH2Test {
@@ -98,7 +100,8 @@ class ParityEngineRunH2Test extends AbstractH2Test {
 		StringBuilder steps = new StringBuilder();
 		String before = CORE.getUser().getCustomerName();
 
-		String token = AbstractParitySail.engineRun("a sign in", SCRIPT, Map.of("password", "secret"), endpoint, "demo", steps);
+		AbstractParitySail.LegRun run = AbstractParitySail.engineRun("a sign in", SCRIPT, Map.of("password", "secret"), endpoint, "demo", steps);
+		String token = run.runToken();
 
 		String after = CORE.getUser().getCustomerName();
 		String table = steps.toString();
@@ -107,6 +110,7 @@ class ParityEngineRunH2Test extends AbstractH2Test {
 					() -> assertEquals("bizhub", before),
 					() -> assertEquals(before, after, "the test's user is put back"),
 					() -> assertTrue(token.matches("[0-9a-z]{8,13}"), token),
-					() -> assertTrue(table.startsWith("1 steps: PASSED 1"), table));
+					() -> assertTrue(table.startsWith("1 steps: PASSED 1"), table),
+					() -> assertEquals(List.of(Outcome.PASSED), run.steps().stream().map(EngineStepResult::outcome).toList()));
 	}
 }
