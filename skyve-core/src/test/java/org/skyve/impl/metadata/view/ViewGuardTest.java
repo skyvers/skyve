@@ -1080,7 +1080,6 @@ class ViewGuardTest {
 		}
 
 		assertAll(() -> assertEquals(List.of("Outer", "Inner", "Plain"), titles),
-					() -> assertSame(inner, tabs.get(1).getTab()),
 					() -> assertEquals(List.of(), tabs.get(0).getGroup()),
 					() -> assertEquals(List.of("Outer", "Box"), tabs.get(1).getGroup()),
 					() -> assertEquals(List.of(), guard(noTabs, Set.of()).getTabs()),

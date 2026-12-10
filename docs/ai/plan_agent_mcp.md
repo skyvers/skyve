@@ -376,10 +376,11 @@ These answer the questions of FOR-MIKE-2c (`~/skyve-sail-work/agent-2/FOR-MIKE-2
      1 fails startup). The parity server sets a high one. There is no wait on `Retry-After`.
 102. **(FOR-MIKE-2c 11) The observation lists tabs with their state**, and SAIL `tabSelect` and `testWidget` of a tab
      are checked as the renderer would: `tabs`, present when the view shows a tab, lists the visible tabs in view order,
-     each with its title, group and `disabled: true` when it, its tab pane or a tab, tab pane or container around it is
-     disabled (SmartClient's rule); a hidden tab is left out. SmartClient fails `tabSelect` of a hidden or disabled tab,
-     PrimeFaces fails a hidden one and selects a disabled one, each with the browser executor's failure. Client-only
-     event actions target a binding, never a tab. *Changed after discussion on 11 December from "leave it".*
+     each with its title, group and `disabled: true` when it, its tab pane or an enclosing tab or tab pane is disabled
+     (SmartClient's rule; a box passes enabled through); a tab hidden by itself, its tab pane or an enclosing tab, tab
+     pane or box is left out. SmartClient fails `tabSelect` of a hidden or disabled tab, PrimeFaces fails a hidden one
+     and selects a disabled one, each with the browser executor's failure. Client-only event actions target a binding,
+     never a tab. *Changed after discussion on 11 December from "leave it".*
 103. **(FOR-MIKE-2c 12) The programme tick is given with its scope written beside it.**
 104. **(FOR-MIKE-2c 13) A SAIL Remove with `confirm="false"` makes no call**, as both browsers always ask before a
      Remove.

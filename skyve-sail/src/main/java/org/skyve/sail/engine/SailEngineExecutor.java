@@ -1282,11 +1282,14 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 * visible tabs, each disabled one marked, and the step fails as the renderer's executor fails it:
 	 * <ul>
 	 * <li>SmartClient ({@code SmartClientInterpretedWebDriverExecutor.executeTabSelect}) clicks each title of the path in
-	 * turn, each the first shown tab with that title ({@code smartclient-sail.js} {@code pick}). A hidden tab is removed
-	 * from its tab bar or is under a hidden container, so its wait fails with an {@link IllegalStateException}
-	 * ({@code SmartClientSelenide.require} and {@code requireShown}); a disabled one is not clicked, and the step throws
-	 * a {@link DomainException} "Tab [path] not selected" ({@code SmartClientSelenide.tab}, which reads SmartClient's
-	 * {@code isDisabled}, true under a disabled tab pane or tab).</li>
+	 * turn. The engine reads the first visible tab of the title in view order; SmartClient's helper takes the first one
+	 * shown in TabSet order ({@code smartclient-sail.js} {@code tabs} and {@code pick}, an outer tab set's tabs before an
+	 * inner one's), so they differ only for a title shared across nesting levels. A tab hidden by its own condition is
+	 * removed from its tab bar, so its wait fails with an {@link IllegalStateException} ({@code SmartClientSelenide.require}
+	 * and {@code requireShown}); a tab under a hidden tab pane, tab or box is reported hidden the same way, whatever its
+	 * disabled state (a browser may instead find its button and fail it as disabled: FAILED either way). A disabled tab is
+	 * not clicked ({@code SmartClientSelenide.tab}, which reads SmartClient's {@code isDisabled}, true under a disabled
+	 * tab pane or tab), and the executor throws a {@link DomainException} "Tab [path] not selected".</li>
 	 * <li>PrimeFaces ({@code PrimeFacesInterpretedWebDriverExecutor.executeTabSelect}) clicks the header of a tab with
 	 * the path as its title. A hidden tab is not rendered, so with none shown the step throws a {@link DomainException}
 	 * "Tab not selected"; a disabled tab's header is still there and is clicked, so the step passes
@@ -1368,14 +1371,11 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 * @param context the context; never {@code null}
 	 * @param step the step; never {@code null}
 	 * @return the visible tabs, in view order, each with its title, group and whether it is disabled; never {@code null}
-	 * @throws IllegalStateException if the context opened no record
-	 * @throws NullPointerException if the engine refuses to observe the view, which it does not for a conversation it
-	 * 			still has
+	 * @throws IllegalStateException if the context opened no record, or the engine refuses to observe the view
 	 */
 	private @Nonnull List<Map<String, Object>> shownTabs(@Nonnull EngineContext context, @Nonnull Step step) {
-		AgentAnswer answer = call(AgentToolNames.OBSERVE, conversationArguments(conversation(context, step)));
+		Map<String, Object> observation = observation(conversation(context, step));
 		lastAnswer = null;
-		Map<String, Object> observation = Objects.requireNonNull(answer.result(), () -> "The view cannot be observed: " + describeAnswer(answer));
 		return Observations.list(observation, AgentToolNames.TABS_KEY);
 	}
 
@@ -3740,13 +3740,15 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 * <li>a tab must be on the view as the renderer's executor finds it, or the step fails as there; then, as both
 	 * browser executors check a widget's state ({@code InterpretedWebDriverExecutor.checkWidget}), with
 	 * {@code enabled} given it must be shown and enabled or disabled as asked, else shown or not as asked. SmartClient
-	 * ({@code SmartClientInterpretedWebDriverExecutor.executeTestWidget}) reads the path's last tab, the first shown tab
-	 * of that title ({@code smartclient-sail.js} {@code widgetState}): shown when the observation lists it, enabled
+	 * ({@code SmartClientInterpretedWebDriverExecutor.executeTestWidget}) reads the path's last title, and the engine the
+	 * first visible tab of it in view order ({@code smartclient-sail.js} {@code widgetState} takes the first in TabSet
+	 * order, which differs only for a title shared across nesting levels): shown when the observation lists it, enabled
 	 * when it is not {@code disabled}. PrimeFaces ({@code PrimeFacesInterpretedWebDriverExecutor.executeTestWidget},
 	 * {@code PrimeFacesSelenide.tabState}) reads every tab with the path as its title: shown when one is listed,
 	 * enabled when a listed one is not {@code disabled}. The observation disables a tab under a disabled tab pane or tab
 	 * as SmartClient does, where PrimeFaces disables a tab only by its own condition, so for such a tab the engine
-	 * answers SmartClient's state (decision 53).</li>
+	 * answers SmartClient's state (decision 53). The engine has no selected tab, so a tab under an outer tab that is not
+	 * selected is shown when its conditions show it, where both browsers find it not shown.</li>
 	 * </ul>
 	 * Under None it does nothing, a tab's step included, as in a browser.
 	 *

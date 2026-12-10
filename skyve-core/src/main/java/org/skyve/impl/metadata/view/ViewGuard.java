@@ -1107,11 +1107,9 @@ public final class ViewGuard extends NoOpViewVisitor {
 	 * <p>The client-only event actions never change a tab: they target a binding, which SmartClient looks up as a form
 	 * item ({@code editView.js} {@code setDisabled}, {@code toggleVisibility}), and a tab has none.
 	 *
-	 * <p>Threading: immutable; the tab metadata is shared with the view.
+	 * <p>Threading: immutable.
 	 */
 	public static final class TabState {
-		/** The tab metadata. */
-		private final @Nonnull Tab tab;
 		/** The localised title, as the renderers show it. */
 		private final @Nonnull String title;
 		/** The localised titles of the groups the tab is in, outermost first. */
@@ -1124,27 +1122,16 @@ public final class ViewGuard extends NoOpViewVisitor {
 		/**
 		 * Creates the state of one tab.
 		 *
-		 * @param tab the tab metadata; must not be {@code null}
 		 * @param title the localised title; must not be {@code null}
 		 * @param group the groups the tab is in, outermost first; unmodifiable, never {@code null}
 		 * @param visible whether the tab and all its containers are visible
-		 * @param enabled whether the tab and all its containers are enabled
+		 * @param enabled whether the tab, its tab pane and all their enclosing tabs and tab panes are enabled
 		 */
-		private TabState(@Nonnull Tab tab, @Nonnull String title, @Nonnull List<String> group, boolean visible, boolean enabled) {
-			this.tab = tab;
+		private TabState(@Nonnull String title, @Nonnull List<String> group, boolean visible, boolean enabled) {
 			this.title = title;
 			this.group = group;
 			this.visible = visible;
 			this.enabled = enabled;
-		}
-
-		/**
-		 * Returns the tab metadata, shared with the view.
-		 *
-		 * @return the tab; never {@code null}
-		 */
-		public @Nonnull Tab getTab() {
-			return tab;
 		}
 
 		/**
@@ -2038,11 +2025,7 @@ public final class ViewGuard extends NoOpViewVisitor {
 	@Override
 	public void visitTab(@Nonnull Tab tab, boolean parentVisible, boolean parentEnabled) {
 		String title = tab.getLocalisedTitle();
-		tabs.add(new TabState(tab,
-								Objects.requireNonNullElse(title, tab.getTitle()),
-								group(),
-								parentVisible && visible(tab),
-								parentEnabled && enabled(tab)));
+		tabs.add(new TabState(Objects.requireNonNullElse(title, tab.getTitle()), group(), parentVisible && visible(tab), parentEnabled && enabled(tab)));
 		titles.add(title);
 	}
 

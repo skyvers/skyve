@@ -1312,8 +1312,8 @@ flowchart LR
   candidates), a geometry as WKT, and the view's visible blurbs, labels, links and progress bars are observed,
   read-only, as `display` (`ViewGuard.Display`). The view's visible tabs are listed in view order as `tabs`
   (`ViewGuard.TabState`, collected in the same walk): each with its title, its group and `disabled: true` when it,
-  its tab pane or a tab, tab pane or container around it is disabled, as SmartClient disables a tab; a hidden tab is
-  left out. The engine shows every tab's fields at once, so a tab's state changes nothing an agent can do; it tells
+  its tab pane or an enclosing tab or tab pane is disabled, as SmartClient disables a tab (a box passes enabled
+  through); a tab hidden by itself, its tab pane or an enclosing tab, tab pane or box is left out. The engine shows every tab's fields at once, so a tab's state changes nothing an agent can do; it tells
   the SAIL engine executor's `tabSelect` and `testWidget` of a tab what the renderer would do. Client-only event
   actions target a binding, never a tab, so they never change one. Around each operation the engine sets the persistence's audit context
   (`AbstractPersistence.setAuditContext`), from which `RDBMSAuditInterceptor` fills `ADM_Audit.actionName` (the action's

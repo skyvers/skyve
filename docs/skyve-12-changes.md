@@ -1725,7 +1725,8 @@ what the view shows the user and lets the user change, and runs only the actions
   agent passes to every call on it, and answers an observation: the view's title, its fields (each with its label,
   help, the titles of the tabs and bordered forms around it, its value, whether it is required or disabled, a combo's
   or radio group's options, a lookup's description of its value), its visible tabs (each with its title, the tabs
-  around it and `disabled: true` when it, its tab pane or a tab around it is disabled; a hidden tab is left out) and
+  and titled boxes around it and `disabled: true` when it, its tab pane or a tab around it is disabled; a hidden tab
+  is left out) and
   the view's actions, each with its label and the view's confirmation text. An action the view shows but disables (a toolbar action, or a button in a form or tab,
   that is disabled) is listed with `disabled: true`, as a disabled field is, and running it (or `zoomOut` of a disabled
   ZoomOut) is refused `disabled`; an action the view hides, or one the user's role may not run (as the browsers show
