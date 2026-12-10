@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -768,6 +770,58 @@ class SailEngineMappingH2Test extends AbstractEngineSail {
 															"<dataEnter binding=\"name\" value=\"Inline\" />",
 															"<testValue binding=\"name\" value=\"Inline\" />"));
 		assertEquals("IllegalStateException: [rows] no longer shows the row new1", run.steps().get(4).reason(), run.table());
+	}
+
+	/**
+	 * An upload to a binding attaches the file the step names, with its name and the type its name gives, and an attach
+	 * that answers with the field still empty fails the step, though nothing was refused.
+	 */
+	@Test
+	void anUploadIsAttachAndFailsWhenTheFieldIsLeftEmpty() {
+		fake.answer(root(false, R1), root(false, R1));
+		EngineRun run = engineString("mapping", automation("<upload binding=\"name\" file=\"sail/files/sail-upload.txt\" />"));
+		String attach = (fake.calls.size() > 1) ? fake.calls.get(1) : "";
+		assertAll(() -> assertTrue(attach.startsWith("attach {base64="), fake.calls::toString),
+					() -> assertTrue(attach.endsWith(", binding=name, c=c1, contentType=text/plain, fileName=sail-upload.txt}"), attach),
+					() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.FAILED), outcomes(run), run.table()),
+					() -> assertTrue(run.steps().get(2).reason().endsWith("<upload/> to [name] finished but the field holds no file"),
+										run.steps().get(2).reason()));
+	}
+
+	/**
+	 * An upload whose file is on the classpath but cannot be read fails its step with why, and attaches nothing.
+	 */
+	@Test
+	void anUploadOfAFileThatCannotBeReadFails() {
+		fake.answer(root(false, R1));
+		String unreadable = "sail/files/unreadable.txt";
+		Thread thread = Thread.currentThread();
+		ClassLoader loader = thread.getContextClassLoader();
+		thread.setContextClassLoader(new ClassLoader(loader) {
+			@Override
+			@SuppressWarnings("resource") // the caller, the executor, closes the stream
+			public InputStream getResourceAsStream(String name) {
+				if (! unreadable.equals(name)) {
+					return super.getResourceAsStream(name);
+				}
+				return new InputStream() {
+					@Override
+					public int read() throws IOException {
+						throw new IOException("unreadable");
+					}
+				};
+			}
+		});
+		EngineRun run;
+		try {
+			run = engineString("mapping", automation("<upload binding=\"name\" file=\"" + unreadable + "\" />"));
+		}
+		finally {
+			thread.setContextClassLoader(loader);
+		}
+		assertAll(() -> assertEquals(List.of(OPEN_CALL), fake.calls),
+					() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.FAILED), outcomes(run), run.table()),
+					() -> assertEquals("MetaDataException: <upload /> file sail/files/unreadable.txt cannot be read", run.steps().get(2).reason()));
 	}
 
 	/**
