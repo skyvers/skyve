@@ -1393,7 +1393,11 @@ flowchart LR
   arguments of the call it retries. Either uses the question up, then sets every answer on the request
   (`DialogsProtocol.setAnswers`, which `DefaultDialogs` reads before the browsers' `_q` parameter) and runs the stored
   call again; an answer that declines (none, or a button that ends the call) runs nothing. A hold raised in a replay,
-  and a question in a confirmed replay, carry the replay and the confirmed runs, so nothing is asked twice.
+  and a question in a confirmed replay, carry the replay and the confirmed runs, so nothing is asked twice. The
+  rollback undoes only the transaction: `addAfterCommit` work is dropped and runs once after the answer, but work the
+  asking code started outside it before it asked (`EXT.runAsync`, asynchronous mail, calls to other systems, stored
+  content) is not undone and runs again on the replay, as on a browser's resent request. Each answer is logged with the
+  call it replays: principal, conversation, person or agent, the question's dialogs id and the code.
 - **`McpServlet`** (skyve-web, `/mcp`) — the Model Context Protocol's Streamable HTTP transport with JSON answers, for
   both protocol eras on one endpoint (revision 2026-07-28, and 2025-03-26 to 2025-11-25 through `initialize`). It is
   stateless towards clients: Spring Security gives `/mcp` a chain of its own (`mcpFilterChain`, before the main chain)

@@ -1793,8 +1793,11 @@ trustworthy as the client its user gives it to.
 **Questions.** A bizlet or action that asks with `EXT.getDialogs().ask(...)` or `confirm(...)` (as the kitchen sink's
 Dialogs Fixture does) asks the agent as it asks a browser's user. `set`, `action`, `save`, `ok`, `delete`, `add`,
 `remove`, `select` and `zoomOut` can ask, as SmartClient's requests can; `open`, `zoomIn` and reads cannot (a form load
-cannot ask in either browser). The call that asks keeps nothing: it is rolled back, so no later handler, background
-task or after-commit work of it runs, and it is refused `questionPending` with the question (`pendingQuestion`: its id,
+cannot ask in either browser). The call that asks stops at the question and is rolled back: no later handler runs,
+what the code did in the database before it asked is not kept, and its `addAfterCommit` work is dropped and runs once,
+after the answer. Work it started outside the transaction before it asked (`EXT.runAsync`, mail sent asynchronously,
+calls to other systems, content stored) is not undone and runs again when the answer replays the call, as it does when
+a browser resends its request. The call is refused `questionPending` with the question (`pendingQuestion`: its id,
 the record's title, the question's title and message as text, its buttons, and which of them end the call), which
 `observe` also shows while it waits. Until it is answered or the conversation cancelled, every call that would change
 the conversation is refused `questionPending`; `observe`, `get`, `find` and `rows` work. The agent answers with
@@ -1808,7 +1811,10 @@ answer is for that conversation's question only, from the token that asked, on t
 minutes, once; otherwise it is refused `confirmationExpired` and the agent calls again to be asked again. A delete or
 `human` action that also asks is confirmed by the person first, and then asks; the person is not asked to confirm it
 again. A question where a browser could not ask (in `newInstance`, `postRender`, an option list, or after
-`cacheConversationAndCycleTransaction()`) fails the call, as it does in a browser.
+`cacheConversationAndCycleTransaction()`) fails the call, as it does in a browser; what the application committed
+itself by then stays committed. As for confirmations, form elicitation is not proof that a person answered: the agent
+can answer any waiting question with `answer`, so a question is the application's way to ask, not a guard against the
+agent (tag an action `human` for that).
 
 **Conversations.** An agent's conversations are kept in the `agentConversations` cache (below), each owned by the token
 that opened it: another token, even of the same user, is told the conversation has ended. A token keeps at most 20 open
