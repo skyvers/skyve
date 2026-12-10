@@ -1267,7 +1267,7 @@ public class DefaultAgentService implements AgentService {
 				case AgentTools.SELECT -> {
 					AgentTools.refuseOtherArguments(arguments, AgentTools.CONVERSATION_KEY, AgentTools.BINDING_KEY, AgentTools.ROW_KEY);
 					yield engine.select(AgentTools.requiredString(arguments, AgentTools.BINDING_KEY),
-										AgentTools.requiredString(arguments, AgentTools.ROW_KEY));
+										AgentTools.optionalString(arguments, AgentTools.ROW_KEY));
 				}
 				case AgentTools.ROWS -> {
 					AgentTools.refuseOtherArguments(arguments, AgentTools.CONVERSATION_KEY, AgentTools.BINDING_KEY, AgentTools.FILTER_KEY,

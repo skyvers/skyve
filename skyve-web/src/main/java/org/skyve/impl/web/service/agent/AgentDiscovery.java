@@ -8,12 +8,15 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.skyve.domain.Bean;
+import org.skyve.domain.app.AppConstants;
+import org.skyve.impl.agent.AgentTokens;
 import org.skyve.impl.bind.BindingExpressionEvaluator;
 import org.skyve.impl.bind.DescriptionExpressionEvaluator;
 import org.skyve.impl.bind.DisplayNameExpressionEvaluator;
@@ -26,6 +29,7 @@ import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.model.document.DocumentImpl;
 import org.skyve.impl.metadata.model.document.field.LengthField;
 import org.skyve.impl.metadata.module.menu.AbstractDocumentOrQueryOrModelMenuItem;
+import org.skyve.impl.metadata.module.menu.EditItem;
 import org.skyve.impl.metadata.module.menu.ListItem;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.util.UtilImpl;
@@ -48,6 +52,7 @@ import org.skyve.metadata.module.query.QueryDefinition;
 import org.skyve.metadata.router.UxUi;
 import org.skyve.metadata.user.User;
 import org.skyve.metadata.user.UserAccess;
+import org.skyve.metadata.view.model.list.ListModel;
 import org.skyve.util.Binder;
 import org.skyve.util.Binder.TargetMetaData;
 import org.skyve.util.ExpressionEvaluator;
@@ -66,8 +71,12 @@ import jakarta.annotation.Nullable;
  * ({@link User#getAccessibleModuleNames()});</li>
  * <li>a module query the user can list, over a document the user can read;</li>
  * <li>a document's default list, which the user can list, over a document the user can read;</li>
- * <li>a module whose menu has an item for the user, and in which the user can see one of the above: a module whose
- * items are all for other UX/UIs is left out.</li>
+ * <li>a document's list model, which the user can list ({@link UserAccess#modelAggregate}), over a driving document
+ * the user can read;</li>
+ * <li>a menu's edit item, whose document the user can open as {@value AgentTools#OPEN} opens it: its view in the
+ * agent UX/UI and the document's access, without needing to read it;</li>
+ * <li>a module whose menu has an item for the user, and in which the user can see one of the first three: a module
+ * whose items are all for other UX/UIs is left out.</li>
  * </ul>
  * Anything else answers {@value AgentRefusal#NOT_FOUND}, as something that does not exist does, so that names do not
  * leak. An attribute that is {@code secret}, or for views only, is never described; nor is a related document the
@@ -410,7 +419,7 @@ final class AgentDiscovery {
 
 	/**
 	 * Answers {@value AgentTools#DESCRIBE_SYSTEM}: the modules the user can see, in the customer's order, each with
-	 * the lists its menu offers the user and the documents of its own the user can see.
+	 * the lists and the edit items its menu offers the user and the documents of its own the user can see.
 	 *
 	 * <p>Complexity: O(m + d) time, where m is the number of menu items and d the number of documents of the modules
 	 * the user can see.
@@ -430,11 +439,13 @@ final class AgentDiscovery {
 				entry.put(AgentTools.NAME_KEY, moduleName);
 				entry.put(AgentTools.TITLE_KEY, module.getLocalisedTitle());
 				List<Map<String, Object>> lists = new ArrayList<>();
+				List<Map<String, Object>> edits = new ArrayList<>();
 				Menu menu = ((UserImpl) user).getModuleMenu(moduleName);
 				if (menu != null) {
-					addLists(module, menu, null, lists);
+					addItems(module, menu, null, lists, edits);
 				}
 				entry.put(AgentTools.LISTS_KEY, lists);
+				entry.put(AgentTools.EDITS_KEY, edits);
 				List<Map<String, Object>> documents = new ArrayList<>();
 				for (Document document : ownDocuments(module)) {
 					if (isVisible(document)) {
@@ -459,48 +470,117 @@ final class AgentDiscovery {
 	}
 
 	/**
-	 * Adds the lists of a menu, and of the groups in it, that the user can see.
+	 * Adds the lists and the edit items of a menu, and of the groups in it, that the user can reach.
 	 *
 	 * @param module the menu's module; never {@code null}
 	 * @param menu the menu or group; never {@code null}
 	 * @param path the titles of the groups the menu is in, joined with {@code " / "}, or {@code null} at the top
 	 * @param lists the lists to add to; never {@code null}
+	 * @param edits the edit items to add to; never {@code null}
 	 */
-	private void addLists(@Nonnull Module module, @Nonnull Menu menu, @Nullable String path, @Nonnull List<Map<String, Object>> lists) {
+	private void addItems(@Nonnull Module module,
+							@Nonnull Menu menu,
+							@Nullable String path,
+							@Nonnull List<Map<String, Object>> lists,
+							@Nonnull List<Map<String, Object>> edits) {
 		String moduleName = module.getName();
 		for (MenuItem item : menu.getItems()) {
+			Map<String, Object> entry = null;
+			List<Map<String, Object>> entries = lists;
 			if (item instanceof MenuGroup group) {
 				String title = group.getLocalisedName();
-				addLists(module, group, (path == null) ? title : path + " / " + title, lists);
+				addItems(module, group, (path == null) ? title : path + " / " + title, lists, edits);
 			}
 			else if (item instanceof ListItem list) {
-				Map<String, Object> entry = list(module, list);
-				if (entry != null) {
-					entry.put(AgentTools.TITLE_KEY, item.getLocalisedName());
-					entry.put(AgentTools.MODULE_KEY, moduleName);
-					putIfNotNull(entry, AgentTools.PATH_KEY, path);
-					lists.add(entry);
-				}
+				entry = list(module, list);
+			}
+			else if (item instanceof EditItem edit) {
+				entry = edit(module, edit);
+				entries = edits;
+			}
+			if (entry != null) {
+				entry.put(AgentTools.TITLE_KEY, item.getLocalisedName());
+				entry.put(AgentTools.MODULE_KEY, moduleName);
+				putIfNotNull(entry, AgentTools.PATH_KEY, path);
+				entries.add(entry);
 			}
 		}
 	}
 
 	/**
-	 * Describes a menu's list if the user can see it: a module query, or a document's default list; never a model.
+	 * Describes a menu's edit item if the user can open its document, as {@value AgentTools#OPEN} checks
+	 * ({@code ConversationEngine.checkAccess}): the user can access the document's view in the agent UX/UI
+	 * ({@link UserAccess#singular}) and can access the document, and it is not {@code admin.AgentToken}. The user need
+	 * not read the document, as the edit servlet does not ask.
+	 *
+	 * @param module the menu's module; never {@code null}
+	 * @param item the edit item; never {@code null}
+	 * @return a new entry naming the document, as the module refers to it, or {@code null} if the user cannot open it
+	 * @throws NullPointerException if the item names no document of the module, which loading the menu prevents
+	 */
+	private @Nullable Map<String, Object> edit(@Nonnull Module module, @Nonnull EditItem item) {
+		String documentName = Objects.requireNonNull(item.getDocumentName(), "An edit menu item names no document");
+		Document document = Objects.requireNonNull(document(module, documentName), () -> "Module " + module.getName() + " has no document " + documentName);
+		String owningModuleName = document.getOwningModuleName();
+		String name = document.getName();
+		if ((AppConstants.ADMIN_MODULE_NAME.equals(owningModuleName) && AgentTokens.AGENT_TOKEN_DOCUMENT_NAME.equals(name)) ||
+				(! user.canAccess(UserAccess.singular(owningModuleName, name), UxUi.AGENT_NAME)) ||
+				(! user.canAccessDocument(document))) {
+			return null;
+		}
+		Map<String, Object> result = new LinkedHashMap<>(8);
+		result.put(AgentTools.DOCUMENT_KEY, documentName);
+		return result;
+	}
+
+	/**
+	 * Returns a document's list model if the user can list it, as a menu's list of it is served
+	 * (SmartClientListServlet and PrimeFaces' SkyveLazyDataModel): the user can access the model as a list in the agent
+	 * UX/UI ({@link UserAccess#modelAggregate}, which a menu item or a view's list widget grants), and can read the
+	 * model's driving document. The model is given no bean, as a menu's list has none.
+	 *
+	 * @param module the module the menu names it in; never {@code null}
+	 * @param documentName the model's document, as the module refers to it; never {@code null}
+	 * @param modelName the model; never {@code null}
+	 * @return the model, or {@code null} if the module has no such document, or the user cannot list the model
+	 * @throws NullPointerException if the model has no driving document, as both browsers' list servlets fail
+	 */
+	@Nullable ListModel<Bean> listModel(@Nonnull Module module, @Nonnull String documentName, @Nonnull String modelName) {
+		Document document = document(module, documentName);
+		// the access first, so that a model the user cannot reach is not made
+		if ((document == null) || (! user.canAccess(UserAccess.modelAggregate(module.getName(), documentName, modelName), UxUi.AGENT_NAME))) {
+			return null;
+		}
+		ListModel<Bean> result = document.getListModel(customer, modelName, true);
+		Document drivingDocument = Objects.requireNonNull(result.getDrivingDocument(), "List model " + modelName + " has no driving document");
+		return user.canReadDocument(drivingDocument) ? result : null;
+	}
+
+	/**
+	 * Describes a menu's list if the user can see it: a module query, a document's default list, or a document's list
+	 * model.
 	 *
 	 * @param module the menu's module; never {@code null}
 	 * @param item the list item; never {@code null}
-	 * @return a new entry naming the query or the document, or {@code null} if it is a model or the user cannot see
-	 * 			it
+	 * @return a new entry naming the query, or the document and perhaps its model, or {@code null} if the user cannot
+	 * 			see it
 	 */
 	private @Nullable Map<String, Object> list(@Nonnull Module module, @Nonnull AbstractDocumentOrQueryOrModelMenuItem item) {
 		String moduleName = module.getName();
 		String queryName = item.getQueryName();
 		String documentName = item.getDocumentName();
-		// a model list is not a list the query tool can read
-		boolean model = (item.getModelName() != null);
+		String modelName = item.getModelName();
 		Map<String, Object> result = null;
-		if ((! model) && (queryName != null)) {
+		if (modelName != null) {
+			// a model's menu item always names its document
+			String modelDocumentName = Objects.requireNonNull(documentName, "A model's menu item names no document");
+			if (listModel(module, modelDocumentName, modelName) != null) {
+				result = new LinkedHashMap<>(8);
+				result.put(AgentTools.DOCUMENT_KEY, modelDocumentName);
+				result.put(AgentTools.MODEL_KEY, modelName);
+			}
+		}
+		else if (queryName != null) {
 			MetaDataQueryDefinition query = module.getMetaDataQuery(queryName);
 			if ((query != null) && isVisible(moduleName, query, drivingDocument(query))) {
 				result = new LinkedHashMap<>(8);
@@ -508,7 +588,7 @@ final class AgentDiscovery {
 				result.put(AgentTools.DOCUMENT_KEY, query.getDocumentName());
 			}
 		}
-		else if ((! model) && (documentName != null)) {
+		else if (documentName != null) {
 			Document document = document(module, documentName);
 			if ((document != null) && isDefaultListVisible(moduleName, document)) {
 				result = new LinkedHashMap<>(8);

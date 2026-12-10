@@ -1693,14 +1693,20 @@ so a customer switches agents on with its own XML alone; until then it refuses e
 **What an agent can do.** Every tool runs as the token's user, with the user's roles, menus and data scope, never
 more. Four tools read, with any token:
 
-- `describeSystem`: the modules the user can reach, each with the lists its menu offers and the documents the user
-  can read. Agents are told to start here.
+- `describeSystem`: the modules the user can reach, each with the lists its menu offers (queries, document lists
+  and list models), the edit items it offers (`edits`: each document a menu item opens, listed when `open` would
+  open it, as `open` checks, whether or not the user can read the document), and the documents the user can read.
+  Agents are told to start here.
 - `describeDocument`: one document the user can read: its attributes with Skyve's type names, enum values,
   associations, and the queries over it that the user can reach.
 - `searchMetadata`: text search over the names, titles and descriptions of what the first two show.
-- `query`: a page of rows of a list the user can reach, with filters and sorts, as the user's list shows them.
-  Values are written as the conversation engine writes them (`AgentValues`): a decimal at its type's scale
-  (`20.00`), a date as `2026-12-09`, an enumeration as its code and an association as the related record's id.
+- `query`: a page of rows of a list the user can reach, with filters and sorts, as the user's list shows them: a
+  query, a document's default list, or a document's list model named as a menu names it (`document` and `model`),
+  which the user reaches as a browser's menu list does (the model's access in the agent UX/UI, and read on the
+  model's document). Values are written as the conversation engine writes them (`AgentValues`): a decimal at its
+  type's scale (`20.00`), a date as `2026-12-09`, an enumeration as its code and an association as the related
+  record's id. A date filter value on a date-time or timestamp column compares with that whole day, as both
+  browsers' list grids filter a date-time shown as a date (`notEquals` is outside the day, or no value).
 
 A document or list the user cannot see is answered as one that does not exist. A read changes no data: its
 request ends in a rollback.
@@ -1739,7 +1745,9 @@ what the view shows the user and lets the user change, and runs only the actions
   saved or the user may delete it (as SmartClient's zoomed-in view offers Remove), running the
   bizlet's `preExecute(Remove)` and the grid's removed handlers; an association zoomed into is cleared by setting its
   field to null, never removed; `select` selects a row,
-  setting the grid's selected id binding and running its selected handlers. A list grid's zoom and add open its
+  setting the grid's selected id binding and running its selected handlers, and with no row deselects, as the
+  grids' Deselect (or a click on the selected row) does: the binding is cleared and the selected handlers run again
+  (a grid whose binding is already empty has nothing selected, so nothing runs). A list grid's zoom and add open its
   record in a new conversation, whose observation names the one it came from (`openedFrom`), or in the same
   conversation when the grid continues it, once the record's changes are saved: with unsaved changes they are
   refused `disabled`, as SmartClient refuses, since saving the opened record would save them too. Cancelling or
@@ -2174,8 +2182,9 @@ then answer `conversationEnded`. Size `heapSizeEntries` (or the off-heap and dis
 - **SAIL list steps through the engine.** `SailEngineExecutor` runs `listGridFilter`, `listGridClearFilter`,
   `listGridSort`, `listGridTool` and `captureCell` of a list, through `query` for a list view and `rows` for a list
   grid on an edit view, and keeps each list's filter and sort for its later reads, as a browser's list keeps them
-  (see "Filtering lists" in `docs/sail.md`). It cannot yet filter a date time shown as a date by `notEquals`,
-  deselect a list grid's row on an edit view, or read a menu's list of a list model.
+  (see "Filtering lists" in `docs/sail.md`), including `notEquals` on a date time shown as a date, a list grid's
+  Deselect on an edit view (`listGridTool clearSelection`, through `select` with no row) and a menu's list of a list
+  model (through `query` with its document and model).
 - **Typed values.** A number typed into a field is stored as the field shows it (2.345 in a two decimal places
   field is 2.35), as both browsers store it once the form is saved again; a list filter compares the number as
   typed.
