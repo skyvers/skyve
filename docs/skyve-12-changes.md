@@ -1725,8 +1725,10 @@ what the view shows the user and lets the user change, and runs only the actions
   help, the titles of the tabs and bordered forms around it, its value, whether it is required or disabled, a combo's
   or radio group's options, a lookup's description of its value) and the view's actions, each with its label and the
   view's confirmation text. An action the view shows but disables (a toolbar action, or a button in a form or tab,
-  that is disabled) is listed with `disabled: true`, as a disabled field is, and running it is refused `disabled`; an
-  action the view hides is not listed.
+  that is disabled) is listed with `disabled: true`, as a disabled field is, and running it (or `zoomOut` of a disabled
+  ZoomOut) is refused `disabled`; an action the view hides, or one the user's role may not run (as the browsers show
+  no button for it), is not listed, and running the latter is refused `security`. Cancel is never listed disabled, as
+  `cancel` always runs: it is the agent's way out of a conversation.
 - `observe`, `get`: the observation again; one field's value.
 - `set`: one field, or several in order in one call (up to 50), each as the user would set it, with its change
   handlers and rerenders. A value the widget would not offer (a combo's or lookup's), a field the view hides or

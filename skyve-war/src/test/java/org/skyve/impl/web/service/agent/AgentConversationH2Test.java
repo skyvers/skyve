@@ -394,7 +394,9 @@ class AgentConversationH2Test extends AbstractSkyveTest {
 
 	/**
 	 * A content attribute with no file reads as null and clears with null (phase 2b; before, it was refused), and
-	 * saving a transient document is refused, changing nothing.
+	 * saving the kitchen sink is refused {@code security}, changing nothing: its role may not create or update it, so the
+	 * browsers show no Save (a transient document's own refusal, {@code unsupported}, is checked in
+	 * {@code AgentConfirmH2Test}).
 	 */
 	@Test
 	void anEmptyContentFieldReadsNullAndTransientSavesAreRefused() {
@@ -412,7 +414,7 @@ class AgentConversationH2Test extends AbstractSkyveTest {
 					() -> assertRefused(text, UNSUPPORTED),
 					() -> assertTrue(image.containsKey(AgentToolNames.VALUE_KEY), "shown as null"),
 					() -> assertNull(image.get(AgentToolNames.VALUE_KEY), "shown as null"),
-					() -> assertRefused(save, UNSUPPORTED),
+					() -> assertRefused(save, AgentRefusal.SECURITY),
 					() -> assertEquals(observed.get(AgentConversationClient.FIELDS), after.get(AgentConversationClient.FIELDS), "the refusals changed nothing"),
 					() -> assertEquals(Boolean.FALSE, after.get("persisted"), "nothing was saved"));
 	}

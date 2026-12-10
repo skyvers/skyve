@@ -85,6 +85,15 @@ public abstract class AbstractEngineSail extends AbstractH2TestTruncate {
 		}
 
 		/**
+		 * Returns each step's outcome, in the order the steps ran.
+		 *
+		 * @return the outcomes; never {@code null}
+		 */
+		public @Nonnull List<EngineStepResult.Outcome> outcomes() {
+			return steps.stream().map(EngineStepResult::outcome).toList();
+		}
+
+		/**
 		 * Returns the run as a table, one line per step.
 		 *
 		 * @return the table; never {@code null}
@@ -92,6 +101,35 @@ public abstract class AbstractEngineSail extends AbstractH2TestTruncate {
 		public @Nonnull String table() {
 			return EngineStepResult.table(steps);
 		}
+	}
+
+	/**
+	 * Wraps steps in a desktop automation of one interaction.
+	 *
+	 * @param strategy the automation's test strategy; never {@code null}
+	 * @param steps the steps; never {@code null}
+	 * @return the SAIL; never {@code null}
+	 */
+	protected static @Nonnull String automation(@Nonnull TestStrategy strategy, @Nonnull String... steps) {
+		return "<automation uxui=\"desktop\" userAgentType=\"desktop\" testStrategy=\"" + strategy +
+				"\" xmlns=\"http://www.skyve.org/xml/sail\"><interaction name=\"Test\"><method>" +
+				String.join("", steps) + "</method></interaction></automation>";
+	}
+
+	/**
+	 * Wraps steps in an automation run under Verify, each in its own interaction, so a step that ends its interaction
+	 * does not end the others.
+	 *
+	 * @param uxui the UX/UI the automation is for; never {@code null}
+	 * @param each each interaction's steps; never {@code null}
+	 * @return the SAIL; never {@code null}
+	 */
+	protected static @Nonnull String interactions(@Nonnull String uxui, @Nonnull String... each) {
+		StringBuilder result = new StringBuilder("<automation uxui=\"").append(uxui).append("\" userAgentType=\"desktop\" testStrategy=\"").append(TestStrategy.Verify).append("\" xmlns=\"http://www.skyve.org/xml/sail\">");
+		for (int i = 0; i < each.length; i++) {
+			result.append("<interaction name=\"Test ").append(i).append("\"><method>").append(each[i]).append("</method></interaction>");
+		}
+		return result.append("</automation>").toString();
 	}
 
 	/**

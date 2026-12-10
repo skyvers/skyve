@@ -667,6 +667,30 @@ class AgentPolicyH2Test extends AbstractSkyveTest {
 	}
 
 	/**
+	 * A human action the user may not run is refused for security before the person is asked about it: a user who may
+	 * change the fixture but run none of its actions presses Human Action's button, which the observation does not list
+	 * for them (as the browsers show no button), and nothing is held or run.
+	 */
+	@Test
+	void aHumanActionTheUserMayNotRunIsRefusedBeforeAnyQuestion() {
+		AgentConversationClient limited = new AgentConversationClient(u, agentUser(AGENT_USER));
+		User user = limited.principal().user();
+		AgentFixtures.permit(user, GRID_FIXTURE, DocumentPermission.CRUDD);
+		AgentFixtures.permit(user, AgentGridFixtureRow.DOCUMENT_NAME, DocumentPermission.CRUDD);
+		AgentFixtures.permit(user, AgentGridFixtureLine.DOCUMENT_NAME, DocumentPermission.CRUDD);
+		AgentFixtures.permit(user, AgentFixtureCategory.DOCUMENT_NAME, DocumentPermission.CRUDD);
+		String conversation = limited.conversation(GRID_FIXTURE);
+		Map<String, Object> observed = ok(limited.observe(conversation));
+		AgentAnswer refused = limited.action(conversation, HUMAN_ACTION);
+		Map<String, Object> after = ok(limited.observe(conversation));
+
+		assertAll(() -> assertFalse(AgentConversationClient.actions(observed).contains(HUMAN_ACTION), AgentConversationClient.actions(observed).toString()),
+					() -> assertRefused(refused, AgentRefusal.SECURITY),
+					() -> assertNull(refused.confirmation(), "the person is not asked"),
+					() -> assertEquals(Integer.valueOf(0), value(after, HUMAN_COUNT)));
+	}
+
+	/**
 	 * A metadata action's policy is read from its behaviour XML, as a Java action's is from its class: Meta Never,
 	 * which declares never, is refused as not for agents from its button and from Run Meta Never's change handler, and
 	 * does not run; the observation lists it as never.

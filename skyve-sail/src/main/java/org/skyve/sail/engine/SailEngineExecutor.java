@@ -230,14 +230,14 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 
 	/**
 	 * The built-in actions that move a file or run a report, which the engine refuses to run and never lists in an
-	 * observation (as {@code PolicyGate.transferKind} in skyve-web decides them).
+	 * observation (as {@code PolicyGate.transferKind} in skyve-web decides them; a test ties the two together).
 	 */
-	private static final Set<ImplicitActionName> TRANSFER_ACTIONS = EnumSet.of(ImplicitActionName.Download,
-																					ImplicitActionName.Upload,
-																					ImplicitActionName.BizExport,
-																					ImplicitActionName.BizImport,
-																					ImplicitActionName.Report,
-																					ImplicitActionName.Print);
+	public static final Set<ImplicitActionName> TRANSFER_ACTIONS = Collections.unmodifiableSet(EnumSet.of(ImplicitActionName.Download,
+																												ImplicitActionName.Upload,
+																												ImplicitActionName.BizExport,
+																												ImplicitActionName.BizImport,
+																												ImplicitActionName.Report,
+																												ImplicitActionName.Print));
 
 	/** The media type a browser sends for a file whose name gives none. */
 	private static final String UNKNOWN_MEDIA_TYPE = "application/octet-stream";
@@ -2272,7 +2272,8 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 * action's own confirmation text (the call carries {@code confirmed}), each hold the engine keeps for the
 	 * person, and each server-side question, answered Yes or OK, through {@link #call}. With {@code confirm="false"} the
 	 * step declines every confirmation it meets, as a browser's No does: an action whose view confirmation text the
-	 * observation shows is not called; otherwise the call is made, and its hold is left unconfirmed (the service has no
+	 * observation shows (and does not list {@code disabled}, as a disabled action shows no confirmation) is not called;
+	 * otherwise the call is made, and its hold is left unconfirmed (the service has no
 	 * decline call: the hold expires with its conversation unused), or its question is answered No or Cancel
 	 * ({@code Save.setConfirm}'s rule for the browsers). Where nothing ran (a hold, or a Cancel that ends the call), the
 	 * conversation is observed before and after to check that nothing changed; a No that goes on runs the call, and its
@@ -2297,7 +2298,8 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		boolean declining = Boolean.FALSE.equals(confirm);
 		HoldAnswer answered = declining ? HoldAnswer.DECLINED : HoldAnswer.CONFIRMED;
 		Map<String, Object> action = Observations.entry(conversation.observation(), AgentToolNames.ACTIONS_KEY, AgentToolNames.NAME_KEY, viewAction);
-		Object text = (action == null) ? null : action.get(AgentRefusal.CONFIRM_KEY);
+		// a disabled action cannot be pressed, so its confirmation never shows: the call is made and refused disabled
+		Object text = ((action == null) || Boolean.TRUE.equals(action.get(AgentToolNames.DISABLED_KEY))) ? null : action.get(AgentRefusal.CONFIRM_KEY);
 		if (text != null) {
 			holds.add(new EngineStepResult.Hold(HoldKind.VIEW_CONFIRMATION, tool, viewAction, text.toString(), answered));
 			LOGGER.info("Confirmation of {} {}", viewAction, answered);

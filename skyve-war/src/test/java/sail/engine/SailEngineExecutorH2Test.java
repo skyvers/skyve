@@ -76,29 +76,6 @@ class SailEngineExecutorH2Test extends AbstractEngineSail {
 	}
 
 	/**
-	 * Wraps steps in an automation of one interaction.
-	 *
-	 * @param strategy the automation's test strategy
-	 * @param steps the steps
-	 * @return the SAIL
-	 */
-	private static String automation(TestStrategy strategy, String... steps) {
-		return "<automation uxui=\"desktop\" userAgentType=\"desktop\" testStrategy=\"" + strategy +
-				"\" xmlns=\"http://www.skyve.org/xml/sail\"><interaction name=\"Test\"><method>" +
-				String.join("", steps) + "</method></interaction></automation>";
-	}
-
-	/**
-	 * Returns each step's outcome, in order.
-	 *
-	 * @param run the run
-	 * @return the outcomes
-	 */
-	private static List<Outcome> outcomes(EngineRun run) {
-		return run.steps().stream().map(EngineStepResult::outcome).toList();
-	}
-
-	/**
 	 * Returns a step's reason.
 	 *
 	 * @param run the run
@@ -143,7 +120,7 @@ class SailEngineExecutorH2Test extends AbstractEngineSail {
 															LOGIN,
 															"<testSuccess />"));
 		assertNull(run.failure(), run.table());
-		assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED), outcomes(run));
+		assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED), run.outcomes());
 	}
 
 	@Test
@@ -152,7 +129,7 @@ class SailEngineExecutorH2Test extends AbstractEngineSail {
 															"<login user=\"admin\" password=\"not the password\" />",
 															NEW_CLAIM));
 		assertNotNull(run.failure(), run.table());
-		assertAll(() -> assertEquals(List.of(Outcome.FAILED, Outcome.NOT_RUN), outcomes(run)),
+		assertAll(() -> assertEquals(List.of(Outcome.FAILED, Outcome.NOT_RUN), run.outcomes()),
 					() -> assertEquals("IllegalStateException: Login as admin failed: The user name or password is not correct", reason(run, 0)));
 	}
 
@@ -163,7 +140,7 @@ class SailEngineExecutorH2Test extends AbstractEngineSail {
 															"<testFailure />",
 															"<login user=\"nobody\" password=\"admin\" />",
 															"<testSuccess />"));
-		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.FAILED, Outcome.NOT_RUN), outcomes(run)),
+		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.FAILED, Outcome.NOT_RUN), run.outcomes()),
 					() -> assertEquals("IllegalStateException: Login as nobody failed: The user name or password is not correct", reason(run, 2)));
 	}
 
@@ -298,10 +275,10 @@ class SailEngineExecutorH2Test extends AbstractEngineSail {
 	void aStepThatDeclinesButMeetsNoConfirmationFails() {
 		EngineRun action = engineString("not held", automation(TestStrategy.Assert, LOGIN, NEW_GRID_FIXTURE, "<action name=\"NoteSelection\" confirm=\"false\" />"));
 		EngineRun save = engineString("not held", automation(TestStrategy.Assert, LOGIN, NEW_GRID_FIXTURE, "<save confirm=\"false\" />"));
-		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.FAILED), outcomes(action), action.table()),
+		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.FAILED), action.outcomes(), action.table()),
 					() -> assertTrue(reason(action, 2).startsWith("IllegalStateException: Nothing was held or asked for <action/> to decline: "), reason(action, 2)),
 					() -> assertEquals(List.of(), holds(action, 2), action.table()),
-					() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.FAILED), outcomes(save), save.table()),
+					() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.FAILED), save.outcomes(), save.table()),
 					() -> assertTrue(reason(save, 2).startsWith("IllegalStateException: Nothing was held or asked for <save/> to decline: "), reason(save, 2)));
 	}
 
@@ -309,7 +286,7 @@ class SailEngineExecutorH2Test extends AbstractEngineSail {
 	void anUnsupportedStepFailsAndAssertStopsThere() {
 		EngineRun run = engineString("unsupported", automation(TestStrategy.Assert, LOGIN, "<pause millis=\"1\" />", "<comment>after</comment>"));
 		assertAll(() -> assertNotNull(run.failure()),
-					() -> assertEquals(List.of(Outcome.PASSED, Outcome.NOT_SUPPORTED, Outcome.NOT_RUN), outcomes(run)),
+					() -> assertEquals(List.of(Outcome.PASSED, Outcome.NOT_SUPPORTED, Outcome.NOT_RUN), run.outcomes()),
 					() -> assertEquals("not yet supported: pause", reason(run, 1)));
 	}
 
@@ -318,7 +295,7 @@ class SailEngineExecutorH2Test extends AbstractEngineSail {
 		EngineRun run = engineString("unsupported", automation(TestStrategy.Verify, LOGIN, "<pause millis=\"1\" />", "<comment>after</comment>"));
 		AssertionError failure = run.failure();
 		assertAll(() -> assertNotNull(failure),
-					() -> assertEquals(List.of(Outcome.PASSED, Outcome.NOT_SUPPORTED, Outcome.PASSED), outcomes(run)),
+					() -> assertEquals(List.of(Outcome.PASSED, Outcome.NOT_SUPPORTED, Outcome.PASSED), run.outcomes()),
 					() -> assertTrue(String.valueOf(failure).contains("not yet supported: pause"), String.valueOf(failure)));
 	}
 
@@ -332,7 +309,7 @@ class SailEngineExecutorH2Test extends AbstractEngineSail {
 																"<navigateBack />",
 																"<refresh />"));
 		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.NOT_SUPPORTED, Outcome.PASSED, Outcome.FAILED, Outcome.NOT_RUN, Outcome.NOT_RUN),
-										outcomes(run), run.table()),
+										run.outcomes(), run.table()),
 					reasonThat(run, 3, r -> r.contains("was pushed without one")));
 	}
 
@@ -350,7 +327,7 @@ class SailEngineExecutorH2Test extends AbstractEngineSail {
 															"<testValue binding=\"reference\" value=\"R-1\" />"));
 		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED,
 												Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.FAILED),
-										outcomes(run), run.table()),
+										run.outcomes(), run.table()),
 					() -> assertEquals("IllegalStateException: <testValue/> has no context: navigate to a view first", reason(run, 8)));
 	}
 
@@ -362,7 +339,7 @@ class SailEngineExecutorH2Test extends AbstractEngineSail {
 															"<testValue binding=\"reference\" value=\"x\" />",
 															"<testValue binding=\"reference\" value=\"y\" />"));
 		assertAll(() -> assertNotNull(run.failure()),
-					() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.FAILED, Outcome.NOT_RUN), outcomes(run)),
+					() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.FAILED, Outcome.NOT_RUN), run.outcomes()),
 					() -> assertEquals("expected [reference] to show 'x' but it shows ''", reason(run, 2)));
 	}
 
@@ -375,7 +352,7 @@ class SailEngineExecutorH2Test extends AbstractEngineSail {
 															"<testValue binding=\"reference\" value=\"y\" />",
 															"<testValue binding=\"reference\" value=\"\" />"));
 		AssertionError failure = run.failure();
-		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.FAILED, Outcome.FAILED, Outcome.PASSED), outcomes(run)),
+		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.FAILED, Outcome.FAILED, Outcome.PASSED), run.outcomes()),
 					() -> assertNotNull(failure),
 					() -> assertTrue(String.valueOf(failure).contains("with 2 failure(s)"), String.valueOf(failure)));
 	}
@@ -388,7 +365,7 @@ class SailEngineExecutorH2Test extends AbstractEngineSail {
 															"<testValue binding=\"reference\" value=\"x\" />",
 															"<testSuccess />"));
 		assertAll(() -> assertNull(run.failure(), run.table()),
-					() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED), outcomes(run)));
+					() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED), run.outcomes()));
 	}
 
 	/**
@@ -414,7 +391,7 @@ class SailEngineExecutorH2Test extends AbstractEngineSail {
 															"<dataEnter binding=\"reference\" value=\"R-{run}\" />",
 															"<save />",
 															"<testFailure />"));
-		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.FAILED), outcomes(run)),
+		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.FAILED), run.outcomes()),
 					reasonThat(run, 4, r -> r.contains("expected a failure but it answered with the messages")));
 	}
 
@@ -426,14 +403,14 @@ class SailEngineExecutorH2Test extends AbstractEngineSail {
 															"<action name=\"Approve\" testSuccess=\"false\" />",
 															"<testSuccess />",
 															"<testFailure message=\"Approve\" />"));
-		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.FAILED, Outcome.PASSED), outcomes(run), run.table()),
+		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.FAILED, Outcome.PASSED), run.outcomes(), run.table()),
 					reasonThat(run, 3, r -> r.contains("expected success but the engine refused: actionNotOffered")));
 	}
 
 	@Test
 	void anActionTheEngineRefusesFailsItsImplicitSuccessCheck() {
 		EngineRun run = engineString("refused", automation(TestStrategy.Assert, LOGIN, NEW_CLAIM, "<action name=\"Approve\" />"));
-		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.FAILED), outcomes(run)),
+		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.FAILED), run.outcomes()),
 					reasonThat(run, 2, r -> r.startsWith("expected no error messages after <action/> but the engine refused: actionNotOffered")));
 	}
 
@@ -443,14 +420,14 @@ class SailEngineExecutorH2Test extends AbstractEngineSail {
 																LOGIN,
 																NEW_CLAIM,
 																"<dataEnter binding=\"amount\" value=\"twenty-two\" />"));
-		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.FAILED), outcomes(run)),
+		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.FAILED), run.outcomes()),
 					reasonThat(run, 2, r -> r.startsWith("IllegalArgumentException: 'twenty-two' is not a decimal2 for [amount]: ")));
 	}
 
 	@Test
 	void aCheckBoxTakesOnlyTrueOrFalse() {
 		EngineRun run = engineString("conversion", automation(TestStrategy.Verify, LOGIN, NEW_CLAIM, "<dataEnter binding=\"locked\" value=\"yes\" />"));
-		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.FAILED), outcomes(run)),
+		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.FAILED), run.outcomes()),
 					reasonThat(run, 2, r -> r.startsWith("IllegalArgumentException")));
 	}
 
@@ -468,7 +445,7 @@ class SailEngineExecutorH2Test extends AbstractEngineSail {
 														"<dataEnter binding=\"kind\" value=\"3\" />"));
 		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED,
 												Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.FAILED),
-										outcomes(run), run.table()),
+										run.outcomes(), run.table()),
 					() -> assertEquals("IllegalStateException: [kind] has no option at 3: it has 2", reason(run, 8)));
 	}
 
@@ -488,7 +465,7 @@ class SailEngineExecutorH2Test extends AbstractEngineSail {
 														"<lookupDescriptionPick binding=\"category\" rowContaining=\"Bus\" />"));
 		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED,
 												Outcome.PASSED, Outcome.PASSED, Outcome.FAILED, Outcome.NOT_RUN, Outcome.NOT_RUN, Outcome.NOT_RUN),
-										outcomes(run), run.table()),
+										run.outcomes(), run.table()),
 					() -> assertEquals("IllegalStateException: Lookup [category] offers no record for 'Limousine'", reason(run, 7)));
 	}
 
@@ -505,7 +482,7 @@ class SailEngineExecutorH2Test extends AbstractEngineSail {
 														"<lookupDescriptionPick binding=\"category\" rowContaining=\"Bus\" />"));
 		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED,
 												Outcome.PASSED, Outcome.PASSED, Outcome.FAILED),
-										outcomes(run), run.table()),
+										run.outcomes(), run.table()),
 					() -> assertEquals("IllegalStateException: Lookup [category] offers no row containing 'Bus'", reason(run, 7)));
 	}
 
@@ -519,21 +496,6 @@ class SailEngineExecutorH2Test extends AbstractEngineSail {
 	void logoutClearsTheContexts() {
 		EngineRun run = engineString("logout", automation(TestStrategy.Verify, LOGIN, NEW_CLAIM, "<logout />", "<save />"));
 		assertEquals("IllegalStateException: <save/> has no context: navigate to a view first", reason(run, 3));
-	}
-
-	/**
-	 * Wraps interactions in an automation run under Verify, each its own interaction, so a step that throws ends only
-	 * its own interaction.
-	 *
-	 * @param each each interaction's steps
-	 * @return the SAIL
-	 */
-	private static String interactions(String... each) {
-		StringBuilder result = new StringBuilder("<automation uxui=\"desktop\" userAgentType=\"desktop\" testStrategy=\"Verify\" xmlns=\"http://www.skyve.org/xml/sail\">");
-		for (int i = 0; i < each.length; i++) {
-			result.append("<interaction name=\"Test ").append(i).append("\"><method>").append(each[i]).append("</method></interaction>");
-		}
-		return result.append("</automation>").toString();
 	}
 
 	@Test
@@ -575,19 +537,19 @@ class SailEngineExecutorH2Test extends AbstractEngineSail {
 															NEW_UPLOAD_FIXTURE,
 															"<upload binding=\"contentLinkNone\" file=\"sail/files/sail-upload.txt\" />",
 															"<upload binding=\"contentImageNone\" file=\"sail/files/sail-image.png\" />"));
-		assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED), outcomes(run), run.table());
+		assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED), run.outcomes(), run.table());
 	}
 
 	@Test
 	void anUploadTheEngineRefusesFailsOrMeetsItsFailureCheck() {
 		String fixture = LOGIN + NEW_UPLOAD_FIXTURE;
-		EngineRun run = engineString("upload refused", interactions(fixture + "<upload binding=\"contentImageNone\" file=\"sail/files/sail-upload.txt\" />",
+		EngineRun run = engineString("upload refused", interactions("desktop", fixture + "<upload binding=\"contentImageNone\" file=\"sail/files/sail-upload.txt\" />",
 																	fixture + "<upload binding=\"contentImageNone\" file=\"sail/files/sail-upload.txt\" testSuccess=\"false\" /><testFailure />",
 																	fixture + "<upload binding=\"contentLinkNone\" file=\"sail/files/no-such-file.txt\" />"));
 		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.FAILED,
 												Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED,
 												Outcome.PASSED, Outcome.PASSED, Outcome.FAILED),
-										outcomes(run), run.table()),
+										run.outcomes(), run.table()),
 					reasonThat(run, 2, r -> r.contains("expected no error messages after <upload/> to [contentImageNone] but the engine refused: typeMismatch")),
 					reasonThat(run, 9, r -> r.contains("sail/files/no-such-file.txt is not on the test classpath")));
 	}
@@ -595,7 +557,7 @@ class SailEngineExecutorH2Test extends AbstractEngineSail {
 	@Test
 	void eachStepThatCannotBeDoneFailsItsInteractionWithItsReason() {
 		String claim = LOGIN + NEW_CLAIM;
-		EngineRun run = engineString("cannot", interactions(claim + "<dataEnter binding=\"kind\" value=\"Nope\" match=\"code\" />",
+		EngineRun run = engineString("cannot", interactions("desktop", claim + "<dataEnter binding=\"kind\" value=\"Nope\" match=\"code\" />",
 															claim + "<dataEnter binding=\"kind\" value=\"second\" />",
 															claim + "<dataEnter binding=\"kind\" value=\"9\" />",
 															claim + "<dataEnter binding=\"reference\" value=\"x\" match=\"code\" />",
@@ -635,7 +597,7 @@ class SailEngineExecutorH2Test extends AbstractEngineSail {
 															"<testGridRows maxRows=\"0\" />"));
 		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.FAILED, Outcome.PASSED, Outcome.FAILED, Outcome.PASSED,
 												Outcome.PASSED, Outcome.PASSED, Outcome.FAILED, Outcome.FAILED),
-										outcomes(run), run.table()),
+										run.outcomes(), run.table()),
 					reasonThat(run, 1, r -> r.endsWith(": expected the login to fail but it succeeded")),
 					reasonThat(run, 3, r -> r.endsWith(": expected the login error to contain 'locked' but it was: The user name or password is not correct")),
 					reasonThat(run, 7, r -> r.endsWith(": expected at least 2 rows containing 'Taxi' but found 1")),
@@ -660,7 +622,7 @@ class SailEngineExecutorH2Test extends AbstractEngineSail {
 														"<navigateMenu module=\"kitchensink\" item=\"Agent Fixture Categories\" />",
 														"<listGridSelect row=\"0\" />",
 														"<listGridSelect rowContaining=\"Bus\" />"));
-		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.FAILED), outcomes(run), run.table()),
+		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.FAILED), run.outcomes(), run.table()),
 					reasonThat(run, 3, r -> r.contains("Bus")));
 	}
 
@@ -679,7 +641,7 @@ class SailEngineExecutorH2Test extends AbstractEngineSail {
 	void aUsersRegisteredViewRolesAreTheRolesItSignsInWith() {
 		viewRoles(ADMIN, "admin.BasicUser");
 		EngineRun run = engineString("roles", automation(TestStrategy.Assert, LOGIN, NEW_CLAIM));
-		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.FAILED), outcomes(run), run.table()),
+		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.FAILED), run.outcomes(), run.table()),
 					reasonThat(run, 1, r -> r.startsWith("IllegalStateException: The engine refused: ")));
 	}
 
@@ -692,7 +654,7 @@ class SailEngineExecutorH2Test extends AbstractEngineSail {
 																"<login user=\"changer\" password=\"changer\" />",
 																"<testFailure message=\"must change their password\" />",
 																NEW_CLAIM));
-		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.FAILED), outcomes(run), run.table()),
+		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.FAILED), run.outcomes(), run.table()),
 					() -> assertEquals("IllegalStateException: No one is signed in: a <login/> must succeed first", reason(run, 2)));
 	}
 
@@ -710,7 +672,7 @@ class SailEngineExecutorH2Test extends AbstractEngineSail {
 															"<login user=\"guest\" password=\"guest\" />",
 															"<testFailure message=\"public user\" />",
 															NEW_CLAIM));
-		assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.FAILED), outcomes(run), run.table());
+		assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.FAILED), run.outcomes(), run.table());
 	}
 
 	@Test
@@ -740,7 +702,7 @@ class SailEngineExecutorH2Test extends AbstractEngineSail {
 		viewRoles("limited", "admin.BasicUser", "kitchensink.dev");
 		EngineRun run = engineString("roles", automation(TestStrategy.Assert, "<login user=\"limited\" password=\"limited\" />", NEW_CLAIM));
 		String refused = reason(run, 0);
-		assertAll(() -> assertEquals(List.of(Outcome.FAILED, Outcome.NOT_RUN), outcomes(run), run.table()),
+		assertAll(() -> assertEquals(List.of(Outcome.FAILED, Outcome.NOT_RUN), run.outcomes(), run.table()),
 					() -> assertTrue(refused.endsWith("include [kitchensink.dev], which the database does not give them"), refused));
 	}
 
@@ -751,7 +713,7 @@ class SailEngineExecutorH2Test extends AbstractEngineSail {
 															"<login user=\"admin\" password=\"not the password\" />",
 															"<testFailure />",
 															NEW_CLAIM));
-		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.FAILED), outcomes(run), run.table()),
+		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.FAILED), run.outcomes(), run.table()),
 					() -> assertEquals("IllegalStateException: No one is signed in: a <login/> must succeed first", reason(run, 3)));
 	}
 
@@ -774,7 +736,7 @@ class SailEngineExecutorH2Test extends AbstractEngineSail {
 		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED,
 												Outcome.NOT_SUPPORTED, Outcome.FAILED, Outcome.NOT_SUPPORTED, Outcome.FAILED,
 												Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.FAILED),
-										outcomes(run), run.table()),
+										run.outcomes(), run.table()),
 					reasonThat(run, 6, r -> r.endsWith(": expected success but the step before did not run: not yet supported: pause")),
 					reasonThat(run, 8, r -> r.endsWith(": expected a failure but the step before did not run: not yet supported: pause")),
 					reasonThat(run, 12, r -> r.endsWith(": expected success but no one is signed in")));
@@ -782,7 +744,7 @@ class SailEngineExecutorH2Test extends AbstractEngineSail {
 
 	@Test
 	void verifyKeepsWhatEachFailedStepThrew() {
-		EngineRun run = engineString("thrown", interactions(NEW_CLAIM, LOGIN + "<navigateMenu module=\"kitchensink\" item=\"No such item\" />"));
+		EngineRun run = engineString("thrown", interactions("desktop", NEW_CLAIM, LOGIN + "<navigateMenu module=\"kitchensink\" item=\"No such item\" />"));
 		AssertionError failure = Objects.requireNonNull(run.failure(), run.table());
 		Throwable[] suppressed = failure.getSuppressed();
 		assertAll(() -> assertEquals(2, suppressed.length, run.table()),
