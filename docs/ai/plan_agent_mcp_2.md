@@ -613,16 +613,23 @@ phase gate; streams touch only the files they own.
 
 2b:
 
-- [ ] Each of `DialogsFixture`'s questions (once, twice, yes/no, on save, on delete, on rerender) is answered by the
+- [x] Each of `DialogsFixture`'s questions (once, twice, yes/no, on save, on delete, on rerender) is answered by the
       agent through `answer` and by a person through elicitation, with the outcome the browser gives; a pending question
-      refuses `set` with `questionPending`.
-- [ ] A receipt image is attached, saved, observed with its name and size, and downloaded; a file over the cap is refused
-      `tooLarge`; a blocked file name is refused; a signature field is refused.
-- [ ] Every `ConditionsFixture` handler's client-only effect matches SmartClient's, and is cleared at the next server
-      answer.
-- [ ] With access per UX/UI, a desktop-only menu item is refused to an agent and an unlisted one is reached.
-- [ ] A list membership is set to bizIds the candidates give, and refused for one they do not.
-
+      refuses `set` with `questionPending`. *Over MCP with the TS SDK both ways. "Ask Every Run" asks again after each
+      answer, by design. A decline answers `humanDeclined` and nothing runs. Claude Code headless declines the form
+      itself.*
+- [x] A receipt image is attached, saved, observed with its name and size, and downloaded; a file over the cap is refused
+      `tooLarge`; a blocked file name is refused; a signature field is refused. *Over MCP the downloaded bytes were
+      identical. On a stock WildFly listener, `max-post-size` (10,485,760 bytes) refuses a body over it with an HTML 413
+      before `/mcp`, so a file over about 7.8 MB never reaches Skyve's own `tooLarge`, which is pinned in H2 instead.*
+- [x] Every `ConditionsFixture` handler's client-only effect matches SmartClient's, and is cleared at the next server
+      answer. *As decision 53 was confirmed: an override stands in for the widget's condition, and a `<server>`
+      handler on a widget only an override shows is refused `actionNotOffered`. That refusal is pinned in H2 only,
+      because no deployed view has the case.*
+- [x] With access per UX/UI, a desktop-only menu item is refused to an agent and an unlisted one is reached. *Five
+      desktop-only admin documents were refused over MCP. A document that another route reaches in the `agent` UX/UI
+      stays reachable (FOR-MIKE-2b 9).*
+- [x] A list membership is set to bizIds the candidates give, and refused for one they do not.
 2c:
 
 - [ ] The converters and kitchen-sink suites, and admin members 02, 03, 08 and 11, pass through the engine in H2,
@@ -697,6 +704,72 @@ phase gate; streams touch only the files they own.
 - **Not verified:** a cluster, a database other than H2, an interactive client answering a form by hand (the TS SDK
   answered for the person), Run Job Now through the engine (its bizlet schedules real jobs), and SmartClient's own
   behaviour after the P15 fixes beyond the kitchen-sink SAIL suites and S0's browser checks.
+
+### 2b (10 December 2026, branch `agent-2`)
+
+- **Streams.**
+  - S4 `2b-questions` first. Its seam commit moved the policy and hold code into `PolicyGate` and the frame code into
+    `FrameStack`, with no behaviour change. S5 `2b-content` and S6 `2b-client` started from that seam.
+  - Each stream had its own worktree, mirror, full gate and one combined review, then fix rounds.
+  - S5 and S6 merged `agent-2` before their gates, so every merge had only small conflicts.
+- **Reviews at the phase gate.**
+  - The Opus correctness review's blocker said a client-only override must only narrow the server's condition.
+    Checked against SmartClient's server, that premise was wrong: `ViewJSONManipulator` takes those values on
+    purpose. Mike confirmed decision 53 ("match SmartClient exactly"). What remained of the blocker was refusing a
+    `<server>` handler on a widget only an override shows.
+  - The rubric, PR and code-slop reviews found no blocker. Their should-fix items were all taken:
+    - a typed `AgentQuestion`;
+    - SAIL `<upload binding>` mapped to `attach`;
+    - the max-post-size docs corrected (it caps browser uploads too);
+    - plain code in place of callbacks.
+  - Four fix rounds followed, each re-checked by the Opus reviewer with probes:
+    - **Round 1** fixed the reviews' findings: content access in the `agent` UX/UI, membership read access, NUL in
+      file names, and the save right before `attach` stores a file.
+    - **Round 2** applied decision 53 and refused the handler as each action runs.
+    - **Round 3** added the refusal up front, so a person is never asked about a call that is then refused. It also
+      decodes downloaded text in its declared charset.
+    - **Round 4** narrowed the up-front check to widgets an override forces shown. Round 3's version refused a widget
+      that an earlier value of the same call shows.
+    The re-check of round 4 closed with no finding. One limit remains, recorded as FOR-MIKE-2b 14: a single call that
+    reveals a widget by a client-only action and then uses its `human` handler is refused `invisible`, and two calls
+    work.
+- **Refusals red on the final tree**, split across three Sonnet agents in their own mirrors:
+  - questions: 74 of 74;
+  - content: 56 of 56;
+  - client: 33 red and 3 replaced by later reds after decision 53 and round 4.
+  - No mutation survived.
+- **Full gate on the final head.**
+  - 26,924 tests, with no failure and no flake.
+  - 1,607 of 1,610 changed lines are covered. The other 3 cannot be reached: a frame stack read with no frame, whose
+    four callers all need one, and a catch block for a replay's arguments, which `JSON.marshall` wrote so they always
+    read back.
+  - ECJ: 0 new problems against the base.
+  - Sonar: 0 issues on changed lines in Java and JavaScript, apart from one INFO on a whole file, `java.time` in
+    `SmartClientListServlet`, which predates 2b.
+- **Kitchen-sink SAIL in the browsers** on the merged tree, with the desktop bundle rebuilt in the run mirror only:
+  PrimeFaces 8 of 8, SmartClient 9 of 9, the suite 1 of 1 and the scenario 1 of 1.
+- **Real client** (WildFly 41.0.1 at offset 670, demo customer, H2, access control on, one `write` token):
+  - **Tools and Inspector:** 23 tools. MCP Inspector `--strict` shows 0 errors and 21 warnings, all of the "type is
+    an array" kind.
+  - **TS SDK 2.5.0** (2026-07-28, form elicitation):
+    - answered every `DialogsFixture` question both through `answer` and through the form, and three declines ran
+      nothing;
+    - attached a 324,463-byte PNG to a contact, saved it, observed it and downloaded it with an identical SHA-256;
+      a PDF came back as a resource blob and a text file as resource text;
+    - an 8 MiB file was refused by WildFly's 413, and a 7 MiB file's download was refused `tooLarge` (the 1 MiB cap);
+    - saw `ConditionsFixture`'s `clientOverrides` and the refusals that follow them;
+    - saw five desktop-only admin documents refused `security`;
+    - set a membership in order and saved it.
+  - **sdk 1.32.2** (2025-11-25) got `questionPending`, then completed through `answer`.
+  - **Claude Code 2.1.340 headless** attached, saved and downloaded the image, and declined a question's form itself.
+  - The token was revoked (then 401), the server stopped, and no evidence file holds a token.
+- **SAIL engine executor on the kitchen-sink scripts:** PrimeFaces 447 passed of 838 (80 failed, 136 not supported,
+  175 not run); SmartClient 279 of 436 (12, 67, 78). The bizlet questions' steps now pass through `answer`, and the
+  binding uploads through `attach`.
+- **Not verified:**
+  - the up-front handler refusal and Skyve's own `attach` `tooLarge` on a deployed server (H2 only, as above);
+  - a module dropped from `describeSystem` on a deployed server (every demo module has items for agents);
+  - a cluster, a database other than H2, an interactive person answering a form by hand.
 
 ## User validation suggestions
 

@@ -224,7 +224,11 @@ Phase 0 raised these questions for the later phases. Mike answered them before i
     The map is cleared whenever the browser would get a server answer (a rerender, a server handler, an action, a
     save), not on a `set` with no server handler. Conditions are evaluated against the values as of the last such
     answer, as the browser does. PrimeFaces' handling is compared in the phase 2 parity test, which pins the
-    behaviour. Until then the engine refuses them (decision 2 of the phase 0 run).
+    behaviour. Until then the engine refuses them (decision 2 of the phase 0 run). *Confirmed in 2b (Mike, 10 December
+    2026): match SmartClient exactly. The map is per frame. An override stands in for the widget's own condition for
+    an agent's reads and writes, as SmartClient's server takes and sends those values (`ViewJSONManipulator`). A
+    `<server>` handler on a widget that only an override shows is refused `actionNotOffered`, up front and as each
+    action runs, as SmartClient's server refuses it (`ActionAvailability`).*
 54. **The UX/UI name is `agent`.** Downstream projects with a UX/UI of that name rename theirs.
 55. **The engine requires sticky sessions** in a cluster; the per-conversation lock stays in-process.
     *Phase 1b: a token request carries no session cookie, so for token clients the affinity is the `Authorization`
@@ -1230,6 +1234,84 @@ What 2b inherits:
   place is checked for the user's right when it runs, after the person was asked;
 - FOR-MIKE items 1 to 20 of the 2a run (among them the SmartClient grid zoom-out that no longer sends `_s`, and a
   read-only document changed through a zoomIn and the parent's save in both browsers and the engine).
+
+### Phase 2b results
+
+Phase 2b ("Questions, content, client events, the `agent` UX/UI") was built on branch `agent-2` on 10 December 2026,
+to [plan_agent_mcp_2.md](plan_agent_mcp_2.md), whose "AI validation results" give the evidence. Every item of its 2b
+acceptance checklist is met; the notes there say where one is met only in H2.
+
+The final tree:
+- passed 26,924 tests with no failure or flake;
+- covers 1,607 of 1,610 changed lines (the other 3 cannot be reached);
+- has 0 new ECJ problems, and 0 Sonar issues on changed lines in Java and JavaScript (apart from one INFO on a whole
+  file that predates 2b);
+- shows every refusal check red when it is removed.
+
+Four engine fix rounds after the phase-gate reviews were each re-checked by the Opus reviewer with probes. The last
+re-check closed with no finding.
+
+What exists now:
+- **Bizlet questions** for agents (decision 56).
+  - The engine marks its mutating operations askable. A question rolls the call back and is held on the cached
+    conversation as the hold is: bound to the principal, the conversation, the record's lock and 5 minutes. A call
+    that asks answers `questionPending` with a typed `org.skyve.agent.AgentQuestion` (`AgentAnswer.question()`).
+  - The agent answers through the new `answer` tool, which replays the stored call with the answers so far.
+  - Over MCP, a client with form elicitation shows the person a one-field form; a decline answers `humanDeclined` and
+    nothing runs.
+  - A question in `open`, in `postRender` or after the conversation's commit still fails loudly, as does a `human`
+    hold reached after the commit.
+  - The SAIL engine executor answers a question from a step's `confirm`, as the browsers do.
+- **Content fields** (P8).
+  - The observation shows `{fileName, contentType, size}`, never the bytes, and `set` null clears the field.
+  - `attach` stores a base64 file through the checks the browser upload makes, now shared in
+    `org.skyve.impl.web.content.UploadChecks`: size, file name, media kind and content access. It refuses a user who
+    may not save the record, and refuses signatures.
+  - `download` sends an image block only for bytes that carry the format's signature, text decoded in its declared
+    charset as resource text, and anything else as a blob, capped at 1 MiB.
+  - `/mcp` checks the token before it reads the body, and a `write` token may send up to the upload limit. On a stock
+    WildFly, `max-post-size` caps a file at about 7.8 MB; the docs say how to raise it.
+  - Download, report, BizPort and upload actions and background tasks stay refused, with a message that names the
+    kind.
+- **Client-only event actions** emulated per frame (decision 53, confirmed: match SmartClient exactly).
+  - `setDisabled`, `setInvisible`, `toggleDisabled` and `toggleVisibility` act on a record of overrides, with
+    conditions as of the last server answer, and the record is cleared at each server answer.
+  - The observation lists the record as `clientOverrides`.
+  - An override stands in for the widget's own condition. A `<server>` handler on a widget that only an override
+    shows is refused `actionNotOffered`.
+- **The `agent` UX/UI** (decisions 19 and 54).
+  - Admin's router has an `agent` entry, and access is checked for `agent` on the read and write sides, content
+    included.
+  - `describeSystem` drops a module with nothing for agents.
+  - Admin's menu names `agent` wherever it names `external`, so desktop-only items are refused to agents.
+- **The remaining widgets.**
+  - `listMembership` and `checkMembership` are set with bizIds checked against the candidates, at most 500 of them,
+    and the user must be able to read them.
+  - Geometry is set and read as WKT.
+  - Progress bars, blurbs, labels and links appear read-only in the observation as `display`.
+- **23 tools** for a `write` token: 2b added `answer`, `attach` and `download`.
+- **The SAIL engine executor** maps `<upload binding file>` to `attach`. On the kitchen-sink scripts PrimeFaces passes
+  447 of 838 steps and SmartClient 279 of 436; every other step is named with its reason.
+
+It works with the official MCP SDK clients (2.5.0 with form elicitation, 1.32.2), the MCP Inspector (`--strict`: 0
+errors, 21 warnings, all "type is an array") and Claude Code 2.1.340 headless against a deployed server (WildFly
+41.0.1, H2, access control on):
+- a person and the agent each answered every `DialogsFixture` question;
+- a receipt image went in and came back byte for byte;
+- Claude Code attached and downloaded the image, and declined a question's form itself.
+
+What 2c inherits (`/Users/mike/skyve-sail-work/agent-2/KICKOFF-2c.md` has the detail):
+- the executor's question, hold and upload mappings, and the kitchen-sink tables as the start of layer 1;
+- these known limits:
+  - a question during `attach` keeps the file's base64 in the replay until it is answered;
+  - SmartClient checks a handler before it applies the values, and the engine after its trial pass;
+  - one call that reveals a widget by a client-only action and then uses its `human` handler is refused (two calls
+    work);
+  - `get` of an `inverseOne` answers `unsupported`;
+- leads: list grids and `find` check only `canReadDocument`, not a query's aggregate access; `DefaultAgentService`'s
+  question state machine could become a class of its own;
+- FOR-MIKE items 1 to 14 of the 2b run: 13 (`attach` on a transient document) and 14 (the single-call limit) were open
+  at close; 11 and 12 are SmartClient follow-ups for the cockpit.
 
 ### Later phases
 
