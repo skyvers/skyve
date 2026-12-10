@@ -1107,10 +1107,7 @@ public class DefaultAgentService implements AgentService {
 		try {
 			return Objects.requireNonNull(JSON.unmarshall(replay.arguments(), Map.class), "A replay's arguments");
 		}
-		catch (RuntimeException e) {
-			throw e;
-		}
-		catch (Exception e) {
+		catch (Exception e) { // JSON.unmarshall declares Exception; replayOf wrote the text from a map, so it reads back
 			throw new IllegalStateException("A replay's arguments cannot be read", e);
 		}
 	}

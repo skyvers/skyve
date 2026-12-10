@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Test;
 import org.skyve.agent.AgentAnswer;
 import org.skyve.agent.AgentConfirmation;
 import org.skyve.agent.AgentPrincipal;
+import org.skyve.agent.AgentQuestion;
 import org.skyve.agent.AgentService;
 import org.skyve.agent.AgentTool;
 import org.skyve.impl.agent.AgentServiceStaticSingleton;
@@ -258,6 +259,16 @@ class SailEngineMappingH2Test extends AbstractEngineSail {
 		return run.steps().stream().flatMap(step -> step.holds().stream()).map(EngineStepResult.Hold::describe).toList();
 	}
 
+	/**
+	 * Returns the answer of a call that asked a question.
+	 *
+	 * @param question the question
+	 * @return the answer
+	 */
+	private static AgentAnswer asking(AgentQuestion question) {
+		return new AgentAnswer(null, AgentAnswer.QUESTION_PENDING, "Answer", null, null, question);
+	}
+
 	@Test
 	void aDataGridsNewRowAndZoomsAreFramesOfTheConversation() {
 		fake.answer(root(false, R1, R2),
@@ -452,6 +463,28 @@ class SailEngineMappingH2Test extends AbstractEngineSail {
 		EngineRun held = engineString("mapping", automation("<action name=\"Hold\" />"));
 		String reason = held.steps().get(2).reason();
 		assertTrue(Objects.requireNonNull(reason).endsWith("The engine held action again after 5 confirmations: Run Hold?"), held.table());
+	}
+
+	@Test
+	void aCallStillAskingAfterTheMostQuestionsFailsTheStep() {
+		fake.answer(root(false));
+		for (int i = 0; i < 21; i++) {
+			fake.answers.add(asking(new AgentQuestion("q" + i, "Hold", "Go on?", List.of("OK", "CANCEL"), List.of("CANCEL"))));
+		}
+		EngineRun asked = engineString("mapping", automation("<action name=\"Hold\" />"));
+		String reason = asked.steps().get(2).reason();
+		List<String> calls = fake.calls;
+		assertAll(() -> assertTrue(Objects.requireNonNull(reason).endsWith("The engine asked action again after 20 answers: Go on?"), asked.table()),
+					() -> assertEquals("answer q19 OK action {c=c1, confirmed=true, name=Hold}", calls.get(calls.size() - 1)));
+	}
+
+	@Test
+	void aQuestionWithoutTheButtonTheStepChoosesFailsTheStep() {
+		fake.answer(root(false));
+		fake.answers.add(asking(new AgentQuestion("q1", "Hold", "Go on?", List.of("NO"), List.of())));
+		EngineRun asked = engineString("mapping", automation("<action name=\"Hold\" />"));
+		String reason = asked.steps().get(2).reason();
+		assertTrue(Objects.requireNonNull(reason).endsWith("The question has no Yes or OK button: [NO]"), asked.table());
 	}
 
 	@Test

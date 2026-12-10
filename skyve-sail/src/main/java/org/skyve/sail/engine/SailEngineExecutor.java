@@ -2862,7 +2862,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 			AgentConfirmation confirmation = answer.confirmation();
 			AgentQuestion question = answer.question();
 			if (confirmation != null) {
-				held(DELETE.equals(tool) ? HoldKind.DELETE : HoldKind.HUMAN_ACTION, tool, confirmation.title(), confirmation.message(), confirming);
+				held(holdKind(tool), tool, confirmation.title(), confirmation.message(), confirming);
 				if (! confirming) {
 					LOGGER.info("Hold of {} {}", tool, HoldAnswer.DECLINED);
 					return new Called(answer, Declined.NOTHING_RAN);
@@ -2886,6 +2886,16 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 				return new Called(answer, declined);
 			}
 		}
+	}
+
+	/**
+	 * Returns what a hold of a call is: a delete's, or a human action's.
+	 *
+	 * @param tool the held call's tool; never {@code null}
+	 * @return the kind; never {@code null}
+	 */
+	private static @Nonnull HoldKind holdKind(@Nonnull String tool) {
+		return DELETE.equals(tool) ? HoldKind.DELETE : HoldKind.HUMAN_ACTION;
 	}
 
 	/**
