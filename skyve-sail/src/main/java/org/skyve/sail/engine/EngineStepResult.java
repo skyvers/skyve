@@ -51,7 +51,9 @@ public record EngineStepResult(@Nonnull String procedure,
 		/** The engine holds an action tagged {@code @AgentPolicy(human)} (or a call that reaches one) for the person. */
 		HUMAN_ACTION("human action"),
 		/** The view's action asks for confirmation, as a browser's dialog does. */
-		VIEW_CONFIRMATION("view confirmation");
+		VIEW_CONFIRMATION("view confirmation"),
+		/** Application code asks a server-side question ({@code Dialogs.ask}), which the step answers. */
+		QUESTION("question");
 
 		/** What the table calls the kind. */
 		private final String label;
@@ -70,9 +72,12 @@ public record EngineStepResult(@Nonnull String procedure,
 	 * How the script answered a confirmation.
 	 */
 	public enum HoldAnswer {
-		/** The step confirmed it, as a person clicking OK. */
+		/** The step confirmed it, as a person clicking OK (or Yes, for a question). */
 		CONFIRMED,
-		/** The step declined it ({@code confirm="false"}), and what it asked for did not run. */
+		/**
+		 * The step declined it ({@code confirm="false"}), and what it asked for did not run; or, for a question whose
+		 * No goes on, answered No.
+		 */
 		DECLINED
 	}
 

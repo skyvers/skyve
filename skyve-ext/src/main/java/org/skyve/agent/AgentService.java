@@ -130,4 +130,37 @@ public interface AgentService {
 									@Nonnull String id,
 									@Nonnull String tool,
 									@Nonnull Map<String, Object> arguments);
+
+	/**
+	 * Answers, once, a question that application code asked during a call, as the person answered it when a transport
+	 * asked them (MCP form elicitation): the call refused {@code questionPending} with the question
+	 * ({@code pendingQuestion}, {@code asked: true} in its detail), retried by the transport with the answer. An agent
+	 * answers through the {@code answer} tool instead, which names the question by its id alone.
+	 *
+	 * <p>The id must be the principal's pending question on the conversation the call named, unexpired and unused,
+	 * asked by this tool with these arguments (the same names and values, in any order), on the conversation's record
+	 * as it was when the question was asked; anything else, a second use included, is refused
+	 * {@code confirmationExpired}. A code that is not one of the question's buttons that go on is refused
+	 * {@code badRequest}, and the question still waits. Else the question is used up, and the call that asked it runs
+	 * again as {@link #call} would run it, with every answer given to its questions so far; should it ask again, or
+	 * reach an operation that needs the person, it is refused again, as {@link #call} refuses it, for this tool and
+	 * these arguments. A {@code null} code (the person declined) uses the question up and runs nothing: the
+	 * conversation stays as it was before the call that asked, and its observation is answered.
+	 *
+	 * <p>Preconditions and the transactions are as for {@link #call}.
+	 *
+	 * @param principal the agent; never {@code null}
+	 * @param id the pending question's id, as the person's answer carried it back; never {@code null}
+	 * @param code the code of the button the person chose, or {@code null} if they declined to answer
+	 * @param tool the tool's name, as the call that asked named it; never {@code null}
+	 * @param arguments the tool's arguments, as the call that asked gave them; never {@code null}
+	 * @return the result of the call that asked, run again, or a refusal (see {@link AgentAnswer}); never {@code null}
+	 * @throws IllegalStateException if the thread's persistence user is not the principal's user
+	 * @throws RuntimeException any other failure of the tool, which is not a refusal
+	 */
+	@Nonnull AgentAnswer answer(@Nonnull AgentPrincipal principal,
+								@Nonnull String id,
+								@Nullable String code,
+								@Nonnull String tool,
+								@Nonnull Map<String, Object> arguments);
 }

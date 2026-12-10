@@ -9,8 +9,10 @@ import java.util.Objects;
 
 import org.skyve.CORE;
 import org.skyve.EXT;
+import org.skyve.impl.dialog.DialogsStaticSingleton;
 import org.skyve.impl.sail.execution.RunState;
 import org.skyve.impl.util.XMLMetaData;
+import org.skyve.impl.web.WebContainer;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.module.Module;
 import org.skyve.metadata.sail.language.Automation;
@@ -25,6 +27,8 @@ import org.skyve.util.DataBuilder;
 import org.skyve.util.test.SkyveFixture.FixtureType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
 
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
@@ -40,7 +44,10 @@ import modules.admin.domain.UserRole;
  * {@link #sailResource(String)} fails the test as a browser run would.
  *
  * <p>The engine commits its own transactions, so the tables are truncated after each test. The scripts sign in as
- * users that the test makes first with {@link #user(String, String, String...)}.
+ * users that the test makes first with {@link #user(String, String, String...)}. A run asks server-side questions as
+ * the agent service asks them over MCP, on a request (a mock one here) with the request-based dialogs, so that a step's
+ * {@code confirm} answers them; the tests' own dialogs, which answer every question with its positive button, are put
+ * back after the run.
  */
 public abstract class AbstractEngineSail extends AbstractH2TestTruncate {
 	private static final Logger LOGGER = LoggerFactory.getLogger(AbstractEngineSail.class);
@@ -196,16 +203,24 @@ public abstract class AbstractEngineSail extends AbstractH2TestTruncate {
 		executor.useViewRoles(viewRoles);
 		executor.shareRun(new RunState());
 		AssertionError failure = null;
-		for (Automation automation : scenario.getAutomations()) {
-			TestStrategy strategy = testStrategy;
-			executor.useTestStrategy((strategy == null) ? scenario.getEffectiveTestStrategy(automation) : strategy);
-			try {
-				automation.execute(executor);
+		DialogsStaticSingleton.setDefault();
+		WebContainer.setHttpServletRequestResponse(new MockHttpServletRequest("POST", "/mcp"), new MockHttpServletResponse());
+		try {
+			for (Automation automation : scenario.getAutomations()) {
+				TestStrategy strategy = testStrategy;
+				executor.useTestStrategy((strategy == null) ? scenario.getEffectiveTestStrategy(automation) : strategy);
+				try {
+					automation.execute(executor);
+				}
+				catch (AssertionError e) {
+					failure = e;
+					break;
+				}
 			}
-			catch (AssertionError e) {
-				failure = e;
-				break;
-			}
+		}
+		finally {
+			WebContainer.clear();
+			DialogsStaticSingleton.set(new TestDialogs());
 		}
 		EngineRun result = new EngineRun(executor.getResults(), failure);
 		LOGGER.info("SAIL engine run of {}:\n{}", name, result.table());

@@ -80,7 +80,7 @@ class McpConversationH2Test extends AbstractH2TestTruncate {
 	private static final Map<String, Object> FORM_ELICITATION = Map.of("elicitation", Map.of("form", Map.of()));
 	private static final List<String> READ_TOOLS = List.of("describeSystem", "describeDocument", "searchMetadata", "query");
 	private static final List<String> CONVERSATION_TOOLS = List.of("open", "observe", "set", "get", "action", "find", "save", "cancel", DELETE,
-																	"zoomIn", "zoomOut", "add", "remove", "select", "rows", "ok", "attach", "download");
+																	"zoomIn", "zoomOut", "add", "remove", "select", "rows", "ok", "answer", "attach", "download");
 
 	private User superUser;
 	private boolean addedAgentRole;
@@ -143,7 +143,7 @@ class McpConversationH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
-	 * A write token lists the read tools and the eighteen conversation tools, and can still call a read tool.
+	 * A write token lists the read tools and the nineteen conversation tools, and can still call a read tool.
 	 */
 	@Test
 	void aWriteTokenListsEveryTool() throws Exception {

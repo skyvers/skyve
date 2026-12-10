@@ -184,6 +184,8 @@ public class McpServlet extends HttpServlet {
 	private static final String INPUT_RESPONSES = "inputResponses";
 	/** The key of the one input request, and of the boolean field of its form: the person's confirmation. */
 	private static final String CONFIRM = "confirm";
+	/** The key of the one input request, and of the enumerated field of its form: the person's answer to a question. */
+	private static final String ANSWER = "answer";
 	/** The member of an elicitation's answer saying what the person did. */
 	private static final String ACTION = "action";
 	/** The elicitation answer of a person who accepted the form. */
@@ -591,6 +593,13 @@ public class McpServlet extends HttpServlet {
 	 * MCP's multi round-trip pattern says. An answer with no {@code requestState} answers nothing the server asked, so
 	 * the call is made afresh, but malformed {@code inputResponses} are refused with or without one.
 	 *
+	 * <p>A call whose application code asked a question ({@value AgentRefusal#QUESTION_PENDING}, {@code asked}) is
+	 * answered {@code input_required} the same way, with a form of the question's choices ({@link #questionRequired});
+	 * the retry carrying the person's choice runs the call again through {@link AgentService#answer}, and a decline or
+	 * cancel uses the question up through it, with no code, and is refused {@value #HUMAN_DECLINED}, leaving the
+	 * conversation as it was before the call. A client that cannot be asked gets the refusal, with the question, and
+	 * answers it with the {@code answer} tool.
+	 *
 	 * @param params the request's params; must not be {@code null}
 	 * @param service the agent service; must not be {@code null}
 	 * @param principal the authenticated agent; must not be {@code null}
@@ -617,20 +626,27 @@ public class McpServlet extends HttpServlet {
 			throw new McpError(HttpServletResponse.SC_OK, McpError.INVALID_PARAMS, "The requestState must be a string", null);
 		}
 		String requestState = (String) state;
-		PersonsAnswer personsAnswer = personsAnswer(params.get(INPUT_RESPONSES));
+		Object inputResponses = params.get(INPUT_RESPONSES);
+		PersonsAnswer personsAnswer = personsAnswer(inputResponses);
+		QuestionAnswer questionAnswer = questionAnswer(inputResponses);
 
 		AgentAnswer answer;
-		if ((requestState != null) && (personsAnswer == PersonsAnswer.DECLINED)) {
+		if ((requestState != null) && (questionAnswer != null)) {
+			begin(principal);
+			String chosen = questionAnswer.code();
+			answer = service.answer(principal, requestState, chosen, name, argumentMap);
+			if (chosen == null) {
+				// the question is used up and nothing ran, whatever the service answered
+				LOGGER.info("MCP tools/call {}: the person did not answer its question", name);
+				answer = new AgentAnswer(null, HUMAN_DECLINED, "The person did not answer the question of the " + name + ", so nothing was changed");
+			}
+		}
+		else if ((requestState != null) && (personsAnswer == PersonsAnswer.DECLINED)) {
 			LOGGER.info("MCP tools/call {}: the person did not confirm it", name);
 			answer = new AgentAnswer(null, HUMAN_DECLINED, "The person did not confirm the " + name + ", so nothing was changed");
 		}
 		else {
-			// authenticate ended its transaction: the tool runs in another, as the principal's user, which the
-			// request rolls back (see post)
-			AbstractPersistence persistence = AbstractPersistence.get();
-			persistence.evictAllCached();
-			persistence.begin();
-			persistence.setUser(principal.user());
+			begin(principal);
 			answer = ((requestState != null) && (personsAnswer == PersonsAnswer.CONFIRMED)) ?
 						service.confirm(principal, requestState, name, argumentMap) :
 						service.call(principal, name, argumentMap);
@@ -639,10 +655,17 @@ public class McpServlet extends HttpServlet {
 		String code = answer.code();
 		if (code != null) {
 			AgentConfirmation confirmation = answer.confirmation();
-			if ((confirmation != null) && formElicitation(params)) {
-				return inputRequired(confirmation);
+			Map<String, Object> detail = answer.detail();
+			if (formElicitation(params)) {
+				if (confirmation != null) {
+					return inputRequired(confirmation);
+				}
+				Map<?, ?> asked = asked(detail);
+				if (asked != null) {
+					return questionRequired(asked);
+				}
 			}
-			return refusal(code, Objects.requireNonNull(answer.message()), answer.detail());
+			return refusal(code, Objects.requireNonNull(answer.message()), detail);
 		}
 		Map<String, Object> result = new LinkedHashMap<>();
 		Map<String, Object> structured = answer.result();
@@ -703,6 +726,36 @@ public class McpServlet extends HttpServlet {
 	}
 
 	/**
+	 * Begins the transaction a tool runs in: authenticate ended its transaction, so the tool runs in another, as the
+	 * principal's user, which the request rolls back (see {@link #post}).
+	 *
+	 * @param principal the authenticated agent; must not be {@code null}
+	 */
+	private static void begin(@Nonnull AgentPrincipal principal) {
+		AbstractPersistence persistence = AbstractPersistence.get();
+		persistence.evictAllCached();
+		persistence.begin();
+		persistence.setUser(principal.user());
+	}
+
+	/**
+	 * Returns the question a call asked, from its refusal's detail: the {@value AgentRefusal#PENDING_QUESTION_KEY} of a
+	 * {@value AgentRefusal#QUESTION_PENDING} whose {@value AgentRefusal#ASKED_KEY} is {@code true}. A call refused
+	 * because an earlier call's question waits is not asked about here: its retry would not be the call that asked.
+	 *
+	 * @param detail the refusal's detail, or {@code null} for none
+	 * @return the question, or {@code null} if the call asked none
+	 */
+	private static @Nullable Map<?, ?> asked(@Nullable Map<String, Object> detail) {
+		if ((detail != null) &&
+				Boolean.TRUE.equals(detail.get(AgentRefusal.ASKED_KEY)) &&
+				(detail.get(AgentRefusal.PENDING_QUESTION_KEY) instanceof Map<?, ?> question)) {
+			return question;
+		}
+		return null;
+	}
+
+	/**
 	 * What a retry's {@code inputResponses} say the person answered to the confirmation's form.
 	 */
 	private enum PersonsAnswer {
@@ -736,6 +789,49 @@ public class McpServlet extends HttpServlet {
 		if (response == null) {
 			return PersonsAnswer.NONE;
 		}
+		Map<?, ?> fields = accepted(response);
+		boolean confirmed = (fields != null) && Boolean.TRUE.equals(fields.get(CONFIRM));
+		return confirmed ? PersonsAnswer.CONFIRMED : PersonsAnswer.DECLINED;
+	}
+
+	/**
+	 * A person's answer to a question's form: the code of the button they chose, or {@code null} if they declined,
+	 * cancelled, or accepted the form without choosing one.
+	 *
+	 * @param code the button's code, or {@code null} for no answer
+	 */
+	private record QuestionAnswer(@Nullable String code) {}
+
+	/**
+	 * Reads the person's answer to a question's form from a retry's {@code inputResponses}: the elicitation result
+	 * under {@value #ANSWER}, as {@link #personsAnswer} reads a confirmation's.
+	 *
+	 * @param inputResponses the retry's {@code inputResponses}, or {@code null} if it has none
+	 * @return the answer, or {@code null} if the retry answers no question
+	 * @throws McpError {@link McpError#INVALID_PARAMS} as {@link #personsAnswer} throws it
+	 */
+	private static @Nullable QuestionAnswer questionAnswer(@Nullable Object inputResponses) throws McpError {
+		if (! (inputResponses instanceof Map<?, ?> responses)) {
+			// a malformed one is refused by personsAnswer
+			return null;
+		}
+		Object response = responses.get(ANSWER);
+		if (response == null) {
+			return null;
+		}
+		Map<?, ?> fields = accepted(response);
+		return new QuestionAnswer(((fields != null) && (fields.get(ANSWER) instanceof String code)) ? code : null);
+	}
+
+	/**
+	 * Reads one elicitation result, {@code {"action": "accept" | "decline" | "cancel", "content": {...}}}.
+	 *
+	 * @param response the result; must not be {@code null}
+	 * @return the form's fields if the person accepted it with some, else {@code null}
+	 * @throws McpError {@link McpError#INVALID_PARAMS} if it is not an object, has no action the protocol defines, or
+	 * 			has content that is not an object
+	 */
+	private static @Nullable Map<?, ?> accepted(@Nonnull Object response) throws McpError {
 		// Set.of refuses to look for null, so the action is checked to be a string first
 		if ((! (response instanceof Map<?, ?> result)) ||
 				(! (result.get(ACTION) instanceof String action)) ||
@@ -746,8 +842,7 @@ public class McpServlet extends HttpServlet {
 		if ((content != null) && (! (content instanceof Map<?, ?>))) {
 			throw malformedResponses();
 		}
-		boolean confirmed = ACCEPT.equals(action) && (content instanceof Map<?, ?> fields) && Boolean.TRUE.equals(fields.get(CONFIRM));
-		return confirmed ? PersonsAnswer.CONFIRMED : PersonsAnswer.DECLINED;
+		return (ACCEPT.equals(action) && (content instanceof Map<?, ?> fields)) ? fields : null;
 	}
 
 	/**
@@ -805,6 +900,45 @@ public class McpServlet extends HttpServlet {
 		result.put(RESULT_TYPE, "input_required");
 		result.put("inputRequests", Map.of(CONFIRM, request));
 		result.put(REQUEST_STATE, confirmation.id());
+		return result;
+	}
+
+	/**
+	 * Answers a call that asked a question as a request for the person's answer: {@code input_required} with one
+	 * {@code elicitation/create} form, whose message is the question, of one required choice titled with the record the
+	 * call was on, among the question's buttons that go on (one that ends the call is the form's decline), and the
+	 * pending question's id as the {@code requestState} for the client to send back with the person's answer.
+	 *
+	 * @param question the pending question, as the refusal's detail holds it; must not be {@code null}
+	 * @return a new mutable result; never {@code null}
+	 */
+	private static @Nonnull Map<String, Object> questionRequired(@Nonnull Map<?, ?> question) {
+		List<Object> choices = new ArrayList<>();
+		if (question.get("buttons") instanceof List<?> buttons) {
+			choices.addAll(buttons);
+		}
+		if (question.get("aborts") instanceof List<?> aborts) {
+			choices.removeAll(aborts);
+		}
+		Map<String, Object> field = new LinkedHashMap<>();
+		field.put(TYPE, "string");
+		field.put("title", question.get("title"));
+		field.put("enum", choices);
+		Map<String, Object> schema = new LinkedHashMap<>();
+		schema.put(TYPE, "object");
+		schema.put("properties", Map.of(ANSWER, field));
+		schema.put("required", List.of(ANSWER));
+		Map<String, Object> elicitation = new LinkedHashMap<>();
+		elicitation.put("mode", FORM);
+		elicitation.put(MESSAGE, question.get(MESSAGE));
+		elicitation.put("requestedSchema", schema);
+		Map<String, Object> request = new LinkedHashMap<>();
+		request.put(METHOD, ELICITATION + "/create");
+		request.put(PARAMS, elicitation);
+		Map<String, Object> result = new LinkedHashMap<>();
+		result.put(RESULT_TYPE, "input_required");
+		result.put("inputRequests", Map.of(ANSWER, request));
+		result.put(REQUEST_STATE, question.get(ID));
 		return result;
 	}
 

@@ -1272,8 +1272,8 @@ flowchart LR
   type (`AgentValues`), never display text. A read's transaction is the caller's, which rolls it back.
 - **The conversation tools** (`write` scope) — `open`, `observe`, `set` (one binding or an ordered list, all or nothing;
   a cell of an inline grid by `grid` and `row`), `get`, `action`, `find`, `save`, `ok`, `cancel` and `delete`, the
-  grid and zoom tools `rows`, `select`, `add`, `remove`, `zoomIn` and `zoomOut`, and the file tools `attach` and
-  `download`, defined with their JSON schemas in
+  grid and zoom tools `rows`, `select`, `add`, `remove`, `zoomIn` and `zoomOut`, `answer`, and the file tools `attach`
+  and `download`, defined with their JSON schemas in
   `AgentTools` and run by `ConversationEngine` (skyve-web, package-private). The engine drives a view as a browser
   would, with the view as the guard: `ViewGuard` (skyve-core) records what the view shows, hides and disables, with each
   field's label, help and group titles; `ActionAvailability.isDirectlyReachable` decides which actions the view offers;
@@ -1363,7 +1363,7 @@ flowchart LR
   will be asked, or that only the person can run it in Skyve.
 - **`AgentWebContext` and `AgentConversations`** (skyve-web) — a conversation is an `AgentWebContext`, an
   `AbstractWebContext` with no HTTP session: it keeps growls and messages as text, refuses background tasks, holds
-  the principal key that opened it and a pending confirmation, and its `cacheConversationAndCycleTransaction()` keeps
+  the principal key that opened it, a pending confirmation and a pending question, and its `cacheConversationAndCycleTransaction()` keeps
   it in the agents' cache, never the browser's. `AgentConversations` keeps them serialised in the `agentConversations`
   Ehcache (`UtilImpl.AGENT_CONVERSATION_CACHE`, the required `state.agentConversations` of `skyve.json`), keyed by the
   conversation's key; only the principal key that opened one may resume it (anything else is `conversationEnded`). An
@@ -1389,6 +1389,24 @@ flowchart LR
   again with those operations allowed, so the confirmation is used up whatever the call answers; another `human` action
   the call then reaches is held in turn. Nothing withdraws it otherwise: a person's decline, which the transport answers
   itself, leaves it until it expires. A transport that cannot ask the person never shows the id.
+- **Questions** — the engine asks application code's questions (`Dialogs.ask`) as SmartClient does: `set`, `action`,
+  `save`, `ok`, `delete`, `add`, `remove`, `select` and `zoomOut` mark the request askable
+  (`DialogsProtocol.markAskable`), and the engine unmarks it before the observation and `postRender`, when it opens a
+  list grid's record (a form load), and in `AgentWebContext.cacheConversationAndCycleTransaction()` (what was committed
+  cannot be rolled back), so a question there fails loudly (`IllegalStateException`). Each conversation call unmarks and
+  clears the answers at its start and end. `DefaultAgentService` catches the `QuestionException` by the cause chain
+  (application code may wrap it), rolls the call back, and stores a `PendingQuestion` on a re-read copy of the cached
+  conversation, as a hold is stored: the client call's tool and argument digest, the root record's bizId and optimistic
+  lock, 5 minutes, single use, the replay (the call that asked, its arguments as JSON, and the answers so far, as
+  `DialogsProtocol.Answer`s), the runs the person confirmed for it, and what was asked (title from the engine's current
+  frame, message as text, buttons, the ones that end the call). It answers `questionPending` with the question
+  (`asked: true`), and the observation shows it. While it waits only `observe`, `get`, `find`, `rows`, `cancel` (which
+  drops it) and its answer run; anything else is refused `questionPending` (`asked: false`). The agent answers with the
+  `answer` tool (by id); a transport answers for the person with `AgentService.answer`, which also checks the tool and
+  arguments of the call it retries. Either uses the question up, then sets every answer on the request
+  (`DialogsProtocol.setAnswers`, which `DefaultDialogs` reads before the browsers' `_q` parameter) and runs the stored
+  call again; an answer that declines (none, or a button that ends the call) runs nothing. A hold raised in a replay,
+  and a question in a confirmed replay, carry the replay and the confirmed runs, so nothing is asked twice.
 - **`McpServlet`** (skyve-web, `/mcp`) — the Model Context Protocol's Streamable HTTP transport with JSON answers, for
   both protocol eras on one endpoint (revision 2026-07-28, and 2025-03-26 to 2025-11-25 through `initialize`). It is
   stateless towards clients: Spring Security gives `/mcp` a chain of its own (`mcpFilterChain`, before the main chain)
@@ -1405,10 +1423,13 @@ flowchart LR
   detail's members. A held call is asked of the person through MCP's multi round-trip form elicitation when the request
   is of revision 2026-07-28 and declares form elicitation: `input_required` with one boolean field and the
   confirmation's id as `requestState`, its message naming the operation and the record; the retry's `accept` with `true`
-  calls `confirm`, any other answer is refused `humanDeclined` without calling the service. A `download` result's
-  base64 `data` is taken out of the structured content and sent as a second content block: an `image` block for PNG,
-  JPEG, GIF and WebP, otherwise an embedded `resource` with a `skyve:content/<binding>/<file name>` URI and a `blob`
-  (the server declares no `resources` capability: the URI names the file and cannot be read). The request's own
+  calls `confirm`, any other answer is refused `humanDeclined` without calling the service. A question is asked the same
+  way: `input_required` with one string field whose `enum` is the buttons that go on, titled with the record, and the
+  question's id as `requestState`; the retry's choice calls `AgentService.answer`, and a decline, cancel or acceptance
+  without a choice uses the question up through it and is refused `humanDeclined`. A `download` result's base64
+  `data` is taken out of the structured content and sent as a second content block: an `image` block for PNG, JPEG,
+  GIF and WebP, otherwise an embedded `resource` with a `skyve:content/<binding>/<file name>` URI and a `blob` (the
+  server declares no `resources` capability: the URI names the file and cannot be read). The request's own
   transaction ends in a rollback (a conversation tool has already ended it); only the token's last use and a
   conversation's own work are written. An unexpected failure answers a logged reference, never its message.
 - **Tokens** — `admin.AgentToken` rows, issued by the user (`admin.AgentUser`) with the scope `read` or `write`, shown

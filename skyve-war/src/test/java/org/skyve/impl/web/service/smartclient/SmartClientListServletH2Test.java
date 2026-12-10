@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -26,9 +27,11 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.SortedMap;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.skyve.EXT;
 import org.junit.jupiter.api.AfterEach;
@@ -83,6 +86,7 @@ import modules.test.domain.TestDocument;
 class SmartClientListServletH2Test extends AbstractSkyveTest {
 	private static final String DATASOURCE = "test_AllAttributesPersistent";
 	private static final String CONTACTS_DATASOURCE = "admin_qContacts";
+	private static final String CHANGED_BY_ANOTHER_REQUEST = "changed by another request";
 
 	/**
 	 * Build the test user's menus as login does; the menus are what grant list (aggregate) access.
@@ -344,7 +348,7 @@ class SmartClientListServletH2Test extends AbstractSkyveTest {
 	@Test
 	void aViewConversationWithoutPersistenceIsAnUnexpectedError() throws Exception {
 		RequestBuilder request = newRequest(u);
-		String webId = request.cacheConversationWithoutPersistence(AllAttributesPersistent.newInstance());
+		String webId = request.cacheConversation(AllAttributesPersistent.newInstance(), null);
 
 		CapturedResponse response = service(request
 				.param("_operationType", Operation.fetch.toString())
@@ -353,6 +357,183 @@ class SmartClientListServletH2Test extends AbstractSkyveTest {
 				.param(AbstractWebContext.CONTINUE_CONVERSATION, "true")).doGet();
 
 		assertUnexpectedFetchError(response.body());
+	}
+
+	/**
+	 * A list grid in an edit view sends the view's conversation with its fetch, which reads it but does not change it.
+	 * So a change another request caches while the fetch runs (as a lookup's New does) is still there afterwards.
+	 */
+	@Test
+	void aFetchWithTheViewsConversationKeepsAChangeAnotherRequestCachedMeanwhile() throws Exception {
+		RequestBuilder request = newRequest(u);
+		String webId = request.cacheConversation(Contact.newInstance(), null);
+
+		CapturedResponse response = service(request
+				.param("_operationType", Operation.fetch.toString())
+				.param("_dataSource", CONTACTS_DATASOURCE)
+				.param(AbstractWebContext.CONTEXT_NAME, webId)
+				.param("_startRow", "0")
+				.whenRead("_startRow", () -> cacheAChange(webId))).doPost();
+
+		assertSuccessfulFetch(response.body());
+		assertEquals(CHANGED_BY_ANOTHER_REQUEST, cachedContact(webId).getName());
+	}
+
+	/**
+	 * A fetch in the view's conversation (a lookup's pick list, or a list grid that continues it) runs in its
+	 * persistence but changes nothing the next request needs, so it too keeps a change another request caches meanwhile.
+	 */
+	@Test
+	void aFetchInTheViewsConversationKeepsAChangeAnotherRequestCachedMeanwhile() throws Exception {
+		RequestBuilder request = newRequest(u);
+		String webId = request.cacheConversation(Contact.newInstance(), AbstractPersistence.get());
+
+		CapturedResponse response = service(request
+				.param("_operationType", Operation.fetch.toString())
+				.param("_dataSource", CONTACTS_DATASOURCE)
+				.param(AbstractWebContext.CONTEXT_NAME, webId)
+				.param(AbstractWebContext.CONTINUE_CONVERSATION, "")
+				.param("_startRow", "0")
+				.whenRead("_startRow", () -> cacheAChange(webId))).doPost();
+
+		assertSuccessfulFetch(response.body());
+		assertEquals(CHANGED_BY_ANOTHER_REQUEST, cachedContact(webId).getName());
+	}
+
+	/**
+	 * A row flagged in the view's conversation is the conversation's own bean when the view shows it, so the
+	 * conversation is cached with the flag.
+	 */
+	@Test
+	void aFlagInTheViewsConversationIsCachedWithIt() throws Exception {
+		Contact contact = saveContact("list-conversation-flag");
+		RequestBuilder request = newRequest(u);
+		String webId = request.cacheConversation(contact, AbstractPersistence.get());
+
+		CapturedResponse response = service(request
+				.withCsrfToken()
+				.param("_operationType", Operation.update.toString())
+				.param("_dataSource", CONTACTS_DATASOURCE)
+				.param(AbstractWebContext.CONTEXT_NAME, webId)
+				.param(AbstractWebContext.CONTINUE_CONVERSATION, "")
+				.param(Bean.DOCUMENT_ID, contact.getBizId())
+				.param(PersistentBean.FLAG_COMMENT_NAME, "flagged in the view")).doPost();
+
+		String body = response.body();
+		assertTrue(body.startsWith("{\"response\":{\"status\":0"), body);
+		assertEquals("flagged in the view", cachedContact(webId).getBizFlagComment());
+		assertEquals("flagged in the view", storedFlagComment(contact));
+	}
+
+	/**
+	 * A flag in the view's conversation changes it, but another request cached the conversation while the flag ran: the
+	 * flag fails and is rolled back, and the other request's conversation is kept.
+	 */
+	@Test
+	void aFlagInTheViewsConversationFailsWhenAnotherRequestCachedItMeanwhile() throws Exception {
+		Contact contact = saveContact("list-conversation-flag-refused");
+		RequestBuilder request = newRequest(u);
+		String webId = request.cacheConversation(contact, AbstractPersistence.get());
+
+		CapturedResponse response = service(request
+				.withCsrfToken()
+				.param("_operationType", Operation.update.toString())
+				.param("_dataSource", CONTACTS_DATASOURCE)
+				.param(AbstractWebContext.CONTEXT_NAME, webId)
+				.param(AbstractWebContext.CONTINUE_CONVERSATION, "")
+				.param(Bean.DOCUMENT_ID, contact.getBizId())
+				.param(PersistentBean.FLAG_COMMENT_NAME, "flagged in the view")
+				.whenRead(PersistentBean.FLAG_COMMENT_NAME, () -> cacheAChange(webId))).doPost();
+
+		String body = response.body();
+		assertTrue(body.startsWith("{\"response\":{\"status\":-1"), body);
+		assertUnexpectedError(body);
+		Contact cached = cachedContact(webId);
+		assertEquals(CHANGED_BY_ANOTHER_REQUEST, cached.getName());
+		assertNull(cached.getBizFlagComment());
+		assertNull(storedFlagComment(contact));
+	}
+
+	/**
+	 * A row removed in the view's conversation is removed in its persistence, so the conversation is cached with it; and
+	 * when another request cached the conversation meanwhile, the remove fails and is rolled back, and the other
+	 * request's conversation is kept.
+	 */
+	@Test
+	void aRemoveInTheViewsConversationIsKeptOnlyWhenNoOtherRequestCachedItMeanwhile() throws Exception {
+		Contact removed = saveContact("list-conversation-remove");
+		Contact kept = saveContact("list-conversation-remove-refused");
+		RequestBuilder request = newRequest(u);
+		String webId = request.cacheConversation(Contact.newInstance(), AbstractPersistence.get());
+
+		CapturedResponse response = service(request
+				.withCsrfToken()
+				.param("_operationType", Operation.remove.toString())
+				.param("_dataSource", CONTACTS_DATASOURCE)
+				.param(AbstractWebContext.CONTEXT_NAME, webId)
+				.param(AbstractWebContext.CONTINUE_CONVERSATION, "")
+				.param(Bean.DOCUMENT_ID, removed.getBizId())).doPost();
+		assertEquals("{\"response\":{\"status\":0}}", response.body());
+		assertEquals(0, storedContacts(removed));
+
+		RequestBuilder refused = newRequest(u);
+		String refusedWebId = refused.cacheConversation(Contact.newInstance(), AbstractPersistence.get());
+		CapturedResponse failed = service(refused
+				.withCsrfToken()
+				.param("_operationType", Operation.remove.toString())
+				.param("_dataSource", CONTACTS_DATASOURCE)
+				.param(AbstractWebContext.CONTEXT_NAME, refusedWebId)
+				.param(AbstractWebContext.CONTINUE_CONVERSATION, "")
+				.param("_tagId", "null")
+				.param(Bean.DOCUMENT_ID, kept.getBizId())
+				.whenRead("_tagId", () -> cacheAChange(refusedWebId))).doPost();
+		String body = failed.body();
+		assertTrue(body.startsWith("{\"response\":{\"status\":-1"), body);
+		assertUnexpectedError(body);
+		assertEquals(CHANGED_BY_ANOTHER_REQUEST, cachedContact(refusedWebId).getName());
+		assertEquals(1, storedContacts(kept));
+	}
+
+	/**
+	 * Returns how many contacts with a contact's bizId are stored, counted with SQL in a new persistence.
+	 */
+	private int storedContacts(Contact contact) {
+		AbstractPersistence persistence = AbstractPersistence.get();
+		persistence.setUser(u);
+		persistence.begin();
+		Number count = persistence.newSQL("select count(1) from ADM_Contact where bizId = :bizId")
+									.putParameter(Bean.DOCUMENT_ID, contact.getBizId(), false)
+									.scalarResult(Number.class);
+		return Objects.requireNonNull(count).intValue();
+	}
+
+	/**
+	 * Does what another request on the conversation does: restores it, changes its bean and caches it.
+	 */
+	private static void cacheAChange(String webId) {
+		AbstractWebContext other = Objects.requireNonNull(StateUtil.getCachedConversation(webId, null));
+		((Contact) other.getCurrentBean()).setName(CHANGED_BY_ANOTHER_REQUEST);
+		StateUtil.commitAndCacheConversation(other);
+	}
+
+	/**
+	 * Returns the current bean of the conversation as it is cached now.
+	 */
+	private static Contact cachedContact(String webId) {
+		return (Contact) Objects.requireNonNull(StateUtil.getCachedConversation(webId, null)).getCurrentBean();
+	}
+
+	/**
+	 * Returns a contact's flag comment as it is stored, read with SQL (contacts are in the shared cache) in a new
+	 * persistence (the servlet closed the one it left on the thread).
+	 */
+	private String storedFlagComment(Contact contact) {
+		AbstractPersistence persistence = AbstractPersistence.get();
+		persistence.setUser(u);
+		persistence.begin();
+		return persistence.newSQL("select bizFlagComment from ADM_Contact where bizId = :bizId")
+							.putParameter(Bean.DOCUMENT_ID, contact.getBizId(), false)
+							.scalarResult(String.class);
 	}
 
 	@Test
@@ -693,6 +874,7 @@ class SmartClientListServletH2Test extends AbstractSkyveTest {
 
 	private static final class RequestBuilder {
 		private final Map<String, String[]> parameters = new LinkedHashMap<>();
+		private final Map<String, Runnable> readHooks = new HashMap<>();
 		// the session keeps its attributes, as a container's does, so its CSRF token stays the same
 		private final Map<String, Object> attributes = new HashMap<>();
 		private final HttpSession session = mock(HttpSession.class);
@@ -718,14 +900,25 @@ class SmartClientListServletH2Test extends AbstractSkyveTest {
 		}
 
 		/**
-		 * Caches a conversation without persistence in this request's session on a bean.
+		 * Runs another request's work when the servlet reads a parameter, once: after it has read the conversation and
+		 * before it ends, so that the two requests overlap without timing.
+		 */
+		private RequestBuilder whenRead(String name, Runnable otherRequest) {
+			readHooks.put(name, otherRequest);
+			return this;
+		}
+
+		/**
+		 * Caches a conversation in this request's session on a bean, as a previous request leaves it.
 		 *
+		 * @param conversation	The conversation's persistence, or null for none.
 		 * @return	The conversation's web id, which the client sends with the request.
 		 */
-		private String cacheConversationWithoutPersistence(Bean bean) {
+		private String cacheConversation(Bean bean, AbstractPersistence conversation) {
 			HttpServletRequest request = mock(HttpServletRequest.class);
 			when(request.getSession(false)).thenReturn(session);
 			SmartClientWebContext webContext = new SmartClientWebContext(UUID.randomUUID().toString(), request);
+			webContext.setConversation(conversation);
 			webContext.setCurrentBean(bean);
 			webContext.cacheConversationAndCycleTransaction();
 			return webContext.getWebId();
@@ -748,6 +941,18 @@ class SmartClientListServletH2Test extends AbstractSkyveTest {
 			for (Map.Entry<String, String[]> entry : parameters.entrySet()) {
 				when(request.getParameter(entry.getKey())).thenReturn(entry.getValue()[0]);
 				when(request.getParameterValues(entry.getKey())).thenReturn(entry.getValue());
+			}
+			for (Map.Entry<String, Runnable> hook : readHooks.entrySet()) {
+				String name = hook.getKey();
+				String value = parameters.get(name)[0];
+				Runnable otherRequest = hook.getValue();
+				AtomicBoolean ran = new AtomicBoolean();
+				when(request.getParameter(name)).thenAnswer(i -> {
+					if (! ran.getAndSet(true)) {
+						otherRequest.run();
+					}
+					return value;
+				});
 			}
 			return request;
 		}

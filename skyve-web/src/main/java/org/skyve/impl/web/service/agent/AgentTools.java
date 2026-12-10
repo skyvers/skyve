@@ -10,6 +10,7 @@ import java.util.Set;
 import org.skyve.agent.AgentPrincipal;
 import org.skyve.agent.AgentScope;
 import org.skyve.agent.AgentTool;
+import org.skyve.dialog.Question.Button;
 import org.skyve.domain.Bean;
 import org.skyve.metadata.SortDirection;
 import org.skyve.metadata.controller.AgentPolicy;
@@ -18,7 +19,7 @@ import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 
 /**
- * The agent service's tool registry: the four read tools and the eighteen conversation tools with their JSON Schemas, the
+ * The agent service's tool registry: the four read tools and the nineteen conversation tools with their JSON Schemas, the
  * instructions a transport gives an agent, and the reading of a call's arguments, which refuses anything a tool's
  * input schema does not allow.
  *
@@ -69,6 +70,8 @@ final class AgentTools {
 	static final String ATTACH = "attach";
 	/** The conversation tool that answers a content field's file. */
 	static final String DOWNLOAD = "download";
+	/** The conversation tool that answers the question a call asked, and runs that call again. */
+	static final String ANSWER = "answer";
 
 	// the names of arguments and of the fields of results, which the tools share
 	/** The argument or result field {@value}. */
@@ -141,7 +144,7 @@ final class AgentTools {
 	static final String LENGTH_KEY = "length";
 	/** The result field {@value}. */
 	static final String SCALE_KEY = "scale";
-	/** The result field {@value}, an enumeration value's code. */
+	/** The result field {@value}, an enumeration value's code; and the argument of {@value #ANSWER}, a button's code. */
 	static final String CODE_KEY = "code";
 	/** The result field {@value}. */
 	static final String HIDDEN_KEY = "hidden";
@@ -250,6 +253,14 @@ final class AgentTools {
 	static final String LIST_REPEATER_KIND = "listRepeater";
 	/** The kind of a grid that is a tree grid, a list grid whose rows have parents. */
 	static final String TREE_GRID_KIND = "treeGrid";
+	/** The argument of {@value #ANSWER}, and the result field {@value} of a pending question: the question's id. */
+	static final String ID_KEY = "id";
+	/** The result field {@value} of a pending question: what it asks, as plain text. */
+	static final String MESSAGE_KEY = "message";
+	/** The result field {@value} of a pending question: its buttons' codes, in order. */
+	static final String BUTTONS_KEY = "buttons";
+	/** The result field {@value} of a pending question: the codes of its buttons that end the call with nothing run. */
+	static final String ABORTS_KEY = "aborts";
 
 	/** The JSON Schema keyword that names a value's types. */
 	private static final String SCHEMA_TYPE = "type";
@@ -350,7 +361,12 @@ final class AgentTools {
 										"Call cancel when you are done with a conversation, as each token keeps at most " +
 										AgentConversations.MAX_PER_PRINCIPAL + " open, forgetting the oldest. A refusal " +
 										"of notOnView also means that the field is not yours to see, and " +
-										"conversationEnded that you must open the record again.";
+										"conversationEnded that you must open the record again. A call whose " +
+										"application code asks a question is refused questionPending with the " +
+										"question (pendingQuestion: its message and buttons); nothing it did is kept. " +
+										"Ask your user, and do not guess: then answer with the button they chose, " +
+										"which runs the call again. Until then only observe, get, find, rows, answer " +
+										"and cancel work on the conversation.";
 
 	/** The tools, in the order they are listed. */
 	private static final List<AgentTool> TOOLS = conversationTools(List.of(describeSystem(), describeDocument(), searchMetadata(), query()));
@@ -637,7 +653,7 @@ final class AgentTools {
 	}
 
 	/**
-	 * Returns the read tools followed by the eighteen conversation tools, each needing {@link AgentScope#write}.
+	 * Returns the read tools followed by the nineteen conversation tools, each needing {@link AgentScope#write}.
 	 *
 	 * @param readTools the read tools, in order; never {@code null}
 	 * @return the tools, in the order they are listed; never {@code null}
@@ -799,6 +815,46 @@ final class AgentTools {
 								"conversation, it goes back to the record below and answers c.",
 							object(map(CONVERSATION_KEY, string(), CONFIRMED_KEY, bool()), CONVERSATION_KEY),
 							object(map(SAVED_KEY, bool(), Bean.DOCUMENT_ID, string(), CONVERSATION_KEY, string()), SAVED_KEY, Bean.DOCUMENT_ID)));
+		result.add(write(ANSWER,
+							"Answer a question",
+							"Answers the question a call asked (refused questionPending, its pendingQuestion shown by " +
+								"observe too) with the code of one of its buttons, which runs that call again as it was " +
+								"made, and answers what it answers; a call that asks again is refused questionPending " +
+								"with its next question. Ask your user which button they choose, and do not guess: the " +
+								"question is theirs. A button in aborts ends the call with nothing run, and answers " +
+								"the observation. An answer for another or an expired question is refused " +
+								"confirmationExpired.",
+							object(map(CONVERSATION_KEY, string(), ID_KEY, string(), CODE_KEY, enumeration(buttonCodes())),
+									CONVERSATION_KEY, ID_KEY, CODE_KEY),
+							answered(observation)));
+	}
+
+	/**
+	 * Returns the codes of every button a question can have.
+	 *
+	 * @return the codes; never {@code null}
+	 */
+	private static @Nonnull List<String> buttonCodes() {
+		List<String> result = new ArrayList<>(4);
+		for (Button button : Button.values()) {
+			result.add(button.name());
+		}
+		return result;
+	}
+
+	/**
+	 * Returns the schema of what {@value #ANSWER} answers: what the call it runs again answers, an observation, or
+	 * {@value #OK}'s or {@value #DELETE}'s result; so any of their fields, none required.
+	 *
+	 * @param observation the observation's schema; never {@code null}
+	 * @return the schema; never {@code null}
+	 */
+	@SuppressWarnings("unchecked") // a schema is a map of strings to schema values
+	private static @Nonnull Map<String, Object> answered(@Nonnull Map<String, Object> observation) {
+		Map<String, Object> properties = new LinkedHashMap<>((Map<String, Object>) observation.get("properties"));
+		properties.put(SAVED_KEY, bool());
+		properties.put(DELETED_KEY, bool());
+		return object(properties);
 	}
 
 	/**
@@ -869,11 +925,14 @@ final class AgentTools {
 		Map<String, Object> message = object(map(SEVERITY_KEY, string(), SUMMARY_KEY, string()), SEVERITY_KEY);
 		Map<String, Object> frame = object(map(BINDING_KEY, string(), ROW_KEY, string(), DOCUMENT_KEY, string(), TITLE_KEY, string()),
 											BINDING_KEY, DOCUMENT_KEY, TITLE_KEY);
+		Map<String, Object> question = object(map(ID_KEY, string(), TITLE_KEY, string(), MESSAGE_KEY, string(),
+													BUTTONS_KEY, array(enumeration(buttonCodes())), ABORTS_KEY, array(enumeration(buttonCodes()))),
+												ID_KEY, TITLE_KEY, MESSAGE_KEY, BUTTONS_KEY);
 		Map<String, Object> properties = map(CONVERSATION_KEY, string(), TITLE_KEY, string(), MODULE_KEY, string(),
 												DOCUMENT_KEY, string(), Bean.DOCUMENT_ID, string(), CREATED_KEY, bool(),
 												PERSISTED_KEY, bool(), ZOOM_KEY, array(frame), FIELDS_KEY, array(field),
 												ACTIONS_KEY, array(action), MESSAGES_KEY, array(message), GRIDS_KEY, array(grid()),
-												OPENED_FROM_KEY, string());
+												OPENED_FROM_KEY, string(), AgentRefusal.PENDING_QUESTION_KEY, question);
 		List<String> required = new ArrayList<>(List.of(CONVERSATION_KEY, TITLE_KEY, MODULE_KEY, DOCUMENT_KEY, Bean.DOCUMENT_ID,
 														CREATED_KEY, PERSISTED_KEY, FIELDS_KEY, ACTIONS_KEY, MESSAGES_KEY));
 		if (value) {
