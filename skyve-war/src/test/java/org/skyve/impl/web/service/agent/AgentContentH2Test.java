@@ -88,10 +88,10 @@ import util.TestDialogs;
  * or its id), got and downloaded with the same bytes; the browser upload's size, name and media-kind checks for the
  * category the widget selects, with nothing stored when one refuses; the 1 MiB download cap; the view guard; a
  * signature refused; the two access checks the content servlet makes, on attach and download, and a file the user may
- * not access left out of the observation, on the stored file's own owner and on an associated record that owns it; the
- * right to save the record before anything is stored; a field cleared with {@code null}, running its handlers; an
- * attach held for the person before its file is stored, and one whose handler asks a question, answered; and the
- * actions that move files or run reports, refused naming their kind.
+ * not access left out of the observation, on the stored file's own owner and on an associated record that owns it; no
+ * right to save the record needed, as the browser's upload needs none; a field cleared with {@code null}, running its
+ * handlers; an attach held for the person before its file is stored, and one whose handler asks a question, answered;
+ * and the actions that move files or run reports, refused naming their kind.
  *
  * <p>Files are stored by the file system content manager in the test's content directory, whose files are counted to
  * show what was stored. Content widgets take no handlers in view metadata, so the tests of handlers build a view in
@@ -557,39 +557,37 @@ class AgentContentH2Test extends AbstractSkyveTest {
 	}
 
 	/**
-	 * A user who may not save the record is refused before the file is stored, as the save would be refused: a new
-	 * record needs create and a saved one update. Each right is checked for its own case only.
+	 * A user who may neither create nor update the record attaches a file to a field the view lets them edit, as the
+	 * browser's upload page lets them: the file is stored and the field set, on a new record and on a saved one (an
+	 * upload may be put against a record the user cannot save and then moved to one that is saved). Saved by a user who
+	 * may, the new record keeps the file.
 	 */
 	@Test
-	void aUserWhoMayNotSaveTheRecordIsRefusedAndNothingIsStored() {
+	void aUserWhoMayNotSaveTheRecordStillAttaches() {
 		AgentConversationClient contacts = new AgentConversationClient(u, agentUser(AGENT_USER, CONTACT_MANAGER));
 		String created = c(ok(contacts.open(open(ADMIN, Contact.DOCUMENT_NAME, null))));
 		String saved = c(ok(contacts.call(AgentTools.SAVE, args(contacts.setOk(created, Contact.namePropertyName, "Saved Holder")))));
-		String unsaved = c(ok(contacts.open(open(ADMIN, Contact.DOCUMENT_NAME, null))));
+		String unsaved = contacts.setOk(c(ok(contacts.open(open(ADMIN, Contact.DOCUMENT_NAME, null)))), Contact.namePropertyName, "New Holder");
 		User user = contacts.principal().user();
-		User noCreate = spy(user);
-		doReturn(Boolean.FALSE).when(noCreate).canCreateDocument(any());
-		User noUpdate = spy(user);
-		doReturn(Boolean.FALSE).when(noUpdate).canUpdateDocument(any());
+		User readOnly = spy(user);
+		doReturn(Boolean.FALSE).when(readOnly).canCreateDocument(any());
+		doReturn(Boolean.FALSE).when(readOnly).canUpdateDocument(any());
 		String image = Contact.imagePropertyName;
 
-		contacts.actAs(noCreate);
+		contacts.actAs(readOnly);
 		int before = storedFiles();
-		AgentAnswer newRefused = contacts.attach(unsaved, image, "a.png", "image/png", bytes(10));
-		int afterNewRefused = storedFiles();
-		Map<String, Object> savedAllowed = ok(contacts.attach(saved, image, "b.png", "image/png", bytes(10)));
-		contacts.actAs(noUpdate);
-		int beforeSavedRefused = storedFiles();
-		AgentAnswer savedRefused = contacts.attach(saved, image, "c.png", "image/png", bytes(10));
-		int afterSavedRefused = storedFiles();
-		Map<String, Object> newAllowed = ok(contacts.attach(unsaved, image, "d.png", "image/png", bytes(10)));
+		Map<String, Object> onNew = ok(contacts.attach(unsaved, image, "a.png", "image/png", bytes(10)));
+		int afterNew = storedFiles();
+		Map<String, Object> onSaved = ok(contacts.attach(saved, image, "b.png", "image/png", bytes(10)));
+		int after = storedFiles();
+		contacts.actAs(user);
+		Map<String, Object> savedNew = ok(contacts.call(AgentTools.SAVE, args(unsaved)));
 
-		assertAll(() -> assertRefused(newRefused, AgentRefusal.SECURITY),
-					() -> assertEquals(before, afterNewRefused, "nothing stored for the new record"),
-					() -> assertEquals("b.png", fileName(value(savedAllowed, image)), "update is enough for a saved record"),
-					() -> assertRefused(savedRefused, AgentRefusal.SECURITY),
-					() -> assertEquals(beforeSavedRefused, afterSavedRefused, "nothing stored for the saved record"),
-					() -> assertEquals("d.png", fileName(value(newAllowed, image)), "create is enough for a new record"));
+		assertAll(() -> assertEquals("a.png", fileName(value(onNew, image)), "set on the new record"),
+					() -> assertEquals("b.png", fileName(value(onSaved, image)), "set on the saved record"),
+					() -> assertTrue(afterNew > before, "stored for the new record"),
+					() -> assertTrue(after > afterNew, "stored for the saved record"),
+					() -> assertEquals("a.png", fileName(value(savedNew, image)), "kept when the new record is saved"));
 	}
 
 	/**
