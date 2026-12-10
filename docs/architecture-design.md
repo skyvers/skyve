@@ -1399,18 +1399,18 @@ flowchart LR
   conversation, as a hold is stored: the client call's tool and argument digest, the root record's bizId and optimistic
   lock, 5 minutes, single use, the replay (the call that asked, its arguments as JSON, and the answers so far, as
   `DialogsProtocol.Answer`s), the runs the person confirmed for it, and what was asked (title from the engine's current
-  frame, message as text, buttons, the ones that end the call). It answers `questionPending` with the question
-  (`asked: true`), and the observation shows it. While it waits only `observe`, `get`, `find`, `rows`, `cancel` (which
-  drops it) and its answer run; anything else is refused `questionPending` (`asked: false`). The agent answers with the
-  `answer` tool (by id); a transport answers for the person with `AgentService.answer`, which also checks the tool and
-  arguments of the call it retries. Either uses the question up, then sets every answer on the request
+  frame, message as text, buttons, the ones that end the call). It answers `questionPending` with the question (`asked:
+  true`), and the observation shows it. While it waits only `observe`, `get`, `find`, `rows`, `download`, `cancel`
+  (which drops it) and its answer run; anything else is refused `questionPending` (`asked: false`). The agent answers
+  with the `answer` tool (by id); a transport answers for the person with `AgentService.answer`, which also checks the
+  tool and arguments of the call it retries. Either uses the question up, then sets every answer on the request
   (`DialogsProtocol.setAnswers`, which `DefaultDialogs` reads before the browsers' `_q` parameter) and runs the stored
   call again; an answer that declines (none, or a button that ends the call) runs nothing. A hold raised in a replay,
-  and a question in a confirmed replay, carry the replay and the confirmed runs, so nothing is asked twice. The
-  rollback undoes only the transaction: `addAfterCommit` work is dropped and runs once after the answer, but work the
-  asking code started outside it before it asked (`EXT.runAsync`, asynchronous mail, calls to other systems, stored
-  content) is not undone and runs again on the replay, as on a browser's resent request. Each answer is logged with the
-  call it replays: principal, conversation, person or agent, the question's dialogs id and the code.
+  and a question in a confirmed replay, carry the replay and the confirmed runs, so nothing is asked twice. The rollback
+  undoes only the transaction: `addAfterCommit` work is dropped and runs once after the answer, but work the asking code
+  started outside it before it asked (`EXT.runAsync`, asynchronous mail, calls to other systems, stored content) is not
+  undone and runs again on the replay, as on a browser's resent request. Each answer is logged with the call it replays:
+  principal, conversation, person or agent, the question's dialogs id and the code.
 - **`McpServlet`** (skyve-web, `/mcp`) — the Model Context Protocol's Streamable HTTP transport with JSON answers, for
   both protocol eras on one endpoint (revision 2026-07-28, and 2025-03-26 to 2025-11-25 through `initialize`). It is
   stateless towards clients: Spring Security gives `/mcp` a chain of its own (`mcpFilterChain`, before the main chain)
@@ -1418,24 +1418,28 @@ flowchart LR
   the servlet authenticates the `Authorization: Bearer` token itself (never one in the URL).
   `RequestLoggingAndStatisticsFilter` neither reads the session nor counts a hit for it, and its HTTP trace masks
   credential headers and token parameters. It checks, in order, the `Origin` (a browser page of another site is
-  refused), the remote address (20 failed authentications a minute, then 429 before the token is looked up; a 401 or
-  403 counts), the token, so that no body is read without a good token and those refusals carry no id, then the body
-  (one JSON-RPC message, read as typed JSON so no class is instantiated, of at most 64 KiB for a `read` principal and,
-  for a `write` one, 64 KiB plus a file at the content upload limit in base64 with a sixteenth for escaped slashes,
-  `McpServlet.bodyLimit`; a declared `Content-Length` over it is refused unread), then the request metadata headers (`MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name`, checked in
-  `McpHeaders`), even for a notification. A refusal is a tool error whose JSON carries the code, the message and the
-  detail's members. A held call is asked of the person through MCP's multi round-trip form elicitation when the request
-  is of revision 2026-07-28 and declares form elicitation: `input_required` with one boolean field and the
-  confirmation's id as `requestState`, its message naming the operation and the record; the retry's `accept` with `true`
-  calls `confirm`, any other answer is refused `humanDeclined` without calling the service. A question is asked the same
-  way: `input_required` with one string field whose `enum` is the buttons that go on, titled with the record, and the
-  question's id as `requestState`; the retry's choice calls `AgentService.answer`, and a decline, cancel or acceptance
-  without a choice uses the question up through it and is refused `humanDeclined`. A `download` result's base64
-  `data` is taken out of the structured content and sent as a second content block: an `image` block for PNG, JPEG,
-  GIF and WebP, otherwise an embedded `resource` with a `skyve:content/<binding>/<file name>` URI and a `blob` (the
-  server declares no `resources` capability: the URI names the file and cannot be read). The request's own
-  transaction ends in a rollback (a conversation tool has already ended it); only the token's last use and a
-  conversation's own work are written. An unexpected failure answers a logged reference, never its message.
+  refused), the remote address (20 failed authentications a minute, then 429 before the token is looked up; a 401 or 403
+  counts), the token, so that no body is read without a good token and those refusals carry no id, then the body (one
+  JSON-RPC message, read as typed JSON so no class is instantiated, of at most 64 KiB for a `read` principal and, for a
+  `write` one, 64 KiB plus a file at the content upload limit in base64 with a sixteenth for escaped slashes,
+  `McpServlet.bodyLimit`; a declared `Content-Length` over it is refused unread; WildFly's listener `max-post-size`,
+  10,485,760 bytes by default, refuses a larger body with an HTML 413 before the servlet, capping an attachment at about
+  7.8 MB unless it is raised, see [The agent service](skyve-12-changes.md#the-agent-service)), then the request metadata
+  headers (`MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name`, checked in `McpHeaders`), even for a notification. A
+  refusal is a tool error whose JSON carries the code, the message and the detail's members. A held call is asked of the
+  person through MCP's multi round-trip form elicitation when the request is of revision 2026-07-28 and declares form
+  elicitation: `input_required` with one boolean field and the confirmation's id as `requestState`, its message naming
+  the operation and the record; the retry's `accept` with `true` calls `confirm`, any other answer is refused
+  `humanDeclined` without calling the service. A question is asked the same way: `input_required` with one string field
+  whose `enum` is the buttons that go on, titled with the record, and the question's id as `requestState`; the retry's
+  choice calls `AgentService.answer`, and a decline, cancel or acceptance without a choice uses the question up through
+  it and is refused `humanDeclined`. A `download` result's base64 `data` is taken out of the structured content and sent
+  as a second content block: an `image` block for PNG, JPEG, GIF and WebP whose bytes start with that format's
+  signature, otherwise an embedded `resource` with a `skyve:content/<binding>/<file name>` URI and the file's `text` for
+  a text, JSON, XML or CSV type whose bytes decode strictly as UTF-8, else its `blob` (the server declares no
+  `resources` capability: the URI names the file and cannot be read). The request's own transaction ends in a rollback
+  (a conversation tool has already ended it); only the token's last use and a conversation's own work are written. An
+  unexpected failure answers a logged reference, never its message.
 - **Tokens** — `admin.AgentToken` rows, issued by the user (`admin.AgentUser`) with the scope `read` or `write`, shown
   once and stored as a hash, at most 10 live per user and 90 days each; revoking deletes the row. See
   [The agent service](skyve-12-changes.md#the-agent-service) for switching it on.

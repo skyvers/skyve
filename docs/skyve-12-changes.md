@@ -1752,21 +1752,24 @@ what the view shows the user and lets the user change, and runs only the actions
   `invalid` with its messages, still zoomed in), and runs the grid's edited handlers, or the lookup's edited or added
   handlers. Below the record, `save`, `ok` and `delete` are refused `zoomedIn`; at the record `zoomOut` is refused
   `notZoomedIn`. An empty association cannot be zoomed into.
-- Files: the observation shows a content or image field's file as its name, media type and size (never its bytes),
-  or null when it has none; a file the user may not access (`canAccessContent`) is shown without a value, and `get`
-  refuses it `security`. `attach` puts a file (its name, media type and the bytes in base64) into a content field the
-  view shows enabled, with the same checks as the browser's upload: the size limit, the file-name whitelist and, for an
-  image or video field, the media kind, of the category the browser's upload page would open with for the widget
-  (`UPLOADS_IMAGE_*` for an image field, say); then the user's access to the field's content and `canAccessContent`, as
-  the browser's upload checks them. Too large is refused `tooLarge`, a name or media type not allowed `badRequest`, an
-  image field given a file that is not an image `typeMismatch`; nothing is stored then. The file is stored and the
-  field set as a `set` sets it, with its handlers. A call refused after the file is stored (a handler's validation, a
-  question for the person) leaves a file no record points to, which Skyve's content clean-up removes later, as it does
-  for a browser upload that is never saved. `set` of a content field takes only null, to clear it. `download` answers a
-  content field's file, up to 1 MiB, for a user with access to the field's content and the file (`UserAccess.content`
-  and `canAccessContent`; unlike the content servlet, a user who may search content is not let through without access
-  to the field). A signature (`contentSignature`) is refused `notForAgents`, to attach and to clear: only a person
-  signs. A content field marked `editable="false"` is now disabled for agents, as both browsers render it.
+- Files: the observation shows a content or image field's file as its name, media type and size (never its bytes), or
+  null when it has none; a file the user may not access (`canAccessContent`) is shown without a value, and `get` refuses
+  it `security`. `attach` puts a file (its name, media type and the bytes in base64) into a content field the view shows
+  enabled. First the user's access to the field's content and `canAccessContent`, as the browser's upload checks them,
+  and the right to save the record (create it, or update it once saved), as the save will need; then the same checks as
+  the browser's upload: the size limit, the file-name whitelist and, for an image or video field, the media kind, of the
+  category the browser's upload page would open with for the widget (`UPLOADS_IMAGE_*` for an image field, say). Too
+  large is refused `tooLarge`, a name or media type not allowed (or holding a control character) `badRequest`, an image
+  field given a file that is not an image `typeMismatch`; nothing is stored then. The file is stored and the field set
+  as a `set` sets it, with its handlers. A call refused after the file is stored (a handler's validation, a question for
+  the person) leaves a file no record points to, which Skyve's content clean-up removes later, as it does for a browser
+  upload that is never saved. `set` of a content field takes only null, to clear it. `download` answers a content
+  field's file, up to 1 MiB: a PNG, JPEG, GIF or WebP image whose bytes are that image as an image, a text, JSON, XML or
+  CSV file in UTF-8 as text, and any other file as bytes; for a user with access to the field's content and the file
+  (`UserAccess.content` and `canAccessContent`; unlike the content servlet, a user who may search content is not let
+  through without access to the field). A signature (`contentSignature`) is refused `notForAgents`, to attach and to
+  clear: only a person signs. A content field marked `editable="false"` is now disabled for agents, as both browsers
+  render it.
 
 Values are written as `query` writes them. A conversation keeps the record's unsaved changes between calls, as a
 browser's does; work that application code does during a call (a bizlet that saves another record, say) is committed
@@ -1817,8 +1820,8 @@ calls to other systems, content stored) is not undone and runs again when the an
 a browser resends its request. The call is refused `questionPending` with the question (`pendingQuestion`: its id,
 the record's title, the question's title and message as text, its buttons, and which of them end the call), which
 `observe` also shows while it waits. Until it is answered or the conversation cancelled, every call that would change
-the conversation is refused `questionPending`; `observe`, `get`, `find` and `rows` work. The agent answers with
-`answer` (the conversation, the question's id and a button's code), having asked its user: the call that asked runs
+the conversation is refused `questionPending`; `observe`, `get`, `find`, `rows` and `download` work. The agent answers
+with `answer` (the conversation, the question's id and a button's code), having asked its user: the call that asked runs
 again with every answer so far, from the conversation as it was, as a browser resends its request; a call that asks
 again (Ask Twice) is refused with its next question. A button that ends the call (Cancel, when the question says so)
 runs nothing. A client of MCP revision 2026-07-28 that declares form elicitation asks the person instead
@@ -1865,6 +1868,20 @@ body being read; such refusals (401, 403, 429) carry no JSON-RPC id. A request w
 N bytes", unread when its `Content-Length` says so. A file larger than the content limit, such as a video within a
 larger `UPLOADS_VIDEO_MAXIMUM_SIZE_IN_MB`, cannot be attached by an agent. A malformed request with a good token counts
 toward its user's 120 a minute.
+
+The application server's own limit on a request comes first. WildFly's HTTP listener refuses a body over its
+`max-post-size`, 10,485,760 bytes by default, with an HTML status 413 before Skyve reads it, so with the defaults an
+agent can attach a file of at most about 7.8 MB (base64 adds a third). To let agents attach files up to
+`UPLOADS_CONTENT_MAXIMUM_SIZE_IN_MB`, raise it to at least the write limit above, for the default 10 MB with the
+WildFly CLI:
+
+```
+/subsystem=undertow/server=default-server/http-listener=default:write-attribute(name=max-post-size,value=15000000)
+reload
+```
+
+and the same for `https-listener=https` if agents connect over it. A proxy in front of WildFly has a limit of its own
+(nginx's `client_max_body_size`, say).
 
 **Tokens.** A user needs two things to use an agent: a role that the customer lists in `<agentRoles>`, and the privilege
 to issue tokens, which in Skyve's metadata is `admin.AgentUser` (any role with create and the Issue action on

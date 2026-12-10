@@ -57,7 +57,8 @@ import util.AbstractH2TestTruncate;
 /**
  * Moves files through the real {@link McpServlet}, as an MCP client would: a receipt photo of more than 64 KiB
  * attached to a contact's image with a {@code write} token, saved, observed and downloaded as an image block with the
- * same bytes; a PDF downloaded as an embedded resource; each result checked against the output schema that
+ * same bytes; a PDF downloaded as an embedded resource, as is a file that claims to be an image but is not, and a text
+ * file as the resource's text; each result checked against the output schema that
  * {@code tools/list} gave. And the body's limits, read only after the token: a body over 64 KiB from a {@code read}
  * token, or from a caller with no good token, refused without the server reading it, as a stream that counts what was
  * read shows; and a {@code write} token's larger limit.
@@ -169,6 +170,34 @@ class McpContentH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
+	 * A file whose type claims an image its bytes are not goes back as an embedded resource with its bytes, not as an
+	 * image block a model would refuse; a text file and a JSON file in UTF-8 go back as the resource's text, so that a
+	 * client shows a model the words; a text file that is not valid UTF-8 goes back as its bytes.
+	 */
+	@Test
+	void mislabelledImagesAndTextFilesAreDownloadedAsResources() throws Exception {
+		McpClient client = writer("textAgent", DEV);
+		String conversation = c(structured("open", result(client.post(client.call("open", Map.of("module", "kitchensink", "document", UploadFixture.DOCUMENT_NAME))))));
+		byte[] notAPng = "not a picture".getBytes(StandardCharsets.UTF_8);
+		String words = "h\u00e9llo, w\u00f6rld\n";
+		byte[] latin = "caf\u00e9".getBytes(StandardCharsets.ISO_8859_1);
+
+		Map<String, Object> mislabelled = downloaded(client, conversation, "fake.png", "image/png", notAPng);
+		Map<String, Object> note = downloaded(client, conversation, "note.txt", "text/plain; charset=UTF-8", words.getBytes(StandardCharsets.UTF_8));
+		Map<String, Object> json = downloaded(client, conversation, "data.json", "application/json", "{\"a\":1}".getBytes(StandardCharsets.UTF_8));
+		Map<String, Object> notUtf8 = downloaded(client, conversation, "latin.txt", "text/plain", latin);
+
+		assertAll(() -> assertEquals("image/png", mislabelled.get("mimeType")),
+					() -> assertArrayEquals(notAPng, Base64.getDecoder().decode((String) mislabelled.get("blob")), "the same bytes"),
+					() -> assertEquals(Set.of("uri", "mimeType", "text"), note.keySet()),
+					() -> assertEquals("text/plain", note.get("mimeType")),
+					() -> assertEquals(words, note.get("text")),
+					() -> assertEquals("{\"a\":1}", json.get("text")),
+					() -> assertEquals(Set.of("uri", "mimeType", "blob"), notUtf8.keySet()),
+					() -> assertArrayEquals(latin, Base64.getDecoder().decode((String) notUtf8.get("blob")), "the same bytes"));
+	}
+
+	/**
 	 * A read token's body over 64 KiB is refused 400 as it always was, without the server reading a byte of it when its
 	 * length is declared, and after one byte over the limit when it is not; a caller with no token, or a bad one, is
 	 * refused 401 without the server reading its body at all.
@@ -260,6 +289,22 @@ class McpContentH2Test extends AbstractH2TestTruncate {
 		AgentSchemas.assertValid(structured, Objects.requireNonNull(outputSchemas.get(tool), tool), tool);
 		assertEquals(structured, JSON.unmarshall((String) list(result, "content").get(0).get("text"), Map.class), "the text block");
 		return structured;
+	}
+
+	/**
+	 * Attaches a file to the upload fixture's link field over MCP, downloads it, and returns the embedded resource
+	 * its second block must be.
+	 */
+	@SuppressWarnings("unchecked")
+	private Map<String, Object> downloaded(McpClient client, String conversation, String fileName, String contentType, byte[] bytes) throws Exception {
+		String binding = UploadFixture.contentLinkNonePropertyName;
+		String attached = c(call(client, "attach", args(conversation, "binding", binding, "fileName", fileName, "contentType", contentType,
+															"base64", Base64.getEncoder().encodeToString(bytes))));
+		Map<String, Object> result = result(client.post(client.call("download", args(attached, "binding", binding))));
+		structured("download", result);
+		Map<String, Object> block = list(result, "content").get(1);
+		assertEquals("resource", block.get("type"), block.toString());
+		return (Map<String, Object>) Objects.requireNonNull(block.get("resource"), block.toString());
 	}
 
 	/**
