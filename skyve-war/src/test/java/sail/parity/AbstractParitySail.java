@@ -72,7 +72,7 @@ import util.AbstractInterpretedSailScenario;
  * ({@link ParityBracket}). A failed leg is the failure reported, with any failure of the clean-up after it suppressed
  * on it.</li>
  * <li>Normalises both legs' rows ({@link AuditNormaliser}) and compares them ({@link AuditComparison}) with the IT's
- * table of known differences; writes the report to {@code target/sail/parity/<script>.txt} with the normalisations and
+ * table of known differences; writes the report to {@code target/sail/parity/<script path>.txt} with the normalisations and
  * the engine's step table; fails on any unexpected difference, on any engine row not written by this run's token, and
  * on any browser row written by an agent.</li>
  * </ol>
@@ -186,17 +186,13 @@ public abstract class AbstractParitySail extends AbstractInterpretedSailScenario
 		Map<String, String> variables = resolved.variables();
 
 		String sail = resource(member);
-		String engineSail = engineScript(sail);
 		StringBuilder steps = new StringBuilder(4096);
-		if (! engineSail.equals(sail)) {
-			steps.append("The engine leg ran the script as the IT adapts it (engineScript), not as the browser leg ran it\n");
-		}
 		URI mcp = URI.create(baseUrl + "mcp");
 		Legs legs = ParityBracket.run(() -> sailScenario(BACKUP),
 										() -> {
 											Written browser = browserLeg(member, sail, reader);
 											sailScenario(RESTORE);
-											return new Legs(browser, engineLeg(member, engineSail, variables, reader, mcp, customerName, steps));
+											return new Legs(browser, engineLeg(member, sail, variables, reader, mcp, customerName, steps));
 										},
 										() -> sailScenario(RESTORE),
 										() -> sailScenario(DELETE_BACKUP));
@@ -214,19 +210,6 @@ public abstract class AbstractParitySail extends AbstractInterpretedSailScenario
 					() -> assertEquals(List.of(), engineNotByItsToken, "Engine leg rows not written by " + engine.actedBy() + "...)"),
 					() -> assertEquals(List.of(), browserByAnAgent, "Browser leg rows written by an agent"));
 		return result;
-	}
-
-	/**
-	 * Returns the script the engine leg runs: the member's, as the browser leg runs it. An IT overrides this only to
-	 * take out a step the executor does not support yet that would stop the engine leg before it saves anything, saying
-	 * why; the report then says the engine leg ran the script adapted.
-	 *
-	 * @param sail the member's script; never {@code null}
-	 * @return the script the engine leg runs; never {@code null}
-	 */
-	@SuppressWarnings("static-method") // an IT overrides it
-	protected @Nonnull String engineScript(@Nonnull String sail) {
-		return sail;
 	}
 
 	/**
@@ -301,7 +284,7 @@ public abstract class AbstractParitySail extends AbstractInterpretedSailScenario
 	 * revoke is then suppressed on the leg's).
 	 *
 	 * @param member the script's resource; never {@code null}
-	 * @param sail the script the engine leg runs; never {@code null}
+	 * @param sail the script; never {@code null}
 	 * @param variables the run's variables from the settings, as the browser leg has them; never {@code null}
 	 * @param reader the audit reader; never {@code null}
 	 * @param mcp the server's {@code /mcp} URL; never {@code null}
@@ -385,7 +368,8 @@ public abstract class AbstractParitySail extends AbstractInterpretedSailScenario
 	}
 
 	/**
-	 * Writes the report of a run to {@code target/sail/parity/<script>.txt}, and logs it.
+	 * Writes the report of a run to {@code target/sail/parity/<script path>.txt}, such as
+	 * {@code admin-sc-02-contacts-communications.txt}, and logs it.
 	 *
 	 * @param member the script's resource; never {@code null}
 	 * @param known the known differences; never {@code null}
@@ -417,7 +401,8 @@ public abstract class AbstractParitySail extends AbstractInterpretedSailScenario
 		}
 		text.append("\nEngine leg steps:\n").append(steps);
 		String result = text.toString();
-		String file = member.substring(member.lastIndexOf('/') + 1).replace(".xml", ".txt");
+		// the member's path, so that the PrimeFaces and SmartClient members of one name have reports of their own
+		String file = member.replaceFirst("^sail/", "").replace('/', '-').replace(".xml", ".txt");
 		try {
 			Files.createDirectories(REPORTS);
 			Files.writeString(REPORTS.resolve(file), result, StandardCharsets.UTF_8);

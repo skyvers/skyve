@@ -4446,10 +4446,6 @@ The ITs are in skyve-war's `src/test/java/sail/parity`, one per script:
 
 Scripts that sign in as a user they make during the run (admin 03 and 11)
 are left out: the engine leg signs in with tokens issued before the run.
-`AdminContactsScParitySailIT` runs its engine leg without the script's
-`<switchMode/>`, which the executor does not support yet and which, in the
-`<before>`, would stop the automation before it saves anything; the report
-says so.
 
 ### Running it
 
@@ -4508,7 +4504,8 @@ it the backup and the two restores. A SmartClient leg needs the desktop
    suppressed. (A backup that fails midway can leave a partial backup, and
    the completed jobs it deletes first are gone for good.)
 9. Normalises both legs' rows, compares them, writes the report to
-   `target/sail/parity/<script>.txt` (with the normalisations and the
+   `target/sail/parity/<script path>.txt`, such as
+   `admin-sc-02-contacts-communications.txt` (with the normalisations and the
    engine's step table), and fails on any difference that the IT's table of
    known differences does not accept, on any engine row whose `actedBy` is
    not this run's token (`agent token SAIL parity <time> (<id>)`), and on any

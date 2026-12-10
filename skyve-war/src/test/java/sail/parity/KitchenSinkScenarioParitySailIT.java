@@ -5,7 +5,6 @@ import java.util.List;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
-import sail.parity.AuditComparison.Kind;
 import sail.parity.AuditComparison.KnownDifference;
 
 /**
@@ -23,20 +22,10 @@ import sail.parity.AuditComparison.KnownDifference;
 @Tag("sail")
 class KitchenSinkScenarioParitySailIT extends AbstractParitySail {
 	/**
-	 * The differences accepted, each with its kind and the reason found in the oracle code.
-	 * <table>
-	 * <caption>Known differences</caption>
-	 * <tr><th>Kind</th><th>Difference</th><th>Reason</th></tr>
-	 * <tr><td>executor gap</td><td>the delete is browser only</td><td>{@code SailEngineExecutor.executeSwitchMode} throws
-	 * 		not yet supported, and the SmartClient automation's {@code <before>} has {@code <switchMode/>}, so the automation
-	 * 		that finds the lookup value and deletes it does not run in the engine leg (2026-12-10, on the seam
-	 * 		{@code 05b64477db})</td></tr>
-	 * </table>
+	 * The differences accepted: none. The engine runs both automations, the SmartClient one's {@code <switchMode/>}
+	 * included, which is a step without effect in the engine (agent-2 {@code 06410ce738}).
 	 */
-	private static final List<KnownDifference> KNOWN = List.of(
-			new KnownDifference(Kind.EXECUTOR_GAP,
-								"switchMode is not yet supported (SailEngineExecutor.executeSwitchMode), so the SmartClient automation that deletes the lookup value does not run",
-								"^browser only: browser #\\d+ D kitchensink\\.LookupDescription ", 1));
+	private static final List<KnownDifference> KNOWN = List.of();
 
 	/**
 	 * Compares what the browser and the engine save for the scenario.
