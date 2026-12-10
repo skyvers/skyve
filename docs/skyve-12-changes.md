@@ -1761,10 +1761,11 @@ what the view shows the user and lets the user change, and runs only the actions
 - Files: the observation shows a content or image field's file as its name, media type and size (never its bytes), or
   null when it has none; a file the user may not access (`canAccessContent`) is shown without a value, and `get` refuses
   it `security`. `attach` puts a file (its name, media type and the bytes in base64) into a content field the view shows
-  enabled. First the user's access to the field's content and `canAccessContent`, as the browser's upload checks them,
-  and the right to save the record (create it, or update it once saved), as the save will need; then the same checks as
-  the browser's upload: the size limit, the file-name whitelist and, for an image or video field, the media kind, of the
-  category the browser's upload page would open with for the widget (`UPLOADS_IMAGE_*` for an image field, say). Too
+  enabled. First the user's access to the field's content and `canAccessContent`, as the browser's upload checks them
+  (no right to save the record is needed, as the browser's upload needs none: a file may be put against a record the
+  user cannot save and then set on one that is saved); then the same checks as the browser's upload: the size limit,
+  the file-name whitelist and, for an image or video field, the media kind, of the category the browser's upload page
+  would open with for the widget (`UPLOADS_IMAGE_*` for an image field, say). Too
   large is refused `tooLarge`, a name or media type not allowed (or holding a control character) `badRequest`, an image
   field given a file that is not an image `typeMismatch`; nothing is stored then. The file is stored and the field set
   as a `set` sets it, with its handlers. A call refused after the file is stored (a handler's validation, a question for

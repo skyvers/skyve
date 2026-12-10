@@ -100,9 +100,6 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 	/** A check of what an upload action did, which the engine cannot run. */
 	private static final Why AFTER_UPLOAD = new Why("checks what the upload action before it did, which no tool runs (attach sets a content field only)",
 												"<test\\w+ .*: expected");
-	/** An upload to a content field of a record the user may not create, which attach refuses and a browser takes. */
-	private static final Why ATTACH_NEEDS_SAVE = new Why("difference: attach needs the right to save the record (create, for a new or transient one) and no role may create a KitchenSink; a browser's upload does not ask",
-												"the engine refused: security: \\w+ does not have access to create this data");
 	/** A Remove declined, which the engine does not ask about. */
 	private static final Why REMOVE_ASKS_NOTHING = new Why("difference: a browser's Remove asks first and the engine's holds nothing, so there is no confirmation to decline: the row was removed",
 												"Nothing was held or asked for <remove/> to decline");
@@ -258,8 +255,6 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 	private static final Map<String, Why> SC_NOT_PASSING = Map.<String, Why> ofEntries(
 			entry("A tree and a calendar #4", AFTER_UNSUPPORTED),
 			entry("A tree and a calendar #7", AFTER_UNSUPPORTED),
-			entry("Widgets #53", ATTACH_NEEDS_SAVE),
-			entry("Widgets #54", ATTACH_NEEDS_SAVE),
 			entry("Windows, back, refresh and list grid tools #6", AFTER_A_LIST_TOOL),
 			entry("Windows, back, refresh and list grid tools #11", AFTER_A_LINK),
 			entry("Actions Fixture: a refused upload, a link in a row, a cell and the title #6", AFTER_UNSUPPORTED),
@@ -416,6 +411,6 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 	void theSmartClientScriptsStepsPassOrAreNamed() {
 		EngineRun run = engineResource(SC);
 		assertAll(() -> assertNamed(run, SC_NOT_PASSING, SC_OP_CODES, SC_ENDS),
-					() -> assertEquals(List.of(Integer.valueOf(279), Integer.valueOf(12), Integer.valueOf(67), Integer.valueOf(78)), counts(run), run.table()));
+					() -> assertEquals(List.of(Integer.valueOf(281), Integer.valueOf(10), Integer.valueOf(67), Integer.valueOf(78)), counts(run), run.table()));
 	}
 }
