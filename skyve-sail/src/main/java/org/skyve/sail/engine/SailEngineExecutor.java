@@ -6,6 +6,7 @@ import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -223,6 +224,17 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	public static final String ACTED_BY = "sail engine";
 	/** The start of the reason a step the executor has no mapping for yet fails with. */
 	public static final String NOT_YET_SUPPORTED = "not yet supported: ";
+
+	/**
+	 * The built-in actions that move a file or run a report, which the engine refuses to run and never lists in an
+	 * observation (as {@code PolicyGate.transferKind} in skyve-web decides them).
+	 */
+	private static final Set<ImplicitActionName> TRANSFER_ACTIONS = EnumSet.of(ImplicitActionName.Download,
+																					ImplicitActionName.Upload,
+																					ImplicitActionName.BizExport,
+																					ImplicitActionName.BizImport,
+																					ImplicitActionName.Report,
+																					ImplicitActionName.Print);
 
 	/** The tool that opens a record. */
 	private static final String OPEN = "open";
@@ -3789,10 +3801,11 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 * Otherwise it is visible when the observation shows a field, a grid or a display widget with it, and enabled when
 	 * its field is not {@code disabled} (the observation takes in the client-only overrides); a grid's or display
 	 * widget's enabled state is not observed, so asserting it fails as not supported;</li>
-	 * <li>an action, named as a script names it, is visible and enabled when the observation lists it, as it lists only
-	 * the actions the user can run (visible and enabled); an action the view has that it does not list is hidden or
-	 * disabled, which it cannot tell apart: {@code visible="false"} and {@code enabled="false"} hold for either (an
-	 * engine difference);</li>
+	 * <li>an action, named as a script names it, is visible when the observation lists it, and enabled when its entry is
+	 * not {@code disabled} (the observation lists a disabled action with {@code disabled: true}, and leaves out one the
+	 * view hides); {@code enabled="false"} needs it listed and disabled, as a browser needs it shown and disabled, and
+	 * {@code visible="false"} needs it not listed. A download, upload, BizPort, report or print action is never listed
+	 * (the engine refuses to run one), so asserting anything of it fails as not supported;</li>
 	 * <li>a tab must be on the view; its visible and enabled states are not observed (the engine shows the fields of
 	 * every tab at once), so asserting them fails as not supported, as a browser-only check.</li>
 	 * </ul>
@@ -3829,16 +3842,25 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		}
 		String actionName = Objects.requireNonNull(test.getActionName(), "<testWidget/> names a binding, an action or a tab");
 		String name = actionClassName(context, actionName);
-		boolean listed = (Observations.entry(observation, Observations.ACTIONS, Observations.NAME, name) != null);
-		if ((! listed) && (! isImplicitAction(name)) && (editView(context).getAction(actionName) == null)) {
+		org.skyve.metadata.view.Action viewAction = editView(context).getAction(actionName);
+		ImplicitActionName implicitName = (viewAction == null) ? null : viewAction.getImplicitName();
+		if ((implicitName != null) && TRANSFER_ACTIONS.contains(implicitName)) {
+			throw new NotYetSupportedException(NOT_YET_SUPPORTED + "testWidget of " + actionName + " (" + implicitName + "), which the engine never lists");
+		}
+		Map<String, Object> entry = Observations.entry(observation, Observations.ACTIONS, Observations.NAME, name);
+		if ((entry == null) && (! isImplicitAction(name)) && (viewAction == null)) {
 			throw new IllegalStateException(String.format("The %s view has no action %s", UxUi.AGENT_NAME, actionName));
 		}
-		if (visible && (! Boolean.FALSE.equals(enabled))) {
-			check(listed, () -> String.format("expected the action %s to be visible%s but the engine does not offer it (hidden or disabled)",
-												actionName, Boolean.TRUE.equals(enabled) ? " and enabled" : ""));
+		boolean disabled = (entry != null) && Boolean.TRUE.equals(entry.get(DISABLED));
+		if (! visible) {
+			check(entry == null, () -> String.format("expected the action %s to be hidden but the view shows it%s", actionName, disabled ? ", disabled" : ""));
+			return;
 		}
-		else {
-			check(! listed, () -> String.format("expected the action %s to be %s but the engine offers it", actionName, visible ? DISABLED : "hidden"));
+		check(entry != null, () -> String.format("expected the action %s to be visible but the view does not show it", actionName));
+		if ((entry != null) && (enabled != null)) {
+			check(disabled != enabled.booleanValue(),
+					() -> String.format("expected the action %s to be %s but it is %s",
+											actionName, enabled.booleanValue() ? "enabled" : DISABLED, disabled ? DISABLED : "enabled"));
 		}
 	}
 

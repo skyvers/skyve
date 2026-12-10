@@ -1277,7 +1277,10 @@ flowchart LR
   and `download`, defined with their JSON schemas in
   `AgentTools` and run by `ConversationEngine` (skyve-web, package-private). The engine drives a view as a browser
   would, with the view as the guard: `ViewGuard` (skyve-core) records what the view shows, hides and disables, with each
-  field's label, help and group titles; `ActionAvailability.isDirectlyReachable` decides which actions the view offers;
+  field's label, help and group titles; `ActionAvailability.directOffer` decides which actions the view offers, and
+  which of them it shows but disables (a toolbar action in the action panel, or a button in a visible container, that
+  is visible but disabled), which the observation lists with `disabled: true` and `action`, `save`, `ok` and `delete`
+  refuse `disabled`, as a disabled field is refused (an action the view hides stays out);
   a combo's, radio group's or lookup's value must be one the widget would offer (`find` lists a lookup's candidates
   through its own list model and filter parameters). Views are selected for the `agent` UX/UI (`UxUi.AGENT_NAME`),
   which admin's router declares and `DefaultUxUiSelector` never chooses for a person, and every access check is made
@@ -1310,8 +1313,8 @@ flowchart LR
   group whose domain is constant or variant lists its `options`, as a field does (a dynamic domain's are each row's
   own, so none are listed). A secret column is never listed. Each observation reads every list grid of the view
   again, so a view with several list grids costs a query each per call.
-  `ViewGuard.Grid` decides what a grid offers and `ActionAvailability.isFrameActionOffered` the OK, Cancel, ZoomOut and
-  Remove buttons. Zooming
+  `ViewGuard.Grid` decides what a grid offers and `ActionAvailability.frameOffer` the OK, Cancel, ZoomOut and
+  Remove buttons (OK, Cancel and ZoomOut listed disabled when the view disables them; Remove only when it can run). Zooming
   pushes a frame on the conversation's `AgentWebContext` (`Frame`: a data grid row, an association's `zoomIn`, a
   lookup's Edit or New, or a list grid row in a `continueConversation` list grid); the observed record, view and
   guard are the top frame's, and its bean is reached from the root each call. `zoomIn` and `add` run the child's

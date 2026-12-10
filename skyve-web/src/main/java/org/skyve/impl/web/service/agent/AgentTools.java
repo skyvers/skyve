@@ -716,7 +716,8 @@ final class AgentTools {
 		result.add(write(OBSERVE,
 							"Observe a record",
 							"Answers what the view shows now: its visible fields with their labels, help, groups, " +
-								"values and options, the actions you can run, and the messages of the last call.",
+								"values and options, its actions (disabled: true on one shown that cannot run now), and " +
+								"the messages of the last call.",
 							object(c, CONVERSATION_KEY),
 							observation));
 		result.add(write(SET,
@@ -738,7 +739,8 @@ final class AgentTools {
 		result.add(write(ACTION,
 							"Run an action",
 							"Runs one of the custom actions the observation lists, by its name; custom actions only: " +
-								"the save and delete tools run Save and Delete. One with confirm text needs confirmed: true.",
+								"the save and delete tools run Save and Delete. One with confirm text needs confirmed: true; " +
+								"one listed disabled is refused disabled.",
 							object(map(CONVERSATION_KEY, string(), NAME_KEY, string(), CONFIRMED_KEY, bool()), CONVERSATION_KEY, NAME_KEY),
 							observation));
 		result.add(write(FIND,
@@ -950,7 +952,8 @@ final class AgentTools {
 												TEXT_KEY, string(), GROUP_KEY, array(string())),
 											KIND_KEY, TEXT_KEY);
 		Map<String, Object> action = object(map(NAME_KEY, string(), LABEL_KEY, string(), AgentRefusal.CONFIRM_KEY, string(),
-												POLICY_KEY, enumeration(List.of(AgentPolicy.human.name(), AgentPolicy.never.name()))),
+												POLICY_KEY, enumeration(List.of(AgentPolicy.human.name(), AgentPolicy.never.name())),
+												DISABLED_KEY, bool()),
 											NAME_KEY, LABEL_KEY);
 		Map<String, Object> message = object(map(SEVERITY_KEY, string(), SUMMARY_KEY, string()), SEVERITY_KEY);
 		Map<String, Object> frame = object(map(BINDING_KEY, string(), ROW_KEY, string(), DOCUMENT_KEY, string(), TITLE_KEY, string()),

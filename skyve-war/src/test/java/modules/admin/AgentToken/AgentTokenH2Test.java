@@ -33,6 +33,7 @@ import org.skyve.impl.cache.StateUtil;
 import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.view.ActionAvailability;
+import org.skyve.impl.metadata.view.ActionAvailability.Offer;
 import org.skyve.impl.metadata.view.ViewGuard;
 import org.skyve.impl.metadata.view.ViewGuard.Field;
 import org.skyve.impl.persistence.AbstractPersistence;
@@ -626,7 +627,7 @@ class AgentTokenH2Test extends AbstractH2TestTruncate {
 	 */
 	private static boolean offered(User user, AgentToken bean, String actionName) {
 		Document document = bean.getDocumentMetaData();
-		return ActionAvailability.isDirectlyReachable(user, document, editView(user, document), UXUI, bean, actionName);
+		return ActionAvailability.directOffer(user, document, editView(user, document), UXUI, bean, actionName) == Offer.ENABLED;
 	}
 
 	/**
@@ -634,7 +635,7 @@ class AgentTokenH2Test extends AbstractH2TestTruncate {
 	 */
 	private static boolean offered(User user, AgentToken bean, ImplicitActionName action) {
 		Document document = bean.getDocumentMetaData();
-		return ActionAvailability.isDirectlyReachable(user, document, editView(user, document), UXUI, bean, action);
+		return ActionAvailability.directOffer(user, document, editView(user, document), UXUI, bean, action) == Offer.ENABLED;
 	}
 
 	/**

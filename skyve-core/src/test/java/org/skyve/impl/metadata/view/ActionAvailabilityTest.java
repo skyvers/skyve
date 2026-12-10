@@ -29,6 +29,7 @@ import org.skyve.impl.bind.BindUtil;
 import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.model.document.DocumentImpl;
 import org.skyve.impl.metadata.module.ModuleImpl;
+import org.skyve.impl.metadata.view.ActionAvailability.Offer;
 import org.skyve.impl.metadata.view.component.Component;
 import org.skyve.impl.metadata.view.component.ComponentTranslation;
 import org.skyve.impl.metadata.view.container.Tab;
@@ -676,6 +677,80 @@ class ActionAvailabilityTest {
 								cases("Cancel with no button", t -> false, t -> frame(view, t, ImplicitActionName.Cancel, false), "formDisabled")));
 	}
 
+	/**
+	 * A trigger the view shows but disables offers its action disabled: a toolbar action in the action panel that is
+	 * visible but disabled, and a button whose container and action are visible but either is disabled. An enabled
+	 * trigger of the action's class anywhere offers it enabled, a link never offers it disabled, a hidden trigger or an
+	 * action out of the action panel with no button offers nothing, and a frame action follows its frame. Whether
+	 * {@code check} passes is unchanged: only an enabled trigger counts.
+	 */
+	@Test
+	void aTriggerShownButDisabledOffersItsActionDisabled() {
+		ViewImpl view = editView();
+		ActionImpl toolbar = customAction("tool", "ToolClass");
+		toolbar.setXmlDisabledCondition("toolDisabled");
+		toolbar.setXmlInvisibleCondition("toolHidden");
+		view.putAction(toolbar);
+		ActionImpl outOfPanel = customAction("out", "OutClass");
+		outOfPanel.setInActionPanel(Boolean.FALSE);
+		outOfPanel.setXmlDisabledCondition("toolDisabled");
+		view.putAction(outOfPanel);
+		ActionImpl buttoned = customAction("btn", "BtnClass");
+		buttoned.setInActionPanel(Boolean.FALSE);
+		buttoned.setXmlDisabledCondition("btnDisabled");
+		buttoned.setXmlInvisibleCondition("btnHidden");
+		view.putAction(buttoned);
+		ActionImpl linked = customAction("lnk", "LnkClass");
+		linked.setInActionPanel(Boolean.FALSE);
+		linked.setXmlDisabledCondition("btnDisabled");
+		view.putAction(linked);
+		ActionImpl sharedFirst = customAction("sharedFirst", "SharedClass");
+		sharedFirst.setXmlDisabledCondition("toolDisabled");
+		view.putAction(sharedFirst);
+		ActionImpl sharedSecond = customAction("sharedSecond", "SharedClass");
+		sharedSecond.setXmlDisabledCondition("btnDisabled");
+		view.putAction(sharedSecond);
+		ActionImpl save = new ActionImpl();
+		save.setImplicitName(ImplicitActionName.Save);
+		save.setXmlDisabledCondition("toolDisabled");
+		save.setXmlInvisibleCondition("toolHidden");
+		view.putAction(save);
+		ActionImpl ok = new ActionImpl();
+		ok.setImplicitName(ImplicitActionName.OK);
+		ok.setXmlDisabledCondition("toolDisabled");
+		ok.setXmlInvisibleCondition("toolHidden");
+		view.putAction(ok);
+		Form form = new Form();
+		form.setXmlDisabledCondition("formDisabled");
+		form.setXmlInvisibleCondition("formHidden");
+		addToForm(form, button("btn"));
+		addToForm(form, link("lnk", null));
+		view.getContained().add(form);
+
+		Function<Map<String, Boolean>, Offer> toolbarOffer = t -> expectedOffer(! is(t, "toolHidden"), ! is(t, "toolDisabled"));
+		String[] conditions = {"toolDisabled", "toolHidden", "btnDisabled", "btnHidden", "formDisabled", "formHidden"};
+		assertAll(Stream.of(offerCases("toolbar", toolbarOffer, t -> offer(view, t, "ToolClass"), conditions),
+								offerCases("out of the action panel", t -> Offer.NONE, t -> offer(view, t, "OutClass"), conditions),
+								offerCases("button",
+											t -> expectedOffer((! is(t, "formHidden")) && (! is(t, "btnHidden")),
+																(! is(t, "formDisabled")) && (! is(t, "btnDisabled"))),
+											t -> offer(view, t, "BtnClass"),
+											conditions),
+								offerCases("link", t -> expectedOffer(! is(t, "formHidden"), true), t -> offer(view, t, "LnkClass"), conditions),
+								offerCases("shared class",
+											t -> expectedOffer(true, (! is(t, "toolDisabled")) || (! is(t, "btnDisabled"))),
+											t -> offer(view, t, "SharedClass"),
+											conditions),
+								offerCases("Save", toolbarOffer, t -> offer(view, t, ImplicitActionName.Save), conditions),
+								offerCases("OK at the root", toolbarOffer, t -> frameOffer(view, t, ImplicitActionName.OK, false), conditions),
+								offerCases("OK zoomed in", t -> Offer.NONE, t -> frameOffer(view, t, ImplicitActionName.OK, true), conditions),
+								cases("check of a disabled button",
+										t -> (! is(t, "formHidden")) && (! is(t, "btnHidden")) && (! is(t, "formDisabled")) && (! is(t, "btnDisabled")),
+										t -> passes(view, t, "BtnClass"),
+										conditions))
+							.flatMap(Function.identity()));
+	}
+
 	private static ViewImpl editView() {
 		ViewImpl result = new ViewImpl();
 		result.setName(ViewType.edit.toString());
@@ -811,6 +886,23 @@ class ActionAvailabilityTest {
 		return result;
 	}
 
+	/** Returns one executable per truth assignment, asserting the offer equals the expected one. */
+	private static Stream<Executable> offerCases(String caseName,
+													Function<Map<String, Boolean>, Offer> expected,
+													Function<Map<String, Boolean>, Offer> offered,
+													String... conditions) {
+		return assignments(conditions).stream()
+										.map(t -> () -> assertEquals(expected.apply(t), offered.apply(t), caseName + " with " + t));
+	}
+
+	/** Returns ENABLED when enabled, else DISABLED when shown, else NONE. */
+	private static Offer expectedOffer(boolean shown, boolean enabled) {
+		if (! shown) {
+			return Offer.NONE;
+		}
+		return enabled ? Offer.ENABLED : Offer.DISABLED;
+	}
+
 	/** Returns one executable per truth assignment, asserting the check's outcome equals the expected formula. */
 	private static Stream<Executable> cases(String caseName,
 												Predicate<Map<String, Boolean>> expected,
@@ -844,15 +936,27 @@ class ActionAvailabilityTest {
 	}
 
 	private boolean direct(ViewImpl view, Map<String, Boolean> table, String actionName) {
-		return ActionAvailability.isDirectlyReachable(user, document, view, UXUI, truthTableBean(table), actionName);
+		return offer(view, table, actionName) == Offer.ENABLED;
 	}
 
 	private boolean direct(ViewImpl view, Map<String, Boolean> table, ImplicitActionName implicitName) {
-		return ActionAvailability.isDirectlyReachable(user, document, view, UXUI, truthTableBean(table), implicitName);
+		return offer(view, table, implicitName) == Offer.ENABLED;
 	}
 
 	private boolean frame(ViewImpl view, Map<String, Boolean> table, ImplicitActionName implicitName, boolean zoomed) {
-		return ActionAvailability.isFrameActionOffered(user, document, view, UXUI, truthTableBean(table), implicitName, zoomed);
+		return frameOffer(view, table, implicitName, zoomed) == Offer.ENABLED;
+	}
+
+	private Offer offer(ViewImpl view, Map<String, Boolean> table, String actionName) {
+		return ActionAvailability.directOffer(user, document, view, UXUI, truthTableBean(table), actionName);
+	}
+
+	private Offer offer(ViewImpl view, Map<String, Boolean> table, ImplicitActionName implicitName) {
+		return ActionAvailability.directOffer(user, document, view, UXUI, truthTableBean(table), implicitName);
+	}
+
+	private Offer frameOffer(ViewImpl view, Map<String, Boolean> table, ImplicitActionName implicitName, boolean zoomed) {
+		return ActionAvailability.frameOffer(user, document, view, UXUI, truthTableBean(table), implicitName, zoomed);
 	}
 
 	/** Checks a row link with the form conditions on the form bean and the row conditions on the row bean only. */

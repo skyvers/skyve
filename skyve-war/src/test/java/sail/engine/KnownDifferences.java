@@ -111,6 +111,10 @@ final class KnownDifferences {
 	/** An upload action pressed as an action. */
 	static final Why OUT_UPLOAD_ACTION_BY_ACTION = new Why(Kind.OUT_OF_SCOPE, "an upload action pressed as an action: the engine refuses it as unsupported",
 															"not yet supported: by the engine \\(unsupported: \\w+ is an upload action");
+	/** A download, upload, BizPort, report or print action's visible or enabled state. */
+	static final Why TRANSFER_ACTION_STATE = new Why(Kind.OUT_OF_SCOPE,
+														"a download, upload, BizPort, report or print action's state: the engine refuses to run one and never lists it",
+														"^not yet supported: testWidget of \\w+ \\((Download|Upload|BizExport|BizImport|Report|Print)\\), which the engine never lists$");
 	/** A check after an out-of-scope step that did nothing. */
 	static final Why AFTER_OUT_OF_SCOPE = new Why(Kind.OUT_OF_SCOPE, "a check after an out-of-scope step that did nothing", "^step \\d+( of .+)? did nothing$");
 	/** A check of the step before it, an out-of-scope step that did nothing. */

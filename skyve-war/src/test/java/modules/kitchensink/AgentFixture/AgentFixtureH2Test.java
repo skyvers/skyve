@@ -24,6 +24,7 @@ import org.skyve.domain.types.Decimal2;
 import org.skyve.domain.types.Decimal5;
 import org.skyve.impl.bind.BindUtil;
 import org.skyve.impl.metadata.view.ActionAvailability;
+import org.skyve.impl.metadata.view.ActionAvailability.Offer;
 import org.skyve.impl.metadata.view.ViewGuard;
 import org.skyve.impl.metadata.view.ViewImpl;
 import org.skyve.impl.metadata.view.container.form.Form;
@@ -331,9 +332,9 @@ class AgentFixtureH2Test extends AbstractH2Test {
 		fixture.setAmount(new Decimal2("22.00"));
 		fixture.setCategory(category("Fares", Kind.travel, "0.10000", true, true));
 		ViewGuard shownNotes = ViewGuard.guard(user, document, view, UX_UI, fixture);
-		boolean approvable = ActionAvailability.isDirectlyReachable(user, document, view, UX_UI, fixture, "Approve");
+		Offer approvable = ActionAvailability.directOffer(user, document, view, UX_UI, fixture, "Approve");
 		fixture.setApproved(Boolean.TRUE);
-		boolean approved = ActionAvailability.isDirectlyReachable(user, document, view, UX_UI, fixture, "Approve");
+		Offer approved = ActionAvailability.directOffer(user, document, view, UX_UI, fixture, "Approve");
 		String notesAndPriority = "Notes and Priority";
 		assertAll(() -> assertEquals("Approve this claim?", approve.getLocalisedConfirmationText()),
 					() -> assertEquals("Enter the amount including tax: the tax is worked out when you leave the field.",
@@ -350,8 +351,8 @@ class AgentFixtureH2Test extends AbstractH2Test {
 					() -> assertTrue(field(shownNotes, AgentFixture.notesPropertyName).isVisible(), "notes shown"),
 					() -> assertTrue(field(shownNotes, AgentFixture.priorityPropertyName).isEnabled(), "priority"),
 					() -> assertTrue(field(shownNotes, AgentFixture.referencePropertyName).isEnabled(), "reference"),
-					() -> assertTrue(approvable, "approve"),
-					() -> assertFalse(approved, "approve once approved"));
+					() -> assertEquals(Offer.ENABLED, approvable, "approve"),
+					() -> assertEquals(Offer.NONE, approved, "approve once approved"));
 	}
 
 	/**

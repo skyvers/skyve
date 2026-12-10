@@ -37,6 +37,7 @@ import org.skyve.agent.AgentAnswer;
 import org.skyve.agent.AgentConfirmation;
 import org.skyve.domain.Bean;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
+import org.skyve.impl.metadata.view.ViewGuard.Refusal;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.metadata.repository.ProvidedRepository;
@@ -122,11 +123,11 @@ class AgentDataMaintenanceH2Test extends AbstractSkyveTest {
 	}
 
 	/**
-	 * Restore is not offered until a backup is selected in the Backups list grid, which lists the backup file and
-	 * refuses to select one it does not list (its model has no filter, so its pages are searched); once selected,
-	 * Restore is listed with its policy and, confirmed by the agent, is held for the person: the agent is refused with
-	 * the person's question, titled with the view, and Restore (a Mockito mock here, with Restore's own policy) never
-	 * runs.
+	 * Restore is listed disabled, and refused {@code disabled}, until a backup is selected in the Backups list grid, which
+	 * lists the backup file and refuses to select one it does not list (its model has no filter, so its pages are
+	 * searched); once selected, Restore is listed enabled with its policy and, confirmed by the agent, is held for the
+	 * person: the agent is refused with the person's question, titled with the view, and Restore (a Mockito mock here,
+	 * with Restore's own policy) never runs.
 	 */
 	@Test
 	void restoreIsHeldForThePersonOnceABackupIsSelected() {
@@ -148,10 +149,11 @@ class AgentDataMaintenanceH2Test extends AbstractSkyveTest {
 			List<Map<String, Object>> rows = list(grid(opened, BACKUPS), AgentTools.ROWS_KEY);
 			AgentConfirmation asked = Objects.requireNonNull(held.confirmation(), "the person is asked");
 			assertAll(() -> assertTrue(rows.stream().anyMatch(row -> backupName.equals(row.get(Bean.DOCUMENT_ID))), rows.toString()),
-						() -> assertRefused(unselected, AgentRefusal.ACTION_NOT_OFFERED),
+						() -> assertRefused(unselected, Refusal.DISABLED.getCode()),
 						() -> assertRefused(unlisted, AgentRefusal.NOT_FOUND),
-						() -> assertFalse(actions(opened).contains(RESTORE), actions(opened).toString()),
+						() -> assertEquals(Boolean.TRUE, action(opened, RESTORE).get(AgentTools.DISABLED_KEY), actions(opened).toString()),
 						() -> assertEquals("human", action(selected, RESTORE).get(AgentTools.POLICY_KEY)),
+						() -> assertFalse(action(selected, RESTORE).containsKey(AgentTools.DISABLED_KEY), "enabled once selected"),
 						() -> assertRefused(held, AgentRefusal.HUMAN_CONFIRMATION_REQUIRED),
 						() -> assertTrue(asked.message().startsWith("Run Restore? Are you sure you want to restore"), asked.message()),
 						() -> verify(restore, never()).execute(any(), any()));

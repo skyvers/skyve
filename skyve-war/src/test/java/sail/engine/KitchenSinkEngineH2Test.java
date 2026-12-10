@@ -28,6 +28,7 @@ import static sail.engine.KnownDifferences.OUT_TREE_MAP_CALENDAR;
 import static sail.engine.KnownDifferences.OUT_UPLOAD_ACTION;
 import static sail.engine.KnownDifferences.TAB_SELECT_STATE;
 import static sail.engine.KnownDifferences.TAB_STATE;
+import static sail.engine.KnownDifferences.TRANSFER_ACTION_STATE;
 import static sail.engine.KnownDifferences.VACUOUS_AFTER_NO_DESELECT;
 
 import java.util.Map;
@@ -79,6 +80,8 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 					"Actions Fixture: actions, buttons and change events #21")
 			.step(AFTER_UPLOAD,
 					"Actions Fixture: actions, buttons and change events #24")
+			.step(TRANSFER_ACTION_STATE,
+					"Actions Fixture: actions, buttons and change events #26")
 			.step(NOT_IN_A_MENU,
 					"Escaping Fixture: zoom in #1")
 			.step(AFTER_A_MOVE,
@@ -170,7 +173,7 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 
 	@Test
 	void thePrimeFacesConformanceScriptMeetsItsKnownDifferences() {
-		assertKnown(engineMember(SUITE, "pf/pf-kitchensink-sail.xml", VARIABLES), PF, 668, 19, 16, 118, 17);
+		assertKnown(engineMember(SUITE, "pf/pf-kitchensink-sail.xml", VARIABLES), PF, 668, 19, 17, 118, 16);
 	}
 
 	@Test

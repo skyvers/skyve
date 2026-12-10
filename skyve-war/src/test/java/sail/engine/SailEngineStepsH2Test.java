@@ -144,26 +144,45 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 					reasonHas(run, 11, "outcome"));
 	}
 
+	/**
+	 * {@code testWidget action} reads the observation's {@code actions}: a listed action is visible, and enabled unless
+	 * its entry is {@code disabled}; a hidden one is not listed. So a disabled action passes {@code enabled="false"} and
+	 * fails {@code enabled="true"} and {@code visible="false"}, a hidden one fails {@code enabled="false"} (which means
+	 * shown and disabled, as in a browser), and an enabled one fails {@code enabled="false"}.
+	 */
 	@Test
 	void testWidgetOfAnActionChecksTheEngineOffersIt() {
+		String disable = "<dataEnter binding=\"disableToolbarAction\" value=\"true\" />";
 		EngineRun run = engineString("testWidget action", interactions(ACTIONS + "<testWidget action=\"RunFromToolbar\" enabled=\"true\" />" +
-																				"<dataEnter binding=\"disableToolbarAction\" value=\"true\" />" +
+																				disable +
 																				"<testWidget action=\"RunFromToolbar\" enabled=\"false\" />" +
 																				"<testWidget action=\"RunWithoutTrigger\" visible=\"false\" />",
 																			ACTIONS + "<testWidget action=\"RunWithoutTrigger\" visible=\"true\" />",
 																			ACTIONS + "<testWidget action=\"NoSuchAction\" visible=\"false\" />",
 																			ACTIONS + "<testWidget tab=\"Tab button\" enabled=\"true\" />",
-																			ACTIONS + "<testWidget action=\"RunFromToolbar\" visible=\"false\" />"));
+																			ACTIONS + "<testWidget action=\"RunFromToolbar\" visible=\"false\" />",
+																			ACTIONS + disable + "<testWidget action=\"RunFromToolbar\" enabled=\"true\" />",
+																			ACTIONS + disable + "<testWidget action=\"RunFromToolbar\" visible=\"false\" />",
+																			ACTIONS + "<testWidget action=\"RunWithoutTrigger\" enabled=\"false\" />",
+																			ACTIONS + "<testWidget action=\"RunFromToolbar\" enabled=\"false\" />"));
 		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED,
 												Outcome.PASSED, Outcome.PASSED, Outcome.FAILED,
 												Outcome.PASSED, Outcome.PASSED, Outcome.FAILED,
 												Outcome.PASSED, Outcome.PASSED, Outcome.NOT_SUPPORTED,
+												Outcome.PASSED, Outcome.PASSED, Outcome.FAILED,
+												Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.FAILED,
+												Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.FAILED,
+												Outcome.PASSED, Outcome.PASSED, Outcome.FAILED,
 												Outcome.PASSED, Outcome.PASSED, Outcome.FAILED),
 										outcomes(run), run.table()),
-					reasonHas(run, 8, "RunWithoutTrigger"),
+					reasonHas(run, 8, "expected the action RunWithoutTrigger to be visible but the view does not show it"),
 					reasonHas(run, 11, "The agent view has no action NoSuchAction"),
 					reasonHas(run, 14, "not yet supported: testWidget of a tab's state"),
-					reasonHas(run, 17, "expected the action RunFromToolbar to be hidden but the engine offers it"));
+					reasonHas(run, 17, "expected the action RunFromToolbar to be hidden but the view shows it"),
+					reasonHas(run, 21, "expected the action RunFromToolbar to be enabled but it is disabled"),
+					reasonHas(run, 25, "expected the action RunFromToolbar to be hidden but the view shows it, disabled"),
+					reasonHas(run, 28, "expected the action RunWithoutTrigger to be visible but the view does not show it"),
+					reasonHas(run, 31, "expected the action RunFromToolbar to be disabled but it is enabled"));
 	}
 
 	@Test

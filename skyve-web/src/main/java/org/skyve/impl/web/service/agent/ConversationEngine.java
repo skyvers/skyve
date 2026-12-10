@@ -37,6 +37,7 @@ import org.skyve.impl.dialog.DialogsProtocol;
 import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.model.document.DocumentImpl;
 import org.skyve.impl.metadata.view.ActionAvailability;
+import org.skyve.impl.metadata.view.ActionAvailability.Offer;
 import org.skyve.impl.metadata.view.ViewGuard;
 import org.skyve.impl.metadata.view.ViewGuard.Cell;
 import org.skyve.impl.metadata.view.ViewGuard.ClientOverrides;
@@ -127,9 +128,10 @@ import jakarta.annotation.Nullable;
  * read tokens. {@code set} and {@code get} are guarded by {@link ViewGuard}, and a binding to a {@code secret}
  * attribute is answered as not on the view; a value must be one the widget offers (a lookup's records, a combo's or
  * radio group's domain values, a spinner's or slider's range). Grid operations need the grid to offer them, and the
- * user's rights on the rows' document. {@code action}, {@code save} and {@code delete} need a toolbar action, button
- * or link the user can use ({@link ActionAvailability#isDirectlyReachable}); an action that only an event fires runs
- * only through the operation that fires it. An action or delete the view asks the user to confirm needs
+ * user's rights on the rows' document. {@code action}, {@code save}, {@code ok} and {@code delete} need a toolbar
+ * action, button or link the user can use ({@link ActionAvailability#directOffer}); one the view shows but disables is
+ * refused {@code disabled}, as a disabled field is, and an action that only an event fires runs only through the
+ * operation that fires it. An action or delete the view asks the user to confirm needs
  * {@code confirmed}. An action is tagged by its {@link ServerSideAction#getAgentPolicy() agent policy}, Java and
  * metadata actions alike: one tagged {@code never} is refused wherever it is reached (a button, or a handler of a
  * field, grid or lookup); a delete, or an action tagged {@code human}, holds the whole call for the person's own
@@ -1149,7 +1151,8 @@ final class ConversationEngine {
 	 * 			name, as an action that moves a file or runs a report ({@link PolicyGate#transferKind}), offered or not;
 	 * 			{@value AgentRefusal#NOT_FOR_AGENTS} if the view declares it and it is tagged {@code never}, offered or
 	 * 			not; {@value AgentRefusal#ACTION_NOT_OFFERED} if no toolbar action,
-	 * 			button or link offers it; {@value AgentRefusal#CONFIRMATION_REQUIRED} with its text if it is not
+	 * 			button or link offers it; {@code disabled} if the view shows such a trigger but disables it;
+	 * 			{@value AgentRefusal#CONFIRMATION_REQUIRED} with its text if it is not
 	 * 			confirmed; or {@value AgentRefusal#HUMAN_CONFIRMATION_REQUIRED} with the hold set if it is tagged
 	 * 			{@code human} and the person has not confirmed it
 	 * @throws Exception if the user may not run the action or the action fails
@@ -1164,9 +1167,7 @@ final class ConversationEngine {
 		// an action the view declares is refused to agents as such when it is tagged never, whether offered or not
 		AgentPolicy policy = (viewAction == null) ? AgentPolicy.allow : gate.policy(document, className);
 		PolicyGate.refuseNever(policy, className);
-		if (! ActionAvailability.isDirectlyReachable(user, document, view, UxUi.AGENT_NAME, bean, className)) {
-			throw new AgentRefusal(AgentRefusal.ACTION_NOT_OFFERED, className + " is not offered by the view");
-		}
+		refuseUnlessEnabled(ActionAvailability.directOffer(user, document, view, UxUi.AGENT_NAME, bean, className), className);
 		refuseUnconfirmed(className, PolicyGate.confirmation(viewAction), confirmed);
 		if (policy == AgentPolicy.human) {
 			gate.countRun(document, bean, className, Objects.requireNonNull(viewAction, "The offered action"));
@@ -1875,7 +1876,7 @@ final class ConversationEngine {
 	 * {@code _canDelete || ! persisted}, its {@code _canDelete} the zoomed-in view's Remove privilege,
 	 * {@code ViewActionPrivileges}: delete on the view's document; PrimeFaces' {@code TabularComponentBuilder} renders
 	 * the zoomed-in Remove on the same terms); and the zoomed-in view offers Remove itself
-	 * ({@link ActionAvailability#isFrameActionOffered}). The right to update the view below is what {@code save}
+	 * enabled ({@link ActionAvailability#frameOffer}). The right to update the view below is what {@code save}
 	 * checks there.
 	 *
 	 * @param here the zoomed-in view; must not be {@code null}
@@ -1895,7 +1896,7 @@ final class ConversationEngine {
 				result = new AgentRefusal(AgentRefusal.ACTION_NOT_OFFERED,
 											"Remove is offered zoomed in for a saved row only to a user who may delete it");
 			}
-			else if (! ActionAvailability.isFrameActionOffered(user, here.document(), here.view(), UxUi.AGENT_NAME, bean, ImplicitActionName.Remove, true)) {
+			else if (ActionAvailability.frameOffer(user, here.document(), here.view(), UxUi.AGENT_NAME, bean, ImplicitActionName.Remove, true) != Offer.ENABLED) {
 				result = new AgentRefusal(AgentRefusal.ACTION_NOT_OFFERED, ImplicitActionName.Remove + " is not offered by the view");
 			}
 		}
@@ -2959,20 +2960,35 @@ final class ConversationEngine {
 	}
 
 	/**
-	 * Refuses a built-in action that no toolbar action, button or link of the bean's view offers the user.
+	 * Refuses a built-in action unless a toolbar action, button or link of the bean's view offers it to the user enabled.
 	 *
 	 * @param document the bean's document; must not be {@code null}
 	 * @param view the bean's view; must not be {@code null}
 	 * @param bean the conversation's bean; must not be {@code null}
 	 * @param implicitName the built-in action; must not be {@code null}
-	 * @throws AgentRefusal {@value AgentRefusal#ACTION_NOT_OFFERED} if the view does not offer the action
+	 * @throws AgentRefusal as {@link #refuseUnlessEnabled} refuses
 	 */
 	private void refuseUnoffered(@Nonnull Document document,
 									@Nonnull View view,
 									@Nonnull Bean bean,
 									@Nonnull ImplicitActionName implicitName) {
-		if (! ActionAvailability.isDirectlyReachable(user, document, view, UxUi.AGENT_NAME, bean, implicitName)) {
-			throw new AgentRefusal(AgentRefusal.ACTION_NOT_OFFERED, implicitName + " is not offered by the view");
+		refuseUnlessEnabled(ActionAvailability.directOffer(user, document, view, UxUi.AGENT_NAME, bean, implicitName), implicitName.name());
+	}
+
+	/**
+	 * Refuses an action the view does not offer the user enabled.
+	 *
+	 * @param offer how the view offers the action; must not be {@code null}
+	 * @param actionName the action, as the observation names it; must not be {@code null}
+	 * @throws AgentRefusal {@value AgentRefusal#ACTION_NOT_OFFERED} if the view does not offer it; {@code disabled} if
+	 * 			it shows it but disables it
+	 */
+	private static void refuseUnlessEnabled(@Nonnull Offer offer, @Nonnull String actionName) {
+		if (offer == Offer.NONE) {
+			throw new AgentRefusal(AgentRefusal.ACTION_NOT_OFFERED, actionName + " is not offered by the view");
+		}
+		if (offer == Offer.DISABLED) {
+			throw new AgentRefusal(Refusal.DISABLED.getCode(), actionName + " is disabled");
 		}
 	}
 
@@ -3931,13 +3947,15 @@ final class ConversationEngine {
 
 	/**
 	 * Lists the actions the view offers the user directly for the bean (a toolbar action, button or link, see
-	 * {@link ActionAvailability#isDirectlyReachable}): custom actions by class, in view order and once each, each with
+	 * {@link ActionAvailability#directOffer}): custom actions by class, in view order and once each, each with
 	 * its {@link AgentPolicy} when it is not {@code allow} ({@code human}: the person is asked before it runs;
 	 * {@code never}: no agent may run it, though the person can in Skyve); then {@code Save}, {@code Delete}, {@code OK} and {@code Cancel} when
 	 * offered at the record (or a list grid's record opened in the conversation), or {@code ZoomOut} when offered zoomed
-	 * in below it ({@link ActionAvailability#isFrameActionOffered}) and {@code Remove} when the row zoomed into can be
+	 * in below it ({@link ActionAvailability#frameOffer}) and {@code Remove} when the row zoomed into can be
 	 * removed there ({@link #frameRemoveRefusal}); each with its name, its label (its localised display name, else the
-	 * built-in action's, else its class) and its confirmation text, if it has one (Delete always has).
+	 * built-in action's, else its class) and its confirmation text, if it has one (Delete always has). An action the view
+	 * shows but disables is listed with {@code disabled: true}, as a disabled field is (Remove only when it can run);
+	 * one it hides, or does not offer, is left out.
 	 *
 	 * @param here the view; must not be {@code null}
 	 * @return a new mutable list; never {@code null}
@@ -3949,9 +3967,8 @@ final class ConversationEngine {
 		Bean bean = here.bean();
 		List<Map<String, Object>> result = customActions(document, view, bean);
 		if (frames.isZoomed()) {
-			if (ActionAvailability.isFrameActionOffered(user, document, view, UxUi.AGENT_NAME, bean, ImplicitActionName.ZoomOut, true)) {
-				result.add(implicitActionEntry(document, view, ImplicitActionName.ZoomOut));
-			}
+			addOffered(result, document, view, ImplicitActionName.ZoomOut,
+						ActionAvailability.frameOffer(user, document, view, UxUi.AGENT_NAME, bean, ImplicitActionName.ZoomOut, true));
 			if (isFrameRemoveListed(here)) {
 				result.add(implicitActionEntry(document, view, ImplicitActionName.Remove));
 			}
@@ -3964,7 +3981,7 @@ final class ConversationEngine {
 
 	/**
 	 * Adds the built-in actions offered at the record, as {@link #availableActions} lists them: Save and Delete when
-	 * the view offers them directly, then OK and Cancel when it offers them at the root.
+	 * the view offers them directly, then OK and Cancel when it offers them at the root, each disabled or not.
 	 *
 	 * @param result the actions, which this adds to; must not be {@code null}
 	 * @param document the record's document; must not be {@code null}
@@ -3973,21 +3990,53 @@ final class ConversationEngine {
 	 */
 	private void addRecordActions(@Nonnull List<Map<String, Object>> result, @Nonnull Document document, @Nonnull View view, @Nonnull Bean bean) {
 		for (ImplicitActionName implicitName : new ImplicitActionName[] {ImplicitActionName.Save, ImplicitActionName.Delete}) {
-			if (ActionAvailability.isDirectlyReachable(user, document, view, UxUi.AGENT_NAME, bean, implicitName)) {
-				result.add(implicitActionEntry(document, view, implicitName));
-			}
+			addOffered(result, document, view, implicitName, ActionAvailability.directOffer(user, document, view, UxUi.AGENT_NAME, bean, implicitName));
 		}
 		for (ImplicitActionName implicitName : new ImplicitActionName[] {ImplicitActionName.OK, ImplicitActionName.Cancel}) {
-			if (ActionAvailability.isFrameActionOffered(user, document, view, UxUi.AGENT_NAME, bean, implicitName, false)) {
-				result.add(implicitActionEntry(document, view, implicitName));
-			}
+			addOffered(result, document, view, implicitName, ActionAvailability.frameOffer(user, document, view, UxUi.AGENT_NAME, bean, implicitName, false));
+		}
+	}
+
+	/**
+	 * Adds a built-in action as {@link #availableActions} lists it: when the view offers it, marked disabled when it
+	 * shows it disabled.
+	 *
+	 * @param result the actions, which this adds to; must not be {@code null}
+	 * @param document the record's document; must not be {@code null}
+	 * @param view the record's view; must not be {@code null}
+	 * @param implicitName the built-in action; must not be {@code null}
+	 * @param offer how the view offers it; must not be {@code null}
+	 */
+	private static void addOffered(@Nonnull List<Map<String, Object>> result,
+									@Nonnull Document document,
+									@Nonnull View view,
+									@Nonnull ImplicitActionName implicitName,
+									@Nonnull Offer offer) {
+		if (offer != Offer.NONE) {
+			Map<String, Object> entry = implicitActionEntry(document, view, implicitName);
+			putDisabled(entry, offer);
+			result.add(entry);
+		}
+	}
+
+	/**
+	 * Marks an action of the observation disabled when the view shows it disabled; an enabled action has no
+	 * {@code disabled} key.
+	 *
+	 * @param entry the action's entry, which this adds to; must not be {@code null}
+	 * @param offer how the view offers the action, not {@link Offer#NONE}; must not be {@code null}
+	 */
+	private static void putDisabled(@Nonnull Map<String, Object> entry, @Nonnull Offer offer) {
+		if (offer == Offer.DISABLED) {
+			entry.put(AgentTools.DISABLED_KEY, Boolean.TRUE);
 		}
 	}
 
 	/**
 	 * Lists the custom actions the view offers the user directly for the bean, by class, in view order and once each,
-	 * each with its label, its confirmation text if it has one and its {@link AgentPolicy} if it is not {@code allow}, as
-	 * {@link #availableActions} lists them.
+	 * each with its label, its confirmation text if it has one, its {@link AgentPolicy} if it is not {@code allow}, and
+	 * {@code disabled} if the view shows it but disables it, as {@link #availableActions} lists them. A class two actions
+	 * share is offered as the more available of them: enabled if either is.
 	 *
 	 * @param document the bean's document; must not be {@code null}
 	 * @param view the view; must not be {@code null}
@@ -4000,16 +4049,18 @@ final class ConversationEngine {
 		Set<String> names = new LinkedHashSet<>();
 		for (Action action : view.getActions()) {
 			String className = action.getResourceName();
-			if ((action.getImplicitName() == null) && (className != null) && (! names.contains(className)) &&
-					ActionAvailability.isDirectlyReachable(user, document, view, UxUi.AGENT_NAME, bean, className)) {
-				names.add(className);
-				String displayName = action.getLocalisedDisplayName();
-				Map<String, Object> entry = action(className, (displayName == null) ? className : displayName, PolicyGate.confirmation(action));
-				AgentPolicy policy = gate.policy(document, className);
-				if (policy != AgentPolicy.allow) {
-					entry.put(AgentTools.POLICY_KEY, policy.name());
+			if ((action.getImplicitName() == null) && (className != null) && names.add(className)) {
+				Offer offer = ActionAvailability.directOffer(user, document, view, UxUi.AGENT_NAME, bean, className);
+				if (offer != Offer.NONE) {
+					String displayName = action.getLocalisedDisplayName();
+					Map<String, Object> entry = action(className, (displayName == null) ? className : displayName, PolicyGate.confirmation(action));
+					AgentPolicy policy = gate.policy(document, className);
+					if (policy != AgentPolicy.allow) {
+						entry.put(AgentTools.POLICY_KEY, policy.name());
+					}
+					putDisabled(entry, offer);
+					result.add(entry);
 				}
-				result.add(entry);
 			}
 		}
 		return result;
