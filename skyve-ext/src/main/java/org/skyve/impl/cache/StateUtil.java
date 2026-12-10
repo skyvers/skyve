@@ -9,6 +9,7 @@ import java.io.Serializable;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HexFormat;
 import java.util.Iterator;
@@ -90,11 +91,59 @@ public class StateUtil {
 		// Note that EHCache puts are thread-safe
 		getConversations().put(webContext.getKey(), SerializationHelper.serialize(webContext));
 	}
-	
-	@SuppressWarnings("java:S3776") // Complexity OK
+
+	/**
+	 * Commit and cache a conversation that a request has changed, as {@link #commitAndCacheConversation(WebContext)}
+	 * does, unless another request has cached the conversation since this request read it.
+	 * Then nothing is committed or cached, so the other request's conversation is kept, and this request fails.
+	 *
+	 * <p>The check and the put are not one atomic operation: the conversations cache's conditional replace compares
+	 * values with {@code equals()}, which for a byte array is identity, and its disk tier copies the arrays.
+	 * So a request that caches the conversation while this one commits is still overwritten.
+	 *
+	 * @param conversation	The conversation, as {@link #readCachedConversation(String, HttpServletRequest)} read it.
+	 * @throws IllegalStateException	When another request has cached the conversation since it was read, or it is no
+	 * 									longer cached.
+	 */
+	public static void commitAndCacheConversation(@Nonnull CachedConversation conversation) {
+		AbstractWebContext webContext = conversation.getWebContext();
+		String key = webContext.getKey();
+		if (! Arrays.equals(conversation.cached, getConversations().get(key))) {
+			throw new IllegalStateException("Conversation " + key + " was cached by another request while this request changed it, so this request's changes are not kept");
+		}
+		commitAndCacheConversation(webContext);
+	}
+
+	/**
+	 * Restore a conversation from the cache.
+	 *
+	 * @param webId	The conversation's web id (its key and the bizId of its current bean), or {@code null}.
+	 * @param request	The request, to check that the conversation belongs to its session, or {@code null} not to check.
+	 * @return	The conversation, or {@code null} when the web id is {@code null} or too short to be one.
+	 * @throws ConversationEndedException	When the conversation is not cached, or belongs to another session.
+	 * @throws SessionEndedException	When the request has no session.
+	 */
 	public static @Nullable AbstractWebContext getCachedConversation(@Nullable String webId,
 																		@Nullable HttpServletRequest request) {
-		AbstractWebContext result = null;
+		CachedConversation result = readCachedConversation(webId, request);
+		return (result == null) ? null : result.getWebContext();
+	}
+
+	/**
+	 * Restore a conversation from the cache, as {@link #getCachedConversation(String, HttpServletRequest)} does, with
+	 * the cached form it was restored from, for a request that changes the conversation to cache it with
+	 * {@link #commitAndCacheConversation(CachedConversation)}.
+	 *
+	 * @param webId	The conversation's web id (its key and the bizId of its current bean), or {@code null}.
+	 * @param request	The request, to check that the conversation belongs to its session, or {@code null} not to check.
+	 * @return	The conversation, or {@code null} when the web id is {@code null} or too short to be one.
+	 * @throws ConversationEndedException	When the conversation is not cached, or belongs to another session.
+	 * @throws SessionEndedException	When the request has no session.
+	 */
+	@SuppressWarnings("java:S3776") // Complexity OK
+	public static @Nullable CachedConversation readCachedConversation(@Nullable String webId,
+																		@Nullable HttpServletRequest request) {
+		CachedConversation result = null;
 
         // Context key here is a UUID with a bizId smashed together
         // The first 1 is the web context ID, the second 1 is the bizId of the context bean to use
@@ -108,7 +157,7 @@ public class StateUtil {
 				throw new ConversationEndedException((request == null) ? Locale.ENGLISH : request.getLocale());
 			}
 	
-			result = (AbstractWebContext) SerializationHelper.deserialize(value);
+			AbstractWebContext webContext = (AbstractWebContext) SerializationHelper.deserialize(value);
 			
 			// Check conversation belongs to the web session if defined
 			if (request != null) {
@@ -116,7 +165,7 @@ public class StateUtil {
 				if (session == null) {
 					throw new SessionEndedException(request.getLocale());
 				}
-				String sessionId = result.getSessionId();
+				String sessionId = webContext.getSessionId();
 				if (sessionId == null) {
 					throw new ConversationEndedException(request.getLocale());
 				}
@@ -125,11 +174,42 @@ public class StateUtil {
 				}
 			}
 			
-	        result.setKey(conversationKey);
-	        result.setCurrentBean(result.getBean(currentBeanId));
+	        webContext.setKey(conversationKey);
+	        webContext.setCurrentBean(webContext.getBean(currentBeanId));
+	        result = new CachedConversation(webContext, value);
 		}
 		
 		return result;
+	}
+
+	/**
+	 * A conversation restored from the cache, with the cached form it was restored from, so that a request that changes
+	 * the conversation can tell whether another request has cached it since (see
+	 * {@link StateUtil#commitAndCacheConversation(CachedConversation)}).
+	 */
+	public static final class CachedConversation {
+		private final @Nonnull AbstractWebContext webContext;
+		private final @Nonnull byte[] cached;
+
+		/**
+		 * Creates a conversation as it was read from the cache.
+		 *
+		 * @param webContext	The restored conversation.
+		 * @param cached	The cached form it was restored from.
+		 */
+		private CachedConversation(@Nonnull AbstractWebContext webContext, @Nonnull byte[] cached) {
+			this.webContext = webContext;
+			this.cached = cached;
+		}
+
+		/**
+		 * Returns the restored conversation.
+		 *
+		 * @return	The conversation.
+		 */
+		public @Nonnull AbstractWebContext getWebContext() {
+			return webContext;
+		}
 	}
 	
 	private static final AtomicInteger SESSION_COUNT = new AtomicInteger(0);
