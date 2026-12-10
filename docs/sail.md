@@ -4430,10 +4430,13 @@ tests you keep.
 
 Parity layer 2 runs a SAIL script twice against one deployed server, once in
 a browser and once through the agent engine over `/mcp`, from the same data,
-and compares what each run **saved**, as the server's audit rows record it. A
-step the engine executor cannot do yet shows in the engine's step table; it
-fails layer 2 only if it changes what is saved. Layer 1 (the engine's own step
-checks, on H2) judges the steps.
+and compares what each run **saved**, as the server's audit rows record it.
+Layer 1 (the engine's own step checks, on H2) judges the steps, and layer 2
+holds its engine leg to the same judgement: each IT applies the member's
+layer 1 table of known differences and outcome counts
+(`sail.engine.LayerOne`, which calls the layer 1 test's own assertion), so a
+step that does not pass on the server must be the step layer 1 names, for
+the cause it names, and the two layers cannot drift apart.
 
 The ITs are in skyve-war's `src/test/java/sail/parity`, one per script:
 
@@ -4452,7 +4455,10 @@ are left out: the engine leg signs in with tokens issued before the run.
 Each IT is tagged `sail`, so it runs only with `-Psail`, or through surefire
 with an explicit `-Dtest`, against a disposable server with the `demo`
 customer (it has the audit interceptor; `bizhub` has not). It needs the
-server's database, which it reads directly:
+server's database, which it reads directly. The engine leg makes more `/mcp`
+requests a minute than the default agent rate limit (120 a user), and a
+`429` fails the IT, so give the server a high limit in its `skyve.json`
+before it starts: `"agent": {"requestsPerMinute": 100000}`.
 
 ```bash
 mvn -pl skyve-war -am test -Dtest=ConvertersDatesParitySailIT \
@@ -4508,10 +4514,11 @@ it the backup and the two restores. A SmartClient leg needs the desktop
    `target/sail/parity/<script path>.txt`, such as
    `admin-sc-02-contacts-communications.txt` (with the normalisations and the
    engine's step table), and fails on any difference that the IT's table of
-   known differences does not accept, on engine leg outcome counts other
-   than the IT's (those of the member's layer 1 run, so a leg cut short is
-   never green), on any engine step that failed for the transport (a `429`,
-   a request not answered), on any engine row whose `actedBy` is
+   known differences does not accept, on an engine leg that does not meet
+   the member's layer 1 table (a step it does not name, a named step that
+   passes, another cause, other outcome counts: so a leg cut short is never
+   green), on any engine step that failed for the transport (a `429`, a
+   request not answered), on any engine row whose `actedBy` is
    not this run's token (`agent token SAIL parity <time> (<id>)`), and on any
    browser row with an `actedBy`.
 

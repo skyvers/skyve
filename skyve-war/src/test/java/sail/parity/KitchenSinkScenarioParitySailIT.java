@@ -1,12 +1,11 @@
 package sail.parity;
 
 import java.util.List;
-import java.util.Map;
 
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.skyve.sail.engine.EngineStepResult.Outcome;
 
+import sail.engine.LayerOne;
 import sail.parity.AuditComparison.KnownDifference;
 
 /**
@@ -29,16 +28,13 @@ class KitchenSinkScenarioParitySailIT extends AbstractParitySail {
 	 */
 	private static final List<KnownDifference> KNOWN = List.of();
 
-	/** How many of the engine leg's steps have each outcome: every step passes, as in layer 1 ({@code KitchenSinkEngineH2Test}: 21 passed). */
-	private static final Map<Outcome, Integer> ENGINE_OUTCOMES = Map.of(Outcome.PASSED, Integer.valueOf(21));
-
 	/**
 	 * Compares what the browser and the engine save for the scenario.
 	 */
 	@Test
-	@SuppressWarnings("java:S2699") // parity() asserts: no unexpected difference, every row by its leg's actor, the engine's outcomes
+	@SuppressWarnings("java:S2699") // parity() asserts: no unexpected difference, every row by its leg's actor, the engine leg meets layer 1's table
 	void parity() {
 		settings().variable("password", ADMIN_PASSWORD);
-		parity("sail/kitchenSink/scenario/kitchensink-scenario.xml", KNOWN, ENGINE_OUTCOMES);
+		parity("sail/kitchenSink/scenario/kitchensink-scenario.xml", KNOWN, LayerOne::assertKitchenSinkScenario);
 	}
 }

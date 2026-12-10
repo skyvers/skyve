@@ -27,6 +27,7 @@ import org.skyve.agent.AgentService;
 import org.skyve.agent.AgentTool;
 import org.skyve.impl.agent.AgentServiceStaticSingleton;
 import org.skyve.impl.web.service.agent.AgentRefusal;
+import org.skyve.metadata.sail.language.Automation.TestStrategy;
 import org.skyve.sail.engine.EngineStepResult;
 import org.skyve.sail.engine.EngineStepResult.Outcome;
 
@@ -224,7 +225,7 @@ class SailEngineMappingH2Test extends AbstractEngineSail {
 	 * @return the SAIL
 	 */
 	private static String automation(String... steps) {
-		return automationUnder("Assert", steps);
+		return automationUnder(TestStrategy.Assert, steps);
 	}
 
 	/**
@@ -234,9 +235,8 @@ class SailEngineMappingH2Test extends AbstractEngineSail {
 	 * @param steps the steps
 	 * @return the SAIL
 	 */
-	private static String automationUnder(String strategy, String... steps) {
-		return "<automation uxui=\"desktop\" userAgentType=\"desktop\" testStrategy=\"" + strategy + "\" xmlns=\"http://www.skyve.org/xml/sail\">" +
-				"<interaction name=\"Test\"><method>" + OPEN + String.join("", steps) + "</method></interaction></automation>";
+	private static String automationUnder(TestStrategy strategy, String... steps) {
+		return automation(strategy, OPEN + String.join("", steps));
 	}
 
 	/**
@@ -660,7 +660,7 @@ class SailEngineMappingH2Test extends AbstractEngineSail {
 															"<testGridRows binding=\"rows\" minRows=\"1\" />"));
 		assertAll(() -> assertEquals(List.of(OPEN_CALL, "observe {c=c1}", "observe {c=c1}", "observe {c=c1}", "observe {c=c1}"), fake.calls),
 					() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.NOT_SUPPORTED),
-										outcomes(run), run.table()));
+										run.outcomes(), run.table()));
 	}
 
 	@Test
@@ -691,7 +691,7 @@ class SailEngineMappingH2Test extends AbstractEngineSail {
 		saved.put("messages", List.of(Map.of("severity", "error", "summary", "Boom"), Map.of("severity", "info", "summary", "Fine"), Map.of("summary", "Plain")));
 		fake.answer(root(false, R1), saved);
 		EngineRun run = engineString("mapping", automation("<save testSuccess=\"false\" />", "<testFailure message=\"Boom\" />", "<testFailure message=\"Fine\" />"));
-		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.FAILED), outcomes(run), run.table()),
+		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.FAILED), run.outcomes(), run.table()),
 					() -> assertEquals(List.of(OPEN_CALL, "save {c=c1, confirmed=true}"), fake.calls));
 	}
 
@@ -721,13 +721,13 @@ class SailEngineMappingH2Test extends AbstractEngineSail {
 		fake.answer(root(false, R1));
 		fake.refuse("No search");
 		EngineRun searched = engineString("mapping", automation("<lookupDescriptionAutoComplete binding=\"category\" search=\"Ta\" />", "<testFailure />"));
-		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED), outcomes(added), added.table()),
-					() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED), outcomes(listed), listed.table()),
+		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED), added.outcomes(), added.table()),
+					() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED), listed.outcomes(), listed.table()),
 					() -> assertEquals("IllegalStateException: The rows cannot be read: invalid: No rows", paged.steps().get(2).reason(), paged.table()),
 					() -> assertEquals("IllegalStateException: The view cannot be observed: invalid: No view", counted.steps().get(2).reason(), counted.table()),
 					() -> assertEquals("IllegalStateException: [name] cannot be read: invalid: No value", read.steps().get(2).reason(), read.table()),
 					() -> assertEquals("IllegalStateException: The list cannot be read: invalid: No query", queried.steps().get(3).reason(), queried.table()),
-					() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED), outcomes(searched), searched.table()));
+					() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED), searched.outcomes(), searched.table()));
 	}
 
 	@Test
@@ -740,7 +740,7 @@ class SailEngineMappingH2Test extends AbstractEngineSail {
 									Map.of("binding", "kind")));
 		cells.put("grids", List.of(grid));
 		fake.answer(root(true, R1), cells, cells, cells);
-		EngineRun run = engineString("mapping", automationUnder("Verify",
+		EngineRun run = engineString("mapping", automationUnder(TestStrategy.Verify,
 																"<dataGridNew binding=\"rows\" />",
 																"<dataEnter binding=\"name\" value=\"second\" match=\"code\" />",
 																"<dataEnter binding=\"name\" value=\"The first\" match=\"label\" />",
@@ -764,7 +764,7 @@ class SailEngineMappingH2Test extends AbstractEngineSail {
 									Map.of("binding", "category", "lookup", Boolean.TRUE)));
 		cells.put("grids", List.of(grid));
 		fake.answer(root(true, R1), cells, cells, withValue(cells, "Top"));
-		EngineRun run = engineString("mapping", automationUnder("Verify",
+		EngineRun run = engineString("mapping", automationUnder(TestStrategy.Verify,
 																"<dataGridNew binding=\"rows\" />",
 																"<dataEnter binding=\"name\" value=\"0\" />",
 																"<dataEnter binding=\"category\" value=\"Taxi\" />",
@@ -817,7 +817,7 @@ class SailEngineMappingH2Test extends AbstractEngineSail {
 		String attach = (fake.calls.size() > 1) ? fake.calls.get(1) : "";
 		assertAll(() -> assertTrue(attach.startsWith("attach {base64="), fake.calls::toString),
 					() -> assertTrue(attach.endsWith(", binding=name, c=c1, contentType=text/plain, fileName=sail-upload.txt}"), attach),
-					() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.FAILED), outcomes(run), run.table()),
+					() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.FAILED), run.outcomes(), run.table()),
 					() -> assertTrue(run.steps().get(2).reason().endsWith("<upload/> to [name] finished but the field holds no file"),
 										run.steps().get(2).reason()));
 	}
@@ -854,7 +854,7 @@ class SailEngineMappingH2Test extends AbstractEngineSail {
 			thread.setContextClassLoader(loader);
 		}
 		assertAll(() -> assertEquals(List.of(OPEN_CALL), fake.calls),
-					() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.FAILED), outcomes(run), run.table()),
+					() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.FAILED), run.outcomes(), run.table()),
 					() -> assertEquals("MetaDataException: <upload /> file sail/files/unreadable.txt cannot be read", run.steps().get(2).reason()));
 	}
 
@@ -870,16 +870,6 @@ class SailEngineMappingH2Test extends AbstractEngineSail {
 		grid.put("truncated", Boolean.TRUE);
 		result.put("grids", List.of(grid));
 		return result;
-	}
-
-	/**
-	 * Returns each step's outcome, in order.
-	 *
-	 * @param run the run
-	 * @return the outcomes
-	 */
-	private static List<Outcome> outcomes(EngineRun run) {
-		return run.steps().stream().map(EngineStepResult::outcome).toList();
 	}
 
 	/**
@@ -917,8 +907,8 @@ class SailEngineMappingH2Test extends AbstractEngineSail {
 	void aFilterOnAListGridOfAModelIsNotSupported() {
 		Map<String, Object> modelGrid = Map.of("name", "modelled", "model", "M", "kind", "listGrid", "rows", List.of());
 		fake.answer(observation(C1, FIXTURE, List.of(), modelGrid));
-		EngineRun run = engineString("mapping", automationUnder("Verify", "<listGridFilter module=\"kitchensink\" document=\"OrderedGridFixture\" model=\"M\" column=\"name\" value=\"x\" />"));
-		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.NOT_SUPPORTED), outcomes(run), run.table()),
+		EngineRun run = engineString("mapping", automationUnder(TestStrategy.Verify, "<listGridFilter module=\"kitchensink\" document=\"OrderedGridFixture\" model=\"M\" column=\"name\" value=\"x\" />"));
+		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.NOT_SUPPORTED), run.outcomes(), run.table()),
 					() -> assertEquals("not yet supported: listGridFilter on a list grid of a model, whose columns are not known", run.steps().get(2).reason()),
 					() -> assertEquals(List.of(OPEN_CALL), fake.calls));
 	}

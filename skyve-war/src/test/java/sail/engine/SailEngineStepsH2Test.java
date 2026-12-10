@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -50,16 +51,6 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 	}
 
 	/**
-	 * Wraps interactions in an automation under Verify, each signing admin in first.
-	 *
-	 * @param each each interaction's steps, after the login
-	 * @return the SAIL
-	 */
-	private static String interactions(String... each) {
-		return interactionsIn("desktop", each);
-	}
-
-	/**
 	 * Wraps interactions in an automation of a UX/UI under Verify, each signing admin in first: {@code desktop} runs as
 	 * SmartClient's, any other as PrimeFaces'.
 	 *
@@ -67,22 +58,8 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 	 * @param each each interaction's steps, after the login
 	 * @return the SAIL
 	 */
-	private static String interactionsIn(String uxui, String... each) {
-		StringBuilder result = new StringBuilder("<automation uxui=\"").append(uxui).append("\" userAgentType=\"desktop\" testStrategy=\"Verify\" xmlns=\"http://www.skyve.org/xml/sail\">");
-		for (int i = 0; i < each.length; i++) {
-			result.append("<interaction name=\"Case ").append(i).append("\"><method>").append(LOGIN).append(each[i]).append("</method></interaction>");
-		}
-		return result.append("</automation>").toString();
-	}
-
-	/**
-	 * Returns each step's outcome, in order.
-	 *
-	 * @param run the run
-	 * @return the outcomes
-	 */
-	private static List<Outcome> outcomes(EngineRun run) {
-		return run.steps().stream().map(EngineStepResult::outcome).toList();
+	private static String signedInteractions(String uxui, String... each) {
+		return interactions(uxui, Arrays.stream(each).map(steps -> LOGIN + steps).toArray(String[]::new));
 	}
 
 	/**
@@ -102,8 +79,8 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 
 	@Test
 	void switchModePassesAsTheEngineHasOneUxUi() {
-		EngineRun run = engineString("switchMode", interactions("<switchMode />" + ACTIONS));
-		assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED), outcomes(run), run.table());
+		EngineRun run = engineString("switchMode", signedInteractions("desktop", "<switchMode />" + ACTIONS));
+		assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED), run.outcomes(), run.table());
 	}
 
 	@Test
@@ -112,27 +89,27 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 		// observe; PrimeFaces selects a disabled tab, but finds a tab by its title only, never by a path. A tab select
 		// changes nothing the engine answers, so a check after one that did nothing is not vacuous
 		String conditions = "<navigateEdit module=\"kitchensink\" document=\"ConditionsFixture\" />";
-		EngineRun desktop = engineString("tabSelect desktop", interactions(ACTIONS + "<tabSelect path=\"Rows\" />",
+		EngineRun desktop = engineString("tabSelect desktop", signedInteractions("desktop", ACTIONS + "<tabSelect path=\"Rows\" />",
 																			ACTIONS + "<tabSelect path=\"Tab button\" /><action name=\"RunFromTabButton\" />" +
 																				"<testValue binding=\"outcome\" value=\"Run From Tab Button ran\" />",
 																			ACTIONS + "<tabSelect path=\"No such tab\" />"));
-		EngineRun tablet = engineString("tabSelect tablet", interactionsIn("tablet", ACTIONS + "<tabSelect path=\"Tab button\" />",
+		EngineRun tablet = engineString("tabSelect tablet", signedInteractions("tablet", ACTIONS + "<tabSelect path=\"Tab button\" />",
 																			conditions + "<tabSelect path=\"Positive attributes, condition names::tab\" />"));
 		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED,
 												Outcome.PASSED, Outcome.PASSED, Outcome.NOT_SUPPORTED, Outcome.PASSED, Outcome.PASSED,
 												Outcome.PASSED, Outcome.PASSED, Outcome.FAILED),
-										outcomes(desktop), desktop.table()),
+										desktop.outcomes(), desktop.table()),
 					reasonHas(desktop, 5, "not yet supported: tabSelect of tab [Tab button], which a condition may disable or hide"),
 					reasonHas(desktop, 10, "<tabSelect /> with path [No such tab] is not valid or is not on the agent view of kitchensink.ActionsFixture (no tab [No such tab])"),
 					() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED,
 												Outcome.PASSED, Outcome.PASSED, Outcome.FAILED),
-										outcomes(tablet), tablet.table()),
+										tablet.outcomes(), tablet.table()),
 					reasonHas(tablet, 5, "(no tab [Positive attributes, condition names::tab])"));
 	}
 
 	@Test
 	void testWidgetOfABindingChecksItIsShownAndEnabled() {
-		EngineRun run = engineString("testWidget binding", interactions(ACTIONS + "<testWidget binding=\"eventText\" visible=\"true\" />" +
+		EngineRun run = engineString("testWidget binding", signedInteractions("desktop", ACTIONS + "<testWidget binding=\"eventText\" visible=\"true\" />" +
 																				"<dataEnter binding=\"hideEventText\" value=\"true\" />" +
 																				"<testWidget binding=\"eventText\" visible=\"false\" />" +
 																				"<testWidget binding=\"outcome\" enabled=\"false\" />",
@@ -141,7 +118,7 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED,
 												Outcome.PASSED, Outcome.PASSED, Outcome.FAILED,
 												Outcome.PASSED, Outcome.PASSED, Outcome.FAILED),
-										outcomes(run), run.table()),
+										run.outcomes(), run.table()),
 					reasonHas(run, 8, "eventText"),
 					reasonHas(run, 11, "outcome"));
 	}
@@ -155,7 +132,7 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 	@Test
 	void testWidgetOfAnActionChecksTheEngineOffersIt() {
 		String disable = "<dataEnter binding=\"disableToolbarAction\" value=\"true\" />";
-		EngineRun run = engineString("testWidget action", interactions(ACTIONS + "<testWidget action=\"RunFromToolbar\" enabled=\"true\" />" +
+		EngineRun run = engineString("testWidget action", signedInteractions("desktop", ACTIONS + "<testWidget action=\"RunFromToolbar\" enabled=\"true\" />" +
 																				disable +
 																				"<testWidget action=\"RunFromToolbar\" enabled=\"false\" />" +
 																				"<testWidget action=\"RunWithoutTrigger\" visible=\"false\" />",
@@ -176,7 +153,7 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 												Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.FAILED,
 												Outcome.PASSED, Outcome.PASSED, Outcome.FAILED,
 												Outcome.PASSED, Outcome.PASSED, Outcome.FAILED),
-										outcomes(run), run.table()),
+										run.outcomes(), run.table()),
 					reasonHas(run, 8, "expected the action RunWithoutTrigger to be visible but the view does not show it"),
 					reasonHas(run, 11, "The agent view has no action NoSuchAction"),
 					reasonHas(run, 14, "not yet supported: testWidget of a tab's state"),
@@ -190,15 +167,15 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 	@Test
 	void testWidgetOfANewRecordsActionReadsTheCreateView() {
 		// the user wizard's Back is on the create view only, and invisible on its first step
-		EngineRun run = engineString("create view", interactions("<navigateEdit module=\"admin\" document=\"User\" />" +
+		EngineRun run = engineString("create view", signedInteractions("desktop", "<navigateEdit module=\"admin\" document=\"User\" />" +
 																	"<testWidget action=\"Back\" visible=\"false\" />"));
-		assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED), outcomes(run), run.table());
+		assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED), run.outcomes(), run.table());
 	}
 
 	@Test
 	void testMessageChecksTheMessagesOfTheStepBefore() {
 		String refusedSave = LOOKUP_VALUE + "<save testSuccess=\"false\" />";
-		EngineRun run = engineString("testMessage", interactions(refusedSave + "<testMessage contains=\"required\" type=\"error\" />",
+		EngineRun run = engineString("testMessage", signedInteractions("desktop", refusedSave + "<testMessage contains=\"required\" type=\"error\" />",
 																	refusedSave + "<testMessage contains=\"no such words\" />",
 																	refusedSave + "<testMessage contains=\"required\" type=\"info\" />",
 																	LOOKUP_VALUE + "<testMessage contains=\"required\" />"));
@@ -206,7 +183,7 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 												Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.FAILED,
 												Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.FAILED,
 												Outcome.PASSED, Outcome.PASSED, Outcome.FAILED),
-										outcomes(run), run.table()),
+										run.outcomes(), run.table()),
 					reasonHas(run, 7, "no such words"),
 					reasonHas(run, 11, "info"),
 					reasonHas(run, 14, "required"));
@@ -214,7 +191,7 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 
 	@Test
 	void testMenuChecksTheAgentsMenu() {
-		EngineRun run = engineString("testMenu", interactions("<testMenu module=\"kitchensink\" />" +
+		EngineRun run = engineString("testMenu", signedInteractions("desktop", "<testMenu module=\"kitchensink\" />" +
 																	"<testMenu module=\"kitchensink\" item=\"Lookup values\" />" +
 																	"<testMenu module=\"admin\" item=\"Security Admin/Sign In History\" />" +
 																	"<testMenu module=\"kitchensink\" item=\"Actions Fixture\" />" +
@@ -236,7 +213,7 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 												Outcome.PASSED, Outcome.NOT_SUPPORTED,
 												Outcome.PASSED, Outcome.FAILED,
 												Outcome.PASSED, Outcome.FAILED),
-										outcomes(run), run.table()),
+										run.outcomes(), run.table()),
 					reasonHas(run, 10, "expected the menu to show the item Tags of module admin but it does not"),
 					reasonHas(run, 12, "expected the menu not to show the item Lookup values of module kitchensink but it does"),
 					reasonHas(run, 14, "not yet supported: testMenu of a TreeItem"),
@@ -246,7 +223,7 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 
 	@Test
 	void navigateMenuFollowsAnItemTheAgentsMenuOffers() {
-		EngineRun run = engineString("navigateMenu", interactions("<navigateMenu module=\"admin\" item=\"Security Admin/Sign In History\" />" +
+		EngineRun run = engineString("navigateMenu", signedInteractions("desktop", "<navigateMenu module=\"admin\" item=\"Security Admin/Sign In History\" />" +
 																		"<testGridRows minRows=\"0\" />",
 																	"<navigateMenu module=\"kitchensink\" item=\"Actions Fixture\" />" +
 																		"<testValue binding=\"outcome\" value=\"\" />",
@@ -268,7 +245,7 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 												Outcome.PASSED, Outcome.NOT_SUPPORTED,
 												Outcome.PASSED, Outcome.FAILED,
 												Outcome.PASSED, Outcome.NOT_SUPPORTED),
-										outcomes(run), run.table()),
+										run.outcomes(), run.table()),
 					reasonHas(run, 14, "The menu of admin does not offer an agent the item Tags of module admin"),
 					reasonHas(run, 16, "not yet supported: navigateMenu to a TreeItem"),
 					reasonHas(run, 18, "module kitchensink has no menu item No such item"),
@@ -277,7 +254,7 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 
 	@Test
 	void captureTitleKeepsTheViewsTitle() {
-		EngineRun run = engineString("captureTitle", interactions(ACTIONS + "<captureTitle variable=\"fixture\" pattern=\"(\\w+) Fixture\" />" +
+		EngineRun run = engineString("captureTitle", signedInteractions("desktop", ACTIONS + "<captureTitle variable=\"fixture\" pattern=\"(\\w+) Fixture\" />" +
 																		"<dataEnter binding=\"eventText\" value=\"{var:fixture}\" />" +
 																		"<testValue binding=\"eventText\" value=\"Actions\" />",
 																	ACTIONS + "<captureTitle variable=\"number\" pattern=\"(\\d+)\" />",
@@ -285,7 +262,7 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED,
 												Outcome.PASSED, Outcome.PASSED, Outcome.FAILED,
 												Outcome.PASSED, Outcome.PASSED, Outcome.FAILED),
-										outcomes(run), run.table()),
+										run.outcomes(), run.table()),
 					reasonHas(run, 7, "which the pattern (\\d+) does not match"),
 					// as in the browser: a blank variable would match anything
 					reasonHas(run, 10, "The title shows 'Actions Fixture', in which the pattern (\\d*) finds no value to keep in {var:digits}"));
@@ -296,21 +273,21 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 		String rows = "<navigateEdit module=\"kitchensink\" document=\"OrderedGridFixture\" />" +
 						"<dataEnter binding=\"name\" value=\"SAIL cells\" />" +
 						"<dataGridNew binding=\"rows\" /><dataEnter binding=\"name\" value=\"First row\" /><zoomOut />";
-		EngineRun run = engineString("captureCell", interactions(rows + "<captureCell binding=\"rows\" row=\"0\" column=\"name\" variable=\"first\" pattern=\"^(\\w+) \" />" +
+		EngineRun run = engineString("captureCell", signedInteractions("desktop", rows + "<captureCell binding=\"rows\" row=\"0\" column=\"name\" variable=\"first\" pattern=\"^(\\w+) \" />" +
 																		"<dataEnter binding=\"name\" value=\"{var:first}\" />" +
 																		"<testValue binding=\"name\" value=\"First\" />",
 																	rows + "<captureCell binding=\"rows\" row=\"0\" column=\"name\" variable=\"third\" pattern=\"^Third\" />"));
 		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED,
 												Outcome.PASSED, Outcome.PASSED, Outcome.PASSED,
 												Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.FAILED),
-										outcomes(run), run.table()),
+										run.outcomes(), run.table()),
 					reasonHas(run, 15, "[rows] column [name] shows 'First row', which the pattern ^Third does not match"));
 	}
 
 	@Test
 	void callRunsAPureJavaCallAndReportsOneThatNeedsTheBrowser() {
 		String echo = "<call className=\"org.skyve.sail.EchoCall\" variable=\"echo\"><parameter name=\"text\" value=\"echoed\" />";
-		EngineRun run = engineString("call", interactions(ACTIONS + echo + "</call>" +
+		EngineRun run = engineString("call", signedInteractions("desktop", ACTIONS + echo + "</call>" +
 																"<dataEnter binding=\"eventText\" value=\"{var:echo}\" />" +
 																"<testValue binding=\"eventText\" value=\"echoed\" />",
 															echo + "<parameter name=\"fail\" value=\"assert\" /></call>",
@@ -329,7 +306,7 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 												Outcome.PASSED, Outcome.NOT_SUPPORTED,
 												Outcome.PASSED, Outcome.FAILED,
 												Outcome.PASSED, Outcome.FAILED),
-										outcomes(run), run.table()),
+										run.outcomes(), run.table()),
 					reasonHas(run, 6, "EchoCall was asked to fail an assertion on echoed"),
 					reasonHas(run, 8, "EchoCall was asked to throw on echoed"),
 					reasonHas(run, 10, "java.lang.String"),
@@ -341,10 +318,10 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 
 	@Test
 	void testDataEnterFillsTheViewWithGeneratedData() {
-		EngineRun run = engineString("testDataEnter", interactions(LOOKUP_VALUE + "<testDataEnter /><save /><testSuccess />"));
-		EngineRun none = engineString("testDataEnter, no view", interactions("<testDataEnter />"));
-		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED), outcomes(run), run.table()),
-					() -> assertEquals(List.of(Outcome.PASSED, Outcome.FAILED), outcomes(none), none.table()),
+		EngineRun run = engineString("testDataEnter", signedInteractions("desktop", LOOKUP_VALUE + "<testDataEnter /><save /><testSuccess />"));
+		EngineRun none = engineString("testDataEnter, no view", signedInteractions("desktop", "<testDataEnter />"));
+		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED), run.outcomes(), run.table()),
+					() -> assertEquals(List.of(Outcome.PASSED, Outcome.FAILED), none.outcomes(), none.table()),
 					reasonHas(none, 1, "has no context"));
 	}
 
@@ -352,7 +329,7 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 	void aCheckThatHoldsAfterAStepThatDidNothingIsVacuous() {
 		// in a browser the upload action sets the outcome to "Actions Upload ran"; here it does nothing, so a check of the
 		// outcome it would have changed holds only because of that: vacuous; a check of the step before it fails
-		EngineRun run = engineString("vacuous", interactions(ACTIONS + "<upload action=\"ActionsUpload\" file=\"sail/files/sail-upload.txt\" />" +
+		EngineRun run = engineString("vacuous", signedInteractions("desktop", ACTIONS + "<upload action=\"ActionsUpload\" file=\"sail/files/sail-upload.txt\" />" +
 																	"<testValue binding=\"outcome\" value=\"\" />" +
 																	"<action name=\"RunFromToolbar\" /><testSuccess />" +
 																	"<testValue binding=\"outcome\" value=\"Run From Toolbar ran\" />",
@@ -364,7 +341,7 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 												Outcome.PASSED, Outcome.PASSED, Outcome.PASSED,
 												Outcome.PASSED, Outcome.PASSED, Outcome.NOT_SUPPORTED, Outcome.FAILED,
 												Outcome.PASSED, Outcome.PASSED, Outcome.NOT_SUPPORTED, Outcome.NOT_SUPPORTED, Outcome.PASSED),
-										outcomes(run), run.table()),
+										run.outcomes(), run.table()),
 					() -> assertEquals("step 3 did nothing", run.steps().get(3).reason(), run.table()),
 					reasonHas(run, 13, "the step before did not run: not yet supported: upload"));
 	}
@@ -392,13 +369,13 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 	void tabSelectFindsANestedTabByItsPath() {
 		// the inner tab and its tab pane have conditions, which may hide the tab or disable it
 		String conditions = "<navigateEdit module=\"kitchensink\" document=\"ConditionsFixture\" />";
-		EngineRun run = engineString("nested tab", interactions(conditions + "<tabSelect path=\"Positive attributes, condition names\" />",
+		EngineRun run = engineString("nested tab", signedInteractions("desktop", conditions + "<tabSelect path=\"Positive attributes, condition names\" />",
 																conditions + "<tabSelect path=\"Positive attributes, condition names::tab\" />",
 																conditions + "<tabSelect path=\"No such tab::tab\" />"));
 		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED,
 												Outcome.PASSED, Outcome.PASSED, Outcome.NOT_SUPPORTED,
 												Outcome.PASSED, Outcome.PASSED, Outcome.FAILED),
-										outcomes(run), run.table()),
+										run.outcomes(), run.table()),
 					reasonHas(run, 5, "tabSelect of tab [Positive attributes, condition names::tab], which a condition may disable or hide"),
 					reasonHas(run, 8, "(no tab [No such tab])"));
 	}
@@ -411,28 +388,28 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 												"<testWidget binding=\"noSuchBinding\" />" +
 												"<testMenu module=\"kitchensink\" item=\"Lookup values\" present=\"false\" />" +
 												"</method></interaction></automation>");
-		assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED), outcomes(run), run.table());
+		assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED), run.outcomes(), run.table());
 	}
 
 	@Test
 	void whatTheEngineDoesNotAnswerIsNotSupported() {
-		EngineRun run = engineString("not answered", interactions("<navigateList module=\"kitchensink\" document=\"LookupDescription\" />" +
+		EngineRun run = engineString("not answered", signedInteractions("desktop", "<navigateList module=\"kitchensink\" document=\"LookupDescription\" />" +
 																		"<captureTitle variable=\"title\" />",
 																	ACTIONS + "<testWidget binding=\"rows\" enabled=\"true\" />"));
 		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.NOT_SUPPORTED,
 												Outcome.PASSED, Outcome.PASSED, Outcome.NOT_SUPPORTED),
-										outcomes(run), run.table()),
+										run.outcomes(), run.table()),
 					reasonHas(run, 2, "not yet supported: captureTitle of a list view"),
 					reasonHas(run, 5, "not yet supported: testWidget of a grid's or display widget's enabled state"));
 	}
 
 	@Test
 	void aCallThatCannotBeMadeOrGivesNoValueFails() {
-		EngineRun run = engineString("bad calls", interactions("<call className=\"org.skyve.sail.EchoCall\" variable=\"echo\" />",
+		EngineRun run = engineString("bad calls", signedInteractions("desktop", "<call className=\"org.skyve.sail.EchoCall\" variable=\"echo\" />",
 																"<call className=\"no.such.Call\" />",
 																"<call className=\"sail.engine.SailEngineStepsH2Test$NoConstructorCall\" />"));
 		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.FAILED, Outcome.PASSED, Outcome.FAILED, Outcome.PASSED, Outcome.FAILED),
-										outcomes(run), run.table()),
+										run.outcomes(), run.table()),
 					reasonHas(run, 1, "gave no value to keep in {var:echo}"),
 					reasonHas(run, 3, "names a class that cannot be loaded"),
 					reasonHas(run, 5, "cannot be made with a public no-argument constructor"));
@@ -440,24 +417,24 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 
 	@Test
 	void aMenuPathThroughAnItemThatIsNotAGroupHasNoItem() {
-		EngineRun run = engineString("menu paths", interactions("<navigateMenu module=\"kitchensink\" item=\"Lookup values/More\" />",
+		EngineRun run = engineString("menu paths", signedInteractions("desktop", "<navigateMenu module=\"kitchensink\" item=\"Lookup values/More\" />",
 																"<testMenu module=\"noSuchModule\" present=\"false\" />"));
 		// as in a browser, a module the metadata does not have fails the step, even one expected not to be shown
-		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.FAILED, Outcome.PASSED, Outcome.FAILED), outcomes(run), run.table()),
+		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.FAILED, Outcome.PASSED, Outcome.FAILED), run.outcomes(), run.table()),
 					reasonHas(run, 1, "module kitchensink has no menu item Lookup values/More"),
 					reasonHas(run, 3, "noSuchModule"));
 	}
 
 	@Test
 	void testMessageReadsTheViewAfterASignInAndFailsAfterAStepThatDidNothing() {
-		EngineRun run = engineString("testMessage sources", interactions(LOOKUP_VALUE + "<save testSuccess=\"false\" /><testMessage contains=\"required\" />",
+		EngineRun run = engineString("testMessage sources", signedInteractions("desktop", LOOKUP_VALUE + "<save testSuccess=\"false\" /><testMessage contains=\"required\" />",
 																			ACTIONS + "<upload action=\"ActionsUpload\" file=\"sail/files/sail-upload.txt\" />" +
 																				"<testMessage contains=\"ran\" />",
 																			LOOKUP_VALUE + LOGIN + "<testMessage contains=\"required\" />"));
 		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED,
 												Outcome.PASSED, Outcome.PASSED, Outcome.NOT_SUPPORTED, Outcome.FAILED,
 												Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.FAILED),
-										outcomes(run), run.table()),
+										run.outcomes(), run.table()),
 					reasonHas(run, 7, "the step before did not run: not yet supported: upload"),
 					reasonHas(run, 11, "but the messages are []"));
 	}
@@ -465,11 +442,11 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 	@Test
 	void testWidgetOfABuiltInActionTheEngineDoesNotOfferIsHidden() {
 		// a top-level record has no Remove, which the view does not name either: a built-in action is never unknown
-		EngineRun run = engineString("built-in action", interactions(ACTIONS + "<testWidget action=\"Remove\" visible=\"false\" />",
+		EngineRun run = engineString("built-in action", signedInteractions("desktop", ACTIONS + "<testWidget action=\"Remove\" visible=\"false\" />",
 																		ACTIONS + "<testWidget action=\"Remove\" visible=\"true\" />"));
 		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED,
 												Outcome.PASSED, Outcome.PASSED, Outcome.FAILED),
-										outcomes(run), run.table()),
+										run.outcomes(), run.table()),
 					reasonHas(run, 5, "expected the action Remove to be visible"));
 	}
 
@@ -478,9 +455,9 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 		String rows = "<navigateEdit module=\"kitchensink\" document=\"OrderedGridFixture\" />" +
 						"<dataEnter binding=\"name\" value=\"SAIL cells\" />" +
 						"<dataGridNew binding=\"rows\" /><dataEnter binding=\"name\" value=\"First row\" /><zoomOut />";
-		EngineRun run = engineString("captureCell column", interactions(rows + "<captureCell binding=\"rows\" row=\"0\" column=\"noSuchColumn\" variable=\"cell\" />"));
+		EngineRun run = engineString("captureCell column", signedInteractions("desktop", rows + "<captureCell binding=\"rows\" row=\"0\" column=\"noSuchColumn\" variable=\"cell\" />"));
 		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.FAILED),
-										outcomes(run), run.table()),
+										run.outcomes(), run.table()),
 					reasonHas(run, 6, "[rows] shows no column [noSuchColumn]"));
 	}
 
@@ -511,7 +488,7 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 																	"<interaction name=\"Assert\"><method>" + LOGIN + ACTIONS +
 																	"<call className=\"sail.engine.SailEngineStepsH2Test$FailingCheckCall\" />" +
 																	"</method></interaction></automation>");
-		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.FAILED), outcomes(run), run.table()),
+		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.FAILED), run.outcomes(), run.table()),
 					reasonHas(run, 2, "not the outcome"));
 	}
 
@@ -526,7 +503,7 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 															"<navigateMenu module=\"kitchensink\" item=\"Kitchen Sink\" />" +
 															"</method></interaction></automation>");
 		// an edit item is refused as its menu does not offer it, before open would refuse the document
-		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.FAILED, Outcome.PASSED, Outcome.FAILED), outcomes(run), run.table()),
+		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.FAILED, Outcome.PASSED, Outcome.FAILED), run.outcomes(), run.table()),
 					reasonHas(run, 1, "The menu of menuless does not offer an agent the item Lookup values of module kitchensink"),
 					reasonHas(run, 3, "The menu of menuless does not offer an agent the item Kitchen Sink of module kitchensink"));
 	}
@@ -543,7 +520,7 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 															"<testMenu module=\"admin\" item=\"admin.adminMenu.devOps.group.displayName\" present=\"false\" />" +
 															"<testMenu module=\"admin\" item=\"admin.adminMenu.devOps.group.displayName\" />" +
 															"</method></interaction></automation>");
-		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.FAILED), outcomes(run), run.table()),
+		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.FAILED), run.outcomes(), run.table()),
 					reasonHas(run, 3, "expected the menu to show the item admin.adminMenu.devOps.group.displayName of module admin but it does not"));
 	}
 
@@ -551,8 +528,8 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 	void testWidgetOfAViewTheEngineHasEndedFails() {
 		// the next interaction signs in again, which ends the engine's conversations, but the context is still there;
 		// before a testFailure the refusal is not thrown at once, but the check cannot be made, which ends the interaction
-		EngineRun run = engineString("ended view", interactions(ACTIONS, "<testWidget binding=\"eventText\" /><testFailure />"));
-		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.FAILED, Outcome.NOT_RUN), outcomes(run), run.table()),
+		EngineRun run = engineString("ended view", signedInteractions("desktop", ACTIONS, "<testWidget binding=\"eventText\" /><testFailure />"));
+		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.FAILED, Outcome.NOT_RUN), run.outcomes(), run.table()),
 					reasonHas(run, 3, "The view cannot be observed: conversationEnded"));
 	}
 
@@ -563,7 +540,7 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 		String numbers = "<navigateList " + TwentyTerms.NUMBERS + "/>" + TwentyTerms.filters();
 		String list = numbers + "<listGridFilter column=\"name\" value=\"SAIL\" />";
 		String none = "<testGridRows minRows=\"0\" maxRows=\"0\" />";
-		EngineRun run = engineString("put back", interactions(list + none + "<listGridFilter column=\"name\" />" + none,
+		EngineRun run = engineString("put back", signedInteractions("desktop", list + none + "<listGridFilter column=\"name\" />" + none,
 																list + "<listGridClearFilter />" + none,
 																list + "<listGridFilter column=\"" + TwentyTerms.FIRST_COLUMN + "\" operator=\"equals\" value=\"" + TwentyTerms.FIRST_VALUE + "\" />" + none));
 		List<Outcome> expected = new ArrayList<>();
@@ -576,7 +553,7 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 			expected.addAll(after);
 		}
 		List<EngineStepResult> steps = run.steps();
-		assertAll(() -> assertEquals(expected, outcomes(run), run.table()),
+		assertAll(() -> assertEquals(expected, run.outcomes(), run.table()),
 					() -> assertEquals("step 23 did nothing", steps.get(steps.size() - 1).reason(), run.table()));
 	}
 
@@ -584,7 +561,7 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 	void testWidgetOfABindingNotOnTheViewFailsAndOneTheObservationCannotShowIsNotSupported() {
 		// as in the browsers, a binding no widget of the view binds is not in the view; a zoom in is not observed, and
 		// a secret attribute, which the browser shows, never is (decision 73); a default widget is a field
-		EngineRun run = engineString("testWidget unknown", interactions(ACTIONS + "<testWidget binding=\"noSuchBinding\" visible=\"false\" />",
+		EngineRun run = engineString("testWidget unknown", signedInteractions("desktop", ACTIONS + "<testWidget binding=\"noSuchBinding\" visible=\"false\" />",
 																			"<navigateEdit module=\"kitchensink\" document=\"OrderedGridFixture\" />" +
 																				"<testWidget binding=\"name\" />",
 																			"<navigateEdit module=\"kitchensink\" document=\"ConditionsFixture\" />" +
@@ -595,7 +572,7 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 												Outcome.PASSED, Outcome.PASSED, Outcome.PASSED,
 												Outcome.PASSED, Outcome.PASSED, Outcome.NOT_SUPPORTED,
 												Outcome.PASSED, Outcome.PASSED, Outcome.NOT_SUPPORTED),
-										outcomes(run), run.table()),
+										run.outcomes(), run.table()),
 					reasonHas(run, 2, "<testWidget /> [noSuchBinding] is not in the view"),
 					reasonHas(run, 8, "testWidget of [zoomIn1], whose kind of widget the observation does not list"),
 					reasonHas(run, 11, "testWidget of [newPassword], a secret attribute, which agents never observe (decision 73)"));
@@ -656,12 +633,12 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 	@Test
 	void testMessageOfAWarningMatchesTheEnginesWarn() {
 		String warned = ACTIONS + "<action name=\"RunFromToolbar\" />";
-		EngineRun run = engineString("warning", interactions(warned + "<testMessage contains=\"SAIL warning\" type=\"warning\" />",
+		EngineRun run = engineString("warning", signedInteractions("desktop", warned + "<testMessage contains=\"SAIL warning\" type=\"warning\" />",
 																warned + "<testMessage contains=\"SAIL warning\" type=\"info\" />"),
 										new WarningEndpoint());
 		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED,
 												Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.FAILED),
-										outcomes(run), run.table()),
+										run.outcomes(), run.table()),
 					reasonHas(run, 7, "expected an info message containing 'SAIL warning'"));
 	}
 
@@ -721,14 +698,14 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 	void aCallThatSkipsTheTestSkipsItAsInTheBrowserUnlessAFailureCameFirst() {
 		String skip = "<call className=\"sail.engine.SailEngineStepsH2Test$SkippingCall\" />";
 		TestAbortedException skipped = assertThrows(TestAbortedException.class,
-														() -> engineString("skipped", interactions(skip + "<comment>never</comment>", ACTIONS)));
-		EngineRun failed = engineString("failed, then skipped", interactions(ACTIONS + "<testValue binding=\"outcome\" value=\"not the outcome\" />" +
+														() -> engineString("skipped", signedInteractions("desktop", skip + "<comment>never</comment>", ACTIONS)));
+		EngineRun failed = engineString("failed, then skipped", signedInteractions("desktop", ACTIONS + "<testValue binding=\"outcome\" value=\"not the outcome\" />" +
 																					skip + "<comment>never</comment>",
 																				ACTIONS));
 		AssertionError failure = failed.failure();
 		assertAll(() -> assertEquals("SkippingCall: this browser cannot do it", skipped.getMessage()),
 					() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.FAILED, Outcome.NOT_RUN, Outcome.NOT_RUN),
-										outcomes(failed), failed.table()),
+										failed.outcomes(), failed.table()),
 					reasonHas(failed, 3, "skipped the test: SkippingCall: this browser cannot do it"),
 					() -> assertTrue((failure != null) &&
 										Objects.requireNonNull(failure.getMessage()).contains("Then a step skipped the test, so no later step ran: SkippingCall"),
@@ -751,7 +728,7 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.NOT_SUPPORTED, Outcome.VACUOUS,
 												Outcome.VACUOUS,
 												Outcome.VACUOUS, Outcome.PASSED, Outcome.PASSED),
-										outcomes(run), run.table()),
+										run.outcomes(), run.table()),
 					() -> assertEquals("step 3 did nothing", run.steps().get(3).reason(), run.table()),
 					() -> assertEquals("step 3 of A did nothing", run.steps().get(4).reason(), run.table()),
 					() -> assertEquals("step 3 of A did nothing", run.steps().get(5).reason(), run.table()));
@@ -763,13 +740,13 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 		String row = "<navigateEdit module=\"kitchensink\" document=\"OrderedGridFixture\" />" +
 						"<dataEnter binding=\"name\" value=\"SAIL declined\" />" +
 						"<dataGridNew binding=\"rows\" /><dataEnter binding=\"name\" value=\"Kept row\" />";
-		EngineRun run = engineString("remove declined", interactions(row + "<remove confirm=\"false\" />" +
+		EngineRun run = engineString("remove declined", signedInteractions("desktop", row + "<remove confirm=\"false\" />" +
 																			"<testValue binding=\"name\" value=\"Kept row\" />" +
 																			"<remove />" +
 																			"<testValue binding=\"name\" value=\"SAIL declined\" />"));
 		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED,
 												Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED),
-										outcomes(run), run.table()),
+										run.outcomes(), run.table()),
 					() -> assertEquals(List.of(new EngineStepResult.Hold(EngineStepResult.HoldKind.VIEW_CONFIRMATION, "remove", "Remove",
 																			"the browsers ask before every Remove", EngineStepResult.HoldAnswer.DECLINED)),
 										run.steps().get(5).holds(), run.table()));
