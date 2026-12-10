@@ -514,6 +514,12 @@ public class UtilImpl {
 	// The most steps one SAIL recording keeps (sail.maximumSteps)
 	public static int SAIL_RECORDING_MAXIMUM_STEPS = 5000;
 
+	/**
+	 * The requests one user's agents may make in a minute through the agent endpoint, all of the user's agent tokens
+	 * together, on each server (agent.requestsPerMinute); a request over it is answered 429. At least 1.
+	 */
+	public static int AGENT_REQUESTS_PER_MINUTE = 120;
+
 	// These 3 are used to create a user with all roles for the customer assigned, if the user does not already exist
 	public static String BOOTSTRAP_CUSTOMER = null;
 	public static String BOOTSTRAP_USER = null;
@@ -1066,6 +1072,8 @@ public class UtilImpl {
 
     	SAIL_RECORDING = false;
     	SAIL_RECORDING_MAXIMUM_STEPS = 5000;
+
+    	AGENT_REQUESTS_PER_MINUTE = 120;
 
     	BOOTSTRAP_CUSTOMER = null;
     	BOOTSTRAP_USER = null;

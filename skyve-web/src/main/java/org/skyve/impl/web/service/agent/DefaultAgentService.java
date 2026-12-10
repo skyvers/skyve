@@ -44,6 +44,7 @@ import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.metadata.view.ViewGuard;
 import org.skyve.impl.persistence.AbstractPersistence;
+import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.web.service.agent.AgentWebContext.Asked;
 import org.skyve.impl.web.service.agent.AgentWebContext.PendingConfirmation;
 import org.skyve.impl.web.service.agent.AgentWebContext.PendingQuestion;
@@ -84,18 +85,16 @@ import jakarta.annotation.Nullable;
  * tool, or a person's through {@link #answer}) runs the call that asked again with the answers so far set on the
  * request ({@link DialogsProtocol#setAnswers}).
  *
- * <p>The rate limit is {@value #REQUESTS_PER_MINUTE} requests a minute for each user, all of the user's tokens
- * together, counted when a request is authenticated, whatever it then does (a tool call, a tool list, a ping), so that
- * a call counts once. It is a fixed window that starts with the user's first request, in memory on each node: in a
- * cluster the effective limit is the number of nodes times this.
+ * <p>The rate limit is {@link UtilImpl#AGENT_REQUESTS_PER_MINUTE} requests a minute for each user ({@code skyve.json}'s
+ * {@code agent.requestsPerMinute}, 120 by default), all of the user's tokens together, counted when a request is
+ * authenticated, whatever it then does (a tool call, a tool list, a ping), so that a call counts once. It is a fixed
+ * window that starts with the user's first request, in memory on each node: in a cluster the effective limit is the
+ * number of nodes times this.
  *
  * <p>Thread-safe: the rate limit's windows are its {@link FixedWindowCounter}'s; the conversations' index and locks
  * are {@link AgentConversations}'; there is no other state.
  */
 public class DefaultAgentService implements AgentService {
-	/** The requests a user may make in a minute. */
-	static final int REQUESTS_PER_MINUTE = 120;
-
 	/** What a token's principal key starts with, before the token's bizId. */
 	private static final String TOKEN_KEY_PREFIX = "token:";
 	/** What a user's rate limit key starts with, before the user's customer, a slash and the user's bizId. */
@@ -156,10 +155,11 @@ public class DefaultAgentService implements AgentService {
 		String key = TOKEN_KEY_PREFIX + bizId;
 		String customerName = row.customerName();
 		String userId = row.userId();
-		int retryAfterSeconds = requests.count(USER_KEY_PREFIX + customerName + '/' + userId, REQUESTS_PER_MINUTE, System.currentTimeMillis());
+		int requestsPerMinute = UtilImpl.AGENT_REQUESTS_PER_MINUTE;
+		int retryAfterSeconds = requests.count(USER_KEY_PREFIX + customerName + '/' + userId, requestsPerMinute, System.currentTimeMillis());
 		if (retryAfterSeconds > 0) {
 			LOGGER.warn("Agent token {} refused: its user is over the rate limit", bizId);
-			throw new AgentRateLimitException("More than " + REQUESTS_PER_MINUTE + " requests a minute; try again in " +
+			throw new AgentRateLimitException("More than " + requestsPerMinute + " requests a minute; try again in " +
 												retryAfterSeconds + " seconds",
 												retryAfterSeconds);
 		}
