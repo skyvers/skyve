@@ -22,8 +22,10 @@ import org.skyve.EXT;
 import org.skyve.agent.AgentAnswer;
 import org.skyve.agent.AgentConfirmation;
 import org.skyve.agent.AgentPrincipal;
+import org.skyve.agent.AgentQuestion;
 import org.skyve.agent.AgentScope;
 import org.skyve.content.MimeType;
+import org.skyve.dialog.Question.Button;
 import org.skyve.domain.messages.SecurityException;
 import org.skyve.impl.bind.BindUtil;
 import org.skyve.impl.metadata.customer.CustomerImpl;
@@ -236,6 +238,10 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	private static final int MAX_CONFIRMATIONS = 5;
 	/** The most questions one call answers before the step fails: as many answers as a browser's request carries. */
 	private static final int MAX_QUESTIONS = 20;
+	/** The buttons a step that confirms chooses, the first a question has: Yes, else OK. */
+	private static final List<String> AFFIRMATIVE = List.of(Button.YES.name(), Button.OK.name());
+	/** The buttons a step that declines chooses, the first a question has: No, else Cancel. */
+	private static final List<String> NEGATIVE = List.of(Button.NO.name(), Button.CANCEL.name());
 	/** The tool that observes the conversation's view. */
 	private static final String OBSERVE = "observe";
 	/** The argument that says the user confirmed. */
@@ -2854,9 +2860,9 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		int questions = 0;
 		while (true) {
 			AgentConfirmation confirmation = answer.confirmation();
-			Map<String, Object> question = asked(answer);
+			AgentQuestion question = answer.question();
 			if (confirmation != null) {
-				held(tool, confirmation, confirming);
+				held(DELETE.equals(tool) ? HoldKind.DELETE : HoldKind.HUMAN_ACTION, tool, confirmation.title(), confirmation.message(), confirming);
 				if (! confirming) {
 					LOGGER.info("Hold of {} {}", tool, HoldAnswer.DECLINED);
 					return new Called(answer, Declined.NOTHING_RAN);
@@ -2883,18 +2889,20 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	}
 
 	/**
-	 * Records a hold the call met in the step's result, never with its id.
+	 * Records a hold or question the call met in the step's result, never with its id.
 	 *
-	 * @param tool the held call's tool; never {@code null}
-	 * @param confirmation the hold; never {@code null}
-	 * @param confirming {@code true} if the hold is confirmed, {@code false} if declined
+	 * @param kind what it is; never {@code null}
+	 * @param tool the call's tool; never {@code null}
+	 * @param subject the record it is about; never {@code null}
+	 * @param message what the person is asked; never {@code null}
+	 * @param confirming {@code true} if it is confirmed or answered Yes or OK, {@code false} if declined
 	 */
-	private void held(@Nonnull String tool, @Nonnull AgentConfirmation confirmation, boolean confirming) {
-		holds.add(new EngineStepResult.Hold(DELETE.equals(tool) ? HoldKind.DELETE : HoldKind.HUMAN_ACTION,
-												tool,
-												confirmation.title(),
-												confirmation.message(),
-												confirming ? HoldAnswer.CONFIRMED : HoldAnswer.DECLINED));
+	private void held(@Nonnull HoldKind kind,
+						@Nonnull String tool,
+						@Nonnull String subject,
+						@Nonnull String message,
+						boolean confirming) {
+		holds.add(new EngineStepResult.Hold(kind, tool, subject, message, confirming ? HoldAnswer.CONFIRMED : HoldAnswer.DECLINED));
 	}
 
 	/**
@@ -2942,48 +2950,25 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	private @Nonnull Called answerQuestion(@Nonnull AgentPrincipal agent,
 											@Nonnull String tool,
 											@Nonnull Map<String, Object> arguments,
-											@Nonnull Map<String, Object> question,
+											@Nonnull AgentQuestion question,
 											boolean confirming,
 											int questions) {
-		String message = String.valueOf(question.get(Observations.MESSAGE));
-		holds.add(new EngineStepResult.Hold(HoldKind.QUESTION,
-												tool,
-												String.valueOf(question.get(Observations.TITLE)),
-												message,
-												confirming ? HoldAnswer.CONFIRMED : HoldAnswer.DECLINED));
+		String message = question.message();
+		held(HoldKind.QUESTION, tool, question.title(), message, confirming);
 		if (questions == MAX_QUESTIONS) {
 			throw new IllegalStateException(String.format("The engine asked %s again after %d answers: %s",
 															tool, Integer.valueOf(questions), message));
 		}
 		String code = button(question, confirming);
-		boolean ends = strings(question.get(Observations.ABORTS)).contains(code);
+		boolean ends = question.aborts().contains(code);
 		LOGGER.info("Question of {} answered {}", tool, code);
-		String id = String.valueOf(question.get(Observations.ID));
+		String id = question.id();
 		String sent = ends ? null : code;
 		AgentAnswer answer = keep(inTransaction(agent, () -> EXT.getAgentService().answer(agent, id, sent, tool, json(arguments))));
 		if (ends) {
 			return new Called(answer, Declined.NOTHING_RAN);
 		}
 		return new Called(answer, confirming ? Declined.NONE : Declined.ANSWERED_NO);
-	}
-
-	/**
-	 * Returns the question a call asked, if its answer is the refusal of one ({@value AgentRefusal#QUESTION_PENDING}
-	 * with {@code asked}); not one an earlier call asked, which this call cannot answer.
-	 *
-	 * @param answer the answer; never {@code null}
-	 * @return the pending question, or {@code null} if the call asked none
-	 */
-	@SuppressWarnings("unchecked") // the agent tools' answers are maps, lists and scalars
-	private static @Nullable Map<String, Object> asked(@Nonnull AgentAnswer answer) {
-		Map<String, Object> detail = answer.detail();
-		if (AgentRefusal.QUESTION_PENDING.equals(answer.code()) &&
-				(detail != null) &&
-				Boolean.TRUE.equals(detail.get(AgentRefusal.ASKED_KEY)) &&
-				(detail.get(AgentRefusal.PENDING_QUESTION_KEY) instanceof Map<?, ?> question)) {
-			return (Map<String, Object>) question;
-		}
-		return null;
 	}
 
 	/**
@@ -2995,30 +2980,14 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 * @return the button's code; never {@code null}
 	 * @throws IllegalStateException if the question has neither
 	 */
-	private static @Nonnull String button(@Nonnull Map<String, Object> question, boolean confirming) {
-		List<String> buttons = strings(question.get(Observations.BUTTONS));
-		for (String code : confirming ? List.of("YES", "OK") : List.of("NO", "CANCEL")) {
+	private static @Nonnull String button(@Nonnull AgentQuestion question, boolean confirming) {
+		List<String> buttons = question.buttons();
+		for (String code : confirming ? AFFIRMATIVE : NEGATIVE) {
 			if (buttons.contains(code)) {
 				return code;
 			}
 		}
 		throw new IllegalStateException("The question has no " + (confirming ? "Yes or OK" : "No or Cancel") + " button: " + buttons);
-	}
-
-	/**
-	 * Returns a list of strings from an answer, as JSON gives it.
-	 *
-	 * @param value the value, a list of strings or {@code null}
-	 * @return the strings, empty for {@code null}; never {@code null}
-	 */
-	private static @Nonnull List<String> strings(@Nullable Object value) {
-		List<String> result = new ArrayList<>();
-		if (value instanceof List<?> list) {
-			for (Object item : list) {
-				result.add(String.valueOf(item));
-			}
-		}
-		return result;
 	}
 
 	/**
@@ -3054,7 +3023,8 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 											answer.code(),
 											answer.message(),
 											(detail == null) ? null : json(detail),
-											answer.confirmation());
+											answer.confirmation(),
+											answer.question());
 		lastAnswer = kept;
 		return kept;
 	}

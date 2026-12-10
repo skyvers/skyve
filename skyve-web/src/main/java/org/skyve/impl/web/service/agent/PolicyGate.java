@@ -1,6 +1,5 @@
 package org.skyve.impl.web.service.agent;
 
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -145,12 +144,16 @@ final class PolicyGate {
 										@Nonnull Bean subject,
 										@Nonnull String refusal) {
 		String title = title(document, subject);
-		// what the person confirmed already for this call, and what it now also needs
 		Map<String, Integer> all = new LinkedHashMap<>(confirmedRuns);
 		for (Map.Entry<String, Integer> operation : operations.entrySet()) {
-			all.merge(operation.getKey(), operation.getValue(), Math::max);
+			String key = operation.getKey();
+			Integer runs = operation.getValue();
+			Integer confirmed = all.get(key);
+			if ((confirmed == null) || (confirmed.intValue() < runs.intValue())) {
+				all.put(key, runs);
+			}
 		}
-		hold = new Hold(Collections.unmodifiableMap(all), message, title);
+		hold = new Hold(all, message, title);
 		return new AgentRefusal(AgentRefusal.HUMAN_CONFIRMATION_REQUIRED, refusal);
 	}
 
@@ -227,9 +230,9 @@ final class PolicyGate {
 					throw new SecurityException(className, user.getName());
 				}
 				if (policy == AgentPolicy.human) {
-					human.merge(operationKey(document, className),
-								new Held(viewAction, 1),
-								(counted, again) -> new Held(counted.action(), counted.runs() + 1));
+					String key = operationKey(document, className);
+					Held counted = human.get(key);
+					human.put(key, (counted == null) ? new Held(viewAction, 1) : new Held(counted.action(), counted.runs() + 1));
 				}
 			}
 		}

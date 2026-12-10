@@ -4,6 +4,7 @@ import java.util.Map;
 
 import org.skyve.agent.AgentAnswer;
 import org.skyve.agent.AgentConfirmation;
+import org.skyve.agent.AgentQuestion;
 
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
@@ -76,7 +77,7 @@ public final class AgentRefusal extends RuntimeException {
 	 * The code of a call that asked a question, which waits for its answer, and of a call that would change the
 	 * conversation while a question waits: {@value #PENDING_QUESTION_KEY} and {@value #ASKED_KEY} in the detail.
 	 */
-	public static final String QUESTION_PENDING = "questionPending";
+	public static final String QUESTION_PENDING = AgentAnswer.QUESTION_PENDING;
 
 	/** The detail key of {@value #INVALID}'s messages, as plain text. */
 	public static final String MESSAGES_KEY = "messages";
@@ -98,6 +99,8 @@ public final class AgentRefusal extends RuntimeException {
 	private final transient @Nullable Map<String, Object> detail;
 	/** What the person must confirm, or {@code null} for none; not serialised, as a refusal is answered, not kept. */
 	private final transient @Nullable AgentConfirmation confirmation;
+	/** The question the call asked, or {@code null} for none; not serialised, as a refusal is answered, not kept. */
+	private final transient @Nullable AgentQuestion question;
 
 	/**
 	 * Creates a refusal with no detail.
@@ -122,6 +125,7 @@ public final class AgentRefusal extends RuntimeException {
 		this.code = code;
 		this.detail = detail;
 		this.confirmation = null;
+		this.question = null;
 	}
 
 	/**
@@ -135,6 +139,22 @@ public final class AgentRefusal extends RuntimeException {
 		this.code = HUMAN_CONFIRMATION_REQUIRED;
 		this.detail = null;
 		this.confirmation = confirmation;
+		this.question = null;
+	}
+
+	/**
+	 * Creates the refusal of a call that asked a question, {@value #QUESTION_PENDING}.
+	 *
+	 * @param message what was refused and why, in plain text, for the caller only; never {@code null}
+	 * @param detail the question as the observation shows it, and {@value #ASKED_KEY}; never {@code null}
+	 * @param question the question the call asked; never {@code null}
+	 */
+	public AgentRefusal(@Nonnull String message, @Nonnull Map<String, Object> detail, @Nonnull AgentQuestion question) {
+		super(message, null, false, false);
+		this.code = QUESTION_PENDING;
+		this.detail = detail;
+		this.confirmation = null;
+		this.question = question;
 	}
 
 	/**
@@ -162,5 +182,14 @@ public final class AgentRefusal extends RuntimeException {
 	 */
 	public @Nullable AgentConfirmation getConfirmation() {
 		return confirmation;
+	}
+
+	/**
+	 * Returns the question the call asked.
+	 *
+	 * @return the question, or {@code null} for none
+	 */
+	public @Nullable AgentQuestion getQuestion() {
+		return question;
 	}
 }

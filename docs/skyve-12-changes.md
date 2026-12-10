@@ -1840,7 +1840,11 @@ minutes, once; otherwise it is refused `confirmationExpired` and the agent calls
 `human` action that also asks is confirmed by the person first, and then asks; the person is not asked to confirm it
 again. A question where a browser could not ask (in `newInstance`, `postRender`, an option list, or after
 `cacheConversationAndCycleTransaction()`) fails the call, as it does in a browser; what the application committed
-itself by then stays committed. As for confirmations, form elicitation is not proof that a person answered: the agent
+itself by then stays committed. Likewise an action tagged `human` that the call reaches only after
+`cacheConversationAndCycleTransaction()` fails the call rather than being held for the person. A waiting question
+keeps the arguments of the call that asked, to run it again: an `attach` whose field's handler asked would keep its
+file in the conversation's cache until the question is answered, cancelled or expires (content widgets take no
+handlers in today's metadata, so none can ask yet). As for confirmations, form elicitation is not proof that a person answered: the agent
 can answer any waiting question with `answer`, so a question is the application's way to ask, not a guard against the
 agent (tag an action `human` for that).
 

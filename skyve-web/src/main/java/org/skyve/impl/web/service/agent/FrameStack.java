@@ -422,12 +422,13 @@ final class FrameStack {
 		// a record opened from itself is its own
 		stops.remove(listed);
 		Reached reached = new Reached(stops);
-		reached.visit(document(listed), listed, customer);
+		Document listedDocument = document(listed);
+		reached.visit(listedDocument, listed, customer);
 		for (Bean bean : below) {
 			ChangedOutside outside = new ChangedOutside(reached.beans());
 			outside.visit(document(bean), bean, customer);
 			if (outside.isChanged()) {
-				String alias = document(listed).getLocalisedSingularAlias();
+				String alias = listedDocument.getLocalisedSingularAlias();
 				throw new AgentRefusal(AgentRefusal.UNSUPPORTED,
 										operation + " would lose changes below this " + alias + " that are not its own, so nothing was changed: " +
 											AgentTools.OK + " saves them with it");

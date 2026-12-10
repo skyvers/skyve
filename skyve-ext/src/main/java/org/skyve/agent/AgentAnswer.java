@@ -20,7 +20,7 @@ import jakarta.annotation.Nullable;
  * {@code notOffered}, {@code outOfRange}, {@code actionNotOffered}, {@code invalid}
  * (Skyve's validation, with the messages under {@code detail.messages}), {@code busy}, {@code conversationEnded},
  * {@code confirmationRequired} (with {@code detail.action} and {@code detail.confirm}),
- * {@value #HUMAN_CONFIRMATION_REQUIRED}, {@code confirmationExpired}, {@code questionPending} (a question application
+ * {@value #HUMAN_CONFIRMATION_REQUIRED}, {@code confirmationExpired}, {@value #QUESTION_PENDING} (a question application
  * code asked, or one that waits, with {@code detail.pendingQuestion} and {@code detail.asked}), {@code notForAgents} (an
  * action no agent may run), {@code zoomedIn} (a save, ok or delete below the record), {@code notZoomedIn} (a zoom out
  * at the record) and {@code tooLarge} (a file over the upload limit, or a download over its limit).
@@ -37,14 +37,20 @@ import jakarta.annotation.Nullable;
  * @param detail the refusal's structured extra, as maps, lists and scalars, or {@code null} for none
  * @param confirmation what the person must confirm, set exactly when the code is
  * 			{@value #HUMAN_CONFIRMATION_REQUIRED}; a transport never shows its id to the agent
+ * @param question the question the call asked, set only with the code {@value #QUESTION_PENDING}, and only when the
+ * 			call itself asked it ({@code detail.asked} is {@code true}), not when it was refused because an earlier
+ * 			call's question waits
  */
 public record AgentAnswer(@Nullable Map<String, Object> result,
 							@Nullable String code,
 							@Nullable String message,
 							@Nullable Map<String, Object> detail,
-							@Nullable AgentConfirmation confirmation) {
+							@Nullable AgentConfirmation confirmation,
+							@Nullable AgentQuestion question) {
 	/** The refusal code of a change the person must confirm, which alone carries a {@link AgentConfirmation}. */
 	public static final String HUMAN_CONFIRMATION_REQUIRED = "humanConfirmationRequired";
+	/** The refusal code of a question that waits for its answer, which alone carries a {@link AgentQuestion}. */
+	public static final String QUESTION_PENDING = "questionPending";
 
 	/**
 	 * Creates an answer, enforcing its invariant.
@@ -54,6 +60,7 @@ public record AgentAnswer(@Nullable Map<String, Object> result,
 	 * @param message the refusal's message, or {@code null} for a result
 	 * @param detail the refusal's structured extra, or {@code null} for none
 	 * @param confirmation what the person must confirm, or {@code null} for none
+	 * @param question the question the call asked, or {@code null} for none
 	 * @throws IllegalArgumentException if the arguments break the invariant
 	 */
 	public AgentAnswer {
@@ -69,10 +76,13 @@ public record AgentAnswer(@Nullable Map<String, Object> result,
 		if ((confirmation != null) != HUMAN_CONFIRMATION_REQUIRED.equals(code)) {
 			throw new IllegalArgumentException("An agent answer has a confirmation exactly when its code is " + HUMAN_CONFIRMATION_REQUIRED);
 		}
+		if ((question != null) && (! QUESTION_PENDING.equals(code))) {
+			throw new IllegalArgumentException("An agent answer has a question only when its code is " + QUESTION_PENDING);
+		}
 	}
 
 	/**
-	 * Creates a result, or a refusal with no detail and no confirmation.
+	 * Creates a result, or a refusal with no detail, confirmation or question.
 	 *
 	 * @param result the tool's result, or {@code null} for a refusal
 	 * @param code the refusal's code, or {@code null} for a result
@@ -80,6 +90,6 @@ public record AgentAnswer(@Nullable Map<String, Object> result,
 	 * @throws IllegalArgumentException if the arguments break the invariant
 	 */
 	public AgentAnswer(@Nullable Map<String, Object> result, @Nullable String code, @Nullable String message) {
-		this(result, code, message, null, null);
+		this(result, code, message, null, null, null);
 	}
 }
