@@ -828,7 +828,7 @@ class AgentGridH2Test extends AbstractSkyveTest {
 	/**
 	 * A user who may change the fixture but has no rights on its rows (though an entry for them), lines or categories
 	 * cannot add or zoom into a row (the observation says so), and is not shown the list grids, whose rows it cannot
-	 * read.
+	 * read, nor select or deselect in one: a deselect with no row reads the list as a select does.
 	 */
 	@Test
 	void eachOperationNeedsTheUsersRightsOnTheRowsDocument() {
@@ -848,6 +848,8 @@ class AgentGridH2Test extends AbstractSkyveTest {
 		AgentAnswer added = limited.call(AgentTools.ADD, args(conversation, AgentTools.BINDING_KEY, ROWS));
 		AgentAnswer zoomed = zoomIn(limited, conversation, ROWS, rowId);
 		AgentAnswer listed = limited.call(AgentTools.ROWS, args(conversation, AgentTools.BINDING_KEY, CATEGORIES));
+		AgentAnswer selected = limited.call(AgentTools.SELECT, args(conversation, AgentTools.BINDING_KEY, LISTED, AgentTools.ROW_KEY, rowId));
+		AgentAnswer deselected = limited.call(AgentTools.SELECT, args(conversation, AgentTools.BINDING_KEY, LISTED));
 
 		Map<String, Object> rows = grid(observed, ROWS);
 		assertAll(() -> assertEquals(Boolean.FALSE, rows.get(AgentTools.CAN_ADD_KEY)),
@@ -855,7 +857,9 @@ class AgentGridH2Test extends AbstractSkyveTest {
 					() -> assertNull(gridOrNull(observed, CATEGORIES), "a list the user cannot read is not shown"),
 					() -> assertRefused(added, AgentRefusal.SECURITY),
 					() -> assertRefused(zoomed, AgentRefusal.SECURITY),
-					() -> assertRefused(listed, AgentRefusal.SECURITY));
+					() -> assertRefused(listed, AgentRefusal.SECURITY),
+					() -> assertRefused(selected, AgentRefusal.SECURITY),
+					() -> assertRefused(deselected, AgentRefusal.SECURITY));
 	}
 
 	/**

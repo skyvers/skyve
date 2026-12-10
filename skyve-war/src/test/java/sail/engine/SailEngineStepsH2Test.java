@@ -539,33 +539,26 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 
 	@Test
 	void aFilterThatDidNothingIsPutBackByALaterFilterOfItsColumnOrAClear() {
-		// ten day filters are the tools' 20 terms, so the name filter after them is not taken; a later filter of the name
-		// column, or a clear, leaves the list as a browser's, but a filter of another column does not
-		StringBuilder days = new StringBuilder("<navigateList module=\"kitchensink\" query=\"qConvertersDateOnly\" />");
-		for (String type : List.of("DateTime", "Timestamp")) {
-			days.append("<listGridFilter column=\"ddMmYyyy").append(type).append("\" operator=\"equals\" value=\"01/02/1990\" />")
-					.append("<listGridFilter column=\"mmDdYyyy").append(type).append("\" operator=\"equals\" value=\"02/01/1990\" />")
-					.append("<listGridFilter column=\"ddMmmYyyy").append(type).append("\" operator=\"equals\" value=\"01-Feb-1990\" />")
-					.append("<listGridFilter column=\"mmmDdYyyy").append(type).append("\" operator=\"equals\" value=\"Feb-01-1990\" />")
-					.append("<listGridFilter column=\"yyyyMmDd").append(type).append("\" operator=\"equals\" value=\"1990/02/01\" />");
-		}
-		String list = days + "<listGridFilter column=\"name\" value=\"SAIL\" />";
+		// twenty number filters are the tools' 20 terms, so the name filter after them is not taken; a later filter of the
+		// name column, or a clear, leaves the list as a browser's, but a filter of another column does not
+		String numbers = "<navigateList " + TwentyTerms.NUMBERS + "/>" + TwentyTerms.filters();
+		String list = numbers + "<listGridFilter column=\"name\" value=\"SAIL\" />";
 		String none = "<testGridRows minRows=\"0\" maxRows=\"0\" />";
 		EngineRun run = engineString("put back", interactions(list + none + "<listGridFilter column=\"name\" />" + none,
 																list + "<listGridClearFilter />" + none,
-																list + "<listGridFilter column=\"ddMmYyyyDateTime\" operator=\"equals\" value=\"01/02/1990\" />" + none));
+																list + "<listGridFilter column=\"" + TwentyTerms.FIRST_COLUMN + "\" operator=\"equals\" value=\"" + TwentyTerms.FIRST_VALUE + "\" />" + none));
 		List<Outcome> expected = new ArrayList<>();
 		for (List<Outcome> after : List.of(List.of(Outcome.VACUOUS, Outcome.PASSED, Outcome.PASSED),
 											List.of(Outcome.PASSED, Outcome.PASSED),
 											List.of(Outcome.PASSED, Outcome.VACUOUS))) {
-			// the sign in, the list and its ten day filters, then the name filter
-			expected.addAll(Collections.nCopies(12, Outcome.PASSED));
+			// the sign in, the list and its twenty number filters, then the name filter
+			expected.addAll(Collections.nCopies(22, Outcome.PASSED));
 			expected.add(Outcome.NOT_SUPPORTED);
 			expected.addAll(after);
 		}
 		List<EngineStepResult> steps = run.steps();
 		assertAll(() -> assertEquals(expected, outcomes(run), run.table()),
-					() -> assertEquals("step 13 did nothing", steps.get(steps.size() - 1).reason(), run.table()));
+					() -> assertEquals("step 23 did nothing", steps.get(steps.size() - 1).reason(), run.table()));
 	}
 
 	@Test
