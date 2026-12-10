@@ -1,6 +1,6 @@
 # Plan: Agent phase 3 - Tasks
 
-11 December 2026. **Proposed; awaiting Mike's answers to P1 to P22** (P15 and P23 answered). Once answered, they become numbered decisions of
+11 December 2026. **Proposed; awaiting Mike's answers to P1 to P22** (P3, P15 and P23 answered). Once answered, they become numbered decisions of
 [plan_agent_mcp.md](plan_agent_mcp.md), after those that FOR-MIKE-2c 11 to 16 become when stream 2c-tabs records them
 (Mike answered all six (a) on 11 December; at this plan's base they are not yet numbered in the programme plan, so this
 plan cites them as FOR-MIKE-2c 11 to 16). Research notes, read from `cockpit`
@@ -189,7 +189,11 @@ Each has options and a recommendation. "Accept all recommendations" settles them
 - (c) Inside `module.xml`: a customer overrides that file whole, so it could not add or replace one task.
 - *Recommended: (a).*
 
-**P3. One statement namespace for behaviours and tasks, or two** (R1.4.3).
+**P3. One statement namespace for behaviours and tasks, or two** (R1.4.3). **Answered by Mike on 11 December: (b).**
+`task.xsd` defines its own `if`, `set` and `forEach` in the task namespace and does not import `behaviour.xsd`; the
+two share meaning and code through `StatementHost`, not JAXB classes; each schema admits only its own statements, so
+`<open>`, `<find>` and `<ask>` cannot appear in an action file and `invoke`/`invokeStatic` cannot appear in a task;
+the released `behaviour.xsd` changes on this line only by `forEach` (P4).
 
 - (a) Shared classes: one `if`, `set` and `forEach`, whose child lists accept both behaviour and task statements.
   Literal "integration" (direction 6), but `IfStatement`'s JAXB annotations would name task classes, coupling the
