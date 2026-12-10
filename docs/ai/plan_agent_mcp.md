@@ -1265,8 +1265,8 @@ What exists now:
 - **Content fields** (P8).
   - The observation shows `{fileName, contentType, size}`, never the bytes, and `set` null clears the field.
   - `attach` stores a base64 file through the checks the browser upload makes, now shared in
-    `org.skyve.impl.web.content.UploadChecks`: size, file name, media kind and content access. It refuses a user who
-    may not save the record, and refuses signatures.
+    `org.skyve.impl.web.content.UploadChecks`: size, file name, media kind and content access. Like the browser's
+    upload, it needs no right to save the record (FOR-MIKE-2b 13), and it refuses signatures.
   - `download` sends an image block only for bytes that carry the format's signature, text decoded in its declared
     charset as resource text, and anything else as a blob, capped at 1 MiB.
   - `/mcp` checks the token before it reads the body, and a `write` token may send up to the upload limit. On a stock
@@ -1291,7 +1291,7 @@ What exists now:
   - Progress bars, blurbs, labels and links appear read-only in the observation as `display`.
 - **23 tools** for a `write` token: 2b added `answer`, `attach` and `download`.
 - **The SAIL engine executor** maps `<upload binding file>` to `attach`. On the kitchen-sink scripts PrimeFaces passes
-  447 of 838 steps and SmartClient 279 of 436; every other step is named with its reason.
+  447 of 838 steps and SmartClient 281 of 436; every other step is named with its reason.
 
 It works with the official MCP SDK clients (2.5.0 with form elicitation, 1.32.2), the MCP Inspector (`--strict`: 0
 errors, 21 warnings, all "type is an array") and Claude Code 2.1.340 headless against a deployed server (WildFly
@@ -1310,8 +1310,8 @@ What 2c inherits (`/Users/mike/skyve-sail-work/agent-2/KICKOFF-2c.md` has the de
   - `get` of an `inverseOne` answers `unsupported`;
 - leads: list grids and `find` check only `canReadDocument`, not a query's aggregate access; `DefaultAgentService`'s
   question state machine could become a class of its own;
-- FOR-MIKE items 1 to 14 of the 2b run: 13 (`attach` on a transient document) and 14 (the single-call limit) were open
-  at close; 11 and 12 are SmartClient follow-ups for the cockpit.
+- FOR-MIKE items 1 to 14 of the 2b run, all answered: after the close, Mike dropped `attach`'s save right (13), and
+  left the single-call limit as it is (14); 11 and 12 are SmartClient follow-ups for the cockpit.
 
 ### Later phases
 

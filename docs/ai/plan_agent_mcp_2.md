@@ -724,7 +724,8 @@ phase gate; streams touch only the files they own.
     - plain code in place of callbacks.
   - Four fix rounds followed, each re-checked by the Opus reviewer with probes:
     - **Round 1** fixed the reviews' findings: content access in the `agent` UX/UI, membership read access, NUL in
-      file names, and the save right before `attach` stores a file.
+      file names, and a save right before `attach` stores a file (dropped after the close, FOR-MIKE-2b 13: the
+      browser's upload asks none).
     - **Round 2** applied decision 53 and refused the handler as each action runs.
     - **Round 3** added the refusal up front, so a person is never asked about a call that is then refused. It also
       decodes downloaded text in its declared charset.
@@ -764,7 +765,7 @@ phase gate; streams touch only the files they own.
   - **Claude Code 2.1.340 headless** attached, saved and downloaded the image, and declined a question's form itself.
   - The token was revoked (then 401), the server stopped, and no evidence file holds a token.
 - **SAIL engine executor on the kitchen-sink scripts:** PrimeFaces 447 passed of 838 (80 failed, 136 not supported,
-  175 not run); SmartClient 279 of 436 (12, 67, 78). The bizlet questions' steps now pass through `answer`, and the
+  175 not run); SmartClient 281 of 436 (10, 67, 78). The bizlet questions' steps now pass through `answer`, and the
   binding uploads through `attach`.
 - **Not verified:**
   - the up-front handler refusal and Skyve's own `attach` `tooLarge` on a deployed server (H2 only, as above);
