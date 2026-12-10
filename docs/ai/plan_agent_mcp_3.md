@@ -1,6 +1,6 @@
 # Plan: Agent phase 3 - Tasks
 
-11 December 2026. **Proposed; awaiting Mike's answers to P1 to P22.** Once answered, they become numbered decisions of
+11 December 2026. **Proposed; awaiting Mike's answers to P1 to P22** (P23 answered). Once answered, they become numbered decisions of
 [plan_agent_mcp.md](plan_agent_mcp.md), after those that FOR-MIKE-2c 11 to 16 become when stream 2c-tabs records them
 (Mike answered all six (a) on 11 December; at this plan's base they are not yet numbered in the programme plan, so this
 plan cites them as FOR-MIKE-2c 11 to 16). Research notes, read from `cockpit`
@@ -456,6 +456,28 @@ A task has no rights of its own, so "trust is not inherited" (decision 43) means
 - (c) A contract inside the behaviour action XML, or a Java method: Java actions get nothing, or a large contract on a
   method `generateDomain` would have to instantiate.
 - *Recommended: (a).* (b) can be added as sugar if real tasks show the pattern often.
+
+**P23. A restricted expression mode for all of Skyve, not just tasks.** **Answered by Mike on 11 December: (b).**
+
+Expressions in metadata files are written by developers, who can write Java anyway; ordinary UI templating is not
+injectable, because `BindUtil.formatMessage` resumes scanning after each substituted value (`BindUtil.java:166`), so
+`{el:...}` typed into a field is shown, never evaluated. The exposure is template text stored as data and edited by
+users of the application: `Communication` (`ContactManager`, `SecurityAdministrator`), the `Configuration` email
+templates (`SecurityAdministrator`), `ReportTemplate` (`DevOps`; `<@format expression>` in `FormatDirective`), Flows'
+stored behaviour, and saved tasks. Each runs the full EL the probe showed.
+
+- (a) Build the restricted mode in skyve-core for tasks in 3a only; switch stored templates over later as their own
+  work item.
+- (b) **Build the restricted mode in skyve-core now, on `cockpit`, and switch every expression that comes from data
+  or user entry to it**, as its own work item ahead of 3a. The mode refuses method calls on objects (`getClass()`
+  included), static classes, constructors and assignment, except an allow-list (the `ELFunctions` functions, the
+  imported `Decimal` types, and harmless methods on value types such as `String` and numbers); `bean`, `user` and
+  `stash` stay, because templates use them. Metadata files keep today's full EL; the shipped modules call methods in
+  six files (`{el:(bean.neverCount + 1).intValue()}`, `newGeometry(...)`). Existing customer templates that call
+  methods stop working, so the work item ships with a scan and a release note.
+- (c) Leave templates as they are.
+- *Answer: (b).* 3a's task context is then that mode with the task rules added on top (no `user` or `stash`, `bean`
+  as the fields the view shows, P5); 3a builds no expression mode of its own.
 
 ## Affected modules
 
@@ -996,10 +1018,10 @@ As phase 2, with the lighter-gates rules:
 
 ## Findings outside the agent code
 
-- **Communication templates evaluate `{el:}`** through `Binder.formatMessage` (`CommunicationUtil.java:171`, `:878`),
-  so whoever may edit a communication template can write an expression with the reach the probe showed. Read, not run
-  end to end. Not changed by phase 3; worth its own look, with the same restricted context as an option.
-- **Flows' stored behaviour XML** (F1) runs full EL from a database row until F2 applies P5's restriction.
+- **Templates stored as data evaluate `{el:}`** with the reach the probe showed: communications through
+  `Binder.formatMessage` (`CommunicationUtil.java:171`, `:878`), the `Configuration` emails, and report templates'
+  `<@format expression>`. Mike chose to switch them to a restricted mode on `cockpit` ahead of 3a (P23).
+- **Flows' stored behaviour XML** (F1) runs full EL from a database row until F2 applies the restricted mode (P23).
 - **`AgentService.call` does not check `canUseAgents`** (R2.3). In-process callers (the SAIL executor, the runner)
   build their own principal; F3 decides who may run a task without an agent role.
 
