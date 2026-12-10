@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Assertions;
 import org.skyve.impl.sail.mock.MockWebContext;
 import org.skyve.metadata.model.document.Bizlet.DomainValue;
+import org.skyve.metadata.router.UxUi;
 import org.skyve.util.DataBuilder;
 import org.skyve.util.test.SkyveFixture.FixtureType;
 
@@ -138,12 +139,16 @@ class ControlPanelBizletH2Test extends AbstractH2Test {
 
 	// ---- getVariantDomainValues: sailUxUi ----
 
+	/**
+	 * The SAIL UX/UI choice lists the router's UX/UIs but the agent UX/UI, which no browser shows.
+	 */
 	@SuppressWarnings("null") // a null here fails the test
 	@Test
 	void getVariantDomainValuesForSailUxUiReturnsUxUis() throws Exception {
 		List<DomainValue> result = bizlet.getVariantDomainValues(ControlPanel.sailUxUiPropertyName);
 		assertThat(result, is(notNullValue()));
 		assertFalse(result.isEmpty(), "Expected at least one UX/UI");
+		assertFalse(result.stream().anyMatch(value -> UxUi.AGENT_NAME.equals(value.getCode())), result::toString);
 	}
 
 	// ---- complete: testTagName ----

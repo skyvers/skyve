@@ -563,8 +563,9 @@ final class ConversationEngine {
 	/**
 	 * Resolves the members a membership widget is set to, refusing a bizId it would not offer: each must be a member
 	 * already, or one of its candidates, the collection's domain values for the bean as the renderers list them
-	 * (SmartClient's candidates list, {@code ViewJSONManipulator.putVariantAndDynamicDomainValuesInValueMaps}). A new
-	 * member is resolved as the browser's posted bizId is ({@link WebUtil#findReferencedBean}).
+	 * (SmartClient's candidates list, {@code ViewJSONManipulator.putVariantAndDynamicDomainValuesInValueMaps}), which the
+	 * user must be able to read, as a lookup's. A new member is resolved as the browser's posted bizId is
+	 * ({@link WebUtil#findReferencedBean}).
 	 *
 	 * @param document the document of the bean being set; must not be {@code null}
 	 * @param attribute the collection; must not be {@code null}
@@ -573,6 +574,7 @@ final class ConversationEngine {
 	 * @param bizIds the members' bizIds, in order; must not be {@code null}
 	 * @return the members, in order; never {@code null}
 	 * @throws AgentRefusal {@value AgentRefusal#NOT_OFFERED} for a bizId that is neither a member nor a candidate
+	 * @throws SecurityException for a new member when the user cannot read the members' document
 	 * @throws NoResultsException if a candidate cannot be read
 	 */
 	private @Nonnull List<Bean> offeredMembers(@Nonnull Document document,
@@ -588,10 +590,13 @@ final class ConversationEngine {
 			Bean member = BindUtil.getElementInCollection(current, bizId);
 			if (member == null) {
 				if (candidates == null) {
-					candidates = domainValues(document, bean, binding);
 					Module module = customer.getModule(document.getOwningModuleName());
 					TargetMetaData target = BindUtil.getMetaDataForBinding(customer, module, document, binding);
 					relatedDocument = BindUtil.getRelatedDocument(customer, module, target.getDocument(), (Relation) attribute);
+					if (! user.canReadDocument(relatedDocument)) {
+						throw new SecurityException(relatedDocument.getName() + " in module " + relatedDocument.getOwningModuleName(), user.getName());
+					}
+					candidates = domainValues(document, bean, binding);
 				}
 				if ((candidates == null) || (! offers(candidates, bizId))) {
 					throw new AgentRefusal(AgentRefusal.NOT_OFFERED, binding + " does not offer " + bizId);
@@ -918,7 +923,7 @@ final class ConversationEngine {
 	/**
 	 * Answers the file of a content or image field the view shows, enabled or not, with the checks the content servlet
 	 * makes before it serves one to the browser: the user may access the field's content ({@link UserAccess#content},
-	 * in any UX/UI, with no exception for a user who can search text) and the file itself
+	 * in the agent UX/UI, with no exception for a user who can search text) and the file itself
 	 * ({@link User#canAccessContent}, on the bean that owns it). Changes nothing.
 	 *
 	 * @param binding the field's binding as the view declares it; must not be {@code null}
@@ -984,14 +989,14 @@ final class ConversationEngine {
 
 	/**
 	 * Checks that the user may access a content field of a document, as the content servlet and the browser's upload
-	 * page do, but in any UX/UI, as for documents ({@link #checkAccess}).
+	 * page do in their own UX/UI, in the agent UX/UI, as for documents ({@link #checkAccess}).
 	 *
 	 * @param document the view's document; must not be {@code null}
 	 * @param binding the field's binding as the view declares it; must not be {@code null}
 	 * @throws SecurityException if the user may not
 	 */
 	private void checkContentAccess(@Nonnull Document document, @Nonnull String binding) {
-		if (! user.canAccess(UserAccess.content(document.getOwningModuleName(), document.getName(), binding))) {
+		if (! user.canAccess(UserAccess.content(document.getOwningModuleName(), document.getName(), binding), UxUi.AGENT_NAME)) {
 			throw new SecurityException("this content", user.getName());
 		}
 	}
@@ -3442,8 +3447,10 @@ final class ConversationEngine {
 	 * disabled; a combo or radio group's options (at most {@value #MAX_OPTIONS}, with {@code optionsTruncated} beyond);
 	 * and a lookup's query or model and the description it shows for its value. A field bound to a {@code secret} attribute is left out.
 	 *
-	 * <p>A field's visibility and {@code disabled} take in what SmartClient's client-only event actions changed on the view
-	 * since its last server answer, which {@value AgentTools#CLIENT_OVERRIDES_KEY} lists when there is any.
+	 * <p>A field's visibility and {@code disabled} follow the server's conditions, narrowed by what SmartClient's
+	 * client-only event actions hid or disabled on the view since its last server answer; those actions never show or
+	 * enable a field its conditions refuse (see {@link ViewGuard}). {@value AgentTools#CLIENT_OVERRIDES_KEY} lists what
+	 * they changed, as a person's SmartClient browser shows it, when there is any.
 	 *
 	 * <p>{@code created} is {@link Bean#isCreated()}: true for any bean made through {@code newInstance}, saved or not,
 	 * which is what selects the edit view rather than the create view; {@code persisted} tells a saved bean from a new
@@ -3687,8 +3694,13 @@ final class ConversationEngine {
 				members.add(((Bean) member).getBizId());
 			}
 			result.put(AgentTools.MEMBERS_KEY, members);
-			// the candidates
-			putOptions(result, document, bean, binding);
+			// the candidates, none when the user cannot read them, as a set refuses them
+			if (user.canReadDocument(target.getDocument().getRelatedDocument(customer, attribute.getName()))) {
+				putOptions(result, document, bean, binding);
+			}
+			else {
+				putDomainValues(result, List.of());
+			}
 		}
 		else if (widget instanceof LookupDescription lookup) {
 			putLookup(result, document, lookup, binding, value);

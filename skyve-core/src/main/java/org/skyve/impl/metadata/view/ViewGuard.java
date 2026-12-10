@@ -107,8 +107,13 @@ import jakarta.annotation.Nullable;
  *
  * <p>The client-only event actions ({@code <setDisabled>}, {@code <setInvisible>}, {@code <toggleDisabled>},
  * {@code <toggleVisibility>}), which only SmartClient runs, are taken into account through the caller's
- * {@link ClientOverrides}: a field the record forces disabled or hidden is so whatever its own condition says, and one
- * it forces enabled or shown is so unless an enclosing container is not. The walk also evaluates the conditions those
+ * {@link ClientOverrides}: a field the record forces disabled or hidden is so whatever its own condition says, but one
+ * it forces enabled or shown is only as its own conditions and its containers have it. An action can narrow what the
+ * server's conditions allow, never widen it: PrimeFaces ignores those actions and never applies a disabled or hidden
+ * component, and SmartClient's server refuses a {@code <server>} handler on a widget its conditions hide
+ * ({@link ActionAvailability}). (SmartClient's server itself is laxer for values: {@code ViewJSONManipulator} takes and
+ * sends every client-only action's target binding whatever its own conditions say.) The record still says what
+ * SmartClient's browser shows, for the caller to report. The walk also evaluates the conditions those
  * actions read ({@link #getClientConditions()}), which the caller snapshots at each server answer, as SmartClient reads
  * them from the last answer's values.
  *
@@ -125,8 +130,7 @@ import jakarta.annotation.Nullable;
  * binding set and then restored while it is visited.
  *
  * <p>Threading: thread-confined. {@link #guard(User, Document, View, String, Bean, ClientOverrides)} creates an
- * instance for one walk;
- * its result must not be shared across threads.
+ * instance for one walk; its result must not be shared across threads.
  *
  * @since 12.0
  * @see ActionAvailability
@@ -1350,8 +1354,8 @@ public final class ViewGuard extends NoOpViewVisitor {
 
 	/**
 	 * Walks a view for a bean, as {@link #guard(User, Document, View, String, Bean)} does, with the browser's
-	 * client-only event actions since the last server answer taken into account: a field the record forces is visible
-	 * or enabled as it says, and as its containers allow.
+	 * client-only event actions since the last server answer taken into account: a field the record forces hidden or
+	 * disabled is so, and one it forces shown or enabled is only as its own conditions and its containers allow.
 	 *
 	 * @param user the user the view is shown to, whose customer resolves it; must not be {@code null}
 	 * @param document the document owning the view, which is the bean's document; must not be {@code null}
@@ -1705,11 +1709,12 @@ public final class ViewGuard extends NoOpViewVisitor {
 			column.field = new Field(binding, widget, grid.isVisible(), cellEnabled, lookup, presentation);
 			return;
 		}
-		// a client-only event action's forced state stands in for the widget's own condition, as in SmartClient
-		Boolean forcedInvisible = (overrides == null) ? null : overrides.getInvisible(binding);
-		Boolean forcedDisabled = (overrides == null) ? null : overrides.getDisabled(binding);
-		boolean widgetVisible = parentVisible && ((forcedInvisible == null) ? visible(widget) : (! forcedInvisible.booleanValue()));
-		boolean widgetEnabled = parentEnabled && ((forcedDisabled == null) ? enabled(widget) : (! forcedDisabled.booleanValue())) && textEditable;
+		// a client-only event action can only narrow what the server's conditions allow, never widen it (see the class
+		// comment)
+		boolean forcedInvisible = (overrides != null) && Boolean.TRUE.equals(overrides.getInvisible(binding));
+		boolean forcedDisabled = (overrides != null) && Boolean.TRUE.equals(overrides.getDisabled(binding));
+		boolean widgetVisible = parentVisible && visible(widget) && (! forcedInvisible);
+		boolean widgetEnabled = parentEnabled && enabled(widget) && (! forcedDisabled) && textEditable;
 		FormItem item = currentItem;
 		String label = (item == null) ? null : item.getLocalisedLabel();
 		String help = (item == null) ? null : item.getLocalisedHelp();

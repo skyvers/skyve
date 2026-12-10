@@ -20,6 +20,7 @@ import org.skyve.metadata.model.document.Bizlet;
 import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.module.Module;
 import org.skyve.metadata.repository.ProvidedRepository;
+import org.skyve.metadata.router.UxUi;
 import org.skyve.util.Util;
 import org.skyve.web.WebContext;
 
@@ -154,7 +155,8 @@ public class ControlPanelBizlet extends Bizlet<ControlPanelExtension> {
 	}
 
 	/**
-	 * Performs the getVariantDomainValues operation.
+	 * Performs the getVariantDomainValues operation: the customers to swap to, the vanilla modules, and the UX/UIs a
+	 * SAIL run can use (every one but the agent UX/UI, which no browser shows).
 	 * @param attributeName the attributeName value
 	 * @return the operation result
 	 * @throws Exception if the operation fails
@@ -180,7 +182,11 @@ public class ControlPanelBizlet extends Bizlet<ControlPanelExtension> {
 			List<DomainValue> result = new ArrayList<>();
 			Router r = CORE.getRepository().getRouter();
 			for (UxUiMetadata uxui : r.getUxUis()) {
-				result.add(new DomainValue(uxui.getName()));
+				String name = uxui.getName();
+				// SAIL drives a browser, which never shows the agent UX/UI
+				if ((name != null) && (! UxUi.AGENT_NAME.equals(name))) {
+					result.add(new DomainValue(name));
+				}
 			}
 			return result;
 		}

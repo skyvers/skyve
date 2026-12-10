@@ -1770,7 +1770,7 @@ what the view shows the user and lets the user change, and runs only the actions
   question for the person) leaves a file no record points to, which Skyve's content clean-up removes later, as it does
   for a browser upload that is never saved. `set` of a content field takes only null, to clear it. `download` answers a
   content field's file, up to 1 MiB, for a user with access to the field's content and the file (`UserAccess.content`
-  and `canAccessContent`; unlike the content servlet, a user who may search content is not let through without access
+  in the `agent` UX/UI, and `canAccessContent`; unlike the content servlet, a user who may search content is not let through without access
   to the field). A signature (`contentSignature`) is refused `notForAgents`, to attach and to clear: only a person
   signs. A content field marked `editable="false"` is now disabled for agents, as both browsers render it.
 
@@ -2077,9 +2077,14 @@ changing what the page shows until the server next answers the view. The agent s
 where it refused them before (`clientOnlyHandler` is gone):
 
 - a handler's client-only actions change the view the agent observes: a field they hide leaves the observation (and
-  is refused to `set` as `invisible`), one they disable is refused as `disabled`; the observation lists what they
-  changed under `clientOverrides` (`[{"binding": "...", "disabled": true, "invisible": false}]`, each state only when
-  an action set it), and leaves the key out when nothing is changed;
+  is refused to `set` or `get` as `invisible`), one they disable is refused as `disabled`; the observation lists what
+  they changed under `clientOverrides` (`[{"binding": "...", "disabled": true, "invisible": false}]`, each state only
+  when an action set it), and leaves the key out when nothing is changed;
+- they can only take away: a field its own condition hides or disables stays so for the agent when an action shows
+  or enables it, as in PrimeFaces, which ignores the action. `clientOverrides` still says what SmartClient's browser
+  shows, so the agent can tell "shown by the browser, refused by the server", and the field's own change handlers do
+  not run (SmartClient's server refuses a `<server>` handler on a widget its conditions hide, though it takes the
+  value a person types there);
 - a condition they read is taken as it was at the view's last server answer, not as the record is now, as in the
   browser (a value set since, with no rerender, does not count yet);
 - a toggle flips what the widget shows now, whatever set it;
@@ -2089,7 +2094,8 @@ where it refused them before (`clientOnlyHandler` is gone):
   nothing, this included, until it is answered. A row's Remove from its zoom, a grid's remove, a select or set whose handlers are client-only,
   and a list grid's record opened in the conversation (and its OK, Cancel or delete) leave it;
 - each zoomed-in view keeps its own, and a list whose handlers end in a rerender or server action skips them, as the
-  answer would undo them at once; that server action's agent policy is checked as before.
+  answer would undo them at once; that server action's agent policy is checked as before, and it runs only from a
+  field the server's conditions show and enable (SmartClient's server refuses one on a widget its conditions hide).
 
 SmartClient never runs a data grid's added handlers, and runs a lookup's edited and added handlers only for the zoom
 out's answer to undo; the agent service does the same.
@@ -2099,9 +2105,10 @@ out's answer to undo; the agent service does the same.
 - A `listMembership` or `checkMembership` is set with `members`, a list of bizIds, in place of `value`
   (`{"binding": "roles", "members": ["...", "..."]}`, at most 500): each must already be a member or be one of the
   widget's candidates (the collection's domain values, as the browser lists them), else the call is refused
-  `notOffered`; an empty list removes every member. An ordered collection takes the order given; an unordered one keeps
-  its members where they are and adds the new ones. The observation's field lists the `members` and the candidates as
-  `options`; `get` of a collection is refused, pointing at the observation.
+  `notOffered`; an empty list removes every member. A new member needs read access to the members' document, as a
+  lookup's value does (`security`). An ordered collection takes the order given; an unordered one keeps its members
+  where they are and adds the new ones. The observation's field lists the `members` and the candidates as `options`
+  (none when the user cannot read them); `get` of a collection is refused, pointing at the observation.
 - A geometry is set and read as WKT (`"POINT (1 2)"`), through the attribute's converter; malformed WKT is refused
   `typeMismatch`.
 - The observation's `display` lists the view's visible blurbs, labels, links and progress bars, in view order, as

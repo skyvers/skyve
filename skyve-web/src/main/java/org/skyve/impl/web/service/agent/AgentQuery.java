@@ -617,7 +617,8 @@ final class AgentQuery {
 	}
 
 	/**
-	 * Adds a range condition, for a column of a text, number, date or time type.
+	 * Adds a range condition, for a column of a text, number, date or time type; a boolean, enumeration, association or
+	 * geometry column has no order to compare in.
 	 *
 	 * @param filter the list's filter; never {@code null}
 	 * @param binding the binding to filter on; never {@code null}
@@ -631,7 +632,10 @@ final class AgentQuery {
 									@Nonnull FilterOp op,
 									@Nonnull AttributeType type,
 									@Nonnull Object value) {
-		if ((type == AttributeType.bool) || (type == AttributeType.enumeration) || (type == AttributeType.association)) {
+		if ((type == AttributeType.bool) ||
+				(type == AttributeType.enumeration) ||
+				(type == AttributeType.association) ||
+				(type == AttributeType.geometry)) {
 			throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "The operator " + op.code() + " is not for a " + type);
 		}
 		switch (op) {
