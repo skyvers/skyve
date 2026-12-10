@@ -1,8 +1,11 @@
 package org.skyve.impl.dialog;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -66,6 +69,36 @@ class DialogsProtocolTest {
 		DialogsProtocol.unmarkAskable();
 
 		assertNull(DialogsProtocol.getAskableRequest());
+	}
+
+	/**
+	 * Answers set on the current request are kept on it as an array, in order; with no request nothing is set.
+	 */
+	@Test
+	void setAnswersPutsTheAnswersOnTheCurrentRequest() {
+		DialogsProtocol.setAnswers(List.of(new DialogsProtocol.Answer("id", "OK")));
+		HttpServletRequest request = request();
+		WebContainer.setHttpServletRequestResponse(request, mock(HttpServletResponse.class));
+		List<DialogsProtocol.Answer> answers = List.of(new DialogsProtocol.Answer("first", "OK"), new DialogsProtocol.Answer("second", "NO"));
+
+		DialogsProtocol.setAnswers(answers);
+
+		assertArrayEquals(answers.toArray(), (Object[]) request.getAttribute(DialogsProtocol.ANSWERS_ATTRIBUTE_NAME));
+	}
+
+	/**
+	 * An answer with no id or no code is refused, and nothing is set.
+	 */
+	@Test
+	void setAnswersRefusesAnAnswerWithNoIdOrCode() {
+		HttpServletRequest request = request();
+		WebContainer.setHttpServletRequestResponse(request, mock(HttpServletResponse.class));
+		List<DialogsProtocol.Answer> noId = List.of(new DialogsProtocol.Answer(null, "OK"));
+		List<DialogsProtocol.Answer> noCode = List.of(new DialogsProtocol.Answer("id", null));
+
+		assertAll(() -> assertThrows(IllegalArgumentException.class, () -> DialogsProtocol.setAnswers(noId)),
+					() -> assertThrows(IllegalArgumentException.class, () -> DialogsProtocol.setAnswers(noCode)),
+					() -> assertNull(request.getAttribute(DialogsProtocol.ANSWERS_ATTRIBUTE_NAME)));
 	}
 
 	@SuppressWarnings("null") // a null here fails the test

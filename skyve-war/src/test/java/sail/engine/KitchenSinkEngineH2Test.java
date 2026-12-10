@@ -100,12 +100,9 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 	/** A check of what an upload did, when the upload is not yet supported. */
 	private static final Why AFTER_UPLOAD = new Why("checks what the upload before it did, which is not yet supported (2b: content)",
 												"<test\\w+ .*: expected");
-	/** A server-side question answered No, which the engine holds nothing for. */
-	private static final Why QUESTIONS = new Why("2b: the engine cannot answer a server-side question No, so it holds nothing and the step has no confirmation to decline: the Yes branch ran",
-												"Nothing was held for <action/> to decline");
 	/** A Remove declined, which the engine does not ask about. */
 	private static final Why REMOVE_ASKS_NOTHING = new Why("difference: a browser's Remove asks first and the engine's holds nothing, so there is no confirmation to decline: the row was removed",
-												"Nothing was held for <remove/> to decline");
+												"Nothing was held or asked for <remove/> to decline");
 	/** A document no menu reaches. */
 	private static final Why NOT_IN_A_MENU = new Why("difference: the agent UX/UI gives no access to a document in no menu, which a browser opens by URL",
 												"security: \\w+ does not have access to \\w+ in module|notFound: There is no document");
@@ -152,7 +149,6 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 	private static final Map<String, Integer> PF_ENDS = Map.<String, Integer> ofEntries(
 			entry("Actions Fixture: actions, buttons and change events #60", Integer.valueOf(11)),
 			entry("Contexts, links, maps and scripts #5", Integer.valueOf(33)),
-			entry("Dialogs Fixture: confirmations and server-side questions #5", Integer.valueOf(10)),
 			entry("Escaping Fixture: zoom in #1", Integer.valueOf(20)),
 			entry("Kitchen Sink: every widget #89", Integer.valueOf(34)),
 			entry("Links: a link in page markup, and tokens in href and bizId #7", Integer.valueOf(8)),
@@ -164,7 +160,6 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 			entry("Actions Fixture: a refused upload, a link in a row, a cell and the title #16", Integer.valueOf(9)),
 			entry("List grids in a view #8", Integer.valueOf(15)),
 			entry("Ordered inline grid and ordered list membership: keep their order once saved #29", Integer.valueOf(23)),
-			entry("Server-side questions #4", Integer.valueOf(6)),
 			entry("Windows, back, refresh and list grid tools #11", Integer.valueOf(31)));
 
 	/** The PrimeFaces script. */
@@ -249,7 +244,6 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 			entry("Actions Fixture: actions, buttons and change events #21", AFTER_UNSUPPORTED),
 			entry("Actions Fixture: actions, buttons and change events #24", AFTER_UPLOAD),
 			entry("Actions Fixture: actions, buttons and change events #60", AFTER_A_CAPTURE),
-			entry("Dialogs Fixture: confirmations and server-side questions #5", QUESTIONS),
 			entry("Escaping Fixture: zoom in #1", NOT_IN_A_MENU),
 			entry("Contexts, links, maps and scripts #5", AFTER_A_LINK),
 			entry("Ordered list membership: keep its order once saved #21", AFTER_A_MEMBERSHIP_MOVE),
@@ -267,7 +261,6 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 			entry("Actions Fixture: a refused upload, a link in a row, a cell and the title #9", AFTER_UNSUPPORTED),
 			entry("Actions Fixture: a refused upload, a link in a row, a cell and the title #12", AFTER_UNSUPPORTED),
 			entry("Actions Fixture: a refused upload, a link in a row, a cell and the title #16", AFTER_A_CAPTURE),
-			entry("Server-side questions #4", QUESTIONS),
 			entry("List grids in a view #8", NOT_IN_A_MENU),
 			entry("Ordered inline grid and ordered list membership: keep their order once saved #29", AFTER_A_MOVE));
 
@@ -411,13 +404,13 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 	void thePrimeFacesScriptsStepsPassOrAreNamed() {
 		EngineRun run = engineResource(PF);
 		assertAll(() -> assertNamed(run, PF_NOT_PASSING, PF_OP_CODES, PF_ENDS),
-					() -> assertEquals(List.of(Integer.valueOf(436), Integer.valueOf(81), Integer.valueOf(136), Integer.valueOf(185)), counts(run), run.table()));
+					() -> assertEquals(List.of(Integer.valueOf(447), Integer.valueOf(80), Integer.valueOf(136), Integer.valueOf(175)), counts(run), run.table()));
 	}
 
 	@Test
 	void theSmartClientScriptsStepsPassOrAreNamed() {
 		EngineRun run = engineResource(SC);
 		assertAll(() -> assertNamed(run, SC_NOT_PASSING, SC_OP_CODES, SC_ENDS),
-					() -> assertEquals(List.of(Integer.valueOf(271), Integer.valueOf(11), Integer.valueOf(70), Integer.valueOf(84)), counts(run), run.table()));
+					() -> assertEquals(List.of(Integer.valueOf(278), Integer.valueOf(10), Integer.valueOf(70), Integer.valueOf(78)), counts(run), run.table()));
 	}
 }

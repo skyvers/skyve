@@ -9,6 +9,8 @@ import java.util.TreeMap;
 
 import org.skyve.domain.Bean;
 import org.skyve.domain.messages.MessageSeverity;
+import org.skyve.impl.dialog.DialogsProtocol;
+import org.skyve.impl.dialog.DialogsProtocol.Answer;
 import org.skyve.impl.metadata.view.ViewGuard.ClientOverrides;
 import org.skyve.impl.web.AbstractWebContext;
 import org.skyve.util.OWASP;
@@ -23,7 +25,9 @@ import jakarta.annotation.Nullable;
  * the agent conversation cache ({@link AgentConversations}), never in the browser's.
  *
  * <p>It records the key of the principal that opened it, which alone may resume it, the operation awaiting the
- * person's confirmation, if there is one, and the zoom stack: the frames the agent zoomed into below the record (its
+ * person's confirmation, if there is one, the question awaiting its answer, if there is one (kept here, not on a frame,
+ * as it waits for the whole conversation: no call but a read, an answer or a cancel runs on it meanwhile), and the
+ * zoom stack: the frames the agent zoomed into below the record (its
  * current bean), outermost first, each serialised with it. The record and each frame keep what SmartClient's client-only
  * event actions changed on their view since its last server answer ({@link ClientOverrides}). Growls and messages are kept as sanitised markup, as the SmartClient web
  * context keeps them, for the observation to answer as text; they are not serialised, so each request answers its own.
@@ -36,6 +40,29 @@ import jakarta.annotation.Nullable;
 final class AgentWebContext extends AbstractWebContext {
 	/** The serialisation version of this class. */
 	private static final long serialVersionUID = -2385614426771053517L;
+
+	/**
+	 * A call to run in place of the call that carries a confirmation or an answer: the call that asked a question,
+	 * with the answers given to its questions so far, which the replay sets on the request
+	 * ({@link DialogsProtocol#setAnswers(List)}).
+	 *
+	 * <p>Threading: immutable.
+	 *
+	 * @param tool the tool of the call that asked; never {@code null}
+	 * @param arguments the arguments of the call that asked, as JSON text; never {@code null}
+	 * @param answers the answers so far, in the order given; never {@code null}
+	 */
+	record Replay(@Nonnull String tool, @Nonnull String arguments, @Nonnull List<Answer> answers) implements Serializable {
+		/**
+		 * Returns the replay as text without its arguments and answers, which may hold what the agent may not log.
+		 *
+		 * @return the tool and how many answers; never {@code null}
+		 */
+		@Override
+		public @Nonnull String toString() {
+			return "Replay[tool=" + tool + ", answers=" + answers.size() + ']';
+		}
+	}
 
 	/**
 	 * An operation awaiting the person's confirmation, as the conversation keeps it until it is used, expires, or the
@@ -55,6 +82,8 @@ final class AgentWebContext extends AbstractWebContext {
 	 * @param expires when the confirmation stops working, in milliseconds since the epoch
 	 * @param message what the person is asked, in plain text; never {@code null}
 	 * @param title a short plain-text title of the record the operation is on; never {@code null}
+	 * @param replay what the confirmation runs when the held call answered a question (the call that asked, with the
+	 * 			answers so far), or {@code null} to run the held call itself
 	 */
 	record PendingConfirmation(@Nonnull String id,
 								@Nonnull String tool,
@@ -64,7 +93,33 @@ final class AgentWebContext extends AbstractWebContext {
 								@Nullable String bizLock,
 								long expires,
 								@Nonnull String message,
-								@Nonnull String title) implements Serializable {
+								@Nonnull String title,
+								@Nullable Replay replay) implements Serializable {
+		/**
+		 * Creates a pending confirmation that runs the held call itself.
+		 *
+		 * @param id the confirmation's id; never {@code null}
+		 * @param tool the held call's tool; never {@code null}
+		 * @param digest the digest of the held call's arguments; never {@code null}
+		 * @param operations what the person confirms by it; never {@code null} or empty
+		 * @param bizId the bizId of the conversation's record when the person was asked; never {@code null}
+		 * @param bizLock the record's optimistic lock when the person was asked, or {@code null}
+		 * @param expires when the confirmation stops working, in milliseconds since the epoch
+		 * @param message what the person is asked, in plain text; never {@code null}
+		 * @param title a short plain-text title of the record the operation is on; never {@code null}
+		 */
+		PendingConfirmation(@Nonnull String id,
+							@Nonnull String tool,
+							@Nonnull String digest,
+							@Nonnull Map<String, Integer> operations,
+							@Nonnull String bizId,
+							@Nullable String bizLock,
+							long expires,
+							@Nonnull String message,
+							@Nonnull String title) {
+			this(id, tool, digest, operations, bizId, bizLock, expires, message, title, null);
+		}
+
 		/**
 		 * Returns the pending confirmation as text without its id, so that logging or printing it never shows the id.
 		 *
@@ -73,7 +128,78 @@ final class AgentWebContext extends AbstractWebContext {
 		@Override
 		public @Nonnull String toString() {
 			return "PendingConfirmation[tool=" + tool + ", operations=" + operations + ", bizId=" + bizId +
-					", expires=" + expires + ", title=" + title + ']';
+					", expires=" + expires + ", title=" + title + ", replay=" + replay + ']';
+		}
+	}
+
+	/**
+	 * What a question asks, as the observation shows it ({@value AgentRefusal#PENDING_QUESTION_KEY}).
+	 *
+	 * <p>Threading: immutable.
+	 *
+	 * @param questionId the question's own id ({@link org.skyve.dialog.QuestionException#getId()}), which the answer is
+	 * 			given to on the request; never {@code null}
+	 * @param title a short plain-text title of the record the call was on; never {@code null}
+	 * @param message the question's title and message, in plain text; never {@code null}
+	 * @param buttons the codes of the question's buttons, in order; never {@code null} or empty
+	 * @param aborts the codes of those buttons that end the call with nothing run; never {@code null}
+	 */
+	record Asked(@Nonnull String questionId,
+					@Nonnull String title,
+					@Nonnull String message,
+					@Nonnull List<String> buttons,
+					@Nonnull List<String> aborts) implements Serializable {
+		// nothing to see here
+	}
+
+	/**
+	 * A question a call asked, awaiting its answer, as the conversation keeps it until it is answered, expires, or the
+	 * call is cancelled: bound as a {@link PendingConfirmation} is, to the principal and the conversation (by where it
+	 * is kept), the call that asked (its tool and the digest of its arguments), and the record and its optimistic lock
+	 * as the call found them; single use.
+	 *
+	 * <p>Threading: immutable.
+	 *
+	 * @param id the pending question's id: random, opaque and single use; never {@code null}
+	 * @param tool the tool of the call the agent made that asked; never {@code null}
+	 * @param digest the digest of that call's arguments ({@link DefaultAgentService#digest(Map)}); never {@code null}
+	 * @param bizId the bizId of the conversation's record (the root bean) when the question was asked; never
+	 * 			{@code null}
+	 * @param bizLock the record's optimistic lock when the question was asked, or {@code null} for a record never saved
+	 * @param expires when the question stops waiting, in milliseconds since the epoch
+	 * @param replay the call the answer runs again, with the answers before this one; never {@code null}
+	 * @param operations what the person confirmed for the call before it asked, which its replay keeps (see
+	 * 			{@link PendingConfirmation#operations()}); never {@code null}
+	 * @param asked what the question asks; never {@code null}
+	 */
+	record PendingQuestion(@Nonnull String id,
+							@Nonnull String tool,
+							@Nonnull String digest,
+							@Nonnull String bizId,
+							@Nullable String bizLock,
+							long expires,
+							@Nonnull Replay replay,
+							@Nonnull Map<String, Integer> operations,
+							@Nonnull Asked asked) implements Serializable {
+		/**
+		 * Returns whether the question is still waiting.
+		 *
+		 * @param now the time, in milliseconds since the epoch
+		 * @return {@code true} if the question has not expired
+		 */
+		boolean isWaiting(long now) {
+			return now < expires;
+		}
+
+		/**
+		 * Returns the pending question as text without its id, so that logging or printing it never shows the id.
+		 *
+		 * @return the tool, bean, expiry, replay and question's title; never {@code null}
+		 */
+		@Override
+		public @Nonnull String toString() {
+			return "PendingQuestion[tool=" + tool + ", bizId=" + bizId + ", expires=" + expires + ", replay=" + replay +
+					", title=" + asked.title() + ']';
 		}
 	}
 
@@ -148,6 +274,8 @@ final class AgentWebContext extends AbstractWebContext {
 	private final @Nonnull String principalKey;
 	/** The operation awaiting the person's confirmation, or {@code null} for none. */
 	private @Nullable PendingConfirmation pendingConfirmation;
+	/** The question awaiting its answer, or {@code null} for none. */
+	private @Nullable PendingQuestion pendingQuestion;
 	/** The zoom stack, outermost first; empty at the record itself. */
 	private final @Nonnull ArrayList<Frame> frames = new ArrayList<>();
 	/** What the client-only event actions changed on the record's view since its last server answer. */
@@ -194,6 +322,34 @@ final class AgentWebContext extends AbstractWebContext {
 	 */
 	void setPendingConfirmation(@Nullable PendingConfirmation pendingConfirmation) {
 		this.pendingConfirmation = pendingConfirmation;
+	}
+
+	/**
+	 * Returns the question awaiting its answer, expired or not.
+	 *
+	 * @return the pending question, or {@code null} for none
+	 */
+	@Nullable PendingQuestion getPendingQuestion() {
+		return pendingQuestion;
+	}
+
+	/**
+	 * Returns the question awaiting its answer, if it has not expired.
+	 *
+	 * @return the pending question, or {@code null} for none or an expired one
+	 */
+	@Nullable PendingQuestion getWaitingQuestion() {
+		PendingQuestion result = pendingQuestion;
+		return ((result != null) && result.isWaiting(System.currentTimeMillis())) ? result : null;
+	}
+
+	/**
+	 * Sets, or clears, the question awaiting its answer.
+	 *
+	 * @param pendingQuestion the pending question, or {@code null} to clear it
+	 */
+	void setPendingQuestion(@Nullable PendingQuestion pendingQuestion) {
+		this.pendingQuestion = pendingQuestion;
 	}
 
 	/**
@@ -286,10 +442,13 @@ final class AgentWebContext extends AbstractWebContext {
 	/**
 	 * Commits the conversation's transaction and keeps the conversation in the agent conversation cache
 	 * ({@link AgentConversations#put(AgentWebContext)} does both), then begins a new transaction for the code that
-	 * carries on, as {@code ViewWebContext} does.
+	 * carries on, as {@code ViewWebContext} does. The call can no longer ask a question from here on
+	 * ({@link DialogsProtocol#unmarkAskable()}): what it committed would not be rolled back for the question, so a
+	 * question after it fails loudly.
 	 */
 	@Override
 	public void cacheConversationAndCycleTransaction() {
+		DialogsProtocol.unmarkAskable();
 		AgentConversations.put(this);
 		Objects.requireNonNull(getConversation(), "The conversation's persistence").begin();
 	}

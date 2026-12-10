@@ -143,10 +143,7 @@ final class PolicyGate {
 										@Nonnull Document document,
 										@Nonnull Bean subject,
 										@Nonnull String refusal) {
-		String alias = document.getLocalisedSingularAlias();
-		// a bizKey that reads what an agent may not see is left out: the title goes to the agent's client
-		String bizKey = AgentDiscovery.isBizKeyDescribed(customer, document) ? subject.getBizKey() : null;
-		String title = (bizKey == null) ? alias : alias + ": " + OWASP.messageText(bizKey);
+		String title = title(document, subject);
 		// what the person confirmed already for this call, and what it now also needs
 		Map<String, Integer> all = new LinkedHashMap<>(confirmedRuns);
 		for (Map.Entry<String, Integer> operation : operations.entrySet()) {
@@ -154,6 +151,21 @@ final class PolicyGate {
 		}
 		hold = new Hold(Collections.unmodifiableMap(all), message, title);
 		return new AgentRefusal(AgentRefusal.HUMAN_CONFIRMATION_REQUIRED, refusal);
+	}
+
+	/**
+	 * Returns a short plain-text title of a record for the person or the agent's client: the document's singular
+	 * alias, then its business key if an agent may see what the key reads.
+	 *
+	 * @param document the record's document; must not be {@code null}
+	 * @param subject the record; must not be {@code null}
+	 * @return the title; never {@code null}
+	 */
+	@Nonnull String title(@Nonnull Document document, @Nonnull Bean subject) {
+		String alias = document.getLocalisedSingularAlias();
+		// a bizKey that reads what an agent may not see is left out: the title goes to the agent's client
+		String bizKey = AgentDiscovery.isBizKeyDescribed(customer, document) ? subject.getBizKey() : null;
+		return (bizKey == null) ? alias : alias + ": " + OWASP.messageText(bizKey);
 	}
 
 	/**

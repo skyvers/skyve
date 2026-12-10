@@ -16,6 +16,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
 
+import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.skyve.agent.AgentAnswer;
 import org.skyve.agent.AgentConfirmation;
 import org.skyve.agent.AgentPrincipal;
@@ -23,6 +24,9 @@ import org.skyve.agent.AgentRateLimitException;
 import org.skyve.agent.AgentScope;
 import org.skyve.agent.AgentService;
 import org.skyve.agent.AgentTool;
+import org.skyve.dialog.Question;
+import org.skyve.dialog.Question.Button;
+import org.skyve.dialog.QuestionException;
 import org.skyve.domain.Bean;
 import org.skyve.domain.PersistentBean;
 import org.skyve.domain.messages.ConversationEndedException;
@@ -33,15 +37,21 @@ import org.skyve.domain.types.OptimisticLock;
 import org.skyve.impl.agent.AgentTokens;
 import org.skyve.impl.agent.AgentTokens.TokenRow;
 import org.skyve.impl.bind.BindUtil;
+import org.skyve.impl.dialog.DialogsProtocol;
+import org.skyve.impl.dialog.DialogsProtocol.Answer;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.metadata.view.ViewGuard;
 import org.skyve.impl.persistence.AbstractPersistence;
+import org.skyve.impl.web.service.agent.AgentWebContext.Asked;
 import org.skyve.impl.web.service.agent.AgentWebContext.PendingConfirmation;
+import org.skyve.impl.web.service.agent.AgentWebContext.PendingQuestion;
+import org.skyve.impl.web.service.agent.AgentWebContext.Replay;
 import org.skyve.impl.web.service.agent.ConversationEngine.Opening;
 import org.skyve.impl.web.service.agent.PolicyGate.Hold;
 import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.metadata.user.User;
+import org.skyve.util.JSON;
 import org.skyve.util.OWASP;
 import org.skyve.util.logging.SkyveLoggerFactory;
 import org.slf4j.Logger;
@@ -65,9 +75,13 @@ import jakarta.annotation.Nullable;
  * <p>A conversation tool runs on its conversation's own persistence, made the thread's for the call: it begins a
  * transaction, runs the engine as the principal's user, keeps the conversation (committing its transaction) when the
  * operation changed it, else rolls back, then closes that persistence and makes the caller's the thread's again. A
- * refused or failed operation is rolled back and the conversation is not kept, so it stays as it was; the one
- * exception is an operation held for the person's confirmation (a delete, or a call reaching an action tagged
- * {@code human}), whose pending confirmation is kept.
+ * refused or failed operation is rolled back and the conversation is not kept, so it stays as it was; the exceptions
+ * are an operation held for the person's confirmation (a delete, or a call reaching an action tagged
+ * {@code human}), whose pending confirmation is kept, and an operation whose application code asked a question
+ * ({@link org.skyve.dialog.Dialogs#ask}), whose pending question is kept. While a question waits, a call that would
+ * change the conversation is refused {@value AgentRefusal#QUESTION_PENDING}; its answer (the {@value AgentTools#ANSWER}
+ * tool, or a person's through {@link #answer}) runs the call that asked again with the answers so far set on the
+ * request ({@link DialogsProtocol#setAnswers}).
  *
  * <p>The rate limit is {@value #REQUESTS_PER_MINUTE} requests a minute for each user, all of the user's tokens
  * together, counted when a request is authenticated, whatever it then does (a tool call, a tool list, a ping), so that
@@ -227,7 +241,7 @@ public class DefaultAgentService implements AgentService {
 	public @Nonnull AgentAnswer call(@Nonnull AgentPrincipal principal,
 										@Nonnull String tool,
 										@Nonnull Map<String, Object> arguments) {
-		return answer(principal, tool, arguments, null);
+		return gate(principal, tool, arguments, null);
 	}
 
 	/**
@@ -245,23 +259,60 @@ public class DefaultAgentService implements AgentService {
 										@Nonnull String id,
 										@Nonnull String tool,
 										@Nonnull Map<String, Object> arguments) {
-		return answer(principal, tool, arguments, id);
+		return gate(principal, tool, arguments, new Reply(id, false, null));
 	}
 
 	/**
-	 * Runs one tool through the gate, as {@link #call} or {@link #confirm}.
+	 * {@inheritDoc}
+	 *
+	 * @implNote The question is checked in the conversation, held by this request, as a confirmation is (see
+	 * 			{@link #confirm}), and its code against the question's buttons; it is then cleared and the conversation
+	 * 			kept before the call runs again, so that it is used up whatever the call answers. The answers are set on
+	 * 			the request through {@link DialogsProtocol#setAnswers}, never read from its parameters.
+	 */
+	@Override
+	public @Nonnull AgentAnswer answer(@Nonnull AgentPrincipal principal,
+										@Nonnull String id,
+										@Nullable String code,
+										@Nonnull String tool,
+										@Nonnull Map<String, Object> arguments) {
+		return gate(principal, tool, arguments, new Reply(id, true, code));
+	}
+
+	/**
+	 * What a call carries back from an earlier call's refusal: the person's confirmation of a held call, or the
+	 * person's answer to a question.
+	 *
+	 * @param id the confirmation's or pending question's id; never {@code null}
+	 * @param question {@code true} for an answer to a question, {@code false} for a confirmation
+	 * @param code the code of the button the person chose, or {@code null} for a confirmation or a declined question
+	 */
+	record Reply(@Nonnull String id, boolean question, @Nullable String code) {
+		/**
+		 * Returns the reply as text without its id, so that logging or printing it never shows the id.
+		 *
+		 * @return whether it answers a question, and its code; never {@code null}
+		 */
+		@Override
+		public @Nonnull String toString() {
+			return "Reply[question=" + question + ", code=" + code + ']';
+		}
+	}
+
+	/**
+	 * Runs one tool through the gate, as {@link #call}, {@link #confirm} or {@link #answer}.
 	 *
 	 * @param principal the agent; never {@code null}
 	 * @param tool the tool's name; never {@code null}
 	 * @param arguments the tool's arguments; never {@code null}
-	 * @param confirmationId the id of the confirmation the person gave, or {@code null} for a call
+	 * @param reply the person's confirmation or answer the call carries, or {@code null} for a call
 	 * @return the result, or a refusal; never {@code null}
 	 * @throws IllegalStateException if the thread's persistence user is not the principal's user
 	 */
-	private static @Nonnull AgentAnswer answer(@Nonnull AgentPrincipal principal,
+	private static @Nonnull AgentAnswer gate(@Nonnull AgentPrincipal principal,
 												@Nonnull String tool,
 												@Nonnull Map<String, Object> arguments,
-												@Nullable String confirmationId) {
+												@Nullable Reply reply) {
 		if (AbstractPersistence.get().getUser() != principal.user()) {
 			throw new IllegalStateException("The thread's persistence user is not the agent's user");
 		}
@@ -273,16 +324,16 @@ public class DefaultAgentService implements AgentService {
 			if ((scope == null) || (! principal.scopes().contains(scope))) {
 				throw new AgentRefusal(AgentRefusal.NOT_FOUND, "There is no tool " + tool);
 			}
-			if ((confirmationId != null) && (scope != AgentScope.write)) {
-				throw expired();
+			if ((reply != null) && (scope != AgentScope.write)) {
+				throw expired(reply.question());
 			}
 			Map<String, Object> answer = (scope == AgentScope.write) ?
-											converse(principal, tool, arguments, confirmationId) :
+											converse(principal, tool, arguments, reply) :
 											run(principal, tool, arguments);
 			result = new AgentAnswer(answer, null, null);
 		}
 		catch (RuntimeException e) {
-			result = refusal(e, confirmationId);
+			result = refusal(e, ((reply != null) || AgentTools.ANSWER.equals(tool)) ? reply(reply) : null);
 		}
 		finally {
 			log(principal, tool, arguments, result, System.currentTimeMillis() - started);
@@ -291,27 +342,40 @@ public class DefaultAgentService implements AgentService {
 	}
 
 	/**
+	 * Returns the reply a call carries for its refusal: its confirmation or answer, or, for an {@value AgentTools#ANSWER}
+	 * call, which names its question in its arguments, an answer to a question.
+	 *
+	 * @param reply the person's confirmation or answer the call carries, or {@code null} for an
+	 * 			{@value AgentTools#ANSWER} call
+	 * @return the reply; never {@code null}
+	 */
+	private static @Nonnull Reply reply(@Nullable Reply reply) {
+		return (reply == null) ? new Reply("", true, null) : reply;
+	}
+
+	/**
 	 * Answers an exception of a tool as its refusal: an {@link AgentRefusal} as it is (a
-	 * {@value AgentRefusal#CONVERSATION_ENDED} during a confirmation as {@value AgentRefusal#CONFIRMATION_EXPIRED}, as
-	 * the confirmation has expired with its conversation); a {@link SecurityException} as
-	 * {@value AgentRefusal#SECURITY}; a {@link ConversationEndedException} that application code threw as any ended
-	 * conversation answers; and Skyve's other messages as {@link #invalid(MessageException)}; each as plain text.
+	 * {@value AgentRefusal#CONVERSATION_ENDED} during a confirmation or an answer as
+	 * {@value AgentRefusal#CONFIRMATION_EXPIRED}, as the confirmation or question has expired with its conversation); a
+	 * {@link SecurityException} as {@value AgentRefusal#SECURITY}; a {@link ConversationEndedException} that application
+	 * code threw as any ended conversation answers; and Skyve's other messages as {@link #invalid(MessageException)};
+	 * each as plain text.
 	 *
 	 * @param e the exception; never {@code null}
-	 * @param confirmationId the id of the confirmation the person gave, or {@code null} for a call
+	 * @param reply the person's confirmation or answer the call carried, or {@code null} for a call
 	 * @return the refusal; never {@code null}
 	 * @throws RuntimeException the exception itself, if it is none of these
 	 */
-	static @Nonnull AgentAnswer refusal(@Nonnull RuntimeException e, @Nullable String confirmationId) {
+	static @Nonnull AgentAnswer refusal(@Nonnull RuntimeException e, @Nullable Reply reply) {
 		if (e instanceof AgentRefusal agentRefusal) {
-			AgentRefusal refusal = ((confirmationId != null) && AgentRefusal.CONVERSATION_ENDED.equals(agentRefusal.getCode())) ? expired() : agentRefusal;
+			AgentRefusal refusal = ((reply != null) && AgentRefusal.CONVERSATION_ENDED.equals(agentRefusal.getCode())) ? expired(reply.question()) : agentRefusal;
 			return new AgentAnswer(null, refusal.getCode(), refusal.getMessage(), refusal.getDetail(), refusal.getConfirmation());
 		}
 		if (e instanceof SecurityException) {
 			return new AgentAnswer(null, AgentRefusal.SECURITY, e.getMessage());
 		}
 		if (e instanceof ConversationEndedException) {
-			return refusal(AgentConversations.ended(), confirmationId);
+			return refusal(AgentConversations.ended(), reply);
 		}
 		if (e instanceof MessageException messages) {
 			return invalid(messages);
@@ -348,7 +412,7 @@ public class DefaultAgentService implements AgentService {
 	 * @param principal the agent; never {@code null}
 	 * @param tool the conversation tool; never {@code null}
 	 * @param arguments the tool's arguments; never {@code null}
-	 * @param confirmationId the id of the confirmation the person gave, or {@code null} for a call
+	 * @param reply the person's confirmation or answer the call carries, or {@code null} for a call
 	 * @return the tool's result; never {@code null}
 	 * @throws AgentRefusal for the tool's refusals
 	 * @throws IllegalStateException wrapping a checked exception of application code
@@ -356,8 +420,8 @@ public class DefaultAgentService implements AgentService {
 	private static @Nonnull Map<String, Object> converse(@Nonnull AgentPrincipal principal,
 															@Nonnull String tool,
 															@Nonnull Map<String, Object> arguments,
-															@Nullable String confirmationId) {
-		Conversed first = conversation(principal, tool, arguments, confirmationId, null);
+															@Nullable Reply reply) {
+		Conversed first = conversation(principal, tool, arguments, reply, null);
 		Opening opening = first.opening();
 		if (opening == null) {
 			return first.result();
@@ -384,26 +448,32 @@ public class DefaultAgentService implements AgentService {
 	 * thread's again, whatever failed before.
 	 *
 	 * <p>A refusal or failure rolls back and leaves the conversation as it was, except a call held for the person's
-	 * confirmation, whose pending confirmation is kept and answered as an {@link AgentConfirmation}, and a refusal that
-	 * ended the conversation (the record below a list grid's record left is gone, or the user may no longer read it),
-	 * which forgets it.
+	 * confirmation, whose pending confirmation is kept and answered as an {@link AgentConfirmation}; a call whose
+	 * application code asked a question, whose pending question is kept and refused
+	 * {@value AgentRefusal#QUESTION_PENDING}; and a refusal that ended the conversation (the record below a list grid's
+	 * record left is gone, or the user may no longer read it), which forgets it.
+	 *
+	 * <p>Each call starts with no answers on the request and leaves none, and the request askable only while an
+	 * operation the engine marks runs ({@link DialogsProtocol}): a request's own answers parameter never answers an
+	 * agent's question.
 	 *
 	 * @param principal the agent; never {@code null}
 	 * @param tool the conversation tool; never {@code null}
 	 * @param arguments the tool's arguments; never {@code null}
-	 * @param confirmationId the id of the confirmation the person gave, or {@code null} for a call
+	 * @param reply the person's confirmation or answer the call carries, or {@code null} for a call
 	 * @param opening the record to open in a new conversation, which only the engine's answer gives, or {@code null}
 	 * 			to run the tool
 	 * @return the tool's result or the record to open; never {@code null}
-	 * @throws AgentRefusal for the tool's refusals; {@value AgentRefusal#CONFIRMATION_EXPIRED} for a confirmation that
-	 * 			is not the conversation's pending one for this call (and the caller answers one for a conversation that
-	 * 			cannot be resumed so too)
+	 * @throws AgentRefusal for the tool's refusals; {@value AgentRefusal#CONFIRMATION_EXPIRED} for a confirmation or an
+	 * 			answer that is not for the conversation's pending one (and the caller answers one for a conversation
+	 * 			that cannot be resumed so too); {@value AgentRefusal#QUESTION_PENDING} for a call that asked, or that
+	 * 			would change the conversation while a question waits
 	 * @throws IllegalStateException wrapping a checked exception of application code
 	 */
 	private static @Nonnull Conversed conversation(@Nonnull AgentPrincipal principal,
 													@Nonnull String tool,
 													@Nonnull Map<String, Object> arguments,
-													@Nullable String confirmationId,
+													@Nullable Reply reply,
 													@Nullable Opening opening) {
 		String principalKey = principal.key();
 		boolean opens = AgentTools.OPEN.equals(tool);
@@ -430,23 +500,41 @@ public class DefaultAgentService implements AgentService {
 			conversation.begin();
 			User user = principal.user();
 			conversation.setUser(user);
-			Map<String, Integer> confirmed = (confirmationId == null) ? Map.of() : useConfirmation(context, confirmationId, tool, arguments);
-			ConversationEngine engine = new ConversationEngine(user, context, conversation, confirmed);
+			DialogsProtocol.unmarkAskable();
+			DialogsProtocol.setAnswers(List.of());
+			Run run = prepare(context, tool, arguments, reply);
+			ConversationEngine engine = new ConversationEngine(user, context, conversation, (run == null) ? Map.of() : run.confirmed());
+			if (run == null) {
+				// a declined question: nothing runs, and the conversation is as it was before the call that asked
+				return new Conversed(engine.observe(), null);
+			}
+			DialogsProtocol.setAnswers(run.answers());
 			Map<String, Object> result;
 			try {
-				result = (opening == null) ? run(engine, tool, arguments) : open(engine, opening);
+				result = (opening == null) ? run(engine, run.tool(), run.arguments()) : open(engine, opening);
 			}
 			catch (AgentRefusal e) {
 				Hold hold = engine.getHold();
 				if (hold != null) {
 					kept = true;
-					throw hold(context, conversation, Objects.requireNonNull(webId, "A held call's conversation"), tool, arguments, hold, e);
+					throw hold(context, conversation, Objects.requireNonNull(webId, "A held call's conversation"), tool, arguments, hold, e, run.replay(tool));
 				}
 				if (engine.isEnded()) {
 					// the record below a list grid's record left is gone or unreadable, so the conversation cannot go on
 					AgentConversations.remove(principalKey, key);
 				}
 				throw e;
+			}
+			catch (RuntimeException e) {
+				// a question may arrive wrapped, as application code's checked exceptions are, or in its own exception
+				QuestionException question = ExceptionUtils.throwableOfType(e, QuestionException.class);
+				if (question == null) {
+					throw e;
+				}
+				// the record the question is about, as the call has it when it asks, before the rollback
+				Asked asked = asked(question, engine.title());
+				kept = true;
+				throw ask(context, conversation, Objects.requireNonNull(webId, "A question's conversation"), tool, arguments, run, asked);
 			}
 			Opening next = engine.getOpening();
 			if (next != null) {
@@ -460,6 +548,8 @@ public class DefaultAgentService implements AgentService {
 			// nested, so that the conversation is released and the caller's persistence restored even if ending the
 			// conversation's transaction fails
 			try {
+				DialogsProtocol.unmarkAskable();
+				DialogsProtocol.setAnswers(List.of());
 				if (conversation != null) {
 					end(conversation, kept);
 				}
@@ -481,7 +571,8 @@ public class DefaultAgentService implements AgentService {
 	 * even if the rollback fails.
 	 *
 	 * @param conversation the conversation's persistence; never {@code null}
-	 * @param kept {@code true} if the conversation was kept, ended or held for the person's confirmation
+	 * @param kept {@code true} if the conversation was kept, ended, held for the person's confirmation or left with a
+	 * 			pending question
 	 */
 	private static void end(@Nonnull AbstractPersistence conversation, boolean kept) {
 		try {
@@ -508,6 +599,8 @@ public class DefaultAgentService implements AgentService {
 	 * @param arguments the held call's arguments; never {@code null}
 	 * @param hold what the engine holds for the person; never {@code null}
 	 * @param refusal the engine's {@value AgentRefusal#HUMAN_CONFIRMATION_REQUIRED} refusal; never {@code null}
+	 * @param replay what the confirmation runs in place of the held call (the call that asked a question, with its
+	 * 			answers), or {@code null} to run the held call itself
 	 * @return the refusal to answer, with the person's confirmation; never {@code null}
 	 */
 	private static @Nonnull AgentRefusal hold(@Nonnull AgentWebContext context,
@@ -516,7 +609,8 @@ public class DefaultAgentService implements AgentService {
 												@Nonnull String tool,
 												@Nonnull Map<String, Object> arguments,
 												@Nonnull Hold hold,
-												@Nonnull AgentRefusal refusal) {
+												@Nonnull AgentRefusal refusal,
+												@Nullable Replay replay) {
 		conversation.rollback();
 		AgentWebContext before = AgentConversations.get(context.getPrincipalKey(), webId);
 		AbstractPersistence beforePersistence = Objects.requireNonNull(before.getConversation(), CONVERSATION_PERSISTENCE);
@@ -530,7 +624,8 @@ public class DefaultAgentService implements AgentService {
 																	lockText(cached),
 																	System.currentTimeMillis() + PolicyGate.CONFIRMATION_MILLIS,
 																	hold.message(),
-																	hold.title());
+																	hold.title(),
+																	replay);
 			before.setPendingConfirmation(pending);
 			AgentConversations.put(before);
 			return new AgentRefusal(Objects.requireNonNull(refusal.getMessage()),
@@ -546,7 +641,7 @@ public class DefaultAgentService implements AgentService {
 	 * Ends or keeps a conversation after its tool answered: an operation that ended the conversation commits (a delete
 	 * or ok of the record) or rolls back (a cancel), and forgets the conversation; otherwise the conversation is kept if
 	 * it changed (a cancel, ok or delete of a list grid's record opened in it goes back to the record below), clearing
-	 * a pending confirmation, which is for the conversation as the person saw it.
+	 * a pending confirmation, which is for the conversation as the person saw it, and a pending question.
 	 *
 	 * @param tool the conversation tool; never {@code null}
 	 * @param engine the conversation's engine; never {@code null}
@@ -569,6 +664,7 @@ public class DefaultAgentService implements AgentService {
 		}
 		if (engine.isChanged()) {
 			context.setPendingConfirmation(null);
+			context.setPendingQuestion(null);
 			AgentConversations.put(context);
 			return true;
 		}
@@ -585,12 +681,12 @@ public class DefaultAgentService implements AgentService {
 	 * @param id the confirmation's id, as the person's answer carried it back; never {@code null}
 	 * @param tool the tool called; never {@code null}
 	 * @param arguments the call's arguments; never {@code null}
-	 * @return what the person confirmed: how many times the call may now run each held operation, by its key; never
-	 * 			{@code null}
+	 * @return the confirmation used: what the person confirmed (how many times the call may now run each held
+	 * 			operation, by its key) and what it runs; never {@code null}
 	 * @throws AgentRefusal {@value AgentRefusal#CONFIRMATION_EXPIRED} if the conversation has no such pending
 	 * 			confirmation
 	 */
-	private static @Nonnull Map<String, Integer> useConfirmation(@Nonnull AgentWebContext context,
+	private static @Nonnull PendingConfirmation useConfirmation(@Nonnull AgentWebContext context,
 																	@Nonnull String id,
 																	@Nonnull String tool,
 																	@Nonnull Map<String, Object> arguments) {
@@ -603,12 +699,321 @@ public class DefaultAgentService implements AgentService {
 				(! pending.digest().equals(digest(arguments))) ||
 				(! pending.bizId().equals(bean.getBizId())) ||
 				(! Objects.equals(pending.bizLock(), lockText(bean)))) {
-			throw expired();
+			throw expired(false);
 		}
 		context.setPendingConfirmation(null);
 		AgentConversations.put(context);
 		Objects.requireNonNull(context.getConversation(), CONVERSATION_PERSISTENCE).begin();
-		return pending.operations();
+		return pending;
+	}
+
+	/**
+	 * What a call runs: its own tool and arguments, or, for a confirmation or an answer, the call that asked a
+	 * question, with the answers to set on the request and what the person confirmed.
+	 *
+	 * @param tool the tool to run; never {@code null}
+	 * @param arguments its arguments; never {@code null}
+	 * @param answers the answers to its questions so far, in order; never {@code null}
+	 * @param confirmed what the person confirmed for it, by operation key; never {@code null}
+	 */
+	private record Run(@Nonnull String tool,
+						@Nonnull Map<String, Object> arguments,
+						@Nonnull List<Answer> answers,
+						@Nonnull Map<String, Integer> confirmed) {
+		/**
+		 * Returns what a confirmation of this run, held for the person, runs in place of the held call.
+		 *
+		 * @param called the tool of the call the agent made; never {@code null}
+		 * @return the call that asked with its answers, or {@code null} when the run is the call itself with no answers
+		 */
+		@Nullable Replay replay(@Nonnull String called) {
+			return (tool.equals(called) && answers.isEmpty()) ? null : replayOf(this);
+		}
+	}
+
+	/**
+	 * Decides what a call runs, using up the confirmation or question it answers, before the engine runs it.
+	 *
+	 * <ul>
+	 * <li>A confirmation ({@link #confirm}) is used up as {@link #useConfirmation} says; the call runs what it holds.</li>
+	 * <li>An answer ({@link #answer}, or the {@value AgentTools#ANSWER} tool) is used up as {@link #useQuestion} says; the
+	 * call that asked runs again with every answer so far, or, if the answer declines, nothing runs.</li>
+	 * <li>Any other call runs itself, unless a question waits and the tool would change the conversation
+	 * ({@link #refuseWhileAsking}). A {@value AgentTools#CANCEL} drops a waiting question with what it cancels.</li>
+	 * </ul>
+	 *
+	 * @param context the conversation, its persistence begun; never {@code null}
+	 * @param tool the tool called; never {@code null}
+	 * @param arguments the call's arguments; never {@code null}
+	 * @param reply the person's confirmation or answer the call carries, or {@code null} for a call
+	 * @return what to run, or {@code null} for a declined question, which runs nothing
+	 * @throws AgentRefusal {@value AgentRefusal#QUESTION_PENDING} while a question waits;
+	 * 			{@value AgentRefusal#CONFIRMATION_EXPIRED} for a confirmation or answer that is not for a pending one;
+	 * 			{@value AgentRefusal#BAD_REQUEST} for an answer that is not one of the question's buttons
+	 */
+	private static @Nullable Run prepare(@Nonnull AgentWebContext context,
+											@Nonnull String tool,
+											@Nonnull Map<String, Object> arguments,
+											@Nullable Reply reply) {
+		if ((reply != null) && reply.question()) {
+			return answered(useQuestion(context, reply.id(), reply.code(), tool, arguments), reply.code());
+		}
+		if ((reply == null) && AgentTools.ANSWER.equals(tool)) {
+			AgentTools.refuseOtherArguments(arguments, AgentTools.CONVERSATION_KEY, AgentTools.ID_KEY, AgentTools.CODE_KEY);
+			String code = AgentTools.requiredString(arguments, AgentTools.CODE_KEY);
+			PendingQuestion question = useQuestion(context, AgentTools.requiredString(arguments, AgentTools.ID_KEY), code, null, arguments);
+			return answered(question, code);
+		}
+		refuseWhileAsking(context, tool);
+		if (reply == null) {
+			return new Run(tool, arguments, List.of(), Map.of());
+		}
+		PendingConfirmation confirmation = useConfirmation(context, reply.id(), tool, arguments);
+		Replay replay = confirmation.replay();
+		return (replay == null) ?
+				new Run(tool, arguments, List.of(), confirmation.operations()) :
+				new Run(replay.tool(), arguments(replay), replay.answers(), confirmation.operations());
+	}
+
+	/**
+	 * Refuses a call that would change the conversation while a question waits, as the browser's dialog is modal: only
+	 * {@value AgentTools#OBSERVE}, {@value AgentTools#GET}, {@value AgentTools#FIND}, {@value AgentTools#ROWS} and
+	 * {@value AgentTools#CANCEL} work (and the answer). A cancel drops the question, which goes with what it cancels;
+	 * a refused cancel is rolled back, and the question with it.
+	 *
+	 * @param context the conversation; never {@code null}
+	 * @param tool the tool called; never {@code null}
+	 * @throws AgentRefusal {@value AgentRefusal#QUESTION_PENDING} with the question, {@code asked: false}
+	 */
+	private static void refuseWhileAsking(@Nonnull AgentWebContext context, @Nonnull String tool) {
+		PendingQuestion waiting = context.getWaitingQuestion();
+		if (waiting == null) {
+			return;
+		}
+		switch (tool) {
+			case AgentTools.OBSERVE, AgentTools.GET, AgentTools.FIND, AgentTools.ROWS -> {
+				// reads work while a question waits
+			}
+			case AgentTools.CANCEL -> context.setPendingQuestion(null);
+			default -> throw questionPending(waiting, false);
+		}
+	}
+
+	/**
+	 * Returns what an answer runs: the call that asked, with the answers so far and this one, and what the person
+	 * confirmed for it; or nothing, for an answer that declines (none, or a button that ends the call).
+	 *
+	 * @param question the question answered, used up; never {@code null}
+	 * @param code the code of the button chosen, or {@code null} if the person declined
+	 * @return what to run, or {@code null} to run nothing
+	 */
+	private static @Nullable Run answered(@Nonnull PendingQuestion question, @Nullable String code) {
+		Asked asked = question.asked();
+		Replay replay = question.replay();
+		if ((code == null) || asked.aborts().contains(code)) {
+			LOGGER.info("Agent answer declined a question of {}: nothing runs", replay.tool());
+			return null;
+		}
+		LOGGER.info("Agent answer {} to a question of {}: the call runs again", code, replay.tool());
+		List<Answer> answers = new ArrayList<>(replay.answers());
+		answers.add(new Answer(asked.questionId(), code));
+		return new Run(replay.tool(), arguments(replay), List.copyOf(answers), question.operations());
+	}
+
+	/**
+	 * Uses up the answer to a question: the conversation's pending question must have the id, be waiting, be for the
+	 * conversation's record as it was when it was asked, and, when the person answered by the transport retrying the
+	 * call that asked ({@link #answer}), be for that tool and those arguments; and the code must be one of its buttons
+	 * (one that goes on, for a retry, whose form offers only those), or {@code null} for a retry the person declined.
+	 * It is then cleared and the conversation kept, so that it cannot be used again whatever the call answers, and a
+	 * new transaction is begun for the call.
+	 *
+	 * @param context the conversation, its persistence begun; never {@code null}
+	 * @param id the pending question's id; never {@code null}
+	 * @param code the code of the button chosen, or {@code null} for a retry the person declined
+	 * @param tool the tool the transport retried, or {@code null} for the {@value AgentTools#ANSWER} tool
+	 * @param arguments the retried call's arguments, unused for the {@value AgentTools#ANSWER} tool; never {@code null}
+	 * @return the question used up; never {@code null}
+	 * @throws AgentRefusal {@value AgentRefusal#CONFIRMATION_EXPIRED} if the conversation has no such pending
+	 * 			question; {@value AgentRefusal#BAD_REQUEST} for a code it does not take, leaving it waiting
+	 */
+	private static @Nonnull PendingQuestion useQuestion(@Nonnull AgentWebContext context,
+														@Nonnull String id,
+														@Nullable String code,
+														@Nullable String tool,
+														@Nonnull Map<String, Object> arguments) {
+		PendingQuestion pending = context.getWaitingQuestion();
+		Bean bean = context.getCurrentBean();
+		if ((pending == null) ||
+				(! MessageDigest.isEqual(pending.id().getBytes(StandardCharsets.UTF_8), id.getBytes(StandardCharsets.UTF_8))) ||
+				((tool != null) && ((! pending.tool().equals(tool)) || (! pending.digest().equals(digest(arguments))))) ||
+				(! pending.bizId().equals(bean.getBizId())) ||
+				(! Objects.equals(pending.bizLock(), lockText(bean)))) {
+			throw expired(true);
+		}
+		if (code != null) {
+			Asked asked = pending.asked();
+			if ((! asked.buttons().contains(code)) || ((tool != null) && asked.aborts().contains(code))) {
+				throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "The code must be one of the question's buttons " +
+																	((tool == null) ? asked.buttons() : goingOn(asked)));
+			}
+		}
+		context.setPendingQuestion(null);
+		AgentConversations.put(context);
+		Objects.requireNonNull(context.getConversation(), CONVERSATION_PERSISTENCE).begin();
+		return pending;
+	}
+
+	/**
+	 * Returns the codes of a question's buttons that do not end the call: those a person's form offers.
+	 *
+	 * @param asked the question; never {@code null}
+	 * @return the codes, in order; never {@code null}
+	 */
+	static @Nonnull List<String> goingOn(@Nonnull Asked asked) {
+		List<String> result = new ArrayList<>(asked.buttons());
+		result.removeAll(asked.aborts());
+		return result;
+	}
+
+	/**
+	 * Returns what a question asks, as an agent and a person's form read it: its id, the record's title, the question's
+	 * title and message as plain text, its buttons' codes, and those of the buttons that end the call.
+	 *
+	 * @param question the question application code asked; never {@code null}
+	 * @param title a short plain-text title of the record the call was on when it asked; never {@code null}
+	 * @return what was asked; never {@code null}
+	 */
+	private static @Nonnull Asked asked(@Nonnull QuestionException question, @Nonnull String title) {
+		Question asked = question.getQuestion();
+		List<String> buttons = new ArrayList<>(4);
+		List<String> aborts = new ArrayList<>(2);
+		for (Button button : asked.getButtons()) {
+			String code = button.name();
+			buttons.add(code);
+			if (asked.aborts(button)) {
+				aborts.add(code);
+			}
+		}
+		String message = OWASP.messageText(asked.getTitle()) + ": " + OWASP.messageText(asked.getMessage());
+		return new Asked(question.getId(), title, message, List.copyOf(buttons), List.copyOf(aborts));
+	}
+
+	/**
+	 * Keeps the question a call asked, and nothing else of the call: rolls the call back and keeps the conversation as
+	 * it was cached before the call (the cached copy, because the call may have half changed its own), with the
+	 * pending question bound as a confirmation is ({@link #hold}): to the call the agent made (its tool and a digest of
+	 * its arguments), the record and optimistic lock as cached, and {@link PolicyGate#CONFIRMATION_MILLIS}; holding
+	 * what the answer runs again and the answers before this one. Any pending confirmation is cleared: the agent has
+	 * moved on from the call it held.
+	 *
+	 * @param context the call's conversation; never {@code null}
+	 * @param conversation the call's persistence; never {@code null}
+	 * @param webId the conversation's web id, as the call named it; never {@code null}
+	 * @param tool the tool of the call the agent made; never {@code null}
+	 * @param arguments the arguments of the call the agent made; never {@code null}
+	 * @param run what the call ran: the call that asked, its answers so far, and what the person confirmed; never
+	 * 			{@code null}
+	 * @param asked what was asked ({@link #asked}); never {@code null}
+	 * @return the {@value AgentRefusal#QUESTION_PENDING} refusal to answer, {@code asked: true}; never {@code null}
+	 */
+	private static @Nonnull AgentRefusal ask(@Nonnull AgentWebContext context,
+												@Nonnull AbstractPersistence conversation,
+												@Nonnull String webId,
+												@Nonnull String tool,
+												@Nonnull Map<String, Object> arguments,
+												@Nonnull Run run,
+												@Nonnull Asked asked) {
+		conversation.rollback();
+		AgentWebContext before = AgentConversations.get(context.getPrincipalKey(), webId);
+		AbstractPersistence beforePersistence = Objects.requireNonNull(before.getConversation(), CONVERSATION_PERSISTENCE);
+		try {
+			Bean cached = before.getCurrentBean();
+			PendingQuestion pending = new PendingQuestion(UUID.randomUUID().toString(),
+															tool,
+															digest(arguments),
+															cached.getBizId(),
+															lockText(cached),
+															System.currentTimeMillis() + PolicyGate.CONFIRMATION_MILLIS,
+															replayOf(run),
+															run.confirmed(),
+															asked);
+			before.setPendingQuestion(pending);
+			before.setPendingConfirmation(null);
+			AgentConversations.put(before);
+			return questionPending(pending, true);
+		}
+		finally {
+			// closes the copy's session, which was never begun; the call's persistence is closed by the caller
+			beforePersistence.commit(true);
+		}
+	}
+
+	/**
+	 * Builds the {@value AgentRefusal#QUESTION_PENDING} refusal of a waiting question.
+	 *
+	 * @param pending the question; never {@code null}
+	 * @param asked {@code true} if the refused call asked it, {@code false} if an earlier call did
+	 * @return the refusal, with the question and {@code asked} in its detail; never {@code null}
+	 */
+	private static @Nonnull AgentRefusal questionPending(@Nonnull PendingQuestion pending, boolean asked) {
+		Map<String, Object> detail = new LinkedHashMap<>(4);
+		detail.put(AgentRefusal.PENDING_QUESTION_KEY, observed(pending));
+		detail.put(AgentRefusal.ASKED_KEY, Boolean.valueOf(asked));
+		String message = asked ?
+							"The call asked a question, and waits for its answer: ask your user, then call answer with their choice" :
+							"A question waits for its answer: answer it, or cancel";
+		return new AgentRefusal(AgentRefusal.QUESTION_PENDING, message, detail);
+	}
+
+	/**
+	 * Describes a waiting question as an observation and a refusal show it: its {@code id}, {@code title} (the record),
+	 * {@code message} (the question), {@code buttons}, and {@code aborts} when some of its buttons end the call.
+	 *
+	 * @param pending the question; never {@code null}
+	 * @return a new mutable map; never {@code null}
+	 */
+	static @Nonnull Map<String, Object> observed(@Nonnull PendingQuestion pending) {
+		Asked asked = pending.asked();
+		Map<String, Object> result = new LinkedHashMap<>(8);
+		result.put(AgentTools.ID_KEY, pending.id());
+		result.put(AgentTools.TITLE_KEY, asked.title());
+		result.put(AgentTools.MESSAGE_KEY, asked.message());
+		result.put(AgentTools.BUTTONS_KEY, asked.buttons());
+		List<String> aborts = asked.aborts();
+		if (! aborts.isEmpty()) {
+			result.put(AgentTools.ABORTS_KEY, aborts);
+		}
+		return result;
+	}
+
+	/**
+	 * Returns what a confirmation or answer runs again in place of the call carrying it.
+	 *
+	 * @param run what the call ran; never {@code null}
+	 * @return the run's tool, its arguments as JSON text, and its answers; never {@code null}
+	 */
+	private static @Nonnull Replay replayOf(@Nonnull Run run) {
+		return new Replay(run.tool(), JSON.marshall(run.arguments()), run.answers());
+	}
+
+	/**
+	 * Reads the arguments a replay keeps, as a transport reads a call's.
+	 *
+	 * @param replay the replay; never {@code null}
+	 * @return the arguments; never {@code null}
+	 * @throws IllegalStateException if they cannot be read, which the replay's own writing rules out
+	 */
+	private static @Nonnull Map<String, Object> arguments(@Nonnull Replay replay) {
+		try {
+			return Objects.requireNonNull(JSON.unmarshall(replay.arguments(), Map.class), "A replay's arguments");
+		}
+		catch (RuntimeException e) {
+			throw e;
+		}
+		catch (Exception e) {
+			throw new IllegalStateException("A replay's arguments cannot be read", e);
+		}
 	}
 
 	/**
@@ -684,12 +1089,17 @@ public class DefaultAgentService implements AgentService {
 	}
 
 	/**
-	 * Builds the refusal of a confirmation that is unknown, used, expired, or not the principal's or the call's.
+	 * Builds the refusal of a confirmation, or an answer to a question, that is unknown, used, expired, or not the
+	 * principal's or the call's.
 	 *
+	 * @param question {@code true} for an answer to a question, {@code false} for a confirmation
 	 * @return the refusal; never {@code null}
 	 */
-	private static @Nonnull AgentRefusal expired() {
-		return new AgentRefusal(AgentRefusal.CONFIRMATION_EXPIRED, "The confirmation has expired or was used: ask again");
+	private static @Nonnull AgentRefusal expired(boolean question) {
+		return new AgentRefusal(AgentRefusal.CONFIRMATION_EXPIRED,
+								question ?
+									"The question has expired, was answered, or is not this conversation's: call again to be asked again" :
+									"The confirmation has expired or was used: ask again");
 	}
 
 	/**

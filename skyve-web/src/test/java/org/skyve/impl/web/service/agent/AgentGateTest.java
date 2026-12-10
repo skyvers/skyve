@@ -72,18 +72,18 @@ class AgentGateTest {
 	}
 
 	/**
-	 * A principal with the write scope, as a write token's holds read too, has the read tools then the sixteen
-	 * conversation tools.
+	 * A principal with the write scope, as a write token's holds read too, has the read tools then the seventeen
+	 * conversation tools, {@value AgentTools#ANSWER} last.
 	 */
 	@Test
-	void aPrincipalWithTheWriteScopeHasTheTwentyToolsInOrder() {
+	void aPrincipalWithTheWriteScopeHasTheTwentyOneToolsInOrder() {
 		List<String> names = new ArrayList<>();
 		for (AgentTool tool : service.tools(principal("a", AgentScope.read, AgentScope.write))) {
 			names.add(tool.name());
 		}
 		assertEquals(List.of("describeSystem", "describeDocument", "searchMetadata", "query",
 								"open", "observe", "set", "get", "action", "find", "save", "cancel", "delete",
-								"zoomIn", "zoomOut", "add", "remove", "select", "rows", "ok"),
+								"zoomIn", "zoomOut", "add", "remove", "select", "rows", "ok", "answer"),
 						names);
 	}
 
@@ -143,13 +143,18 @@ class AgentGateTest {
 		ConversationEndedException browserEnded = new ConversationEndedException(Locale.ENGLISH);
 		AgentAnswer conversationEnded = DefaultAgentService.refusal(browserEnded, null);
 		IllegalStateException other = new IllegalStateException("bug");
+		DefaultAgentService.Reply confirmation = new DefaultAgentService.Reply("id", false, null);
+		DefaultAgentService.Reply answer = new DefaultAgentService.Reply("id", true, "OK");
+		AgentAnswer expiredAnswer = DefaultAgentService.refusal(ended, answer);
 		assertAll(() -> assertRefused(AgentRefusal.CONVERSATION_ENDED, DefaultAgentService.refusal(ended, null)),
-					() -> assertRefused(AgentRefusal.CONFIRMATION_EXPIRED, DefaultAgentService.refusal(ended, "id")),
+					() -> assertRefused(AgentRefusal.CONFIRMATION_EXPIRED, DefaultAgentService.refusal(ended, confirmation)),
+					() -> assertRefused(AgentRefusal.CONFIRMATION_EXPIRED, expiredAnswer),
+					() -> assertTrue(expiredAnswer.message().contains("question"), expiredAnswer.message()),
 					() -> assertRefused(AgentRefusal.SECURITY, security),
 					() -> assertEquals("You do not have access", security.message()),
 					() -> assertRefused(AgentRefusal.CONVERSATION_ENDED, conversationEnded),
 					() -> assertEquals(AgentConversations.ended().getMessage(), conversationEnded.message()),
-					() -> assertRefused(AgentRefusal.CONFIRMATION_EXPIRED, DefaultAgentService.refusal(browserEnded, "id")),
+					() -> assertRefused(AgentRefusal.CONFIRMATION_EXPIRED, DefaultAgentService.refusal(browserEnded, confirmation)),
 					() -> assertSame(other, assertThrows(IllegalStateException.class, () -> DefaultAgentService.refusal(other, null))));
 	}
 
