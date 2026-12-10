@@ -16,7 +16,7 @@ import sail.parity.AuditComparison.KnownDifference;
  * <p>Why this member: it saves typed values of every date converter in fields and in a grid row, so the comparison checks
  * that the engine turns each display text into the value the browser saves; it signs in only as admin and makes its own
  * records, which the bracket's restore removes. Its filters and checks save nothing, so layer 2 does not cover them
- * (layer 1 does).
+ * (layer 1 does). The record has no association or content, so nothing it saves is out of the audit's sight.
  */
 @Tag("sail")
 class ConvertersDatesParitySailIT extends AbstractParitySail {
@@ -29,7 +29,7 @@ class ConvertersDatesParitySailIT extends AbstractParitySail {
 	 * Compares what the browser and the engine save for the script.
 	 */
 	@Test
-	@SuppressWarnings("java:S2699") // parity() asserts: no unexpected difference, every engine row the agent's
+	@SuppressWarnings("java:S2699") // parity() asserts: no unexpected difference, every row by its leg's actor
 	void parity() {
 		parity("sail/kitchenSink/pf/pf-converters-dates.xml", KNOWN);
 	}

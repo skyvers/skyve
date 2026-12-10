@@ -161,7 +161,9 @@ class McpAgentEndpointH2Test extends AbstractEngineSail {
 	}
 
 	/**
-	 * Makes a user with every role, whose password is its name, and issues a {@code write} token for it.
+	 * Makes a user with every role, whose password is its name, and issues a {@code write} token for it, committed so
+	 * that the servlet's own persistence finds it. The agent tests' helpers that issue a token ({@code McpClient.issue},
+	 * {@code AgentFixtures.issue}) are package-private in their own packages, so this test issues its own the same way.
 	 *
 	 * @param userName the user name; never {@code null}
 	 * @return the token; never {@code null}

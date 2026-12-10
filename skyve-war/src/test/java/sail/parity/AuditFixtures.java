@@ -19,13 +19,13 @@ final class AuditFixtures {
 	/** When the browser leg's row was written. */
 	static final long BROWSER_MILLIS = 1796895749678L;
 	/** The browser leg: its run token's time is 1796895734343. */
-	static final Leg BROWSER = new Leg("browser", 1796895734000L, 1796895810000L);
+	static final Leg BROWSER = new Leg("browser", 1796895734000L, 1796895810000L, BROWSER_TOKEN);
 	/** When the engine leg started: ten minutes after the browser leg ended. */
 	private static final long ENGINE_START = 1796896410000L;
-	/** The engine leg. */
-	static final Leg ENGINE = new Leg("engine", ENGINE_START, ENGINE_START + 120_000L);
 	/** The engine leg's run token, made as RunState makes one. */
 	static final String ENGINE_TOKEN = Long.toString(ENGINE_START + 5L, Character.MAX_RADIX);
+	/** The engine leg. */
+	static final Leg ENGINE = new Leg("engine", ENGINE_START, ENGINE_START + 120_000L, ENGINE_TOKEN);
 	/** When the engine leg's row was written. */
 	static final long ENGINE_MILLIS = ENGINE_START + 15_000L;
 

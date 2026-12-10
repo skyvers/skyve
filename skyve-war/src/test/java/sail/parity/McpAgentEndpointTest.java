@@ -22,7 +22,6 @@ import java.util.Objects;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -39,11 +38,11 @@ import jakarta.annotation.Nullable;
 
 /**
  * Tests what {@link McpAgentEndpoint} does with answers that {@code McpServlet} gives rarely or never, from a server that
- * answers each request with the next canned response: a 429 is sent again after its {@code Retry-After}, at most three
- * times, and fails without one; a server without the revision, a body that is not JSON, a refused call, a hold the server
- * did not ask the person about, an input request of an unknown kind, a question that names no conversation or whose
- * conversation waits for another one, and an unreachable server each fail with the reason; an interrupted request or
- * wait fails and keeps the interrupt. {@code McpAgentEndpointH2Test} tests the answers of the real servlet.
+ * answers each request with the next canned response: a 429 fails at once with the server's reason and its
+ * {@code Retry-After}, never waited out; a server without the revision, a body that is not JSON, a refused call, a hold
+ * the server did not ask the person about, an input request of an unknown kind, a question that names no conversation or
+ * whose conversation waits for another one, and an unreachable server each fail with the reason; an interrupted request
+ * fails and keeps the interrupt. {@code McpAgentEndpointH2Test} tests the answers of the real servlet.
  */
 class McpAgentEndpointTest {
 	/** The token the canned server is sent: made up, never a real one. */
@@ -183,45 +182,35 @@ class McpAgentEndpointTest {
 	}
 
 	/**
-	 * A 429 is sent again after its {@code Retry-After}, with the same headers: the token, the revision and the method.
+	 * A 429 fails the request at once, sending it once only, with the server's reason and its {@code Retry-After}, or
+	 * saying it gave none: the endpoint never waits it out. The request carried the token, the revision and the method.
 	 *
 	 * @throws Exception if the request body is not JSON
 	 */
 	@Test
-	void aRateLimitedRequestIsSentAgainAfterItsRetryAfter() throws Exception {
-		respond(new Canned(429, "0", "{}"), new Canned(200, null, DISCOVERED));
-
-		String refusal = endpoint.signIn(null, "admin", "admin", null);
-
-		Sent first = sent.get(0);
-		Sent second = sent.get(1);
-		Map<?, ?> body = JSON.unmarshall(second.body(), Map.class);
-		String params = String.valueOf(Objects.requireNonNull(body).get("params"));
-		assertAll(() -> assertNull(refusal),
-					() -> assertEquals(2, sent.size()),
-					() -> assertEquals(first, second),
-					() -> assertEquals("Bearer " + TOKEN, second.authorization()),
-					() -> assertEquals("server/discover", second.method()),
-					() -> assertNull(second.name()),
-					() -> assertEquals(McpAgentEndpoint.PROTOCOL_VERSION, second.version()),
-					() -> assertTrue(params.contains("io.modelcontextprotocol/protocolVersion=2026-07-28"), params),
-					() -> assertTrue(params.contains("elicitation={form={}}"), params));
-	}
-
-	/**
-	 * A request still over the rate limit after three retries fails, as does a 429 without a {@code Retry-After}.
-	 */
-	@Test
-	void theRateLimitFailsAfterThreeRetriesOrWithoutRetryAfter() {
-		respond(new Canned(429, "0", "{}"), new Canned(429, "0", "{}"), new Canned(429, "0", "{}"), new Canned(429, "0", "{}"));
-		IllegalStateException exhausted = assertThrows(IllegalStateException.class, () -> endpoint.signIn(null, "admin", "admin", null));
+	void aRateLimitedRequestFailsAtOnceWithItsReason() throws Exception {
+		String refused = "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32000,\"message\":\"Too many requests\"}}";
+		respond(new Canned(429, "42", refused), new Canned(200, null, DISCOVERED));
+		IllegalStateException limited = assertThrows(IllegalStateException.class, () -> endpoint.signIn(null, "admin", "admin", null));
 		int tries = sent.size();
+		Sent request = sent.get(0);
+		Map<?, ?> body = JSON.unmarshall(request.body(), Map.class);
+		String params = String.valueOf(Objects.requireNonNull(body).get("params"));
+		responses.clear();
 		respond(new Canned(429, null, "{}"));
 		IllegalStateException without = assertThrows(IllegalStateException.class, () -> endpoint.signIn(null, "admin", "admin", null));
 
-		assertAll(() -> assertEquals("The server still refused server/discover as over the rate limit after 3 retries", exhausted.getMessage()),
-					() -> assertEquals(4, tries),
-					() -> assertEquals("The server refused server/discover as over the rate limit with no Retry-After", without.getMessage()));
+		assertAll(() -> assertEquals("The server refused server/discover as over the user's rate limit (HTTP 429, Retry-After 42); the endpoint does not wait to send it again: " + refused,
+										limited.getMessage()),
+					() -> assertEquals(1, tries, "sent once, not again"),
+					() -> assertEquals("Bearer " + TOKEN, request.authorization()),
+					() -> assertEquals("server/discover", request.method()),
+					() -> assertNull(request.name()),
+					() -> assertEquals(McpAgentEndpoint.PROTOCOL_VERSION, request.version()),
+					() -> assertTrue(params.contains("io.modelcontextprotocol/protocolVersion=2026-07-28"), params),
+					() -> assertTrue(params.contains("elicitation={form={}}"), params),
+					() -> assertEquals("The server refused server/discover as over the user's rate limit (HTTP 429, Retry-After not given); the endpoint does not wait to send it again: {}",
+										without.getMessage()));
 	}
 
 	/**
@@ -320,44 +309,16 @@ class McpAgentEndpointTest {
 	}
 
 	/**
-	 * An interrupted request, and an interrupted wait for a rate limit, fail and keep the thread's interrupt.
-	 *
-	 * @throws InterruptedException if the test is interrupted
+	 * An interrupted request fails and keeps the thread's interrupt.
 	 */
 	@Test
-	void anInterruptedRequestOrWaitFailsAndKeepsTheInterrupt() throws InterruptedException {
+	void anInterruptedRequestFailsAndKeepsTheInterrupt() {
 		respond(new Canned(200, null, DISCOVERED));
 		Thread.currentThread().interrupt();
 		IllegalStateException request = assertThrows(IllegalStateException.class, () -> endpoint.signIn(null, "admin", "admin", null));
 		boolean requestKept = Thread.interrupted();
 
-		responses.clear();
-		respond(new Canned(429, "60", "{}"));
-		AtomicReference<Throwable> waited = new AtomicReference<>();
-		AtomicReference<Boolean> waitKept = new AtomicReference<>();
-		Thread waiter = new Thread(() -> {
-			try {
-				endpoint.signIn(null, "admin", "admin", null);
-			}
-			catch (Throwable t) {
-				waited.set(t);
-			}
-			waitKept.set(Boolean.valueOf(Thread.currentThread().isInterrupted()));
-		});
-		waiter.start();
-		// a condition wait: the thread sleeps for the 429's Retry-After once the server has answered; 10 s at most
-		long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
-		while ((waiter.getState() != Thread.State.TIMED_WAITING) && (System.nanoTime() < deadline)) {
-			Thread.onSpinWait();
-		}
-		waiter.interrupt();
-		waiter.join(10_000L);
-
-		Throwable wait = waited.get();
 		assertAll(() -> assertTrue(request.getMessage().startsWith("Interrupted sending server/discover"), request.getMessage()),
-					() -> assertTrue(requestKept),
-					() -> assertTrue(wait instanceof IllegalStateException, String.valueOf(wait)),
-					() -> assertEquals("Interrupted waiting to send server/discover again", (wait == null) ? null : wait.getMessage()),
-					() -> assertEquals(Boolean.TRUE, waitKept.get()));
+					() -> assertTrue(requestKept));
 	}
 }
