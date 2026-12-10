@@ -8,8 +8,10 @@ dbe2a428d5: `~/skyve-sail-work/agent-3/research/`, cited below as R1 (task metad
 runner on the conversation engine), R3 (database-stored tasks and runtime validation), R4 (the catalogue over MCP and
 the contract) and R5 (saving a session as a task, and SAIL conversion), with their section numbers (R2.6.3 is section
 6.3 of R2). An Opus review of the first draft against the code (`~/skyve-sail-work/agent-3/plan-review.md`, cited as
-"review B1", "review M4" and so on) found 3 blockers, 12 majors and 22 minors; all are folded in. Nothing was built; one
-fact was settled by running a three-line probe of the EL library (see [Current state observed](#current-state-observed)).
+"review B1", "review M4" and so on) found 3 blockers, 12 majors and 22 minors; all are folded in. A second review of the
+plan after Mike's answers (`~/skyve-sail-work/agent-3/plan-review-delta.md`, cited as "delta M1" and so on) found 4
+majors and 12 minors; all are folded in too. Nothing was built; one fact was settled by running a three-line probe of
+the EL library (see [Current state observed](#current-state-observed)).
 
 ## Summary
 
@@ -29,15 +31,15 @@ streams, one combined review per stream, an Opus correctness review, a phase gat
 | Sub-phase | Delivers | Size |
 |---|---|---|
 | **3a The language and file tasks** | `task.xsd` and its JAXB model; task files in `modules/<m>/tasks/`, customer overrides; behaviour `forEach`; the restricted task expression language; the validator in `generateDomain` (tasks and behaviour actions); the runner for straight-through runs (every statement except the waits); `searchTasks`, `describeTask` and `runTask` over file tasks; Java task implementations; kitchen-sink fixture tasks and a claim task over `kitchensink.AgentFixture` | Large |
-| **3b Waits, preview and saved tasks** | The run store: `ask` with labelled choices, a person's confirmation of a run, holds inside a run, preview and `endTask` (commit or discard), the engine's pending-changes read; `admin.StoredDefinition` for saved tasks with its namespace, sharing, the administrator override, the four validation points, the startup check, export and the Maven goal | Large |
+| **3b Waits, preview and saved tasks** | The run store: `ask` with labelled choices, a person's confirmation of a run, holds inside a run, preview and `endTask` (commit or discard), the engine's pending-changes read; `admin.StoredDefinition` (a mapped base) and `admin.Task` for saved tasks with their namespace, sharing, the administrator override, the four validation points, the startup check, export and the Maven goal | Large |
 | **3c Save as a task, SAIL conversion, surfaced tasks** | The session log and `draftTask`; the SAIL-to-task converter in `skyve-sail` with its report; chosen file tasks surfaced as MCP tools of their own; tool annotations | Medium |
 
 Each sub-phase ends with something an agent can use: after 3a a file task runs end to end over MCP; after 3b a user
 saves and shares a task and a person confirms a run; after 3c a session becomes a task.
 
-With no `<agentRoles>`, an application differs from phase 2 only by: a new admin table (`ADM_Task`), a
-new shipped role, `generateDomain` validating behaviour action files it did not validate before, and the startup job,
-which does nothing for a customer with no agent roles.
+With no `<agentRoles>`, an application differs from phase 2 only by: a new admin table (`ADM_Task`), a new
+`ADM_Audit` column (`taskRun`), a new shipped role, `generateDomain` validating behaviour action files it did not
+validate before, and the startup job, which does nothing for a customer with no agent roles.
 
 ## Scope
 
@@ -106,7 +108,7 @@ which does nothing for a customer with no agent roles.
     an administrator's override, sharing with one user, group, role or the whole customer, and a new role
     `admin.AgentAdministrator`. An agent saves a private task through the ordinary conversation tools on this document;
     sharing and writing a `system` override are actions with `human` policy, so a person confirms them (review M11).
-14. **The four validation points** (R3.4; decision 12). On edit (the Bizlet), in the build (export plus a Maven goal),
+14. **The four validation points** (R3.4; decision 12). On edit (`TaskBizlet`), in the build (export plus a Maven goal),
     at startup (a framework job that marks rows invalid and tells the owner and the administrators), and before a run
     (`taskInvalid`).
 
@@ -144,8 +146,8 @@ which does nothing for a customer with no agent roles.
   so (R4.2.3).
 - Mining from audits and a database copy (phase 5); replaying a drafted task against the audit beyond 3c's preview
   check.
-- Restricting `{el:}` in other runtime content (communication templates; see
-  [Findings outside the agent code](#findings-outside-the-agent-code)).
+- Restricting `{el:}` in other runtime content (communication templates and the like): done by `safe-el` (P23), not by
+  phase 3; see [Findings outside the agent code](#findings-outside-the-agent-code).
 
 ### Locked assumptions (from the programme's decisions)
 
@@ -224,28 +226,33 @@ Skyve's `{el:}` is Jakarta EL, which calls methods on any object and static meth
 `{el:Runtime.getRuntime()...}` runs. In a file that is deployed code; in a saved task it would let any user with an
 agent role run code on the server.
 
-- (a) **One restricted language for every task, in either store.** `{el:...}` sees the task's inputs and variables
-  by name, `bean` as a map of the fields the current view shows (decision 15: an agent cannot read a hidden field;
-  dotted bindings walk through it), and the fixed Skyve functions (`newDateOnly`, `newDecimal2`, ...). Method calls,
-  static classes, constructors, imports, assignment, `;`, lambdas and `user`/`stash` are refused at validation and at
-  run. `{USER}`, `{USERID}`, `{CONTACTID}`, `{DATAGROUPID}`, `{DATE}` and the other built-ins, `{i18n:}` and `{role:}`
-  are allowed; `{binding}` and `{bean:binding}` are the runner's guarded read of the view (never Skyve's
+- (a) **One restricted language for every task, in either store.** `{el:...}` sees the task's inputs and variables by
+  name, `bean` as a map of the fields the current view shows (decision 15: an agent cannot read a hidden field; dotted
+  bindings walk through it), and the fixed Skyve functions (`newDateOnly`, `newDecimal2`, ...). Method calls, static
+  classes, constructors, imports, assignment, `;`, lambdas and `user`/`stash` are refused at validation and at run (the
+  exact list, with the `Decimal` types' constructors as its one exception, is in [Expressions](#expressions)). `{USER}`,
+  `{USERID}`, `{CONTACTID}`, `{DATAGROUPID}`, `{DATE}` and the other built-ins, `{i18n:}` and `{role:}` are allowed;
+  `{binding}` and `{bean:binding}` are the runner's guarded read of the view (never Skyve's
   `BindingExpressionEvaluator`, which reads the bean directly, past the guard and `secret`); `{stash:}`, `{disp:}`,
-  `{desc:}` and `{rtel:}` are refused. A task reaches Java through an action or a Java implementation, where
-  permissions apply (as the programme already says of `invoke`). One validator works on both stores, and promoting a
-  saved task to a file changes nothing.
-- How (review M1, aligned with P23): the task mode is skyve-core's restricted mode for expressions from data (P23,
-  built on `cockpit` by stream `safe-el` before 3a) with the task rules added on top, not a second expression engine.
-  The data mode already refuses static classes, constructors (but the `Decimal` types'), the `class` property and
-  assignment, keeps the fixed functions, and restricts validation too. The task rules narrow it: the variables are
-  the task's inputs and variables and `bean`, which resolves to the fields the current view shows rather than the
-  bean; `user` and `stash` are not defined; no method call at all, where the data mode allows harmless methods on
-  strings, numbers and dates; `;` and lambdas are refused. Validation uses the same mode with a resolver that answers
-  types, and **never** the full-EL `ExpressionEvaluator.validate`, which evaluates the expression with the full
+  `{desc:}` and `{rtel:}` are refused. A task reaches Java through an action or a Java implementation, where permissions
+  apply (as the programme already says of `invoke`). One validator works on both stores, and promoting a saved task to a
+  file changes nothing.
+- How (review M1, delta M2 and M3, aligned with P23): the task mode is skyve-core's restricted
+  data mode (P23, built on `cockpit` by stream `safe-el` before 3a, commit 42e5bbf089 at the time of writing) with the
+  task rules added on top; it is one expression engine, not a second. The data mode's public API cannot carry the rules
+  as it stands: `DataELResolver` is package-private with a fixed call policy, the data context is a private nested
+  class, and the processors are hard-wired with `BINDING_RESOLVER`, `bean`, `user` and `stash`. So S2 adds the seam in
+  skyve-core: a rules parameter (or a task variant) of the data context and resolver, a task processor factory beside
+  `newSkyveEvaluationProcessor`, and a public skyve-core entry point that skyve-web's `TaskExpressions` and skyve-core's
+  `TaskValidator` both call. The data mode's behaviour stays unchanged, pinned by `safe-el`'s own tests. The rules in
+  which the task mode differs from the data mode are listed once, in [Expressions](#expressions). Validation uses the
+  same restricted context with typed placeholders, so it does evaluate, but only inside the restriction, which makes it
+  safe; it **never** uses the full-EL `ExpressionEvaluator.validate`, which evaluates the expression with the full
   language (`ELExpressionEvaluator.java:309-310`): a stored task validated that way would run the attacker's code at
-  save. A value an expression produced is never used as the message text of `Binder.formatMessage`, whose full EL
-  would evaluate it. `safe-el`'s probe tests show which forms Expressly lets the context refuse; S2 adds the task
-  rules' tests. If a task rule cannot be enforced through the context, the fallback is (c).
+  save. A value an expression produced is never used as the message text of `Binder.formatMessage`, whose full EL would
+  evaluate it. Expressly evaluates `;` and a lambda call inside the syntax tree, where no resolver sees them, so the
+  task rules refuse `->` and `;` outside quoted string literals by a lexical check before parsing (delta M3). If a rule
+  truly cannot be enforced, the stream reports it to Mike; there is no fall back to (c) for this.
 - (b) Full EL in file tasks, restricted in saved tasks: two languages, and a task promoted from the database to a file
   or the reverse changes meaning.
 - (c) A new prefix language (`{input:x}`, `{var:x}`, R1.4.4) beside EL: avoids the EL engine but needs its own
@@ -348,17 +355,31 @@ This changes how decisions 69 and 78's holds are met inside a task, so it needs 
 - (b) Typed and free-text answers as well: a larger change to the same classes.
 - *Recommended: (a).*
 
-**P13. How the audit names a task run** (R2.3, R2.9 Q8). **Answered by Mike on 11 December: (b).** `admin.Audit`
-gains a text attribute `taskRun` (`ADM_Audit.taskRun`), set through the audit context beside `actionName` and
-`conversationId` (`AbstractPersistence.setAuditContext`, decision 74): the outermost task's key and the run's id, so
-mining can group a run's rows. `actedBy` is unchanged. The exact form of the value is fixed by S4 with the runner.
+**P13. How the audit names a task run** (R2.3, R2.9 Q8). **Answered by Mike on 11 December: (b).** `admin.Audit` gains
+a text attribute `taskRun` (`ADM_Audit.taskRun`), set through the audit context beside `actionName` and `conversationId`
+(`AbstractPersistence.setAuditContext`, decision 74): the outermost task's key and the run's id, so mining can group a
+run's rows. `actedBy` is unchanged. The exact form of the value is fixed by S4 with the runner, within the length below.
+
+How it reaches the rows (delta M1). The audit context is a field of one conversation's persistence, which the engine
+sets by `ConversationEngine.audit(String)` at the start of each operation and `DefaultAgentService.end` clears after
+every call. A `taskRun` set on the runner's own persistence is never read, and one set on a conversation's persistence
+is overwritten by the next `audit(...)`. So the carrier is the principal: `AgentPrincipal` (skyve-ext) gains a nullable
+`taskRun`; the runner passes a derived principal to every `AgentService.call`, `confirm` and `answer` of the run (the run
+id comes from the run store, not the runner thread, so an `answer`-resumed request and a `commit` carry it too);
+`DefaultAgentService` hands it to the engine, and `ConversationEngine.audit` passes it as the third argument of
+`AbstractPersistence.setAuditContext(actionName, conversationId, taskRun)`. Every audit row a run writes carries it,
+whatever conversation or request wrote it. The two-argument form is replaced, with its callers
+(`ConversationEngine.java:2833`, `DefaultAgentService.java:615`, `AuditActionContextH2Test`,
+`AgentConversationStoreH2Test`); `end` clears all three; the third parameter is part of the 3a seam, so that no two
+streams edit the signature. Length: the column is 254 characters; the value is the run id first, then the outermost task's
+key (a saved task's key can reach about 300), the key cut to fit, and the run id never truncated.
 
 - (a) **A suffix on `actedBy`** for the run: `agent token Claude (3f9c1a2b) via task cashbook.UploadExpenseClaim`, or
   `via saved task 4c1e9a07` (the row's bizId prefix) for a saved task, cut to the column's 254 characters. No schema
   change. It is set on each request of the run (each resumed request authenticates a new `User`), through `UserImpl`,
   and restored in `finally`; a nested `call` names the outermost task.
 - (b) A fourth `ADM_Audit` column for the task or a run id: one more upgrade note, and mining could group a run's rows.
-- *Recommended: (a);* (b) only if phase 5 needs it.
+- *Recommended: (a); Mike chose (b).* ((b) was to be taken only if phase 5 needed it.)
 
 **P14. The runner's budget** (R2.8). **Answered by Mike on 11 December: (a).**
 
@@ -372,8 +393,11 @@ mining can group a run's rows. `actedBy` is unchanged. The exact form of the val
 - *Recommended: (a).*
 
 **P15. The stored document** (R3.1). **Answered by Mike on 11 December: (d), a mapped base with `admin.Task`.** He
-first chose (a); weighing the trade-offs, (d) keeps one shared design while Skyve's per-document permissions and the
-database's constraints do what (a) would leave to `kind` checks in the Bizlet.
+first chose (a); weighing the trade-offs, (d) keeps one shared design while Skyve's per-document unique constraints and
+permissions do what (a) would leave to `kind` checks in the Bizlet. (The first wording said "the database's
+constraints"; that was wrong, because Skyve's unique constraints are checked by Skyve, by query and a transient
+`ADM_Uniqueness` row, and the generator emits none. Per-kind tables still give per-kind uniqueness, so the conclusion
+stands.)
 
 - (a) **One `admin.StoredDefinition` (`ADM_StoredDefinition`) with a `kind`** of `task`, `process` or `behaviour`;
   phase 3 writes `task` only and F2 reuses the table and its resolver for processes and behaviours (decision 37: as few
@@ -385,9 +409,12 @@ database's constraints do what (a) would leave to `kind` checks in the Bizlet.
 - (d) **A mapped base**: an abstract `admin.StoredDefinition` with `<persistent strategy="mapped"/>` declaring the
   shared attributes once, and `admin.Task` (`ADM_Task`) extending it; F2 adds `admin.Process` and others the same way,
   each with its own table, unique key (a process's includes `version`), extra columns (role grants) and permissions
-  in `admin.xml`, so no code checks a `kind`. The sharing, override and validation code is written once against the
-  base. A mapped base cannot be queried across kinds, which nothing needs. The `test` module covers mapped inheritance
-  (`MappedBase`, `AnyBase`, `MappedExtension*`); admin has not used it before, so 3b checks it first (see
+  in `admin.xml`, so no code checks a `kind`. The sharing, override and validation logic is a plain helper over the
+  base, but Skyve resolves Bizlets, actions and views by document name, so each kind still carries its own `TaskBizlet`,
+  `Share` and `Override` actions, views, menu and grants (see [`admin.StoredDefinition` and
+  `admin.Task`](#stored-definition)). A mapped base cannot be queried across kinds, which nothing needs. The `test`
+  module covers mapped inheritance (`MappedBase`, `AnyBase`, `MappedExtension*`); admin has used only the named-mapped
+  form (`admin.User extends admin.UserProxy`), never the nameless one, so 3b checks it first (see
   [Facts to settle by running](#facts-to-settle-by-running)).
 - *Recommended at first: (a).* Mike chose (d).
 
@@ -402,22 +429,24 @@ database's constraints do what (a) would leave to `kind` checks in the Bizlet.
   an administrator's approval.
 - `AgentAdministrator` also writes `system` overrides, sees every stored task of the customer and is told of invalid
   ones. Security administrators keep their own role. Sharing and writing a `system` row are the actions `Share` and
-  `Override` with `human` policy (decision 78), and the Bizlet refuses a change of `sharing` or `namespace` by a plain
+  `Override` with `human` policy (decision 78), and `TaskBizlet` refuses a change of `sharing` or `namespace` by a plain
   save, so an administrator's agent cannot rewrite what every user's agent runs without a person (review M11).
 - *Recommended: one target per row, and (a).*
 
-**P17. An invalid administrator override** (R3.4, decision 12, Mike's fail-loudly rule). **Answered by Mike on 11 December: (a).**
+**P17. An invalid administrator override** (R3.4, decision 12, Mike's fail-loudly rule). **Answered by Mike on 11
+December: (a).**
 
 - (a) **Mark it invalid, refuse the task (`taskInvalid` with the problems), never fall back to the file, and keep the
   server up.** The override was made on purpose, often to restrict the file task; running the file would run what the
-  administrator replaced. The save-time check (the Bizlet) is the guard; the startup job marks and tells; the build
+  administrator replaced. The save-time check (`TaskBizlet`) is the guard; the startup job marks and tells; the build
   goal fails before a release ships.
 - (b) Fail startup: Mike's rule to the letter, but one administrator row would take the site down, which decision 12
   rules out.
 - (c) Fall back to the file with a warning: silent masking.
 - *Recommended: (a).* The same applies to an invalid saved task: marked, listed, its owner told, every run refused.
 
-**P18. What a saved task may not do that a file task may** (R3.2, R5.5, R2.9 Q4). **Answered by Mike on 11 December: (a).**
+**P18. What a saved task may not do that a file task may** (R3.2, R5.5, R2.9 Q4). **Answered by Mike on 11 December:
+(a).**
 
 A task has no rights of its own, so "trust is not inherited" (decision 43) means:
 
@@ -458,13 +487,14 @@ A task has no rights of its own, so "trust is not inherited" (decision 43) means
 - *Recommended: (a).* It is how existing SAIL scripts become tasks, and it shares 3c's draft builder.
 
 **P21. What F3's generic UI draws from** (R4.5). **Answered by Mike on 11 December: (b)**, with three conditions:
-(1) phase 3 makes `describeTask` carry each input's Skyve shape (attribute type, domain values, for a reference the
-document and its display binding, content or image, and a collection's element shape), from which F3 generates the
-document; (2) the generated form submits through `TaskRunner`, never a path of its own, so a person's run is the same
-code as an agent's; (3) F3 starts with the spike below (generating the document, giving it access through the task's
-roles, reaching the `params` view). A developer-written parameters document for a file task can sit on top of (b)
-later. (a) was recommended for its parity by construction and no unknowns in phase 3; it would rebuild Skyve's
-widgets in Vue and give SmartClient and PrimeFaces users a foreign form, and (b) keeps parity through condition (2).
+(1) phase 3 makes `describeTask` carry each input's Skyve shape (attribute type, domain values for a constant domain or
+an enumeration and the domain type for a variant or dynamic one, for a reference the document and its display
+binding, content or image, and a collection's element shape), from which F3 generates the document; (2) the
+generated form submits through `TaskRunner`, never a path of its own, so a person's run is the same code as an
+agent's; (3) F3 starts with the spike below (generating the document, giving it access through the task's roles,
+reaching the `params` view). A developer-written parameters document for a file task can sit on top of (b) later.
+(a) was recommended for its parity by construction and no unknowns in phase 3; it would rebuild Skyve's widgets in
+Vue and give SmartClient and PrimeFaces users a foreign form, and (b) keeps parity through condition (2).
 
 - (a) **`describeTask`'s answer**: labels, help, order, groups, defaults, required, options, the file and collection
   inputs. A schema-driven form in Vue, using the same endpoint as an agent, so "the same result as an agent" holds by
@@ -472,7 +502,7 @@ widgets in Vue and give SmartClient and PrimeFaces users a foreign form, and (b)
 - (b) A transient document generated from the contract, drawn by the existing renderers: nothing in this tree builds
   a document at run time, a generated document is in no role so access checks refuse it, and the `params` view
   scaffold looks unreachable (`ViewGenerator.generate` throws for it). A 1-2 day spike in F3 can test it.
-- *Recommended: (a);* phase 3 fixes the `describeTask` contract with that in mind.
+- *Recommended: (a); Mike chose (b).* Phase 3 fixes the `describeTask` contract with that in mind.
 
 **P22. The contract on an existing action** (R4.4, R1 Q8). **Answered by Mike on 11 December: (a).**
 
@@ -505,19 +535,21 @@ stored behaviour, and saved tasks. Each runs the full EL the probe showed.
   methods stop working, so the work item ships with a scan and a release note.
 - (c) Leave templates as they are.
 - *Answer: (b).* 3a's task context is then that mode with the task rules added on top (no `user` or `stash`, `bean`
-  as the fields the view shows, P5); 3a builds no expression mode of its own.
+  as the fields the view shows, P5); 3a builds no expression mode of its own. `safe-el` also refuses `->` in the data
+  mode, by the same lexical check outside quoted literals as the task rules (P5), because a self-applying lambda in a
+  stored template is unbounded recursion on the server thread; a fix round on `safe-el` adds that check.
 
 ## Affected modules
 
 | Module | What phase 3 changes |
 |---|---|
-| `skyve-core` | `task.xsd` model (`org.skyve.impl.metadata.repository.task`), `TaskImplementation` and `TaskContext` (`org.skyve.metadata.task`), the repository's task path, `StatementHost` and behaviour `forEach`, the task rules on P23's restricted mode, `TaskValidator` and its hook in `LocalDesignRepository`/`DomainGenerator`, `XMLMetaData`, the audit context's `taskRun` (`AbstractPersistence.setAuditContext`, P13) |
-| `skyve-ext` | `TaskRunner`, `TaskCatalogue` (`org.skyve.agent`), `EXT.getTaskRunner()`; `AgentQuestion` gains `options` and `AgentConfirmation` gains `operations` (3b); the stored-task store and the startup job; the `agent.task` settings |
-| `skyve-web` | `DefaultTaskRunner` and its run store, expressions and values in the agent package; the catalogue tools; `observe` with `changes`; `AgentConversations.count`; the `answer` tool's schema (3b); the session log and `draftTask`; surfaced tools and annotations; `McpServlet`: titled choices in the question form (3b) and annotations (3c) |
-| `skyve-war` | Both schema copies; `admin.StoredDefinition` (mapped base) and `admin.Task` with its Bizlet, views, roles and menu; `admin.Audit.taskRun` and `RDBMSAuditInterceptor` (P13); kitchen-sink fixture tasks; H2 tests; `skyve.json` |
+| `skyve-core` | `task.xsd` model (`org.skyve.impl.metadata.repository.task`), `TaskImplementation` and `TaskContext` (`org.skyve.metadata.task`), the repository's task path, `StatementHost` and behaviour `forEach`, the seam in `impl/bind` on P23's restricted data mode (a rules parameter or task variant of `DataELResolver` and the data context, a task processor factory, a public entry point) and the task rules, `TaskValidator` and its hook in `LocalDesignRepository`/`DomainGenerator`, `XMLMetaData`, the third parameter of `AbstractPersistence.setAuditContext` (P13) |
+| `skyve-ext` | `TaskRunner`, `TaskCatalogue` (`org.skyve.agent`), `EXT.getTaskRunner()`; `AgentPrincipal.taskRun` (P13); `AgentQuestion` gains `options` and `AgentConfirmation` gains `operations` (3b); the stored-task store (the document name a parameter) and the startup job; the `agent.task` settings |
+| `skyve-web` | `DefaultTaskRunner` and its run store, `TaskExpressions` and `TaskValues` (the view's map and typed values only) in the agent package; `ConversationEngine.audit` and `DefaultAgentService` handing the principal's `taskRun` on (P13); the catalogue tools; `observe` with `changes`; `AgentConversations.count`; the `answer` tool's schema (3b); the session log and `draftTask`; surfaced tools and annotations; `McpServlet`: titled choices in the question form (3b) and annotations (3c) |
+| `skyve-war` | Both schema copies; `admin.StoredDefinition` (abstract mapped base, listed in `admin.xml`) and `admin.Task` with its `TaskBizlet`, actions, views, roles and menu; `admin.Audit.taskRun` (the attribute, both edit views, `AuditDocumentConverter`, the five i18n bundles), `RDBMSAuditInterceptor` and the audit tests, SAIL parity's `AuditReader` and `AuditNormaliser` (P13); kitchen-sink fixture tasks; H2 tests; `skyve.json` |
 | `skyve-sail` | The SAIL-to-task converter (3c) |
 | `skyve-maven-plugin` | `validateStoredDefinitions`; `newTask` scaffold (optional) |
-| docs | `docs/architecture-design.md` (a Tasks section), a developer guide page for task files, `docs/sail.md` (the converter), `docs/skyve-12-changes.md`, this plan |
+| docs | `docs/architecture-design.md` (a Tasks section), a developer guide page for task files, `docs/sail.md` (the converter), `docs/skyve-12-changes.md` (the `ADM_Audit` upgrade note, with `taskRun` folded in), this plan |
 
 ## Dependencies
 
@@ -527,7 +559,9 @@ stored behaviour, and saved tasks. Each runs the full EL the probe showed.
   membership query is package-private and specific to cockpit roles, so the share predicate is written anew on its
   pattern (review minor 16).
 - **The restricted data mode (P23)**, stream `safe-el` on `cockpit`, merged before 3a starts; 3a's task mode is
-  built on it.
+  built on it. S2 starts from the merged tree, not from the brief: its decisions D4 (untyped validation) and D10 (calls on
+  `Object.class` placeholders allowed) are exactly where the task rules differ, and `safe-el`'s commit also changes
+  `CommunicationBizlet`, tag conditions and `ImportExportColumnBizlet`.
 - **Nothing from F1.** F1 and phase 3 meet at `behaviour.xsd` (P4) and at the stored behaviour XML (P5's note for F2).
 
 ## Backward compatibility
@@ -538,8 +572,11 @@ stored behaviour, and saved tasks. Each runs the full EL the probe showed.
   `admin.StoredDefinition` has no table). `ddlSync` adds it; the upgrade note gives the DDL for sites without it. Enum
   columns are sized for every value planned, as `AgentToken.scope` had to be widened once.
 - **One new role, `admin.AgentAdministrator`.** Additive.
-- **One new column, `ADM_Audit.taskRun`** (P13). `ddlSync` adds it; the upgrade note gives the DDL. Null for every row
-  not written by a task run.
+- **One new column, `ADM_Audit.taskRun`** (P13, 254 characters). Every application gains it: "off by default" is true
+  of behaviour, not of the schema step for a site with `ddlSync` off, where every audited save fails without the column
+  and MySQL 5.7 rebuilds `ADM_Audit`. `ddlSync` adds it; the upgrade note gives the DDL by folding `taskRun` into the
+  existing `ADM_Audit` item of `docs/skyve-12-changes.md` (a fourth column and a fourth `alter table`, one rebuild) if
+  skyve12's note has not shipped, and as a second note if it has. Null for every row not written by a task run.
 - **`generateDomain` validates behaviour action files fully** (P6 b). A project with an action file that names a
   missing binding, or a broken expression, now fails its build. The release note says so.
 - **`behaviour.xsd` gains `forEach`.** Existing files stay valid. A file using it does not load on Skyve 10 (P4).
@@ -696,18 +733,34 @@ moved to) and its current frame.
 Statements not taken: `navigateMenu`, `tabSelect`, `dataEnter` and every other SAIL step name (decision 44);
 `invoke`, `invokeStatic`; a grid-cell or title read (R5 Q7: rows are found by `find` and read by `zoomIn` and `get`).
 
+<a id="expressions"></a>
 #### Expressions
 
-- `{el:...}` is evaluated by a restricted EL context (P5): identifiers are the task's inputs, its variables, `bean`
-  and the fixed Skyve functions; `bean` is the current frame's visible fields, by binding, walking dotted bindings;
-  values are typed as the wire types decode them (`AgentValues.decode`), decimals as `BigDecimal`. A method call, a
-  class name, an import, `user` or `stash` is refused: at validation with the expression's path, and at run with
-  `taskExpression`. Names `bean`, `user` and `stash` are reserved for inputs and variables.
+- `{el:...}` is evaluated by a restricted EL context (P5, P23): identifiers are the task's inputs, its variables,
+  `bean` and the fixed Skyve functions; `bean` is a map of the current frame's visible fields, by binding, walking
+  dotted bindings; values are typed as the wire types decode them (`AgentValues.decode`), decimals as `BigDecimal`. A
+  refused form fails at validation with the expression's path, and at run with `taskExpression`. Names `bean`, `user`
+  and `stash` are reserved for inputs and variables.
+- **Where the task rules differ from the data mode** (the one list; P5 and facts item 1 refer to it):
+  1. `bean` is a map of the view's visible fields, never the bean (the binding resolver would read the real bean past
+     the guard, which decision 15 forbids), so the task processor does not add `BINDING_RESOLVER`.
+  2. `user` and `stash` are not defined.
+  3. No method call at all, where the data mode allows harmless methods on strings, numbers and dates, and a
+     collection's `size()`. A task therefore cannot call `size()` or `length()`. `empty` covers emptiness, and phase 3
+     adds no counting function: a task that needs a count uses a Java task.
+  4. No class name, import, static member or constructor, except the `Decimal` types' constructors and fields exactly
+     as the data mode allows them (`Decimal2(1)`, `Decimal2.ZERO`). A bare class name (`{el:Integer}`) is refused too,
+     not left to fail at encode; it gets a red test.
+  5. `->` and `;` outside quoted string literals are refused by a lexical check before parsing, with red tests: `'a;b'`
+     stays legal, and the self-applying lambda `(f -> f(f))(f -> f(f))` is refused before it can recurse (a
+     `StackOverflowError` is not caught by `catch (Exception)`, and the runner's budget is checked between steps, not
+     inside an expression).
+  6. Validation evaluates against typed placeholders inside this restricted context, and never calls the full-EL
+     `ExpressionEvaluator.validate`.
 - `{binding}` and `{bean:binding}` read the current view's field, as `bean` does: the runner's guarded read of the
   last observation, never Skyve's `BindingExpressionEvaluator`.
-- The context is built as P5 says: skyve-core's restricted data mode (P23) with the task rules on top (inputs,
-  variables and the view's `bean` only, no method call, no `user` or `stash`, no `;` or lambdas); validation uses
-  the same mode answering types, never the full-EL `ExpressionEvaluator.validate`. Inputs and variables of a Skyve `Decimal` type are turned into `BigDecimal`
+- The context is built as P5 says: skyve-core's restricted data mode (P23) with the rules listed above, through the seam
+  S2 adds in skyve-core. Inputs and variables of a Skyve `Decimal` type are turned into `BigDecimal`
   before they are defined, because EL treats a `Number` that is not a `BigDecimal` as a double (review minor 7).
 - `{USER}`, `{USERID}`, `{USERNAME}`, `{CONTACTID}`, `{DATAGROUPID}`, `{CUSTOMER}`, `{DATE}`, `{TIME}`, `{DATETIME}`,
   `{TIMESTAMP}`, `{i18n:...}`, `{role:...}`: as today. Any other prefix is refused.
@@ -779,7 +832,7 @@ needs nothing package-private beyond `AgentConversations.count` (P8).
 | Tool | Scope | Input | Result |
 |---|---|---|---|
 | `searchTasks` | read | `text?` (2-100), `module?`, `effect?`, `start?`, `limit?` (1-50) | `{tasks: [{task, title, summary, store, effect, confirm}], start, limit, totalTasks, more}` |
-| `describeTask` | read | `task` | `{task, title, description, examples, store, effect, confirm, inputs: <JSON Schema, each input with an `x-skyve` object: attribute type, domain values, reference document and display binding, content or image, collection element shape (P21)>, outputs: <JSON Schema>, confirms: [text], holds: [{kind, name}], invalid?: [problem]}` |
+| `describeTask` | read | `task` | `{task, title, description, examples, store, effect, confirm, inputs: <JSON Schema, each input with an `x-skyve` object: attribute type, domain type (and values for a constant domain or an enumeration only), reference document and display binding, content or image, collection element shape (P21)>, outputs: <JSON Schema>, confirms: [text], holds: [{kind, name}], invalid?: [problem]}` |
 | `runTask` | write | `task`, `inputs` (object) | `{run, status: "done", outputs, saved: [{module, document, bizId}]}` or `{run, status: "previewed", pending, stoppedBefore: {step, statement}, c}` (3b); waits and failures as refusals |
 | `endTask` | write | `run`, `commit` | as `runTask` (3b) |
 | `draftTask` | write | `c?` | `{xml, decisions: [...], unresolved: [...]}` (3c) |
@@ -791,11 +844,15 @@ needs nothing package-private beyond `AgentConversations.count` (P8).
 - **Input schemas** are generated per customer and locale by one mapper (`AttributeSchemas`, R4.2.2): an object whose
   properties are in contract order, with `title` (label), `description` (help, and the domain's descriptions),
   `default`, and per wire type: `string` with `maxLength`; `integer` with its range; `number` for decimals (input also
-  accepts a plain-decimal string, said in the description, not as a type array); `boolean`; dates and times as
-  strings with their pattern in the description; `enum` for an enumeration and a constant domain (a variant or
-  dynamic domain is checked when the step runs); an association as a bizId string; content as `{fileName,
-  contentType, base64}`; a collection as an array of such objects with `maxItems`. `AgentSchemas` learns `title`,
-  `default` and `minItems`.
+  accepts a plain-decimal string, said in the description, not as a type array); `boolean`; dates and times as strings
+  with their pattern in the description; `enum` for an enumeration and a constant domain (a variant or dynamic domain is
+  checked when the step runs, so its `x-skyve` carries the domain type and no values, and F3 asks `observe` at run time
+  or draws a plain text input); an association as a bizId string; content as `{fileName, contentType, base64}`; a
+  collection as an array of such objects with `maxItems`. The mapper also emits the `x-skyve` object per input (P21 b).
+  `AgentSchemas`, the closed list the tests use, learns `title`, `default`, `minItems` and `x-skyve` (with an object
+  check on its members), so the mapper's test passes it. A surfaced 3c tool's `inputSchema` strips `x-skyve`: it is for
+  F3, not for a client's validator, and it would count against P7's tool-list size measurement. Whether a client that
+  compiles `tools/list` schemas strictly accepts it is a fact to settle (item 10).
 - **New refusal codes**: `taskInvalid` (with `detail.problems`), `taskFailed` (with `detail.step`, `detail.statement`
   and the inner code and message: the engine's, or the runner's own `noMatch`, `tooMany`, `ambiguous`), `taskExpression`,
   `taskLimit`, `taskEnded`. An unknown task, or one the caller may not see, answers `notFound` as everything else does.
@@ -815,10 +872,25 @@ filtered by the view guard; a hidden or `secret` change, or a changed bean no fr
 `originalValues()` holds only properties set through generated setters, so collection membership is diffed against
 the loaded snapshot and `created` comes from `isPersisted()`. Medium, not small.
 
+<a id="stored-definition"></a>
 #### `admin.StoredDefinition` and `admin.Task` (3b)
 
-`admin.StoredDefinition` is abstract with `<persistent strategy="mapped"/>`: no table, the attributes below except
-`effect`. `admin.Task` extends it, adds `effect`, and is the only persistent document, `ADM_Task` (P15).
+`admin.StoredDefinition` is abstract (`<abstract>true</abstract>`, so that the generator makes the class abstract) with
+`<persistent strategy="mapped"/>`: no table, the attributes below except `effect`. It is listed in `admin.xml` with
+`<document ref="StoredDefinition"/>`, as the `test` module lists its mapped bases. `admin.Task` extends it, adds
+`effect`, and is the only persistent document, `ADM_Task` (P15).
+
+What is shared and what is not (delta M4). Skyve finds a Bizlet, a server-side action and a view by the document's own
+name and never walks `extends` (`FileSystemRepository.java:1096-1115` and `:1332-1357`; `DocumentImpl.getBizlet`; the
+`test` module's `MappedBaseBizlet` is never called for an extension), and privileges and menu items are named per
+document. So the shared code is a plain helper or abstract class over the generated abstract `admin.StoredDefinition`
+class (for example a static `StoredDefinitions` helper and an abstract base for the actions); `TaskBizlet`, the `Share`
+and `Override` actions (classes under `admin/Task/actions`), the views, the menu and the grants exist once per kind, and
+F2's `Process` repeats them. A Bizlet on the base would be dead code. Every unique constraint stays on `Task`, never on
+the base, which has no entity to query (`AbstractHibernatePersistence.java:2559-2570`); F2's documents keep the same
+rule. An inherited attribute is found by `getPolymorphicAttribute` or `getAllAttributes`, not `getAttribute`
+(`ModelImpl.java:101-135`), so `TaskValidator` and the input-schema mapper use one of those (red test: a task input on
+an attribute inherited by `test.MappedExtension*`).
 
 | Attribute | Type | Note |
 |---|---|---|
@@ -830,17 +902,18 @@ the loaded snapshot and `created` comes from `isPersisted()`. Medium, not small.
 | `effect` (`Task` only) | enum | derived on save, for the catalogue |
 | `enabled` | boolean | |
 | `sharing`, `sharedWith` | enum `private`, `user`, `group`, `role`, `customer`; text 100 | P16 |
-| `state`, `errors`, `validatedTime`, `errorsDigest` | enum `valid`, `invalid`; memo; timestamp; text 64 | not audited; written by SQL by the startup job |
+| `state`, `errors`, `validatedTime`, `errorsDigest` | enum `valid`, `invalid`; memo; timestamp; text 64 | not audited; written by SQL by the startup job, per table: the table name comes from each document's `Persistent.getPersistentIdentifier()` |
 | `overridesDigest`, `fileChangedTime` | text 64; timestamp | `system` rows: SHA-256 of the file task it was made from |
 
 Owner: `bizUserId`. `AgentUser` gets create, read and update of its own rows (`CRUDU`) and the `Share` action;
 `AgentAdministrator` customer scope; both are granted on `admin.Task`. The catalogue and runner read through a
-`StoredDefinitionStore` (skyve-ext), written against the base's attributes so that F2 reuses it for its own documents,
-with customer scope and one visibility predicate (R3.3), never the document's scope alone. `admin.Task` is unique on
-`namespace`, `module`, `name`, owner. A user-scope unique constraint appends `bizUserId`, so two administrators could each own a
-`system` row of one name: the Bizlet checks `system` rows per customer, whoever owns them (review minor 17). The
-startup job's status update is conditional (`where errorsDigest <> ?`) and notifies only for rows it changed, so two
-nodes with the scheduler on do not both notify (review minor 18).
+`StoredDefinitionStore` (skyve-ext), which reads beans by the generated abstract class and queries by document name (a
+parameter of every method, because a mapped base cannot be queried), so that F2 reuses it for its own documents, with
+customer scope and one visibility predicate (R3.3), never the document's scope alone. `admin.Task` is unique on
+`namespace`, `module`, `name`, owner. A user-scope unique constraint appends `bizUserId`, so two administrators could
+each own a `system` row of one name: `TaskBizlet` checks `system` rows per customer, whoever owns them (review minor
+17). The startup job's status update is one statement per kind's table, conditional (`where errorsDigest <> ?`), and
+notifies only for rows it changed, so two nodes with the scheduler on do not both notify (review minor 18).
 
 ### 3a: the language and file tasks
 
@@ -851,12 +924,15 @@ nodes with the scheduler on do not both notify (review minor 18).
   `target/classes` cannot pass for the wrong reason (R1.7).
 - **`StatementHost` and `forEach`** (R1.4). Behaviour `forEach` with its fluent class and `convert` branch; a
   reflection test that every statement class is in all three element lists.
-- **Expressions** (P5). On the restricted data mode `safe-el` delivers (P23): first check its probe tests cover what
-  the task rules rely on (facts to settle, 1). Then the task rules, for run and for validation (the validation form types each input and variable, and resolves `bean`
-  against the document's attributes, without evaluating); a red test for each refused form: the probe's three
-  expressions, a constructor call (`Integer(1)`), a static field, `.stream()`, an assignment, `;`, a lambda calling a
-  method, `user`, `stash`. `0.1 + 0.2` on decimal inputs gives `0.3`. Return-type checks use attribute types from
-  metadata, not the generated class, so a task added with a new document validates on the first generate (R1.5
+- **Expressions** (P5). On the restricted data mode `safe-el` delivers (P23), from the merged tree: first check its
+  probe tests cover what the task rules rely on (facts to settle, 1). Then the seam in skyve-core and the task rules
+  (the list in [Expressions](#expressions)), for run and for validation (the validation form types each input and
+  variable and resolves `bean` against the document's attributes, evaluating against typed placeholders inside the
+  restricted context); a red test for each refused form, in skyve-core or skyve-war (skyve-web has no EL implementation
+  on its test classpath): the probe's three expressions, a constructor call (`Integer(1)`), a static field, `.stream()`,
+  an assignment, a bare class name, any lambda, any `;` (with `'a;b'` staying legal and `(f -> f(f))(f -> f(f))` refused
+  before parsing), `user`, `stash`. `0.1 + 0.2` on decimal inputs gives `0.3`. Return-type checks use attribute types
+  from metadata, not the generated class, so a task added with a new document validates on the first generate (R1.5
   hazard).
 - **The validator** (R1.5). Every problem, then one `MetaDataException` per customer with all of them, in
   `validateModuleForGenerateDomain` over `getTaskNames` for every module; behaviour action files through the same
@@ -865,9 +941,9 @@ nodes with the scheduler on do not both notify (review minor 18).
   Java actions are read at startup, before a run and in `describeTask` (P10). One bad fixture per check, each asserting
   `generateDomain` fails, and one unreferenced bad file.
 - **The runner** (R2.1, R2.3). The interpreter, scopes, the conversation stack following `c`, `forEach` snapshots,
-  `find`, `call`, `onFailure`, `fail`, the budget, the codes, the audit context's `taskRun` (P13) restored in `finally`. A run that
-  meets a hold or a question in 3a fails `taskFailed` with the inner refusal in its detail and cancels its
-  conversations; a task with `confirm` other than `none` answers `unsupported`. 3b makes both resumable.
+  `find`, `call`, `onFailure`, `fail`, the budget, the codes, the `taskRun` (P13) carried on the principal of every call
+  of the run. A run that meets a hold or a question in 3a fails `taskFailed` with the inner refusal in its detail and
+  cancels its conversations; a task with `confirm` other than `none` answers `unsupported`. 3b makes both resumable.
 - **The catalogue**: `TaskCatalogue` with its file-only implementation, the three tools, the schema mapper,
   `describeSystem`'s `tasks`, `INSTRUCTIONS`, the counts in `AgentSchemaH2Test` (6 and 26 after 3a), and the listing
   filter (roles, `canOpen` on the document of the first `new` or `open`).
@@ -881,14 +957,16 @@ nodes with the scheduler on do not both notify (review minor 18).
   with its scope read from `AgentConfirmation.operations` and its digest of the run's conversations, deletes confirmed
   per record, preview, `endTask`, `observe` with `changes`, `AgentConversations.count` and the caps across runs,
   expiry, `taskEnded`.
-- **Saved tasks** (R3; P15 to P18): the document, the Bizlet (validate with the task validator, never
+- **Saved tasks** (R3; P15 to P18): the document, `TaskBizlet` (validate with the task validator, never
   `ExpressionEvaluator.validate`; derived columns; sharing and namespace changed only by the `human`-policy `Share` and
   `Override` actions), the roles and menu (admin's menu names `agent` for it), `TaskCatalogue`'s database half with its
   predicate, resolution (an enabled `system` row, then the customer's file, then the module's), the startup job beside
-  `scheduleCockpitJob` (gated on
-  `JOB_SCHEDULER` and customers with agent roles; SQL status updates; one notice per customer per changed digest, to
-  the owner and the administrators by cockpit notification and a security log entry with email), the run-time check,
-  the export download action and the Maven goal `validateStoredDefinitions` (an exported tree or a backup zip's CSV).
+  `scheduleCockpitJob` (gated on `JOB_SCHEDULER` and customers with agent roles; SQL status updates per table; one
+  notice per customer per changed digest, to the owner and the administrators by cockpit notification and a security log
+  entry with email), the run-time check, the export download action and the Maven goal `validateStoredDefinitions` (an
+  exported tree or a backup zip's CSV; a backup holds one CSV per kind (`ADM_Task`, later `ADM_Process`) and no `kind`
+  column, so the goal finds them from metadata, the persistent identifiers of the base's derived documents, and F2 adds
+  none by hand).
 
 ### 3c: save as a task, SAIL conversion, surfaced tasks
 
@@ -916,11 +994,11 @@ commit by the orchestrator or the first stream (interfaces, empty classes, the X
 | Sub-phase | Stream | Builds | Owns |
 |---|---|---|---|
 | 3a | S1 `3a-model` | The seam (below), then: `task.xsd`, JAXB model, `XMLMetaData`, the repository path, `StatementHost`, behaviour `forEach`; fixture task files | skyve-core `repository/task`, `repository/behaviour`, `metadata/behaviour`, `metadata/task`, `XMLMetaData`; `ProvidedRepository`, `OnDemandRepository`, `MutableRepository`, `FileSystemRepository`, `MutableCachedRepository`, the delegating, no-op and dynamic repositories; both schema copies; kitchen-sink `tasks/` |
-| 3a | S2 `3a-expressions` | The task rules on P23's restricted data mode (run and validation), their red tests | skyve-core `impl/bind` additions (package access to the fixed functions); skyve-web `TaskExpressions`, `TaskValues` |
+| 3a | S2 `3a-expressions` | The seam in skyve-core on `safe-el`'s data mode (a rules parameter or task variant of `DataELResolver` and the data context in `ELExpressionEvaluator`, a task processor factory beside `newSkyveEvaluationProcessor`, a public entry point), then the task rules (run and validation) and the lexical check; their red tests, in skyve-core or skyve-war | skyve-core: the `impl/bind` files it must change (`DataELResolver`, `ELExpressionEvaluator`, the public entry class) and its new task classes; skyve-web `TaskExpressions`, `TaskValues` (they only build the view's map and the typed values) |
 | 3a | S3 `3a-validator` | `TaskValidator` and `TaskScan`, the `generateDomain` hook, behaviour action validation, bad fixtures | skyve-core `TaskValidator`, `TaskScan`, `LocalDesignRepository`, `DomainGenerator`; skyve-war bad-fixture test resources |
-| 3a | S4 `3a-runner` | `TaskRunner`, `TaskCatalogue` (file half), `DefaultTaskRunner` (straight-through), the three tools, the schema mapper, `describeSystem`'s `tasks`, Java tasks, the audit's `taskRun` (P13), H2 and MCP tests, the claim task | skyve-core `AbstractPersistence`'s audit context; skyve-war `admin.Audit` and `RDBMSAuditInterceptor`; skyve-ext `org.skyve.agent`; skyve-web agent package (new files, `gate`, `AgentTools`, `AgentToolNames`, `AgentDiscovery`'s `tasks`) |
-| 3b | S5 `3b-runs` | The run store, waits, the labelled question form, the task-level confirmation, preview, `endTask`, `observe` with `changes`, the conversation caps | skyve-web agent package: runner and run store, `ConversationEngine` (`changes` only), `AgentConversations`, `DefaultAgentService` (`confirm`/`answer` routing), `AgentTools` (`answer`, `endTask`), `McpServlet` (question form); skyve-ext `AgentQuestion`, `AgentConfirmation`; skyve-sail endpoints for the new question shape |
-| 3b | S6 `3b-store` | `StoredDefinition` (mapped base), `Task`, Bizlet, `Share` and `Override`, roles, menu, `TaskCatalogue`'s database half, resolver, startup job, notices, run-time check, export, Maven goal | skyve-war admin `StoredDefinition` and `Task`, and `admin.xml`; skyve-ext store, catalogue implementation and job; `QuartzJobScheduler`; skyve-maven-plugin |
+| 3a | S4 `3a-runner` | `TaskRunner`, `TaskCatalogue` (file half), `DefaultTaskRunner` (straight-through), the three tools, the schema mapper, `describeSystem`'s `tasks`, Java tasks, the audit's `taskRun` (P13), H2 and MCP tests, the claim task | skyve-core `AbstractPersistence`'s audit context (the third parameter, in the seam); skyve-war `admin.Audit` (attribute, both edit views, the five i18n bundles), `AuditDocumentConverter`, `RDBMSAuditInterceptor`, the audit tests (`AuditActedByH2Test`, `AuditActionContextH2Test`, `AgentConversationAgentFixtureH2Test`, `AgentConversationStoreH2Test`) and SAIL parity's `AuditReader` and `AuditNormaliser`; skyve-ext `org.skyve.agent` and `AgentPrincipal`; skyve-web agent package (new files, `gate`, `AgentTools`, `AgentToolNames`, `AgentDiscovery`'s `tasks`, `DefaultAgentService`'s hand-over and `end`, and `ConversationEngine.audit(String)` with its call sites); `docs/skyve-12-changes.md`'s `ADM_Audit` note |
+| 3b | S5 `3b-runs` | The run store, waits, the labelled question form, the task-level confirmation, preview, `endTask`, `observe` with `changes`, the conversation caps | skyve-web agent package: runner and run store, `ConversationEngine` (`changes` only; S4 owns `audit(String)`), `AgentConversations`, `DefaultAgentService` (`confirm`/`answer` routing; S4 owns `end` and the hand-over of `taskRun`), `AgentTools` (`answer`, `endTask`), `McpServlet` (question form); skyve-ext `AgentQuestion`, `AgentConfirmation`; skyve-sail endpoints for the new question shape |
+| 3b | S6 `3b-store` | `StoredDefinition` (abstract mapped base and its plain helper), `Task`, `TaskBizlet`, `Share` and `Override`, roles, menu, `TaskCatalogue`'s database half, resolver, startup job, notices, run-time check, export, Maven goal | skyve-war admin `StoredDefinition` and `Task`, and `admin.xml` (including `<document ref="StoredDefinition"/>`); skyve-ext store, catalogue implementation and job; `QuartzJobScheduler`; skyve-maven-plugin |
 | 3c | S7 `3c-session` | Session log, `draftTask`, the shared draft builder | skyve-web agent package (log, draft); the builder package |
 | 3c | S8 `3c-sail` | The converter, its report, the oracle test | skyve-sail `org.skyve.sail.engine` (new files); skyve-war converter tests |
 | 3c | S9 `3c-surface` | Surfaced tasks, annotations, the tool-size measurement | `AgentTool`, `McpServlet.toolsList`, `DefaultAgentService.tools`, the per-principal lookup in `AgentTools` |
@@ -929,8 +1007,11 @@ commit by the orchestrator or the first stream (interfaces, empty classes, the X
 
 - **3a**, committed by S1 before the others start: the JAXB model and a statement visitor interface; the
   `getTaskNames`/`getTask` repository signatures (S1 implements them in the file repositories, S3 calls them from
-  `LocalDesignRepository`); S2's expression interface (`TaskExpressions.evaluate`, `typeOf`) with a stub; `TaskValidator`
-  and `TaskScan` with stubs (S4's `describeTask` calls the scan); `TaskRunner`, `TaskCatalogue` and the Java contracts.
+  `LocalDesignRepository`); S2's public skyve-core expression interface (evaluate and `typeOf` over the task context),
+  which skyve-core's `TaskValidator` (S3) and skyve-web's `TaskExpressions` both code against, with a stub;
+  `TaskValidator` and `TaskScan` with stubs (S4's `describeTask` calls the scan); `TaskRunner`, `TaskCatalogue` and the
+  Java contracts; the third parameter of `AbstractPersistence.setAuditContext` and `AgentPrincipal.taskRun` (P13), so
+  S1/S3 and S4 do not both edit the signature.
 - **3b**, committed first: `TaskCatalogue`'s database half as an interface S6 implements; the run store's interface;
   the new `AgentQuestion` and `AgentConfirmation` shapes.
 - **3c**, committed by the orchestrator first: the session log's listener hook in `gate`, `draftTask` registered in
@@ -964,8 +1045,10 @@ As phase 2, with the lighter-gates rules:
       `java`, or a `call` cycle fails `generateDomain` with every problem listed; so does an unreferenced one.
 - [ ] A behaviour action file with a missing binding or a broken expression fails `generateDomain` (P6 b).
 - [ ] Each refused expression form (the probe's three expressions, a constructor, a static field, `.stream()`, an
-      assignment, `;`, a lambda calling a method, `user`, `stash`) is refused at validation without being evaluated,
-      and at run with `taskExpression`; each refusal shown red. A stored task's save never evaluates an expression.
+      assignment, a bare class name, any lambda, any `;` outside a string literal, `user`, `stash`) is refused at
+      validation and at run with `taskExpression`; each refusal shown red, `'a;b'` still legal, and the self-applying
+      lambda refused before parsing. A stored task's save evaluates only inside the restricted context and never
+      with the full-EL `ExpressionEvaluator.validate`.
 - [ ] A customer's task file overrides the module's for that customer only.
 - [ ] Behaviour `forEach` over a collection sets each element, and `max` fails loudly.
 - [ ] A claim task with `confirm="none"` runs through `runTask` on `kitchensink.AgentFixture`: 22.00 at 10 percent
@@ -1067,8 +1150,12 @@ The research and the review read code only. Each of these is settled by the stre
 corrected if the answer differs.
 
 1. **Expressly and the restricted context**: `safe-el`'s probe tests (P23) show the data mode refuses
-   `Runtime.getRuntime()`, `Integer(1)`, `x.getClass()`, `[1].stream()` and `x = 1`; S2 shows the task rules also
-   refuse every method call, `(a -> a.toString())(1)` and `a; b`. If a rule cannot be enforced, P5 falls back to (c).
+   `Runtime.getRuntime()`, `Integer(1)`, `x.getClass()`, `[1].stream()` and `x = 1`. S2 first shows that `1; 2` and
+   `(a -> a + 1)(2)` evaluate under a resolver rule alone (so the lexical check is needed), that a map-backed `bean`
+   gives `bean.a.b` its dotted walk and `empty bean.lines` works, and what a self-applying lambda does without the check
+   (`StackOverflowError` or `ELException`). Then it shows the task rules refuse each form in the list in
+   [Expressions](#expressions). If a rule cannot be enforced, the stream reports it to Mike; P5 does not fall back to
+   (c) for it.
 2. **EL decimal arithmetic** (S2): `BigDecimal` operands keep their precision and scale (`0.1 + 0.2`).
 3. **`generateDomain`'s cost** (S3): `DomainGenerator.validate` on the skyve-war customers before and after tasks
    and behaviour actions are validated; and that a task added with a new document validates on the first generate.
@@ -1081,9 +1168,24 @@ corrected if the answer differs.
    the same steps made by hand.
 7. **An XML memo through a backup** (S6): newlines and quotes survive `BackupJob`'s CSV and `RestoreJob`.
 8. **Two nodes** (S6, by test, not a cluster): the startup job's conditional update notifies once.
-9. **A mapped base in admin** (S6, first): with `admin.Task` extending the abstract `admin.StoredDefinition`, the
-   generated domain, `ddlSync`, the views, the list, export, backup and restore, and `generateDomain`'s validation all
-   behave as for a plain document. Admin has not used inheritance before.
+9. **A mapped base in admin** (S6, first): admin's precedent is the named-mapped `admin.User extends admin.UserProxy`
+   (`<persistent name="ADM_SecurityUser" strategy="mapped">`); the nameless mapped base is new to admin (only the `test`
+   module has it). With `admin.Task` extending the abstract `admin.StoredDefinition`, check that: the generated
+   `StoredDefinition` is abstract and `Task` compiles against it; `ADM_Task` has the base's columns once and no
+   `ADM_StoredDefinition` table appears (`ddlSync` on a database that has none of it); the generated domain, the views,
+   the default query and the list for `Task` show inherited columns; export, backup and restore work, including a
+   restore of a backup taken before `ADM_Task` (a table absent from the old backup's `tables.txt` is left empty, not a
+   failure); `getPolymorphicAttribute` or `getAllAttributes` resolves an inherited attribute in `TaskValidator` and the
+   schema mapper; a unique constraint on `Task` that names an inherited field is checked, with none on the base;
+   `generateDomain`'s validation behaves as for a plain document; and a customer with its own copy of `admin.xml` or
+   `module.xsd` that does not list `StoredDefinition` or `Task` is handled.
+10. **Clients and `x-skyve`** (S4 for the test helper, S9): whether MCP Inspector `--strict`, the official SDK clients and
+    Claude Code accept an extension keyword in a `tools/list` input schema (3c's surfaced tasks, which strip it if a
+    client needs that); `describeTask` carries it in result data only.
+11. **The audit end to end** (S4): a two-conversation run whose second conversation saves, an `answer`-resumed request
+    and a `commit` after a preview each write rows with the same `taskRun`, and a plain conversation call afterwards
+    writes null; `ddlSync` adds `ADM_Audit.taskRun` on H2 and the production dialects; an archived audit line without
+    the column reads back as null.
 
 ## AI validation plan
 
