@@ -1,6 +1,6 @@
 # Plan: Agent phase 3 - Tasks
 
-11 December 2026. **Mike answered P1 to P23 except P21 (under discussion) on 11 December.** Once answered, they become numbered decisions of
+11 December 2026. **Mike answered P1 to P23 on 11 December.** Once answered, they become numbered decisions of
 [plan_agent_mcp.md](plan_agent_mcp.md), after those that FOR-MIKE-2c 11 to 16 become when stream 2c-tabs records them
 (Mike answered all six (a) on 11 December; at this plan's base they are not yet numbered in the programme plan, so this
 plan cites them as FOR-MIKE-2c 11 to 16). Research notes, read from `cockpit`
@@ -129,8 +129,8 @@ which does nothing for a customer with no agent roles.
 
 ### Out of scope
 
-- The generic UI that lets a person run a task (F3). Phase 3 fixes the contract it draws from: `describeTask`'s
-  answer (P21).
+- The generic UI that lets a person run a task (F3): a document generated from the contract, drawn by the existing
+  renderers (P21 b). Phase 3 fixes what it draws from: `describeTask`'s inputs with their Skyve shape.
 - Processes, activities implemented by tasks and agents as actors (F2, F3). F2 adds a document per kind
   (`admin.Process`, ...) extending `admin.StoredDefinition`, with its own table, keys and permissions (P15).
 - A person or a process step running a task in-process without an agent role (R2.9 Q2): F3 decides, on a job thread,
@@ -457,7 +457,14 @@ A task has no rights of its own, so "trust is not inherited" (decision 43) means
 - (b) Later, after phase 3.
 - *Recommended: (a).* It is how existing SAIL scripts become tasks, and it shares 3c's draft builder.
 
-**P21. What F3's generic UI draws from** (R4.5).
+**P21. What F3's generic UI draws from** (R4.5). **Answered by Mike on 11 December: (b)**, with three conditions:
+(1) phase 3 makes `describeTask` carry each input's Skyve shape (attribute type, domain values, for a reference the
+document and its display binding, content or image, and a collection's element shape), from which F3 generates the
+document; (2) the generated form submits through `TaskRunner`, never a path of its own, so a person's run is the same
+code as an agent's; (3) F3 starts with the spike below (generating the document, giving it access through the task's
+roles, reaching the `params` view). A developer-written parameters document for a file task can sit on top of (b)
+later. (a) was recommended for its parity by construction and no unknowns in phase 3; it would rebuild Skyve's
+widgets in Vue and give SmartClient and PrimeFaces users a foreign form, and (b) keeps parity through condition (2).
 
 - (a) **`describeTask`'s answer**: labels, help, order, groups, defaults, required, options, the file and collection
   inputs. A schema-driven form in Vue, using the same endpoint as an agent, so "the same result as an agent" holds by
@@ -772,7 +779,7 @@ needs nothing package-private beyond `AgentConversations.count` (P8).
 | Tool | Scope | Input | Result |
 |---|---|---|---|
 | `searchTasks` | read | `text?` (2-100), `module?`, `effect?`, `start?`, `limit?` (1-50) | `{tasks: [{task, title, summary, store, effect, confirm}], start, limit, totalTasks, more}` |
-| `describeTask` | read | `task` | `{task, title, description, examples, store, effect, confirm, inputs: <JSON Schema>, outputs: <JSON Schema>, confirms: [text], holds: [{kind, name}], invalid?: [problem]}` |
+| `describeTask` | read | `task` | `{task, title, description, examples, store, effect, confirm, inputs: <JSON Schema, each input with an `x-skyve` object: attribute type, domain values, reference document and display binding, content or image, collection element shape (P21)>, outputs: <JSON Schema>, confirms: [text], holds: [{kind, name}], invalid?: [problem]}` |
 | `runTask` | write | `task`, `inputs` (object) | `{run, status: "done", outputs, saved: [{module, document, bizId}]}` or `{run, status: "previewed", pending, stoppedBefore: {step, statement}, c}` (3b); waits and failures as refusals |
 | `endTask` | write | `run`, `commit` | as `runTask` (3b) |
 | `draftTask` | write | `c?` | `{xml, decisions: [...], unresolved: [...]}` (3c) |

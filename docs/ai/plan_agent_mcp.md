@@ -385,7 +385,7 @@ reads only a model on the user's menu.
 ### Open decisions
 
 None. The statement table's exact names are settled in the phase 3 plan, within decision 44. That plan,
-[plan_agent_mcp_3.md](plan_agent_mcp_3.md), proposes them with P1 to P23; all but P21 are answered.
+[plan_agent_mcp_3.md](plan_agent_mcp_3.md), proposes them with P1 to P23, all answered by Mike on 11 December.
 
 ### Out of scope
 
@@ -1386,7 +1386,7 @@ Not verified: an unprivileged action over MCP, an unreadable model, and a disabl
 03, 08 and 11 are mostly not run through the engine.
 
 FOR-MIKE-2c 11 to 16 await Mike (see the decisions above). Phase 3 (task metadata) is next, with its own plan:
-[plan_agent_mcp_3.md](plan_agent_mcp_3.md) (all but P21 answered).
+[plan_agent_mcp_3.md](plan_agent_mcp_3.md) (P1 to P23 answered).
 
 ### Later phases
 
