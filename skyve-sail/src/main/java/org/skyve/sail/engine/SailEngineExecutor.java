@@ -328,8 +328,6 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	private static final String OP = "op";
 	/** A sort term's direction. */
 	private static final String DIRECTION = "direction";
-	/** The filter operator a list grid step has no name for, which a filter by the day starts with. */
-	private static final String GREATER_THAN_OR_EQUAL_TO = "greaterThanOrEqualTo";
 	/** The tools' filter operator for a value in a set of values. */
 	private static final String IN = "in";
 	/** The tools' filter operator for no value. */
@@ -3273,8 +3271,8 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 * ({@code <testGridRows/>}, {@code <listGridZoom/>}, {@code <listGridSelect/>}, {@code <captureCell/>}) until it is
 	 * cleared. The value is the column's display text, turned into the column's typed value as a browser reads it (see
 	 * {@link #filterTerms}). The list is read once with the filter, as a browser fetches it, so a filter the list cannot
-	 * take fails this step, with the engine's reason. A day is two terms and a variant domain's not equals a term per
-	 * value it names, so the list's filters may need more terms than the tools take ({@value #MAX_FILTER_TERMS}), which a
+	 * take fails this step, with the engine's reason. A variant domain's not equals is a term per value it names, so the
+	 * list's filters may need more terms than the tools take ({@value #MAX_FILTER_TERMS}), which a
 	 * browser's list does not limit: such a filter is not supported, and the list keeps its old filters.
 	 *
 	 * @param filter the step; never {@code null}
@@ -3430,13 +3428,9 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		if (! DisplayText.showsOnlyTheDay(customer, attribute)) {
 			return List.of(filterTerm(column, op, value));
 		}
-		List<String> day = DisplayText.day((String) Objects.requireNonNull(value));
 		return switch (operator) {
-			case equals -> List.of(filterTerm(column, GREATER_THAN_OR_EQUAL_TO, day.get(0)), filterTerm(column, FilterOperator.lessThan.name(), day.get(1)));
-			case lessThan -> List.of(filterTerm(column, op, day.get(0)));
-			case greaterThan -> List.of(filterTerm(column, GREATER_THAN_OR_EQUAL_TO, day.get(1)));
-			// outside the day, or no value: the tools compare a date-time column with a whole day given as a date
-			case notEquals -> List.of(filterTerm(column, op, LocalDateTime.parse((String) value).toLocalDate().toString()));
+			// the tools compare a date-time column with the whole day given as a date, one term for each operator
+			case equals, lessThan, greaterThan, notEquals -> List.of(filterTerm(column, op, LocalDateTime.parse((String) value).toLocalDate().toString()));
 			// contains and starts with: a step error, as a browser fails it for an operator its date filter does not take
 			default -> throw new IllegalArgumentException(String.format("[%s] is filtered by the day it shows, by equals, lessThan, greaterThan or notEquals, not %s",
 																		column, op));
