@@ -29,13 +29,13 @@ streams, one combined review per stream, an Opus correctness review, a phase gat
 | Sub-phase | Delivers | Size |
 |---|---|---|
 | **3a The language and file tasks** | `task.xsd` and its JAXB model; task files in `modules/<m>/tasks/`, customer overrides; behaviour `forEach`; the restricted task expression language; the validator in `generateDomain` (tasks and behaviour actions); the runner for straight-through runs (every statement except the waits); `searchTasks`, `describeTask` and `runTask` over file tasks; Java task implementations; kitchen-sink fixture tasks and a claim task over `kitchensink.AgentFixture` | Large |
-| **3b Waits, preview and saved tasks** | The run store: `ask` with labelled choices, a person's confirmation of a run, holds inside a run, preview and `endTask` (commit or discard), the engine's pending-changes read; `admin.Task` for saved tasks with its namespace, sharing, the administrator override, the four validation points, the startup check, export and the Maven goal | Large |
+| **3b Waits, preview and saved tasks** | The run store: `ask` with labelled choices, a person's confirmation of a run, holds inside a run, preview and `endTask` (commit or discard), the engine's pending-changes read; `admin.StoredDefinition` for saved tasks with its namespace, sharing, the administrator override, the four validation points, the startup check, export and the Maven goal | Large |
 | **3c Save as a task, SAIL conversion, surfaced tasks** | The session log and `draftTask`; the SAIL-to-task converter in `skyve-sail` with its report; chosen file tasks surfaced as MCP tools of their own; tool annotations | Medium |
 
 Each sub-phase ends with something an agent can use: after 3a a file task runs end to end over MCP; after 3b a user
 saves and shares a task and a person confirms a run; after 3c a session becomes a task.
 
-With no `<agentRoles>`, an application differs from phase 2 only by: a new admin table (`ADM_Task`), a
+With no `<agentRoles>`, an application differs from phase 2 only by: a new admin table (`ADM_StoredDefinition`), a
 new shipped role, `generateDomain` validating behaviour action files it did not validate before, and the startup job,
 which does nothing for a customer with no agent roles.
 
@@ -100,8 +100,8 @@ which does nothing for a customer with no agent roles.
     conversations). The engine gains a guard-filtered read of the pending changes (`observe` with `changes: true`): a
     new collector of every changed bean and of collection membership changes, not `FrameStack.ChangedOutside`, which
     stops at the first change (review M7).
-13. **Saved tasks** (R3.1 to R3.3; P15, P16, P17, P18). One admin document `Task` (tasks only; P15 answered), a
-    `saved` namespace that cannot mask a system task, a `system` namespace for
+13. **Saved tasks** (R3.1 to R3.3; P15, P16, P17, P18). One admin document `StoredDefinition` (`kind` task, process or
+    behaviour; phase 3 writes `task` only), a `saved` namespace that cannot mask a system task, a `system` namespace for
     an administrator's override, sharing with one user, group, role or the whole customer, and a new role
     `admin.AgentAdministrator`. An agent saves a private task through the ordinary conversation tools on this document;
     sharing and writing a `system` override are actions with `human` policy, so a person confirms them (review M11).
@@ -130,8 +130,8 @@ which does nothing for a customer with no agent roles.
 
 - The generic UI that lets a person run a task (F3). Phase 3 fixes the contract it draws from: `describeTask`'s
   answer (P21).
-- Processes, activities implemented by tasks and agents as actors (F2, F3). `admin.Task` holds tasks only; F2 decides
-  where stored processes and behaviours live (P15).
+- Processes, activities implemented by tasks and agents as actors (F2, F3). `StoredDefinition` is shaped so that F2
+  reuses it (R3.1).
 - A person or a process step running a task in-process without an agent role (R2.9 Q2): F3 decides, on a job thread,
   never on a browser request (`AgentService.java:95-98`).
 - Replaying a preview into a browser conversation so that a person sees a filled-out view (decision 27 for tasks,
@@ -359,18 +359,16 @@ This changes how decisions 69 and 78's holds are met inside a task, so it needs 
 - (b) Constants.
 - *Recommended: (a).*
 
-**P15. The stored document** (R3.1). **Answered by Mike on 11 December: `admin.Task` (`ADM_Task`), tasks only**, no
-`kind`; a row is edited in place with `version` bumped, the audit keeping its history. F2 decides where stored
-processes and behaviours live. The options as proposed:
+**P15. The stored document** (R3.1). **Answered by Mike on 11 December: (a).**
 
-- (a) One `admin.StoredDefinition` (`ADM_StoredDefinition`) with a `kind` of `task`, `process` or `behaviour`;
+- (a) **One `admin.StoredDefinition` (`ADM_StoredDefinition`) with a `kind`** of `task`, `process` or `behaviour`;
   phase 3 writes `task` only and F2 reuses the table and its resolver for processes and behaviours (decision 37: as few
   tables as possible). A task row is edited in place with `version` bumped, the audit keeping its history. F2's own
   work, not ready in phase 3's shape (review minor 21): a row per version for processes (the unique key gains
   `version` then), and a home for a runtime process's role grants (decision 11).
 - (b) `StoredTask` now, F2 decides again: F2 would merge or add tables.
 - (c) Single-table inheritance: one table, three generated classes, no admin precedent.
-- *Recommended: (a).* Mike chose a tasks-only document named `Task`, which is (b) under that name.
+- *Recommended: (a).*
 
 **P16. Sharing, and who may share how widely** (R3.3).
 
@@ -488,9 +486,9 @@ stored behaviour, and saved tasks. Each runs the full EL the probe showed.
 | `skyve-core` | `task.xsd` model (`org.skyve.impl.metadata.repository.task`), `TaskImplementation` and `TaskContext` (`org.skyve.metadata.task`), the repository's task path, `StatementHost` and behaviour `forEach`, the restricted EL context, `TaskValidator` and its hook in `LocalDesignRepository`/`DomainGenerator`, `XMLMetaData` |
 | `skyve-ext` | `TaskRunner`, `TaskCatalogue` (`org.skyve.agent`), `EXT.getTaskRunner()`; `AgentQuestion` gains `options` and `AgentConfirmation` gains `operations` (3b); the stored-task store and the startup job; the `agent.task` settings |
 | `skyve-web` | `DefaultTaskRunner` and its run store, expressions and values in the agent package; the catalogue tools; `observe` with `changes`; `AgentConversations.count`; the `answer` tool's schema (3b); the session log and `draftTask`; surfaced tools and annotations; `McpServlet`: titled choices in the question form (3b) and annotations (3c) |
-| `skyve-war` | Both schema copies; `admin.Task` with its Bizlet, views, roles and menu; kitchen-sink fixture tasks; H2 tests; `skyve.json` |
+| `skyve-war` | Both schema copies; `admin.StoredDefinition` with its Bizlet, views, roles and menu; kitchen-sink fixture tasks; H2 tests; `skyve.json` |
 | `skyve-sail` | The SAIL-to-task converter (3c) |
-| `skyve-maven-plugin` | `validateTasks`; `newTask` scaffold (optional) |
+| `skyve-maven-plugin` | `validateStoredDefinitions`; `newTask` scaffold (optional) |
 | docs | `docs/architecture-design.md` (a Tasks section), a developer guide page for task files, `docs/sail.md` (the converter), `docs/skyve-12-changes.md`, this plan |
 
 ## Dependencies
@@ -506,7 +504,7 @@ stored behaviour, and saved tasks. Each runs the full EL the probe showed.
 
 - **Additive and off by default.** With no `<agentRoles>`, no task is listed or run, and the startup job is not
   scheduled.
-- **One new table, `ADM_Task`, in every application** (admin is assembled into each). `ddlSync` adds it;
+- **One new table, `ADM_StoredDefinition`, in every application** (admin is assembled into each). `ddlSync` adds it;
   the upgrade note gives the DDL for sites without it. Enum columns are sized for every value planned (`behaviour`, 9
   characters), as `AgentToken.scope` had to be widened once.
 - **One new role, `admin.AgentAdministrator`.** Additive.
@@ -785,10 +783,11 @@ filtered by the view guard; a hidden or `secret` change, or a changed bean no fr
 `originalValues()` holds only properties set through generated setters, so collection membership is diffed against
 the loaded snapshot and `created` comes from `isPersisted()`. Medium, not small.
 
-#### `admin.Task` (3b)
+#### `admin.StoredDefinition` (3b)
 
 | Attribute | Type | Note |
 |---|---|---|
+| `kind` | enum `task`, `process`, `behaviour` | phase 3 writes `task` |
 | `namespace` | enum `saved`, `system` | `system` only by `AgentAdministrator` |
 | `module`, `name` | text 128, text 100 | `name` equals the XML's |
 | `xml` | memo, not indexed, sensitivity `none` | the definition, the same text a file holds; the backup must not redact it, and the Maven goal refuses a redacted export |
@@ -800,9 +799,9 @@ the loaded snapshot and `created` comes from `isPersisted()`. Medium, not small.
 | `overridesDigest`, `fileChangedTime` | text 64; timestamp | `system` rows: SHA-256 of the file task it was made from |
 
 Owner: `bizUserId`. `AgentUser` gets create, read and update of its own rows (`CRUDU`) and the `Share` action;
-`AgentAdministrator` customer scope. The catalogue and runner read through a `SavedTaskStore` (skyve-ext) with
-customer scope and one visibility predicate (R3.3), never the document's scope alone. Unique on `namespace`, `module`,
-`name`, owner. A user-scope unique constraint appends `bizUserId`, so two administrators could each own a
+`AgentAdministrator` customer scope. The catalogue and runner read through a `StoredDefinitionStore` (skyve-ext) with
+customer scope and one visibility predicate (R3.3), never the document's scope alone. Unique on `kind`, `namespace`,
+`module`, `name`, owner. A user-scope unique constraint appends `bizUserId`, so two administrators could each own a
 `system` row of one name: the Bizlet checks `system` rows per customer, whoever owns them (review minor 17). The
 startup job's status update is conditional (`where errorsDigest <> ?`) and notifies only for rows it changed, so two
 nodes with the scheduler on do not both notify (review minor 18).
@@ -853,7 +852,7 @@ nodes with the scheduler on do not both notify (review minor 18).
   `scheduleCockpitJob` (gated on
   `JOB_SCHEDULER` and customers with agent roles; SQL status updates; one notice per customer per changed digest, to
   the owner and the administrators by cockpit notification and a security log entry with email), the run-time check,
-  the export download action and the Maven goal `validateTasks` (an exported tree or a backup zip's CSV).
+  the export download action and the Maven goal `validateStoredDefinitions` (an exported tree or a backup zip's CSV).
 
 ### 3c: save as a task, SAIL conversion, surfaced tasks
 
@@ -863,7 +862,7 @@ nodes with the scheduler on do not both notify (review minor 18).
   classification against the observed values, `find` for associations, list rows as `find` with `<where>`, `forEach`
   folding of same-shaped groups, effect and confirm, `{USERID}`-style replacement of the saver's own identity, never a
   literal bizId or a `personal` value as a constant; `decisions` and `unresolved`; a preview replay check where the
-  task saves once at the end. The agent saves the refined XML as an `admin.Task` row through the conversation tools.
+  task saves once at the end. The agent saves the refined XML as a `StoredDefinition` through the conversation tools.
 - **The SAIL converter** (R5.4): the static mapper with R5.4.2's table in `org.skyve.sail.engine`, `DisplayText`
   reused there, the report, `<unresolved>` (accepted by the schema, refused by the validator in a runnable task), and
   the oracle test against the executor's calls on the kitchen-sink and converters scripts.
@@ -885,7 +884,7 @@ commit by the orchestrator or the first stream (interfaces, empty classes, the X
 | 3a | S3 `3a-validator` | `TaskValidator` and `TaskScan`, the `generateDomain` hook, behaviour action validation, bad fixtures | skyve-core `TaskValidator`, `TaskScan`, `LocalDesignRepository`, `DomainGenerator`; skyve-war bad-fixture test resources |
 | 3a | S4 `3a-runner` | `TaskRunner`, `TaskCatalogue` (file half), `DefaultTaskRunner` (straight-through), the three tools, the schema mapper, `describeSystem`'s `tasks`, Java tasks, H2 and MCP tests, the claim task | skyve-ext `org.skyve.agent`; skyve-web agent package (new files, `gate`, `AgentTools`, `AgentToolNames`, `AgentDiscovery`'s `tasks`) |
 | 3b | S5 `3b-runs` | The run store, waits, the labelled question form, the task-level confirmation, preview, `endTask`, `observe` with `changes`, the conversation caps | skyve-web agent package: runner and run store, `ConversationEngine` (`changes` only), `AgentConversations`, `DefaultAgentService` (`confirm`/`answer` routing), `AgentTools` (`answer`, `endTask`), `McpServlet` (question form); skyve-ext `AgentQuestion`, `AgentConfirmation`; skyve-sail endpoints for the new question shape |
-| 3b | S6 `3b-store` | `Task`, Bizlet, `Share` and `Override`, roles, menu, `TaskCatalogue`'s database half, resolver, startup job, notices, run-time check, export, Maven goal | skyve-war admin `Task` and `admin.xml`; skyve-ext store, catalogue implementation and job; `QuartzJobScheduler`; skyve-maven-plugin |
+| 3b | S6 `3b-store` | `StoredDefinition`, Bizlet, `Share` and `Override`, roles, menu, `TaskCatalogue`'s database half, resolver, startup job, notices, run-time check, export, Maven goal | skyve-war admin `StoredDefinition` and `admin.xml`; skyve-ext store, catalogue implementation and job; `QuartzJobScheduler`; skyve-maven-plugin |
 | 3c | S7 `3c-session` | Session log, `draftTask`, the shared draft builder | skyve-web agent package (log, draft); the builder package |
 | 3c | S8 `3c-sail` | The converter, its report, the oracle test | skyve-sail `org.skyve.sail.engine` (new files); skyve-war converter tests |
 | 3c | S9 `3c-surface` | Surfaced tasks, annotations, the tool-size measurement | `AgentTool`, `McpServlet.toolsList`, `DefaultAgentService.tools`, the per-principal lookup in `AgentTools` |
@@ -984,7 +983,7 @@ As phase 2, with the lighter-gates rules:
       outside the share does not see the task.
 - [ ] A deployment that removes a field a saved task sets marks the row invalid at startup, tells the owner and the
       administrators once, and every run answers `taskInvalid` with the problem.
-- [ ] `validateTasks` fails a build on an exported task that names a removed binding, and passes a valid
+- [ ] `validateStoredDefinitions` fails a build on an exported task that names a removed binding, and passes a valid
       export (the programme item "A site's exported runtime definitions are validated in the build, and a removed
       binding fails it", for tasks).
 
