@@ -186,6 +186,7 @@ class AgentAccessH2Test extends AbstractSkyveTest {
 	 * it by name fails, as for any name the selector does not configure.
 	 */
 	@Test
+	@SuppressWarnings("static-method") // a JUnit test method cannot be static
 	void theRouterNamesTheAgentUxUiForNoPerson() {
 		Router router = Objects.requireNonNull(CORE.getRepository().getRouter(), "the router");
 		UxUiMetadata agent = null;

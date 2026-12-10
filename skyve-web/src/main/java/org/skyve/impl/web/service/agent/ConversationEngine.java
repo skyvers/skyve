@@ -484,7 +484,7 @@ final class ConversationEngine {
 		}
 		if (membership) {
 			@SuppressWarnings("unchecked")
-			List<String> bizIds = (List<String>) value;
+			List<String> bizIds = (List<String>) Objects.requireNonNull(value, "The members");
 			setMembers(attribute, bean, binding, offeredMembers(document, attribute, bean, binding, bizIds));
 		}
 		else {
