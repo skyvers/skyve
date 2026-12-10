@@ -108,7 +108,10 @@ import jakarta.annotation.Nullable;
  * <p>The client-only event actions ({@code <setDisabled>}, {@code <setInvisible>}, {@code <toggleDisabled>},
  * {@code <toggleVisibility>}), which only SmartClient runs, are taken into account through the caller's
  * {@link ClientOverrides}: a field the record forces disabled or hidden is so whatever its own condition says, and one
- * it forces enabled or shown is so unless an enclosing container is not. The walk also evaluates the conditions those
+ * it forces enabled or shown is so unless an enclosing container is not, as SmartClient's server takes and sends every
+ * client-only action's target whatever its own conditions say ({@code ViewJSONManipulator}). Whether a
+ * {@code <server>} handler on such a field may run is {@link ActionAvailability}'s to say, against the server's own
+ * conditions, as SmartClient's server decides it. The walk also evaluates the conditions those
  * actions read ({@link #getClientConditions()}), which the caller snapshots at each server answer, as SmartClient reads
  * them from the last answer's values.
  *
@@ -125,8 +128,7 @@ import jakarta.annotation.Nullable;
  * binding set and then restored while it is visited.
  *
  * <p>Threading: thread-confined. {@link #guard(User, Document, View, String, Bean, ClientOverrides)} creates an
- * instance for one walk;
- * its result must not be shared across threads.
+ * instance for one walk; its result must not be shared across threads.
  *
  * @since 12.0
  * @see ActionAvailability
@@ -1705,7 +1707,8 @@ public final class ViewGuard extends NoOpViewVisitor {
 			column.field = new Field(binding, widget, grid.isVisible(), cellEnabled, lookup, presentation);
 			return;
 		}
-		// a client-only event action's forced state stands in for the widget's own condition, as in SmartClient
+		// a client-only event action's forced state stands in for the widget's own condition, as in SmartClient, whose
+		// server takes and sends every client-only action's target
 		Boolean forcedInvisible = (overrides == null) ? null : overrides.getInvisible(binding);
 		Boolean forcedDisabled = (overrides == null) ? null : overrides.getDisabled(binding);
 		boolean widgetVisible = parentVisible && ((forcedInvisible == null) ? visible(widget) : (! forcedInvisible.booleanValue()));

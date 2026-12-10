@@ -1286,7 +1286,10 @@ flowchart LR
   `setInvisible`, `toggleDisabled`, `toggleVisibility`) are emulated as SmartClient runs them: each frame keeps a
   record (`ViewGuard.ClientOverrides`) of the states they forced, whose conditions are read from a snapshot of the bean
   taken at the view's last server answer; the observation lists it as `clientOverrides`, and the guard refuses a field
-  it hides or disables. Every server answer to the view (a rerender or server event action, an action, a save, an
+  it hides or disables and lets the agent read and set one it shows or enables, whatever the field's own condition,
+  as SmartClient's server (`ViewJSONManipulator`) sends and takes every client-only action's target. A server event
+  action on a widget that only such an action shows is refused `actionNotOffered`, as SmartClient's server refuses it
+  (`ActionAvailability.check`, made while the record is not empty). Every server answer to the view (a rerender or server event action, an action, a save, an
   inline add, a zoom in from it or a zoom out back to it) clears the record and retakes the snapshot
   (`ConversationEngine.answered`), and a handler list ending in a rerender or server action skips its client-only
   actions. A `listMembership` or `checkMembership` is set by `members` (bizIds, each a member or one of the domain's
@@ -1343,7 +1346,7 @@ flowchart LR
   (`canAccessContent`); each observation looks each shown file up in the content store. `attach` checks the view guard (a `contentSignature` is refused `notForAgents`; a `content`
   widget with `editable="false"` is disabled), the shared upload checks (`UploadChecks` in
   `org.skyve.impl.web.content`, which the Faces upload pages also call: the size limit, file-name whitelist and media
-  kind of the category the upload page opens with for the widget), `UserAccess.content` and `canAccessContent` on the
+  kind of the category the upload page opens with for the widget), `UserAccess.content` in the `agent` UX/UI and `canAccessContent` on the
   owner, then the handlers' agent policy and hold, and only then stores the file (`FacesContentUtil.handleFileUpload`)
   and sets its id through `set` (`AgentValues.ContentId`, which no JSON decodes to), so the file is never stored for a
   held call. A refusal or rollback after the store leaves a file that nothing references, for the content clean-up.

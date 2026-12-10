@@ -59,8 +59,11 @@ import util.TestDialogs;
  * conditions stood at the view's last server answer; a toggle flips its target's current state; the record of what they
  * did is the frame's own, kept until the view's next server answer, which forgets it (a rerender, an action, a save,
  * an inline grid's add, a select whose handler runs a server action, zooming in and zooming out); a list grid's record
- * opened in the conversation keeps the record below it, and its own across the re-read of the records below; and a
- * list whose server action follows client-only ones is still held for the person, or refused.
+ * opened in the conversation keeps the record below it, and its own across the re-read of the records below; a list
+ * whose server action follows client-only ones is still held for the person, or refused; a field an action shows or
+ * enables over its own condition is read and set, as SmartClient's server takes it, but a {@code <server>} handler on
+ * a widget only an action shows is refused, as SmartClient's server refuses it; and a new frame's actions read its
+ * first answer.
  *
  * <p>Not reached through the agent, as SmartClient does not run them either, or runs them only to be forgotten: a data
  * grid's added handlers (no caller in SmartClient); the list grid's and tree grid's edited and deleted handlers (their
@@ -189,6 +192,201 @@ class AgentClientOnlyH2Test extends AbstractSkyveTest {
 					</item>
 				</row>
 			</form>
+			<actions>
+				<defaults />
+			</actions>
+			""";
+
+	/** The agent grid fixture's view: Lock Rows is disabled by its own condition, and Name's change handler toggles it. */
+	private static final String TOGGLE_ENABLED_VIEW = """
+			<form>
+				<column />
+				<row>
+					<item>
+						<textField binding="name">
+							<onChangedHandlers>
+								<toggleDisabled binding="lockRows" />
+							</onChangedHandlers>
+						</textField>
+					</item>
+				</row>
+				<row>
+					<item>
+						<checkBox binding="lockRows" triState="false" enabled="false" />
+					</item>
+				</row>
+			</form>
+			<actions>
+				<defaults />
+			</actions>
+			""";
+
+	/** As {@link #TOGGLE_ENABLED_VIEW}, with Name's change handler setting Lock Rows enabled. */
+	private static final String SET_ENABLED_VIEW = """
+			<form>
+				<column />
+				<row>
+					<item>
+						<textField binding="name">
+							<onChangedHandlers>
+								<setDisabled binding="lockRows" disabled="false" />
+							</onChangedHandlers>
+						</textField>
+					</item>
+				</row>
+				<row>
+					<item>
+						<checkBox binding="lockRows" triState="false" enabled="false" />
+					</item>
+				</row>
+			</form>
+			<actions>
+				<defaults />
+			</actions>
+			""";
+
+	/** The agent grid fixture's view: Lock Rows is hidden by its own condition, and Name's change handler toggles it. */
+	private static final String TOGGLE_SHOWN_VIEW = """
+			<form>
+				<column />
+				<row>
+					<item>
+						<textField binding="name">
+							<onChangedHandlers>
+								<toggleVisibility binding="lockRows" />
+							</onChangedHandlers>
+						</textField>
+					</item>
+				</row>
+				<row>
+					<item>
+						<checkBox binding="lockRows" triState="false" visible="false" />
+					</item>
+				</row>
+			</form>
+			<actions>
+				<defaults />
+			</actions>
+			""";
+
+	/**
+	 * The agent grid fixture's view: Run Human is hidden while the fixture is not saved and runs a server action when
+	 * changed; Name's change handler shows it while the fixture is not saved.
+	 */
+	private static final String SHOWN_HANDLER_VIEW = """
+			<form>
+				<column />
+				<row>
+					<item>
+						<textField binding="name">
+							<onChangedHandlers>
+								<setInvisible binding="runHuman" invisible="persisted" />
+							</onChangedHandlers>
+						</textField>
+					</item>
+				</row>
+				<row>
+					<item>
+						<checkBox binding="runHuman" triState="false" invisible="notPersisted">
+							<onChangedHandlers>
+								<server action="NoteSelection" />
+							</onChangedHandlers>
+						</checkBox>
+					</item>
+				</row>
+				<row>
+					<item>
+						<spinner binding="selectedCount" enabled="false" />
+					</item>
+				</row>
+			</form>
+			<actions>
+				<defaults />
+				<action className="NoteSelection" displayName="Note Selection" inActionPanel="false" />
+			</actions>
+			""";
+
+	/**
+	 * The agent grid fixture's view: Run Human is disabled while the fixture is not saved and runs a server action when
+	 * changed; Name's change handler enables it while the fixture is not saved.
+	 */
+	private static final String ENABLED_HANDLER_VIEW = """
+			<form>
+				<column />
+				<row>
+					<item>
+						<textField binding="name">
+							<onChangedHandlers>
+								<setDisabled binding="runHuman" disabled="persisted" />
+							</onChangedHandlers>
+						</textField>
+					</item>
+				</row>
+				<row>
+					<item>
+						<checkBox binding="runHuman" triState="false" enabled="persisted">
+							<onChangedHandlers>
+								<server action="NoteSelection" />
+							</onChangedHandlers>
+						</checkBox>
+					</item>
+				</row>
+				<row>
+					<item>
+						<spinner binding="selectedCount" enabled="false" />
+					</item>
+				</row>
+			</form>
+			<actions>
+				<defaults />
+				<action className="NoteSelection" displayName="Note Selection" inActionPanel="false" />
+			</actions>
+			""";
+
+	/** A conditions fixture row's view: Text disables Flag while the row is not saved. */
+	private static final String ROW_SNAPSHOT_VIEW = """
+			<form>
+				<column />
+				<row>
+					<item>
+						<textField binding="text">
+							<onChangedHandlers>
+								<setDisabled binding="flag" disabled="notPersisted" />
+							</onChangedHandlers>
+						</textField>
+					</item>
+				</row>
+				<row>
+					<item>
+						<checkBox binding="flag" triState="false" />
+					</item>
+				</row>
+			</form>
+			<actions>
+				<defaults />
+			</actions>
+			""";
+
+	/** A category's view: Name disables Taxable while the category is not saved; a list grid continues. */
+	private static final String CATEGORY_SNAPSHOT_VIEW = """
+			<form>
+				<column />
+				<row>
+					<item>
+						<textField binding="name">
+							<onChangedHandlers>
+								<setDisabled binding="taxable" disabled="notPersisted" />
+							</onChangedHandlers>
+						</textField>
+					</item>
+				</row>
+				<row>
+					<item>
+						<checkBox binding="taxable" triState="false" />
+					</item>
+				</row>
+			</form>
+			<listGrid query="qAgentFixtureCategories" title="Categories" continueConversation="true" />
 			<actions>
 				<defaults />
 			</actions>
@@ -490,6 +688,141 @@ class AgentClientOnlyH2Test extends AbstractSkyveTest {
 	}
 
 	/**
+	 * A {@code toggleDisabled} or a {@code setDisabled} that enables a field its own condition disables lets the agent
+	 * set it, and the save stores it, as SmartClient's server takes every client-only action's target whatever its own
+	 * condition says ({@code ViewJSONManipulator}).
+	 */
+	@Test
+	void anActionEnablesAFieldItsConditionDisablesForASet() {
+		ProvidedRepository original = AgentFixtures.spyRepository();
+		try {
+			List<Executable> checks = new ArrayList<>();
+			enabledByTheBrowser(checks, TOGGLE_ENABLED_VIEW, "toggleDisabled");
+			enabledByTheBrowser(checks, SET_ENABLED_VIEW, "setDisabled");
+			assertAll(checks);
+		}
+		finally {
+			ProvidedRepositoryFactory.set(original);
+		}
+	}
+
+	/**
+	 * A {@code toggleVisibility} that shows a field its own condition hides puts it in the observation with its value,
+	 * and lets the agent get and set it, as SmartClient's server sends and takes every client-only action's target
+	 * whatever its own condition says ({@code ViewJSONManipulator}).
+	 */
+	@Test
+	void anActionShowsAFieldItsConditionHidesForAGetAndASet() {
+		ProvidedRepository original = AgentFixtures.spyRepository();
+		try {
+			AgentFixtures.substituteView(c, KITCHEN_SINK, GRID_FIXTURE, TOGGLE_SHOWN_VIEW);
+			String lockRows = AgentGridFixture.lockRowsPropertyName;
+			AgentGridFixture fixture = AgentGridFixture.newInstance();
+			fixture.setName("Hidden " + System.nanoTime());
+			fixture.setLockRows(Boolean.TRUE);
+			String bizId = AgentFixtures.commit(fixture).getBizId();
+			Map<String, Object> opened = ok(client.open(AgentConversationClient.open(KITCHEN_SINK, GRID_FIXTURE, bizId)));
+			AgentAnswer before = client.get(c(opened), lockRows);
+			Map<String, Object> shown = ok(client.set(c(opened), AgentGridFixture.namePropertyName, "Shown"));
+			Map<String, Object> got = ok(client.get(c(shown), lockRows));
+			Map<String, Object> set = ok(client.set(c(shown), lockRows, Boolean.FALSE));
+			assertAll(() -> assertNull(field(opened, lockRows), "hidden by its condition"),
+						() -> assertRefused(before, "invisible"),
+						() -> assertEquals(List.of(entry(lockRows, null, Boolean.FALSE)), shown.get(AgentTools.CLIENT_OVERRIDES_KEY)),
+						() -> assertEquals(Boolean.TRUE, value(shown, lockRows), "shown, with its value"),
+						() -> assertEquals(Boolean.TRUE, got.get(AgentTools.VALUE_KEY)),
+						() -> assertEquals(Boolean.FALSE, value(set, lockRows), "set"));
+		}
+		finally {
+			ProvidedRepositoryFactory.set(original);
+		}
+	}
+
+	/**
+	 * A {@code setInvisible} that shows a field its own condition hides lets the agent see it, but not run its
+	 * {@code <server>} change handler, which SmartClient's server refuses ({@code ActionAvailability} counts a handler
+	 * only on a widget its own conditions show): the set is refused {@code actionNotOffered}, and neither the value nor
+	 * the action's change is kept.
+	 */
+	@Test
+	void aServerHandlerOfAFieldAnActionShowsDoesNotRun() {
+		ProvidedRepository original = AgentFixtures.spyRepository();
+		try {
+			AgentFixtures.substituteView(c, KITCHEN_SINK, GRID_FIXTURE, SHOWN_HANDLER_VIEW);
+			String runHuman = AgentGridFixture.runHumanPropertyName;
+			String conversation = client.conversation(GRID_FIXTURE);
+			AgentAnswer before = client.set(conversation, runHuman, Boolean.TRUE);
+			Map<String, Object> shown = ok(client.set(conversation, AgentGridFixture.namePropertyName, "Shown"));
+			AgentAnswer after = client.set(c(shown), runHuman, Boolean.TRUE);
+			Map<String, Object> last = ok(client.observe(c(shown)));
+			assertAll(() -> assertRefused(before, "invisible"),
+						() -> assertEquals(List.of(entry(runHuman, null, Boolean.FALSE)), shown.get(AgentTools.CLIENT_OVERRIDES_KEY)),
+						() -> assertRefused(after, AgentRefusal.ACTION_NOT_OFFERED),
+						() -> assertEquals(List.of(entry(runHuman, null, Boolean.FALSE)), last.get(AgentTools.CLIENT_OVERRIDES_KEY),
+											"no server answer"),
+						() -> assertNull(value(last, runHuman), "the value is not kept"),
+						() -> assertEquals(Integer.valueOf(0), value(last, AgentGridFixture.selectedCountPropertyName), "Note Selection did not run"));
+		}
+		finally {
+			ProvidedRepositoryFactory.set(original);
+		}
+	}
+
+	/**
+	 * A {@code setDisabled} that enables a field its own condition disables, on a widget the server shows, lets the
+	 * agent set it and run its {@code <server>} change handler, as SmartClient's server takes the value and offers the
+	 * handler of a visible widget, enabled or not ({@code ActionAvailability}).
+	 */
+	@Test
+	void aServerHandlerOfAFieldAnActionEnablesRuns() {
+		ProvidedRepository original = AgentFixtures.spyRepository();
+		try {
+			AgentFixtures.substituteView(c, KITCHEN_SINK, GRID_FIXTURE, ENABLED_HANDLER_VIEW);
+			String runHuman = AgentGridFixture.runHumanPropertyName;
+			String conversation = client.conversation(GRID_FIXTURE);
+			AgentAnswer before = client.set(conversation, runHuman, Boolean.TRUE);
+			Map<String, Object> enabled = ok(client.set(conversation, AgentGridFixture.namePropertyName, "Enabled"));
+			Map<String, Object> ran = ok(client.set(c(enabled), runHuman, Boolean.TRUE));
+			assertAll(() -> assertRefused(before, "disabled"),
+						() -> assertEquals(List.of(entry(runHuman, Boolean.FALSE, null)), enabled.get(AgentTools.CLIENT_OVERRIDES_KEY)),
+						() -> assertEquals(Boolean.TRUE, value(ran, runHuman)),
+						() -> assertEquals(Integer.valueOf(1), value(ran, AgentGridFixture.selectedCountPropertyName), "Note Selection ran"),
+						() -> assertNull(ran.get(AgentTools.CLIENT_OVERRIDES_KEY), "its answer forgot the record"));
+		}
+		finally {
+			ProvidedRepositoryFactory.set(original);
+		}
+	}
+
+	/**
+	 * A zoomed row's frame and a list grid's record opened in the conversation each take their view's conditions at the
+	 * zoom in, which a {@code setDisabled} then reads: a new row is not saved, and the listed category is.
+	 */
+	@Test
+	void aNewFramesActionsReadItsFirstAnswer() {
+		ProvidedRepository original = AgentFixtures.spyRepository();
+		try {
+			AgentFixtures.substituteView(c, KITCHEN_SINK, ConditionsFixtureRow.DOCUMENT_NAME, ROW_SNAPSHOT_VIEW);
+			AgentFixtures.substituteView(c, KITCHEN_SINK, GRID_FIXTURE, GRID_VIEW);
+			AgentFixtures.substituteView(c, KITCHEN_SINK, AgentFixtureCategory.DOCUMENT_NAME, CATEGORY_SNAPSHOT_VIEW);
+			Map<String, Object> zoomed = ok(add(client.conversation(CONDITIONS), "dataGrid1"));
+			AgentAnswer row = client.set(c(zoomed), ConditionsFixtureRow.textPropertyName, "t");
+			String categoryName = "Snapshot " + System.nanoTime();
+			String listed = category(categoryName, AgentFixtureCategory.Kind.travel, true, true).getBizId();
+			String below = c(ok(client.call(AgentTools.SAVE, args(client.setOk(client.conversation(GRID_FIXTURE), AgentGridFixture.namePropertyName, "Snapshot")))));
+			Map<String, Object> opened = ok(zoomIn(below, CATEGORIES, listed));
+			AgentAnswer category = client.set(c(opened), AgentFixtureCategory.namePropertyName, categoryName);
+			assertAll(() -> assertEquals(List.of(entry(ConditionsFixtureRow.flagPropertyName, Boolean.TRUE, null)),
+											ok(row).get(AgentTools.CLIENT_OVERRIDES_KEY), "a new row"),
+						() -> assertEquals(List.of(entry(AgentFixtureCategory.taxablePropertyName, Boolean.FALSE, null)),
+											ok(category).get(AgentTools.CLIENT_OVERRIDES_KEY), "a saved category"));
+		}
+		finally {
+			ProvidedRepositoryFactory.set(original);
+		}
+	}
+
+	/**
 	 * Run Human's and Run Never's handlers each hold a {@code setDisabled} before their server action: Run Human is
 	 * still held for the person, and once confirmed its server action's answer leaves Lock Rows as its own (enabled,
 	 * though Lock Rows is set, which the {@code setDisabled} reads); Run Never is still refused, and runs nothing.
@@ -516,6 +849,32 @@ class AgentClientOnlyH2Test extends AbstractSkyveTest {
 	}
 
 	// harness
+
+	/**
+	 * Adds the checks that a view's client-only action enabling Lock Rows, which its own condition disables, enables it
+	 * for the agent: refused before the action, then listed as enabled, set, and stored by the save.
+	 *
+	 * @param checks the checks to add to
+	 * @param view the agent grid fixture's view
+	 * @param action the action's name, for the messages
+	 */
+	private void enabledByTheBrowser(List<Executable> checks, String view, String action) {
+		AgentFixtures.substituteView(c, KITCHEN_SINK, GRID_FIXTURE, view);
+		String lockRows = AgentGridFixture.lockRowsPropertyName;
+		String conversation = client.conversation(GRID_FIXTURE);
+		AgentAnswer before = client.set(conversation, lockRows, Boolean.TRUE);
+		Map<String, Object> enabled = ok(client.set(conversation, AgentGridFixture.namePropertyName, "Enabled " + System.nanoTime()));
+		Map<String, Object> set = ok(client.set(c(enabled), lockRows, Boolean.TRUE));
+		Map<String, Object> saved = ok(client.call(AgentTools.SAVE, args(c(set))));
+		AbstractPersistence persistence = AbstractPersistence.get();
+		persistence.evictAllCached();
+		AgentGridFixture stored = persistence.retrieve(KITCHEN_SINK, GRID_FIXTURE, (String) saved.get(Bean.DOCUMENT_ID));
+		checks.add(() -> assertRefused(before, "disabled"));
+		checks.add(() -> assertEquals(List.of(entry(lockRows, Boolean.FALSE, null)), enabled.get(AgentTools.CLIENT_OVERRIDES_KEY), action));
+		checks.add(() -> assertEquals(Boolean.FALSE, field(enabled, lockRows).get(AgentTools.DISABLED_KEY), action + ": enabled"));
+		checks.add(() -> assertEquals(Boolean.TRUE, value(set, lockRows), action + ": set"));
+		checks.add(() -> assertEquals(Boolean.TRUE, Objects.requireNonNull(stored, action).getLockRows(), action + ": stored"));
+	}
 
 	/**
 	 * Flips Event Target with Choice's toggles, from enabled and shown (as every handler below leaves it, and as a server

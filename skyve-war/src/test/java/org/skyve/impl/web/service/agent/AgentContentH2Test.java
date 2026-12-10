@@ -462,15 +462,17 @@ class AgentContentH2Test extends AbstractSkyveTest {
 	}
 
 	/**
-	 * Access to a field's content in the user's UX/UIs ({@code UserAccess.content}) is needed to attach and to download,
-	 * as the content servlet and the browser's upload page need it; it is checked before the file, so a user without it
-	 * learns nothing of the file's checks (a blocked name is refused security).
+	 * Access to a field's content in the agent UX/UI ({@code UserAccess.content}) is needed to attach and to download,
+	 * as the content servlet and the browser's upload page need it in theirs: an access the user has only in other
+	 * UX/UIs does not do. It is checked before the file, so a user without it learns nothing of the
+	 * file's checks (a blocked name is refused security).
 	 */
 	@Test
 	void contentAccessTheUserLacksIsRefusedOnAttachAndDownload() {
 		String conversation = c(ok(client.attach(client.conversation(UPLOAD), LINK, "receipt.pdf", PDF, bytes(10))));
 		User restricted = spy(client.principal().user());
-		doReturn(Boolean.FALSE).when(restricted).canAccess(argThat((UserAccess access) -> (access != null) && access.isContent()));
+		doReturn(Boolean.FALSE).when(restricted).canAccess(argThat((UserAccess access) -> (access != null) && access.isContent()), eq(UxUi.AGENT_NAME));
+		doReturn(Boolean.TRUE).when(restricted).canAccess(argThat((UserAccess access) -> (access != null) && access.isContent()));
 		client.actAs(restricted);
 		int before = storedFiles();
 

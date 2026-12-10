@@ -815,8 +815,9 @@ class ViewGuardTest {
 	}
 
 	/**
-	 * A forced state stands in for the field's own condition in both directions, and an enclosing container still hides
-	 * or disables it; a binding with no forced state, or a guard with no record, follows its conditions.
+	 * A forced state stands in for the field's own condition in both directions, as SmartClient's server takes and sends
+	 * every client-only action's target, and an enclosing container still hides or disables it; a binding with no forced
+	 * state, or a guard with no record, follows its conditions.
 	 */
 	@Test
 	void aForcedStateStandsInForTheFieldsOwnCondition() {
@@ -840,6 +841,7 @@ class ViewGuardTest {
 					() -> assertEquals(Refusal.INVISIBLE, forced.refuseSet(false)),
 					() -> assertTrue(revealed.isVisible(), "forced shown over its condition"),
 					() -> assertTrue(revealed.isEnabled(), "forced enabled over its condition"),
+					() -> assertNull(revealed.refuseSet(false), "set over its condition"),
 					() -> assertFalse(inHiddenForm.isVisible(), "its form still hides it"),
 					() -> assertFalse(inHiddenForm.isEnabled(), "its form still disables it"),
 					() -> assertTrue(unforced.isVisible()),

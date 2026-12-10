@@ -1772,7 +1772,8 @@ what the view shows the user and lets the user change, and runs only the actions
   upload that is never saved. `set` of a content field takes only null, to clear it. `download` answers a content
   field's file, up to 1 MiB: a PNG, JPEG, GIF or WebP image whose bytes are that image as an image, a text, JSON, XML or
   CSV file in UTF-8 as text, and any other file as bytes; for a user with access to the field's content and the file
-  (`UserAccess.content` and `canAccessContent`; unlike the content servlet, a user who may search content is not let
+  (`UserAccess.content` in the `agent` UX/UI,
+  and `canAccessContent`; unlike the content servlet, a user who may search content is not let
   through without access to the field). A signature (`contentSignature`) is refused `notForAgents`, to attach and to
   clear: only a person signs. A content field marked `editable="false"` is now disabled for agents, as both browsers
   render it.
@@ -2094,9 +2095,13 @@ changing what the page shows until the server next answers the view. The agent s
 where it refused them before (`clientOnlyHandler` is gone):
 
 - a handler's client-only actions change the view the agent observes: a field they hide leaves the observation (and
-  is refused to `set` as `invisible`), one they disable is refused as `disabled`; the observation lists what they
-  changed under `clientOverrides` (`[{"binding": "...", "disabled": true, "invisible": false}]`, each state only when
-  an action set it), and leaves the key out when nothing is changed;
+  is refused to `set` or `get` as `invisible`), one they disable is refused as `disabled`, and one they show or enable
+  can be read and set whatever its own condition, as SmartClient's server sends and takes every client-only action's
+  target; the observation lists what they changed under `clientOverrides`
+  (`[{"binding": "...", "disabled": true, "invisible": false}]`, each state only when an action set it), and leaves
+  the key out when nothing is changed;
+- a `<server>` handler on a widget that only such an action shows is refused `actionNotOffered`, as SmartClient's
+  server refuses it (the view offers no trigger for it);
 - a condition they read is taken as it was at the view's last server answer, not as the record is now, as in the
   browser (a value set since, with no rerender, does not count yet);
 - a toggle flips what the widget shows now, whatever set it;
@@ -2116,9 +2121,10 @@ out's answer to undo; the agent service does the same.
 - A `listMembership` or `checkMembership` is set with `members`, a list of bizIds, in place of `value`
   (`{"binding": "roles", "members": ["...", "..."]}`, at most 500): each must already be a member or be one of the
   widget's candidates (the collection's domain values, as the browser lists them), else the call is refused
-  `notOffered`; an empty list removes every member. An ordered collection takes the order given; an unordered one keeps
-  its members where they are and adds the new ones. The observation's field lists the `members` and the candidates as
-  `options`; `get` of a collection is refused, pointing at the observation.
+  `notOffered`; an empty list removes every member. A new member needs read access to the members' document, as a
+  lookup's value does (`security`). An ordered collection takes the order given; an unordered one keeps its members
+  where they are and adds the new ones. The observation's field lists the `members` and the candidates as `options`
+  (none when the user cannot read them); `get` of a collection is refused, pointing at the observation.
 - A geometry is set and read as WKT (`"POINT (1 2)"`), through the attribute's converter; malformed WKT is refused
   `typeMismatch`.
 - The observation's `display` lists the view's visible blurbs, labels, links and progress bars, in view order, as

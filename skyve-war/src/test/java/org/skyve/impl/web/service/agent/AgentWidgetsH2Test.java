@@ -6,6 +6,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.spy;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.AGENT_USER;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.KITCHEN_SINK;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.args;
@@ -27,9 +30,12 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.skyve.agent.AgentAnswer;
+import org.skyve.agent.AgentPrincipal;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
+import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
+import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.repository.ProvidedRepository;
 
 import modules.kitchensink.domain.ConditionsFixture;
@@ -128,6 +134,38 @@ class AgentWidgetsH2Test extends AbstractSkyveTest {
 					() -> assertEquals(List.of(), field(emptied, LIST_MEMBERSHIP).get(AgentTools.MEMBERS_KEY)),
 					() -> assertEquals(List.of(second), field(checked, CHECK_MEMBERSHIP).get(AgentTools.MEMBERS_KEY)),
 					() -> assertEquals(List.of(), field(cleared, CHECK_MEMBERSHIP).get(AgentTools.MEMBERS_KEY), "a null value clears it"));
+	}
+
+	/**
+	 * A membership's candidates need read access to their document, as a lookup's do: for a user who cannot read it, the
+	 * field lists its members but no candidates, a set that keeps only current members works, and one that adds a member
+	 * is refused, as is the lookup's set.
+	 */
+	@Test
+	void aMembershipsCandidatesNeedReadAccess() {
+		String first = lookupValue("Readable");
+		String second = lookupValue("Unreadable");
+		String conversation = c(ok(members(client.conversation(CONDITIONS), LIST_MEMBERSHIP, List.of(first))));
+		AgentPrincipal agent = client.principal();
+		UserImpl noRead = spy((UserImpl) agent.user());
+		doAnswer(invocation -> {
+			Document document = invocation.getArgument(0);
+			return LookupDescription.DOCUMENT_NAME.equals(document.getName()) ? Boolean.FALSE : invocation.callRealMethod();
+		}).when(noRead).canReadDocument(any(Document.class));
+		client.actAs(new AgentPrincipal(noRead, agent.key(), agent.actedBy(), agent.scopes()));
+
+		Map<String, Object> observed = ok(client.observe(conversation));
+		Map<String, Object> kept = ok(members(conversation, LIST_MEMBERSHIP, List.of()));
+		AgentAnswer added = members(c(kept), LIST_MEMBERSHIP, List.of(second));
+		AgentAnswer lookup = client.set(c(kept), "lookupDescription1", second);
+
+		Map<String, Object> membership = field(observed, LIST_MEMBERSHIP);
+		assertNotNull(membership, LIST_MEMBERSHIP);
+		assertAll(() -> assertEquals(List.of(first), membership.get(AgentTools.MEMBERS_KEY)),
+					() -> assertEquals(List.of(), membership.get(AgentTools.OPTIONS_KEY), "no candidates"),
+					() -> assertEquals(List.of(), field(kept, LIST_MEMBERSHIP).get(AgentTools.MEMBERS_KEY), "a removal needs no candidate"),
+					() -> assertRefused(added, AgentRefusal.SECURITY),
+					() -> assertRefused(lookup, AgentRefusal.SECURITY));
 	}
 
 	/**

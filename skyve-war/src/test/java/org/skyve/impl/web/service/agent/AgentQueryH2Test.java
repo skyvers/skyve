@@ -29,6 +29,8 @@ import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
+import org.locationtech.jts.io.ParseException;
+import org.locationtech.jts.io.WKTReader;
 import org.skyve.agent.AgentAnswer;
 import org.skyve.agent.AgentPrincipal;
 import org.skyve.domain.types.DateOnly;
@@ -111,12 +113,13 @@ class AgentQueryH2Test extends AbstractH2TestTruncate {
 	}
 
 	@Test
-	void eachFilterOperatorSelectsItsRows() {
+	void eachFilterOperatorSelectsItsRows() throws ParseException {
 		AgentPrincipal dev = principal(commit(user("devUser", DEV)));
 		commit(listAttributes("alpha", 1));
 		commit(listAttributes("beta", 2));
 		ListAttributes gamma = listAttributes("gamma", 3);
 		gamma.setMemo(null);
+		gamma.setGeometry(new WKTReader().read("POINT (1 2)"));
 		commit(gamma);
 
 		assertAll(() -> assertEquals(List.of("beta"), texts(dev, filter("text", "equals", "beta"))),
@@ -133,6 +136,7 @@ class AgentQueryH2Test extends AbstractH2TestTruncate {
 					() -> assertEquals(List.of("gamma"), texts(dev, filter("memo", "null", null))),
 					() -> assertEquals(List.of("alpha", "beta"), texts(dev, filter("memo", "notNull", null))),
 					() -> assertEquals(List.of("beta"), texts(dev, filter("constantEnum", "equals", "two"))),
+					() -> assertEquals(List.of("gamma"), texts(dev, filter("geometry", "equals", "POINT (1 2)"))),
 					() -> assertEquals(List.of("alpha", "beta"), texts(dev, filter("decimal2", "lessThan", "2.50"))),
 					() -> assertEquals(List.of("beta", "gamma"), texts(dev, filter("date", "greaterThanOrEqualTo", "2026-01-02"))),
 					() -> assertEquals(List.of("alpha", "beta", "gamma"), texts(dev, new ArrayList<>())));
@@ -145,6 +149,7 @@ class AgentQueryH2Test extends AbstractH2TestTruncate {
 		assertAll(() -> assertRefusedFilter(dev, AgentRefusal.BAD_REQUEST, filter("text", "like", "a")),
 					() -> assertRefusedFilter(dev, AgentRefusal.BAD_REQUEST, filter("booleanFlag", "greaterThan", Boolean.TRUE)),
 					() -> assertRefusedFilter(dev, AgentRefusal.BAD_REQUEST, filter("constantEnum", "lessThan", "two")),
+					() -> assertRefusedFilter(dev, AgentRefusal.BAD_REQUEST, filter("geometry", "greaterThan", "POINT (1 2)")),
 					() -> assertRefusedFilter(dev, AgentRefusal.BAD_REQUEST, filter("normalInteger", "contains", Long.valueOf(1))),
 					() -> assertRefusedFilter(dev, AgentRefusal.BAD_REQUEST, filter("memo", "null", "x")),
 					() -> assertRefusedFilter(dev, AgentRefusal.BAD_REQUEST, filter("text", "equals", null)),
