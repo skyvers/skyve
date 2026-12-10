@@ -50,7 +50,7 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 	/** A step with no meaning without a browser. */
 	private static final String BROWSER_ONLY = "browser only: no meaning without a browser";
 	/** A step the engine has no operation for yet. */
-	private static final String NO_OPERATION = "2b/2c: the engine has no operation for it yet";
+	private static final String NO_OPERATION = "2c: the engine has no operation for it yet";
 
 	/** Why each kind of step is not yet supported, by op-code. */
 	private static final Map<String, String> NOT_YET_BY_OP_CODE = Map.<String, String> ofEntries(
@@ -66,7 +66,7 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 			entry("tabSelect", "2c: the agent view shows every tab's fields; no tab to select"),
 			entry("testWidget", "2c: the observation's visible and disabled state is not mapped yet"),
 			entry("testMenu", "2c: an agent has no menu"),
-			entry("upload", "2b: content (attach)"),
+			entry("upload", "an upload action's file: no tool runs an upload action (attach sets a content field, the binding form)"),
 			entry("testDataEnter", NO_OPERATION),
 			entry("listGridFilter", "2c: list filters through rows or query"),
 			entry("listGridSort", "2c: list sorts through rows or query"),
@@ -97,9 +97,12 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 	/** A step after a row move the engine has no operation for. */
 	private static final Why AFTER_A_MOVE = new Why("names a row by the order the dataGridMove before it makes, which is not yet supported",
 												"has no row containing");
-	/** A check of what an upload did, when the upload is not yet supported. */
-	private static final Why AFTER_UPLOAD = new Why("checks what the upload before it did, which is not yet supported (2b: content)",
+	/** A check of what an upload action did, which the engine cannot run. */
+	private static final Why AFTER_UPLOAD = new Why("checks what the upload action before it did, which no tool runs (attach sets a content field only)",
 												"<test\\w+ .*: expected");
+	/** An upload to a content field of a record the user may not create, which attach refuses and a browser takes. */
+	private static final Why ATTACH_NEEDS_SAVE = new Why("difference: attach needs the right to save the record (create, for a new or transient one) and no role may create a KitchenSink; a browser's upload does not ask",
+												"the engine refused: security: \\w+ does not have access to create this data");
 	/** A Remove declined, which the engine does not ask about. */
 	private static final Why REMOVE_ASKS_NOTHING = new Why("difference: a browser's Remove asks first and the engine's holds nothing, so there is no confirmation to decline: the row was removed",
 												"Nothing was held or asked for <remove/> to decline");
@@ -255,6 +258,8 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 	private static final Map<String, Why> SC_NOT_PASSING = Map.<String, Why> ofEntries(
 			entry("A tree and a calendar #4", AFTER_UNSUPPORTED),
 			entry("A tree and a calendar #7", AFTER_UNSUPPORTED),
+			entry("Widgets #53", ATTACH_NEEDS_SAVE),
+			entry("Widgets #54", ATTACH_NEEDS_SAVE),
 			entry("Windows, back, refresh and list grid tools #6", AFTER_A_LIST_TOOL),
 			entry("Windows, back, refresh and list grid tools #11", AFTER_A_LINK),
 			entry("Actions Fixture: a refused upload, a link in a row, a cell and the title #6", AFTER_UNSUPPORTED),
@@ -411,6 +416,6 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 	void theSmartClientScriptsStepsPassOrAreNamed() {
 		EngineRun run = engineResource(SC);
 		assertAll(() -> assertNamed(run, SC_NOT_PASSING, SC_OP_CODES, SC_ENDS),
-					() -> assertEquals(List.of(Integer.valueOf(278), Integer.valueOf(10), Integer.valueOf(70), Integer.valueOf(78)), counts(run), run.table()));
+					() -> assertEquals(List.of(Integer.valueOf(279), Integer.valueOf(12), Integer.valueOf(67), Integer.valueOf(78)), counts(run), run.table()));
 	}
 }

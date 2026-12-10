@@ -248,7 +248,7 @@ class AgentContentH2Test extends AbstractSkyveTest {
 					() -> assertEquals(file, observed, "only the name, type and size"),
 					() -> assertEquals(file, got),
 					() -> assertTrue(storedFiles() > before, "stored"),
-					() -> assertEquals(LINK, downloaded.get(AgentContent.BINDING_KEY)),
+					() -> assertEquals(LINK, downloaded.get(AgentTools.BINDING_KEY)),
 					() -> assertEquals("receipt.pdf", downloaded.get(AgentContent.FILE_NAME_KEY)),
 					() -> assertEquals(PDF, downloaded.get(AgentContent.CONTENT_TYPE_KEY)),
 					() -> assertEquals(Long.valueOf(bytes.length), downloaded.get(AgentContent.SIZE_KEY)),

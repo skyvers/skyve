@@ -6,6 +6,7 @@ import java.util.Objects;
 import org.skyve.impl.metadata.view.widget.bound.input.ContentCapture;
 import org.skyve.impl.metadata.view.widget.bound.input.ContentDisplay;
 import org.skyve.impl.util.UtilImpl;
+import org.skyve.impl.web.content.UploadCategory;
 import org.skyve.metadata.view.TextOutput.Sanitisation;
 import org.skyve.util.OWASP;
 
@@ -85,32 +86,6 @@ public final class UnifiedUploadState implements Serializable{
 		 * Multiple valid upload choices are available.
 		 */
 		mixed
-	}
-
-	/**
-	 * Upload configuration bucket.
-	 */
-	@SuppressWarnings("java:S115") // Values intentionally match lower-case upload configuration keys.
-	public enum UploadCategory {
-		/**
-		 * Action-file upload configuration.
-		 */
-		file,
-
-		/**
-		 * Managed-content upload configuration.
-		 */
-		content,
-
-		/**
-		 * Image upload/crop/camera configuration.
-		 */
-		image,
-
-		/**
-		 * Video upload/capture configuration.
-		 */
-		video
 	}
 
 	private final UploadKind uploadKind;

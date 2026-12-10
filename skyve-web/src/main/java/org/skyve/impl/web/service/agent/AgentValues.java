@@ -66,9 +66,7 @@ public final class AgentValues {
 	 *
 	 * @param id the stored content's id; never {@code null}
 	 */
-	record ContentId(@Nonnull String id) {
-		// a value only
-	}
+	record ContentId(@Nonnull String id) {}
 
 	/**
 	 * Prevents instances: the conversions are static.

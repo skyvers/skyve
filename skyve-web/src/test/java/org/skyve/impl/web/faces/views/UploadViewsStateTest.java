@@ -51,8 +51,9 @@ import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.sail.mock.MockWebContext;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.web.RequestUxUiSelectionTestUtil;
+import org.skyve.impl.web.content.UploadCategory;
+import org.skyve.impl.web.content.UploadChecks;
 import org.skyve.impl.web.faces.views.UnifiedUploadState.UploadAffordance;
-import org.skyve.impl.web.faces.views.UnifiedUploadState.UploadCategory;
 import org.skyve.impl.web.faces.views.UnifiedUploadState.UploadKind;
 import org.skyve.impl.web.faces.views.UnifiedUploadState.UploadMode;
 import org.skyve.impl.metadata.customer.CustomerImpl;
@@ -221,7 +222,7 @@ class UploadViewsStateTest {
 		assertEquals("contentId", view.getContentBinding());
 		assertFalse(view.isCanAccess());
 		assertEquals(UtilImpl.UPLOADS_IMAGE_WHITELIST_REGEX, view.getWhitelistRegex());
-		assertEquals(UtilImpl.UPLOADS_IMAGE_MAXIMUM_SIZE_IN_MB * AbstractUploadView.MB_IN_BYTES,
+		assertEquals(UtilImpl.UPLOADS_IMAGE_MAXIMUM_SIZE_IN_MB * UploadChecks.MB_IN_BYTES,
 					 view.getMaximumSizeInBytes());
 	}
 
@@ -250,7 +251,7 @@ class UploadViewsStateTest {
 		assertEquals("image/*", view.getAccept());
 		assertNull(view.getCaptureHint());
 		assertEquals(UtilImpl.UPLOADS_IMAGE_WHITELIST_REGEX, view.getWhitelistRegex());
-		assertEquals(UtilImpl.UPLOADS_IMAGE_MAXIMUM_SIZE_IN_MB * AbstractUploadView.MB_IN_BYTES,
+		assertEquals(UtilImpl.UPLOADS_IMAGE_MAXIMUM_SIZE_IN_MB * UploadChecks.MB_IN_BYTES,
 					 view.getMaximumSizeInBytes());
 	}
 
@@ -280,7 +281,7 @@ class UploadViewsStateTest {
 		assertEquals("image/*", view.getAccept());
 		assertEquals("environment", view.getCaptureHint());
 		assertEquals(UtilImpl.UPLOADS_IMAGE_WHITELIST_REGEX, view.getWhitelistRegex());
-		assertEquals(UtilImpl.UPLOADS_IMAGE_MAXIMUM_SIZE_IN_MB * AbstractUploadView.MB_IN_BYTES,
+		assertEquals(UtilImpl.UPLOADS_IMAGE_MAXIMUM_SIZE_IN_MB * UploadChecks.MB_IN_BYTES,
 					 view.getMaximumSizeInBytes());
 	}
 
@@ -311,7 +312,7 @@ class UploadViewsStateTest {
 		assertEquals("video/*", view.getAccept());
 		assertEquals("camcorder", view.getCaptureHint());
 		assertEquals(UtilImpl.UPLOADS_VIDEO_WHITELIST_REGEX, view.getWhitelistRegex());
-		assertEquals(UtilImpl.UPLOADS_VIDEO_MAXIMUM_SIZE_IN_MB * AbstractUploadView.MB_IN_BYTES,
+		assertEquals(UtilImpl.UPLOADS_VIDEO_MAXIMUM_SIZE_IN_MB * UploadChecks.MB_IN_BYTES,
 					 view.getMaximumSizeInBytes());
 	}
 
@@ -340,7 +341,7 @@ class UploadViewsStateTest {
 		assertNull(view.getAccept());
 		assertNull(view.getCaptureHint());
 		assertEquals(UtilImpl.UPLOADS_CONTENT_WHITELIST_REGEX, view.getWhitelistRegex());
-		assertEquals(UtilImpl.UPLOADS_CONTENT_MAXIMUM_SIZE_IN_MB * AbstractUploadView.MB_IN_BYTES,
+		assertEquals(UtilImpl.UPLOADS_CONTENT_MAXIMUM_SIZE_IN_MB * UploadChecks.MB_IN_BYTES,
 					 view.getMaximumSizeInBytes());
 	}
 
@@ -371,7 +372,7 @@ class UploadViewsStateTest {
 		assertNull(view.getAccept());
 		assertNull(view.getCaptureHint());
 		assertEquals(UtilImpl.UPLOADS_CONTENT_WHITELIST_REGEX, view.getWhitelistRegex());
-		assertEquals(UtilImpl.UPLOADS_CONTENT_MAXIMUM_SIZE_IN_MB * AbstractUploadView.MB_IN_BYTES,
+		assertEquals(UtilImpl.UPLOADS_CONTENT_MAXIMUM_SIZE_IN_MB * UploadChecks.MB_IN_BYTES,
 					 view.getMaximumSizeInBytes());
 	}
 
@@ -403,9 +404,9 @@ class UploadViewsStateTest {
 		assertNull(view.getAccept());
 		assertNull(view.getCaptureHint());
 		assertEquals(UtilImpl.UPLOADS_CONTENT_WHITELIST_REGEX, view.getWhitelistRegex());
-		assertEquals(UtilImpl.UPLOADS_CONTENT_MAXIMUM_SIZE_IN_MB * AbstractUploadView.MB_IN_BYTES,
+		assertEquals(UtilImpl.UPLOADS_CONTENT_MAXIMUM_SIZE_IN_MB * UploadChecks.MB_IN_BYTES,
 					 view.getMaximumSizeInBytes());
-		assertEquals(UtilImpl.UPLOADS_IMAGE_MAXIMUM_SIZE_IN_MB * AbstractUploadView.MB_IN_BYTES,
+		assertEquals(UtilImpl.UPLOADS_IMAGE_MAXIMUM_SIZE_IN_MB * UploadChecks.MB_IN_BYTES,
 					 view.getCameraMaximumSizeInBytes());
 	}
 
@@ -433,7 +434,7 @@ class UploadViewsStateTest {
 		assertEquals("image/*", view.getAccept());
 		assertEquals("environment", view.getCaptureHint());
 		assertEquals(UtilImpl.UPLOADS_IMAGE_WHITELIST_REGEX, view.getWhitelistRegex());
-		assertEquals(UtilImpl.UPLOADS_IMAGE_MAXIMUM_SIZE_IN_MB * AbstractUploadView.MB_IN_BYTES,
+		assertEquals(UtilImpl.UPLOADS_IMAGE_MAXIMUM_SIZE_IN_MB * UploadChecks.MB_IN_BYTES,
 					 view.getMaximumSizeInBytes());
 	}
 
@@ -461,7 +462,7 @@ class UploadViewsStateTest {
 		assertEquals("video/*", view.getAccept());
 		assertEquals("camcorder", view.getCaptureHint());
 		assertEquals(UtilImpl.UPLOADS_VIDEO_WHITELIST_REGEX, view.getWhitelistRegex());
-		assertEquals(UtilImpl.UPLOADS_VIDEO_MAXIMUM_SIZE_IN_MB * AbstractUploadView.MB_IN_BYTES,
+		assertEquals(UtilImpl.UPLOADS_VIDEO_MAXIMUM_SIZE_IN_MB * UploadChecks.MB_IN_BYTES,
 					 view.getMaximumSizeInBytes());
 	}
 
@@ -607,7 +608,7 @@ class UploadViewsStateTest {
 		setField(ContentUploadView.class, view, "contentBinding", "photo");
 		setField(ContentUploadView.class, view, "uploadKind", "boundContent");
 		setField(ContentUploadView.class, view, "display", "image");
-		doReturn(Long.valueOf((UtilImpl.UPLOADS_IMAGE_MAXIMUM_SIZE_IN_MB * AbstractUploadView.MB_IN_BYTES) + 1L)).when(file).getSize();
+		doReturn(Long.valueOf((UtilImpl.UPLOADS_IMAGE_MAXIMUM_SIZE_IN_MB * UploadChecks.MB_IN_BYTES) + 1L)).when(file).getSize();
 		when(file.getFileName()).thenReturn("photo.png");
 
 		view.postConstruct();
@@ -725,7 +726,7 @@ class UploadViewsStateTest {
 		UploadedFile file = mock(UploadedFile.class);
 
 		when(event.getFile()).thenReturn(file);
-		doReturn(Long.valueOf((UtilImpl.UPLOADS_CONTENT_MAXIMUM_SIZE_IN_MB * AbstractUploadView.MB_IN_BYTES) + 1L)).when(file).getSize();
+		doReturn(Long.valueOf((UtilImpl.UPLOADS_CONTENT_MAXIMUM_SIZE_IN_MB * UploadChecks.MB_IN_BYTES) + 1L)).when(file).getSize();
 		when(file.getFileName()).thenReturn("oversized.txt");
 
 		assertDoesNotThrow(() -> view.handleFileUpload(event));
@@ -778,7 +779,7 @@ class UploadViewsStateTest {
 		assertEquals("video/*", view.getAccept());
 		assertNull(view.getCaptureHint());
 		assertEquals(UtilImpl.UPLOADS_VIDEO_WHITELIST_REGEX, view.getWhitelistRegex());
-		assertEquals(UtilImpl.UPLOADS_VIDEO_MAXIMUM_SIZE_IN_MB * AbstractUploadView.MB_IN_BYTES,
+		assertEquals(UtilImpl.UPLOADS_VIDEO_MAXIMUM_SIZE_IN_MB * UploadChecks.MB_IN_BYTES,
 					 view.getMaximumSizeInBytes());
 	}
 
@@ -800,7 +801,7 @@ class UploadViewsStateTest {
 		assertEquals("uploadAction", view.getAction());
 		assertTrue(view.getProblems().isEmpty());
 		assertEquals(UtilImpl.UPLOADS_FILE_WHITELIST_REGEX, view.getWhitelistRegex());
-		assertEquals(UtilImpl.UPLOADS_FILE_MAXIMUM_SIZE_IN_MB * AbstractUploadView.MB_IN_BYTES,
+		assertEquals(UtilImpl.UPLOADS_FILE_MAXIMUM_SIZE_IN_MB * UploadChecks.MB_IN_BYTES,
 					 view.getMaximumSizeInBytes());
 
 		assertDoesNotThrow(() -> view.handleFileUpload(event));
@@ -812,7 +813,7 @@ class UploadViewsStateTest {
 		TestContentUploadView view = new TestContentUploadView(".*\\.csv", 2);
 
 		assertEquals(".*\\.csv", view.getWhitelistRegex());
-		assertEquals(2L * AbstractUploadView.MB_IN_BYTES, view.getMaximumSizeInBytes());
+		assertEquals(2L * UploadChecks.MB_IN_BYTES, view.getMaximumSizeInBytes());
 	}
 
 	@Test
@@ -833,7 +834,7 @@ class UploadViewsStateTest {
 		setField(AbstractUploadView.class, view, "canAccess", Boolean.TRUE);
 
 		when(event.getFile()).thenReturn(file);
-		doReturn(Long.valueOf((UtilImpl.UPLOADS_FILE_MAXIMUM_SIZE_IN_MB * AbstractUploadView.MB_IN_BYTES) + 1L)).when(file).getSize();
+		doReturn(Long.valueOf((UtilImpl.UPLOADS_FILE_MAXIMUM_SIZE_IN_MB * UploadChecks.MB_IN_BYTES) + 1L)).when(file).getSize();
 		when(file.getFileName()).thenReturn("oversized.csv");
 
 		assertDoesNotThrow(() -> view.handleFileUpload(event));
@@ -964,7 +965,7 @@ class UploadViewsStateTest {
 		FacesContext context = mock(FacesContext.class);
 		TestUploadView view = new TestUploadView(".*\\.txt", 1);
 		UploadedFile file = mock(UploadedFile.class);
-		doReturn(Long.valueOf(AbstractUploadView.MB_IN_BYTES + 1L)).when(file).getSize();
+		doReturn(Long.valueOf(UploadChecks.MB_IN_BYTES + 1L)).when(file).getSize();
 		when(file.getFileName()).thenReturn("notes.txt");
 
 		assertFalse(view.isValidFile(file, context));
@@ -1078,7 +1079,7 @@ class UploadViewsStateTest {
 		assertNull(view.getAction());
 		assertTrue(view.getProblems().isEmpty());
 		assertEquals(UtilImpl.UPLOADS_BIZPORT_WHITELIST_REGEX, view.getWhitelistRegex());
-		assertEquals(UtilImpl.UPLOADS_BIZPORT_MAXIMUM_SIZE_IN_MB * AbstractUploadView.MB_IN_BYTES,
+		assertEquals(UtilImpl.UPLOADS_BIZPORT_MAXIMUM_SIZE_IN_MB * UploadChecks.MB_IN_BYTES,
 					 view.getMaximumSizeInBytes());
 	}
 
@@ -1183,7 +1184,7 @@ class UploadViewsStateTest {
 		assertSame(UploadKind.action, state.getUploadKind());
 		assertSame(UploadMode.file, state.getMode());
 		assertEquals(UtilImpl.UPLOADS_FILE_WHITELIST_REGEX, view.getWhitelistRegex());
-		assertEquals(UtilImpl.UPLOADS_FILE_MAXIMUM_SIZE_IN_MB * AbstractUploadView.MB_IN_BYTES,
+		assertEquals(UtilImpl.UPLOADS_FILE_MAXIMUM_SIZE_IN_MB * UploadChecks.MB_IN_BYTES,
 					 view.getMaximumSizeInBytes());
 	}
 
@@ -1227,7 +1228,7 @@ class UploadViewsStateTest {
 																							null,
 																							null));
 		when(event.getFile()).thenReturn(file);
-		doReturn(Long.valueOf((UtilImpl.UPLOADS_CONTENT_MAXIMUM_SIZE_IN_MB * AbstractUploadView.MB_IN_BYTES) + 1L)).when(file).getSize();
+		doReturn(Long.valueOf((UtilImpl.UPLOADS_CONTENT_MAXIMUM_SIZE_IN_MB * UploadChecks.MB_IN_BYTES) + 1L)).when(file).getSize();
 		when(file.getFileName()).thenReturn("oversized.txt");
 
 		assertDoesNotThrow(() -> view.handleFileUpload(event));
@@ -1324,7 +1325,7 @@ class UploadViewsStateTest {
 		assertEquals("image/*", view.getAccept());
 		assertEquals("environment", view.getCaptureHint());
 		assertEquals(UtilImpl.UPLOADS_IMAGE_WHITELIST_REGEX, view.getWhitelistRegex());
-		assertEquals(UtilImpl.UPLOADS_IMAGE_MAXIMUM_SIZE_IN_MB * AbstractUploadView.MB_IN_BYTES,
+		assertEquals(UtilImpl.UPLOADS_IMAGE_MAXIMUM_SIZE_IN_MB * UploadChecks.MB_IN_BYTES,
 					 view.getMaximumSizeInBytes());
 	}
 
@@ -1353,7 +1354,7 @@ class UploadViewsStateTest {
 		assertEquals("video/*", view.getAccept());
 		assertEquals("camcorder", view.getCaptureHint());
 		assertEquals(UtilImpl.UPLOADS_VIDEO_WHITELIST_REGEX, view.getWhitelistRegex());
-		assertEquals(UtilImpl.UPLOADS_VIDEO_MAXIMUM_SIZE_IN_MB * AbstractUploadView.MB_IN_BYTES,
+		assertEquals(UtilImpl.UPLOADS_VIDEO_MAXIMUM_SIZE_IN_MB * UploadChecks.MB_IN_BYTES,
 					 view.getMaximumSizeInBytes());
 	}
 

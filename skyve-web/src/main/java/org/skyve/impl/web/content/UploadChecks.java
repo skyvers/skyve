@@ -6,7 +6,6 @@ import org.skyve.impl.metadata.view.widget.bound.input.ContentCapture;
 import org.skyve.impl.metadata.view.widget.bound.input.ContentDisplay;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.web.content.ContentMediaClassifier.ContentMediaKind;
-import org.skyve.impl.web.faces.views.UnifiedUploadState.UploadCategory;
 
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
@@ -22,14 +21,18 @@ public final class UploadChecks {
 	/** The number of bytes in a megabyte, as the upload limits count them. */
 	public static final long MB_IN_BYTES = 1024L * 1024L;
 
+	/**
+	 * Prevents instances: the checks are static.
+	 */
 	private UploadChecks() {
-		// static checks only
 	}
 
 	/**
 	 * Answers the upload category of a file uploaded to a bound content widget through its primary way in: a camera
 	 * capture or an image display takes images, a video capture or a video display takes videos, and anything else
-	 * takes content. This is the category the browser's upload page selects when it opens for the widget.
+	 * takes content. This is the category the browser's upload page selects when it opens for the widget: keep it in
+	 * step with {@code UnifiedUploadState.categoryFor}, which {@code ContentUploadView} applies to the widget's primary
+	 * affordance; {@code UploadChecksPinTest.eachDisplayAndCaptureSelectsItsCategorysLimits} pins the two together.
 	 *
 	 * @param display the widget's resolved display
 	 * @param capture the widget's resolved capture

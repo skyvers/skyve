@@ -1435,9 +1435,10 @@ flowchart LR
   `write` one, 64 KiB plus a file at the content upload limit in base64 with a sixteenth for escaped slashes,
   `McpServlet.bodyLimit`; a declared `Content-Length` over it is refused unread; WildFly's listener `max-post-size`,
   10,485,760 bytes by default, refuses a larger body with an HTML 413 before the servlet, capping an attachment at about
-  7.8 MB unless it is raised, see [The agent service](skyve-12-changes.md#the-agent-service)), then the request metadata
-  headers (`MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name`, checked in `McpHeaders`), even for a notification. A
-  refusal is a tool error whose JSON carries the code, the message and the detail's members. A held call is asked of the
+  7.8 MB unless it is raised, which raises it for every request on that listener, browser uploads included, see
+  [The agent service](skyve-12-changes.md#the-agent-service)), then the request metadata headers
+  (`MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name`, checked in `McpHeaders`), even for a notification. A refusal is
+  a tool error whose JSON carries the code, the message and the detail's members. A held call is asked of the
   person through MCP's multi round-trip form elicitation when the request is of revision 2026-07-28 and declares form
   elicitation: `input_required` with one boolean field and the confirmation's id as `requestState`, its message naming
   the operation and the record; the retry's `accept` with `true` calls `confirm`, any other answer is refused
