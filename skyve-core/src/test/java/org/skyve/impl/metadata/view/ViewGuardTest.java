@@ -34,6 +34,7 @@ import org.skyve.impl.metadata.view.ViewGuard.Display;
 import org.skyve.impl.metadata.view.ViewGuard.Field;
 import org.skyve.impl.metadata.view.ViewGuard.Grid;
 import org.skyve.impl.metadata.view.ViewGuard.Refusal;
+import org.skyve.impl.metadata.view.ViewGuard.TabState;
 import org.skyve.impl.metadata.view.ViewGuard.Zoomable;
 import org.skyve.impl.metadata.view.container.Collapsible;
 import org.skyve.impl.metadata.view.container.Tab;
@@ -1051,6 +1052,51 @@ class ViewGuardTest {
 					() -> assertNull(guard.getDisplay("nothing")));
 	}
 
+	/**
+	 * Each tab is recorded in view order, an outer tab before the tabs inside it, with its title and the groups it is
+	 * in; it is hidden when it, its tab pane or an enclosing tab, tab pane or box is invisible, and disabled when it, its
+	 * tab pane or an enclosing tab or tab pane is disabled (a box has no disabled condition). A view with no tab has none.
+	 */
+	@Test
+	void aTabIsHiddenOrDisabledByItselfItsTabPaneAndItsContainers() {
+		Tab inner = tab("Inner", "innerHidden", "innerDisabled");
+		TabPane innerPane = tabPane("innerPane", inner);
+		VBox box = new VBox();
+		box.setBorder(Boolean.TRUE);
+		box.setBorderTitle("Box");
+		box.setXmlInvisibleCondition("boxHidden");
+		box.getContained().add(innerPane);
+		Tab outer = tab("Outer", "outerHidden", "outerDisabled");
+		outer.getContained().add(box);
+		Tab plain = tab("Plain", null, null);
+		ViewImpl view = editView();
+		view.getContained().add(tabPane("outerPane", outer, plain));
+		ViewImpl noTabs = editView();
+		noTabs.getContained().add(form(textField("text")));
+		List<TabState> tabs = guard(view, Set.of()).getTabs();
+		List<String> titles = new ArrayList<>();
+		for (TabState tab : tabs) {
+			titles.add(tab.getTitle());
+		}
+
+		assertAll(() -> assertEquals(List.of("Outer", "Inner", "Plain"), titles),
+					() -> assertSame(inner, tabs.get(1).getTab()),
+					() -> assertEquals(List.of(), tabs.get(0).getGroup()),
+					() -> assertEquals(List.of("Outer", "Box"), tabs.get(1).getGroup()),
+					() -> assertEquals(List.of(), guard(noTabs, Set.of()).getTabs()),
+					// visible Outer, Inner and Plain; then enabled Outer, Inner and Plain
+					() -> assertTabs(view, Set.of(), "TTT", "TTT"),
+					() -> assertTabs(view, Set.of("innerHidden"), "TFT", "TTT"),
+					() -> assertTabs(view, Set.of("innerDisabled"), "TTT", "TFT"),
+					() -> assertTabs(view, Set.of("innerPaneHidden"), "TFT", "TTT"),
+					() -> assertTabs(view, Set.of("innerPaneDisabled"), "TTT", "TFT"),
+					() -> assertTabs(view, Set.of("boxHidden"), "TFT", "TTT"),
+					() -> assertTabs(view, Set.of("outerHidden"), "FFT", "TTT"),
+					() -> assertTabs(view, Set.of("outerDisabled"), "TTT", "FFT"),
+					() -> assertTabs(view, Set.of("outerPaneHidden"), "FFF", "TTT"),
+					() -> assertTabs(view, Set.of("outerPaneDisabled"), "TTT", "FFF"));
+	}
+
 	@Test
 	void getCellNeedsTheElementBindingOfABoundColumnOfAGrid() {
 		DataGrid hidden = dataGrid("lines", column("name", textField(null)));
@@ -1178,6 +1224,43 @@ class ViewGuardTest {
 		String message = binding + " with " + trueConditions;
 		assertEquals(Boolean.valueOf(visible), Boolean.valueOf(field.isVisible()), message);
 		assertEquals(Boolean.valueOf(enabled), Boolean.valueOf(field.isEnabled()), message);
+	}
+
+	/**
+	 * Asserts the state of each tab of a view, in view order, as {@code T} (true) or {@code F} (false) for each.
+	 *
+	 * @param view the view
+	 * @param trueConditions the conditions that are true
+	 * @param visible each tab's visibility
+	 * @param enabled each tab's enablement
+	 */
+	private void assertTabs(ViewImpl view, Set<String> trueConditions, String visible, String enabled) {
+		StringBuilder visibleStates = new StringBuilder();
+		StringBuilder enabledStates = new StringBuilder();
+		for (TabState tab : guard(view, trueConditions).getTabs()) {
+			visibleStates.append(tab.isVisible() ? 'T' : 'F');
+			enabledStates.append(tab.isEnabled() ? 'T' : 'F');
+		}
+		assertEquals(visible, visibleStates.toString(), "visible with " + trueConditions);
+		assertEquals(enabled, enabledStates.toString(), "enabled with " + trueConditions);
+	}
+
+	/** Returns a tab with its conditions, named for what they do. */
+	private static Tab tab(String title, String invisibleCondition, String disabledCondition) {
+		Tab result = new Tab();
+		result.setTitle(title);
+		result.setXmlInvisibleCondition(invisibleCondition);
+		result.setXmlDisabledCondition(disabledCondition);
+		return result;
+	}
+
+	/** Returns a tab pane of tabs, hidden by {@code <name>Hidden} and disabled by {@code <name>Disabled}. */
+	private static TabPane tabPane(String name, Tab... tabs) {
+		TabPane result = new TabPane();
+		result.setXmlInvisibleCondition(name + "Hidden");
+		result.setXmlDisabledCondition(name + "Disabled");
+		result.getTabs().addAll(List.of(tabs));
+		return result;
 	}
 
 	/** Decides a set as the engine does: through the binding's field, which must be on the view. */

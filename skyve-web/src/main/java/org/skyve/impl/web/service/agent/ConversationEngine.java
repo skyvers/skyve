@@ -45,6 +45,7 @@ import org.skyve.impl.metadata.view.ViewGuard.Field;
 import org.skyve.impl.metadata.view.ViewGuard.Grid;
 import org.skyve.impl.metadata.view.ViewGuard.Grid.Operation;
 import org.skyve.impl.metadata.view.ViewGuard.Refusal;
+import org.skyve.impl.metadata.view.ViewGuard.TabState;
 import org.skyve.impl.metadata.view.ViewGuard.Zoomable;
 import org.skyve.impl.metadata.view.event.EventAction;
 import org.skyve.impl.metadata.view.event.RerenderEventAction;
@@ -3566,8 +3567,8 @@ final class ConversationEngine {
 
 	/**
 	 * Describes the bean as its view shows it: the conversation, the title, the document, the bean's bizId, whether it
-	 * is {@code created} and {@code persisted}, the visible fields, the actions the view offers the user directly and
-	 * the messages the request raised. All text is plain.
+	 * is {@code created} and {@code persisted}, the visible fields, display widgets and tabs, the actions the view
+	 * offers the user directly and the messages the request raised. All text is plain.
 	 *
 	 * <p>Each field has its binding, its label and help as the renderers show them (the form item's own, else the
 	 * bound attribute's display name and description, the implicit ordinal attribute's for {@code bizOrdinal}, or the
@@ -3575,6 +3576,13 @@ final class ConversationEngine {
 	 * (the titles of the tabs, forms and boxes around it, outermost first), its type, typed value, required and
 	 * disabled; a combo or radio group's options (at most {@value #MAX_OPTIONS}, with {@code optionsTruncated} beyond);
 	 * and a lookup's query or model and the description it shows for its value. A field bound to a {@code secret} attribute is left out.
+	 *
+	 * <p>{@value AgentToolNames#TABS_KEY}, when the view shows a tab, lists the visible tabs in view order, each with its
+	 * title, its group (so that tabs of one title in different tab panes can be told apart) and {@code disabled: true}
+	 * when it, its tab pane or a tab or tab pane around it is disabled, as SmartClient disables it; a hidden tab is left
+	 * out, as a hidden field or action is. The engine shows every tab's fields at once, so a tab's state changes nothing
+	 * an agent can do (a field in a disabled tab is itself disabled); it tells a script's {@code tabSelect} and
+	 * {@code testWidget} of a tab what the renderer would do.
 	 *
 	 * <p>A field's visibility and {@code disabled} take in what SmartClient's client-only event actions changed on the view
 	 * since its last server answer, which {@value AgentToolNames#CLIENT_OVERRIDES_KEY} lists when there is any.
@@ -3586,7 +3594,8 @@ final class ConversationEngine {
 	 * <p>Side effects: none beyond evaluating the view's conditions and a dynamic domain's values; an action the view
 	 * does not offer is left out without logging.
 	 *
-	 * <p>Complexity: O(n + a * n) time, where n is the number of widgets in the view and a the number of its actions.
+	 * <p>Complexity: O(n + a * n) time, where n is the number of widgets (tabs included) in the view and a the number of
+	 * its actions.
 	 *
 	 * @param bean the conversation's bean; must not be {@code null}
 	 * @param document the bean's document; must not be {@code null}
@@ -3637,6 +3646,10 @@ final class ConversationEngine {
 		if (! displays.isEmpty()) {
 			result.put(AgentToolNames.DISPLAY_KEY, displays);
 		}
+		List<Map<String, Object>> tabs = tabs(here);
+		if (! tabs.isEmpty()) {
+			result.put(AgentToolNames.TABS_KEY, tabs);
+		}
 		result.put(AgentToolNames.ACTIONS_KEY, availableActions(here));
 
 		List<Map<String, String>> messages = new ArrayList<>();
@@ -3675,18 +3688,53 @@ final class ConversationEngine {
 				entry.put(AgentToolNames.KIND_KEY, display.getKind().getName());
 				AgentDiscovery.putIfNotNull(entry, AgentToolNames.BINDING_KEY, display.getBinding());
 				entry.put(AgentToolNames.TEXT_KEY, text);
-				List<String> groups = display.getGroup();
-				if (! groups.isEmpty()) {
-					List<String> group = new ArrayList<>(groups.size());
-					for (String title : groups) {
-						group.add(OWASP.messageText(title));
-					}
-					entry.put(AgentToolNames.GROUP_KEY, group);
+				putGroup(entry, display.getGroup());
+				result.add(entry);
+			}
+		}
+		return result;
+	}
+
+	/**
+	 * Describes the visible tabs of the view, in view order, as plain text: each with its localised title, its group
+	 * (the titles of the tabs, forms and boxes around it, outermost first, as a field's) and {@code disabled: true} when
+	 * SmartClient would not let the user select it; a hidden tab is left out (see {@link TabState}).
+	 *
+	 * @param here the view; must not be {@code null}
+	 * @return a new list; empty when the view shows no tab; never {@code null}
+	 */
+	private static @Nonnull List<Map<String, Object>> tabs(@Nonnull Here here) {
+		List<TabState> all = here.guard().getTabs();
+		List<Map<String, Object>> result = new ArrayList<>(all.size());
+		for (TabState tab : all) {
+			if (tab.isVisible()) {
+				Map<String, Object> entry = new LinkedHashMap<>(4);
+				entry.put(AgentToolNames.TITLE_KEY, OWASP.messageText(tab.getTitle()));
+				putGroup(entry, tab.getGroup());
+				if (! tab.isEnabled()) {
+					entry.put(AgentToolNames.DISABLED_KEY, Boolean.TRUE);
 				}
 				result.add(entry);
 			}
 		}
 		return result;
+	}
+
+	/**
+	 * Adds the group of a field, display widget or tab: the titles around it, outermost first, as plain text; nothing
+	 * when there are none.
+	 *
+	 * @param entry the entry, which this adds to; must not be {@code null}
+	 * @param groups the localised titles, outermost first; must not be {@code null}
+	 */
+	private static void putGroup(@Nonnull Map<String, Object> entry, @Nonnull List<String> groups) {
+		if (! groups.isEmpty()) {
+			List<String> group = new ArrayList<>(groups.size());
+			for (String title : groups) {
+				group.add(OWASP.messageText(title));
+			}
+			entry.put(AgentToolNames.GROUP_KEY, group);
+		}
 	}
 
 	/**
@@ -3875,14 +3923,7 @@ final class ConversationEngine {
 		if (help != null) {
 			result.put(AgentToolNames.HELP_KEY, OWASP.messageText(help));
 		}
-		List<String> groups = field.getGroup();
-		if (! groups.isEmpty()) {
-			List<String> group = new ArrayList<>(groups.size());
-			for (String title : groups) {
-				group.add(OWASP.messageText(title));
-			}
-			result.put(AgentToolNames.GROUP_KEY, group);
-		}
+		putGroup(result, field.getGroup());
 	}
 
 	/**

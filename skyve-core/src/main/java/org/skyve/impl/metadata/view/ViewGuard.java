@@ -95,7 +95,8 @@ import jakarta.annotation.Nullable;
  * columns. A bound column of a data grid or repeater is a cell of each row, guarded by the field rules (see
  * {@link #getCell(String)}). Every condition of a grid, of its columns and of their widgets is evaluated against the
  * bean, not the row, as both renderers evaluate them (see {@link Grid}). Each {@code zoomIn} widget is recorded as a
- * {@link Zoomable}.
+ * {@link Zoomable}, and each tab as a {@link TabState}: whether it is visible and enabled through its tab pane and its
+ * containers, and the groups it is in.
  *
  * <p>Each field also records what the renderers show around its widget: its form item's own localised label and help,
  * when the item gives them (the renderers otherwise fall back to the bound attribute's localised display name and
@@ -1094,6 +1095,100 @@ public final class ViewGuard extends NoOpViewVisitor {
 	}
 
 	/**
+	 * A tab of the view, with its state for the bean, as SmartClient shows it: hidden when it, its tab pane, or an
+	 * enclosing tab, tab pane or container is invisible (an invisible tab is removed from its tab bar, and an invisible
+	 * container hides all it holds; {@code editView.js} {@code _processWidgets}, {@code BizTabPane.hideMember}); disabled
+	 * when it, its tab pane or an enclosing tab or tab pane is disabled (a disabled tab pane disables its tab bar, a
+	 * disabled tab its pane, and a SmartClient widget is disabled when any parent is: {@code TabSet.setTabDisabled} with
+	 * {@code disablePaneWithTab}, {@code Canvas.isDisabled}). PrimeFaces hides a tab the same way, as an invisible
+	 * component is not rendered, but disables only a tab whose own condition is true
+	 * ({@code TabularComponentBuilder.tab}; its tab view has no disabled condition).
+	 *
+	 * <p>The client-only event actions never change a tab: they target a binding, which SmartClient looks up as a form
+	 * item ({@code editView.js} {@code setDisabled}, {@code toggleVisibility}), and a tab has none.
+	 *
+	 * <p>Threading: immutable; the tab metadata is shared with the view.
+	 */
+	public static final class TabState {
+		/** The tab metadata. */
+		private final @Nonnull Tab tab;
+		/** The localised title, as the renderers show it. */
+		private final @Nonnull String title;
+		/** The localised titles of the groups the tab is in, outermost first. */
+		private final @Nonnull List<String> group;
+		/** Whether the tab, its tab pane and all their containers are visible. */
+		private final boolean visible;
+		/** Whether the tab, its tab pane and all their enclosing tabs and tab panes are enabled. */
+		private final boolean enabled;
+
+		/**
+		 * Creates the state of one tab.
+		 *
+		 * @param tab the tab metadata; must not be {@code null}
+		 * @param title the localised title; must not be {@code null}
+		 * @param group the groups the tab is in, outermost first; unmodifiable, never {@code null}
+		 * @param visible whether the tab and all its containers are visible
+		 * @param enabled whether the tab and all its containers are enabled
+		 */
+		private TabState(@Nonnull Tab tab, @Nonnull String title, @Nonnull List<String> group, boolean visible, boolean enabled) {
+			this.tab = tab;
+			this.title = title;
+			this.group = group;
+			this.visible = visible;
+			this.enabled = enabled;
+		}
+
+		/**
+		 * Returns the tab metadata, shared with the view.
+		 *
+		 * @return the tab; never {@code null}
+		 */
+		public @Nonnull Tab getTab() {
+			return tab;
+		}
+
+		/**
+		 * Returns the tab's localised title, as the renderers show it, unevaluated: its own title when it has no
+		 * localisation.
+		 *
+		 * @return the title; never {@code null}
+		 */
+		public @Nonnull String getTitle() {
+			return title;
+		}
+
+		/**
+		 * Returns the localised titles of the groups the tab is in, as for a field ({@link Field#getGroup()}): the
+		 * enclosing tabs, and the enclosing forms and boxes shown with a border title, outermost first.
+		 *
+		 * @return the titles, unmodifiable, empty for a tab of an outermost tab pane outside any titled box; never
+		 * 			{@code null}
+		 */
+		public @Nonnull List<String> getGroup() {
+			return group;
+		}
+
+		/**
+		 * Indicates whether the tab, its tab pane and all their containers are visible for the bean.
+		 *
+		 * @return {@code true} if the user can see the tab
+		 */
+		public boolean isVisible() {
+			return visible;
+		}
+
+		/**
+		 * Indicates whether the tab, its tab pane and all their enclosing tabs and tab panes are enabled for the bean,
+		 * as SmartClient decides it.
+		 *
+		 * @return {@code true} if SmartClient lets the user select the tab when it is visible
+		 */
+		public boolean isEnabled() {
+			return enabled;
+		}
+	}
+
+	/**
 	 * What SmartClient's client-only event actions changed on one view since its last server answer, and the conditions
 	 * those actions read, as of that answer: the emulation's record for one view (a conversation's record, or one zoomed
 	 * frame).
@@ -1286,6 +1381,9 @@ public final class ViewGuard extends NoOpViewVisitor {
 	/** The zoom-in widgets found, by binding, in the order the view first shows each binding. */
 	private final @Nonnull Map<String, Zoomable> zoomables = new LinkedHashMap<>();
 
+	/** The tabs found, in view order (an outer tab before the tabs inside it). */
+	private final @Nonnull List<TabState> tabs = new ArrayList<>();
+
 	/** The data grid or repeater being walked, or {@code null} outside one; they do not nest. */
 	private @Nullable Grid currentDataGrid;
 
@@ -1330,8 +1428,8 @@ public final class ViewGuard extends NoOpViewVisitor {
 	 * Walks a view for a bean and returns the guard that answers for its bindings, grids and zoom-in widgets.
 	 *
 	 * <p>Complexity: O(n) time and space, where n is the number of widgets, columns and actions in the view including
-	 * its expanded component fragments; each widget's, grid's and container's conditions are evaluated once, and
-	 * conditions are application-defined and may be costly.
+	 * its expanded component fragments; each widget's, grid's and container's conditions are evaluated once (a tab's
+	 * twice: for its own state and for its contents), and conditions are application-defined and may be costly.
 	 *
 	 * @param user the user the view is shown to, whose customer resolves it; must not be {@code null}
 	 * @param document the document owning the view, which is the bean's document; must not be {@code null}
@@ -1634,6 +1732,16 @@ public final class ViewGuard extends NoOpViewVisitor {
 	}
 
 	/**
+	 * Returns the tabs of the view, visible or not, in view order: each tab pane's tabs in turn, a tab before the tabs
+	 * inside it.
+	 *
+	 * @return the tabs, unmodifiable; empty for a view with no tab; never {@code null}
+	 */
+	public @Nonnull List<TabState> getTabs() {
+		return Collections.unmodifiableList(tabs);
+	}
+
+	/**
 	 * Determines whether metadata is visible, by evaluating its invisible condition against the bean.
 	 */
 	@Override
@@ -1688,12 +1796,7 @@ public final class ViewGuard extends NoOpViewVisitor {
 											! holds(lookupWidget.getDisableEditCondition()),
 											! holds(lookupWidget.getDisableAddCondition()));
 		}
-		List<String> group = new ArrayList<>(titles.size());
-		for (String title : titles) {
-			if (title != null) {
-				group.add(title);
-			}
-		}
+		List<String> group = group();
 		boolean textEditable = ! Boolean.FALSE.equals(editable);
 		if ((grid != null) && (column != null)) {
 			// a cell: the grid's visibility, as the renderers ignore the column widget's own invisible condition
@@ -1703,7 +1806,7 @@ public final class ViewGuard extends NoOpViewVisitor {
 									enabled(widget) &&
 									textEditable &&
 									(! BindUtil.isImplicit(lastStep(binding)));
-			Field.Presentation presentation = new Field.Presentation(column.getTitle(), null, Collections.unmodifiableList(group));
+			Field.Presentation presentation = new Field.Presentation(column.getTitle(), null, group);
 			column.field = new Field(binding, widget, grid.isVisible(), cellEnabled, lookup, presentation);
 			return;
 		}
@@ -1716,7 +1819,7 @@ public final class ViewGuard extends NoOpViewVisitor {
 		FormItem item = currentItem;
 		String label = (item == null) ? null : item.getLocalisedLabel();
 		String help = (item == null) ? null : item.getLocalisedHelp();
-		Field.Presentation presentation = new Field.Presentation(label, help, Collections.unmodifiableList(group));
+		Field.Presentation presentation = new Field.Presentation(label, help, group);
 		Field field = new Field(binding, widget, widgetVisible, widgetEnabled, lookup, presentation);
 		Field existing = fields.get(binding);
 		if ((existing == null) || (field.rank() > existing.rank())) {
@@ -1905,16 +2008,42 @@ public final class ViewGuard extends NoOpViewVisitor {
 	}
 
 	/**
+	 * Returns the groups the widget or tab being visited is in: the titles of the enclosing groups the renderers show
+	 * with one, outermost first.
+	 *
+	 * @return a new unmodifiable list; never {@code null}
+	 */
+	private @Nonnull List<String> group() {
+		List<String> result = new ArrayList<>(titles.size());
+		for (String title : titles) {
+			if (title != null) {
+				result.add(title);
+			}
+		}
+		return Collections.unmodifiableList(result);
+	}
+
+	/**
 	 * Leaves a group: forgets its title.
 	 */
 	private void leaveGroup() {
 		titles.remove(titles.size() - 1);
 	}
 
-	/** Enters a tab, whose title groups its widgets. */
+	/**
+	 * Records the tab's state (see {@link TabState}), with the groups it is in, and enters it: its title groups its
+	 * widgets. The containers' states reach it through the walk: a tab pane's and an enclosing tab's conditions, and an
+	 * enclosing box's or form's visibility.
+	 */
 	@Override
 	public void visitTab(@Nonnull Tab tab, boolean parentVisible, boolean parentEnabled) {
-		titles.add(tab.getLocalisedTitle());
+		String title = tab.getLocalisedTitle();
+		tabs.add(new TabState(tab,
+								Objects.requireNonNullElse(title, tab.getTitle()),
+								group(),
+								parentVisible && visible(tab),
+								parentEnabled && enabled(tab)));
+		titles.add(title);
 	}
 
 	/** Leaves a tab. */
@@ -2289,12 +2418,6 @@ public final class ViewGuard extends NoOpViewVisitor {
 		if (currentDataGrid != null) {
 			return;
 		}
-		List<String> group = new ArrayList<>(titles.size());
-		for (String title : titles) {
-			if (title != null) {
-				group.add(title);
-			}
-		}
-		displays.add(new Display(kind, widget, binding, visible, Collections.unmodifiableList(group)));
+		displays.add(new Display(kind, widget, binding, visible, group()));
 	}
 }

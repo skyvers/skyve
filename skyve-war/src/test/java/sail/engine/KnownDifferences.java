@@ -146,12 +146,6 @@ final class KnownDifferences {
 															"the H2 rig has no override configuration (UtilImpl.OVERRIDE_CONFIGURATION is null), which StartupExtension.saveConfiguration copies",
 															"Cannot invoke \"java.util.Map.size\\(\\)\" because \"m\" is null");
 
-	// Browser only
-
-	/** A tab's visible or enabled state. */
-	static final Why TAB_STATE = new Why(Kind.BROWSER_ONLY, "a tab's visible or enabled state: the engine shows every tab's fields at once",
-											"not yet supported: testWidget of a tab's state");
-
 	// Engine differences (the oracle code read is named)
 
 	/** A lookup in an inline grid cell. */
@@ -173,10 +167,6 @@ final class KnownDifferences {
 	/** A secret attribute. */
 	static final Why SECRET = new Why(Kind.ENGINE, "agents never set a secret attribute (decision 73, ConversationEngine's ViewGuard): newPassword is notOnView",
 										"notOnView: newPassword is not on the view");
-	/** A tab a condition may stop the renderer selecting. */
-	static final Why TAB_SELECT_STATE = new Why(Kind.ENGINE,
-												"the observation has no tab state, so whether the renderer selects a tab a condition may disable or hide (SmartClient), or hide (PrimeFaces), is not known",
-												"^not yet supported: tabSelect of tab \\[.+\\], which a condition may (disable or hide|hide), a state the engine does not observe$");
 	/** A step after the user the secret password would have made. */
 	static final Why AFTER_SECRET = new Why(Kind.ENGINE, "needs the user the wizard would have made with its secret password, or its sign in",
 											"The user name or password is not correct|No one is signed in|has no context|has no row containing .sailgenpe1");

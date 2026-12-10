@@ -26,6 +26,7 @@ import org.skyve.agent.AgentQuestion;
 import org.skyve.content.MimeType;
 import org.skyve.dialog.Question.Button;
 import org.skyve.domain.Bean;
+import org.skyve.domain.messages.DomainException;
 import org.skyve.impl.bind.BindUtil;
 import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.model.document.DocumentImpl;
@@ -39,7 +40,6 @@ import org.skyve.impl.metadata.module.menu.TreeItem;
 import org.skyve.impl.metadata.view.NoOpViewVisitor;
 import org.skyve.impl.metadata.view.ViewImpl;
 import org.skyve.impl.metadata.view.container.Tab;
-import org.skyve.impl.metadata.view.container.TabPane;
 import org.skyve.impl.metadata.view.container.form.FormItem;
 import org.skyve.impl.metadata.view.widget.bound.Label;
 import org.skyve.impl.metadata.view.widget.bound.ProgressBar;
@@ -152,8 +152,6 @@ import org.skyve.metadata.sail.language.step.interaction.navigation.TestMenu;
 import org.skyve.metadata.sail.language.step.interaction.session.Login;
 import org.skyve.metadata.sail.language.step.interaction.session.Logout;
 import org.skyve.metadata.sail.language.step.interaction.session.SwitchMode;
-import org.skyve.metadata.view.Disableable;
-import org.skyve.metadata.view.Invisible;
 import org.skyve.metadata.view.View.ViewType;
 import org.skyve.metadata.view.widget.bound.Bound;
 import org.skyve.metadata.view.model.list.ListModel;
@@ -165,6 +163,7 @@ import org.skyve.sail.engine.EngineStepResult.HoldKind;
 import org.skyve.util.Binder.TargetMetaData;
 import org.skyve.util.DataBuilder;
 import org.skyve.util.JSON;
+import org.skyve.util.OWASP;
 import org.skyve.util.test.SkyveFixture.FixtureType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -210,8 +209,8 @@ import jakarta.annotation.Nullable;
  * passed, as it may hold only because that step did nothing.
  *
  * <p><b>Steps without a browser.</b> {@code <switchMode/>} does nothing (the engine has one UX/UI); {@code <tabSelect/>}
- * checks the tab is on the view, as the automation's renderer finds it, and is not supported where a condition may
- * stop the renderer selecting it; {@code <testMenu/>} and {@code <navigateMenu/>} read the agent's menu
+ * checks the tab is on the view, as the automation's renderer finds it, and fails where the observation's tab state
+ * says the renderer would not select it; {@code <testMenu/>} and {@code <navigateMenu/>} read the agent's menu
  * ({@value AgentToolNames#DESCRIBE_SYSTEM}); {@code <call/>} runs a call that needs no browser; {@code <testDataEnter/>} enters
  * generated data. The steps that need a browser (a tree, map or calendar, the JavaScript steps, row and member moves,
  * row links, windows, history, pauses and upload actions) are not supported.
@@ -590,9 +589,9 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	}
 
 	/**
-	 * Indicates whether a step only reads (a check, a capture, a comment or a pause), or changes nothing the engine
-	 * answers even when it runs (a tab select: the engine shows every tab's fields at once), so that when it does
-	 * nothing the state the checks after it read is as a browser would leave it, and they are not vacuous.
+	 * Indicates whether a step only reads (a check, a capture, a comment or a pause), so that when it does nothing the
+	 * state the checks after it read is as a browser would leave it, and they are not vacuous. (A tab select, which
+	 * changes nothing the engine answers, is never left undone: it passes or fails as the renderer would.)
 	 *
 	 * @param step the step; never {@code null}
 	 * @return {@code true} if it only reads
@@ -600,7 +599,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	private static boolean readsOnly(@Nonnull Step step) {
 		Class<? extends Step> type = step.getClass();
 		return CHECKS_THE_STEP_BEFORE.contains(type) || CHECKS.contains(type) || (step instanceof CaptureStep) ||
-				(step instanceof TestMenu) || (step instanceof TestScript) || (step instanceof Pause) || (step instanceof TabSelect);
+				(step instanceof TestMenu) || (step instanceof TestScript) || (step instanceof Pause);
 	}
 
 	/**
@@ -1278,77 +1277,133 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	/**
 	 * Selects a tab as the automation's renderer would, and does nothing else: the engine shows the fields of every tab
 	 * at once, so selecting one changes nothing it answers, and no data. The path is read as that renderer's executor
-	 * reads it (see {@link #requireTab}). The engine does not observe a tab's state, so a tab that a condition may stop
-	 * the renderer selecting is not supported (SmartClient fails a disabled or hidden tab, PrimeFaces a hidden one).
+	 * reads it, and a tab it would not find on the view at all fails as there (see {@link #requireTab}). Whether the
+	 * renderer would select the tab is decided from the observation's {@value AgentToolNames#TABS_KEY}, which lists the
+	 * visible tabs, each disabled one marked, and the step fails as the renderer's executor fails it:
+	 * <ul>
+	 * <li>SmartClient ({@code SmartClientInterpretedWebDriverExecutor.executeTabSelect}) clicks each title of the path in
+	 * turn, each the first shown tab with that title ({@code smartclient-sail.js} {@code pick}). A hidden tab is removed
+	 * from its tab bar or is under a hidden container, so its wait fails with an {@link IllegalStateException}
+	 * ({@code SmartClientSelenide.require} and {@code requireShown}); a disabled one is not clicked, and the step throws
+	 * a {@link DomainException} "Tab [path] not selected" ({@code SmartClientSelenide.tab}, which reads SmartClient's
+	 * {@code isDisabled}, true under a disabled tab pane or tab).</li>
+	 * <li>PrimeFaces ({@code PrimeFacesInterpretedWebDriverExecutor.executeTabSelect}) clicks the header of a tab with
+	 * the path as its title. A hidden tab is not rendered, so with none shown the step throws a {@link DomainException}
+	 * "Tab not selected"; a disabled tab's header is still there and is clicked, so the step passes
+	 * ({@code PrimeFacesSelenide.tab}).</li>
+	 * </ul>
+	 * The engine has no selected tab: a tab under another tab counts as shown when the conditions show it, as a script
+	 * selects the outer tab first.
 	 *
 	 * @param tabSelect the step; never {@code null}
 	 * @throws MetaDataException if the renderer's executor would not find the tab
-	 * @throws NotYetSupportedException if a condition decides whether the renderer would select a tab it clicks
+	 * @throws IllegalStateException if SmartClient would not find a hidden tab of the path shown
+	 * @throws DomainException if SmartClient would not select a disabled tab of the path, or PrimeFaces finds no shown
+	 * 			tab
 	 */
 	@Override
 	public void executeTabSelect(@Nonnull TabSelect tabSelect) {
 		boolean smartClient = UxUi.DESKTOP_NAME.equals(getCurrentUxUi());
-		String opCode = "tabSelect";
-		Map<String, Boolean> path = requireTab(editContext(tabSelect), tabSelect.getTabPath(), opCode, smartClient);
-		for (Map.Entry<String, Boolean> tab : path.entrySet()) {
-			if (tab.getValue().booleanValue()) {
-				throw new NotYetSupportedException(NOT_YET_SUPPORTED + opCode + " of tab [" + tab.getKey() + "], which a condition may " +
-													(smartClient ? "disable or hide" : "hide") + ", a state the engine does not observe");
+		String path = tabSelect.getTabPath();
+		EngineContext context = editContext(tabSelect);
+		Set<String> onView = TabFinder.titles(context);
+		if (! smartClient) {
+			requireTab(context, onView, path, path, path, "tabSelect");
+			if (tabsTitled(shownTabs(context, tabSelect), path).isEmpty()) {
+				throw new DomainException("Tab not selected");
+			}
+			return;
+		}
+		List<Map<String, Object>> shown = null;
+		StringBuilder prefix = new StringBuilder(path.length());
+		for (String title : path.split("::")) {
+			if (! prefix.isEmpty()) {
+				prefix.append("::");
+			}
+			prefix.append(title);
+			requireTab(context, onView, title, path, prefix.toString(), "tabSelect");
+			if (shown == null) {
+				shown = shownTabs(context, tabSelect);
+			}
+			List<Map<String, Object>> titled = tabsTitled(shown, title);
+			if (titled.isEmpty()) {
+				throw new IllegalStateException(String.format("The tab [%s] is on the view but not shown (hidden)", prefix));
+			}
+			if (Boolean.TRUE.equals(titled.get(0).get(AgentToolNames.DISABLED_KEY))) {
+				throw new DomainException("Tab [" + prefix + "] not selected");
 			}
 		}
 	}
 
 	/**
-	 * Requires the {@code agent} UX/UI's edit view of a context to have a tab, as the automation's renderer finds it, and
-	 * returns whether the renderer could select each tab it clicks. SmartClient (a {@code desktop} automation) reads a
-	 * path of titles from an outer tab, separated by {@code ::}, finds each title as the localised title of a tab of the
-	 * view, and clicks each in turn; a disabled or hidden tab is not selected. PrimeFaces (any other) finds the path as
-	 * one localised title only, and clicks that tab; a hidden tab is not rendered, but a disabled one is still selected.
-	 * The engine does not observe a tab's state, so what may stop the renderer selecting a tab is whether it has a
-	 * condition that counts (see {@link TabFinder}).
+	 * Requires the {@code agent} UX/UI's edit view of a context to have a tab with a title, as the automation's renderer
+	 * registers the view's tabs: by localised title, wherever the tab is (SmartClient's {@code SmartClientSAILViewVisitor}
+	 * registers a nested tab under its own title too, and its executor falls back to it; PrimeFaces'
+	 * {@code ComponentCollectingComponentBuilder} registers each tab by its title only). A hidden tab is on the view.
 	 *
 	 * @param context the context; never {@code null}
-	 * @param tabPath the tab's path, as the step gives it; never {@code null}
+	 * @param onView the localised titles of the view's tabs ({@link TabFinder#titles}); never {@code null}
+	 * @param title the title to find; never {@code null}
+	 * @param path the tab's path, as the step gives it, for the failure; never {@code null}
+	 * @param prefix the path up to the title, for the failure; never {@code null}
 	 * @param opCode the step's name, for the failure; never {@code null}
-	 * @param smartClient {@code true} to find the tab as SmartClient does, {@code false} as PrimeFaces does
-	 * @return whether a condition may stop the renderer selecting each tab it clicks, by its path so far, in the order
-	 * 			it clicks them; never {@code null} or empty
-	 * @throws MetaDataException if the renderer's executor would not find the tab
+	 * @throws MetaDataException if no tab of the view has the title
 	 */
-	private static @Nonnull Map<String, Boolean> requireTab(@Nonnull EngineContext context, @Nonnull String tabPath, @Nonnull String opCode, boolean smartClient) {
-		TabFinder finder = new TabFinder((CustomerImpl) customer(), (ModuleImpl) moduleOf(context), (DocumentImpl) documentOf(context), editView(context), smartClient);
-		finder.visit();
-		String[] titles = smartClient ? tabPath.split("::") : new String[] {tabPath};
-		Map<String, Boolean> result = new LinkedHashMap<>();
-		StringBuilder prefix = new StringBuilder(tabPath.length());
-		for (String title : titles) {
-			if (! prefix.isEmpty()) {
-				prefix.append("::");
+	private static void requireTab(@Nonnull EngineContext context,
+									@Nonnull Set<String> onView,
+									@Nonnull String title,
+									@Nonnull String path,
+									@Nonnull String prefix,
+									@Nonnull String opCode) {
+		if (! onView.contains(title)) {
+			throw new MetaDataException(String.format("<%s /> with path [%s] is not valid or is not on the %s view of %s.%s (no tab [%s])",
+														opCode, path, UxUi.AGENT_NAME, context.getModuleName(), context.getDocumentName(), prefix));
+		}
+	}
+
+	/**
+	 * Observes the conversation of a context for its tabs, keeping no answer for the checks after the step: a tab's step
+	 * makes no call in a browser, so a {@code <testMessage/>} after it reads no answer, as after any step that makes none.
+	 *
+	 * @param context the context; never {@code null}
+	 * @param step the step; never {@code null}
+	 * @return the visible tabs, in view order, each with its title, group and whether it is disabled; never {@code null}
+	 * @throws IllegalStateException if the context opened no record
+	 * @throws NullPointerException if the engine refuses to observe the view, which it does not for a conversation it
+	 * 			still has
+	 */
+	private @Nonnull List<Map<String, Object>> shownTabs(@Nonnull EngineContext context, @Nonnull Step step) {
+		AgentAnswer answer = call(AgentToolNames.OBSERVE, conversationArguments(conversation(context, step)));
+		lastAnswer = null;
+		Map<String, Object> observation = Objects.requireNonNull(answer.result(), () -> "The view cannot be observed: " + describeAnswer(answer));
+		return Observations.list(observation, AgentToolNames.TABS_KEY);
+	}
+
+	/**
+	 * Returns the observed tabs with a title, in view order, comparing the plain text of the title, as the observation
+	 * gives it and as SmartClient's SAIL helper compares its tabs' titles.
+	 *
+	 * @param tabs the observed tabs; never {@code null}
+	 * @param title the title as the script gives it; never {@code null}
+	 * @return a new list; never {@code null}
+	 */
+	private static @Nonnull List<Map<String, Object>> tabsTitled(@Nonnull List<Map<String, Object>> tabs, @Nonnull String title) {
+		String text = OWASP.messageText(title);
+		List<Map<String, Object>> result = new ArrayList<>();
+		for (Map<String, Object> tab : tabs) {
+			if (text.equals(tab.get(AgentToolNames.TITLE_KEY))) {
+				result.add(tab);
 			}
-			prefix.append(title);
-			Boolean conditional = finder.conditional.get(title);
-			if (conditional == null) {
-				throw new MetaDataException(String.format("<%s /> with path [%s] is not valid or is not on the %s view of %s.%s (no tab [%s])",
-															opCode, tabPath, UxUi.AGENT_NAME, context.getModuleName(), context.getDocumentName(), prefix));
-			}
-			result.put(prefix.toString(), conditional);
 		}
 		return result;
 	}
 
 	/**
-	 * Finds a view's tabs by their localised titles, as the browser executors register them, with whether a condition
-	 * may stop a renderer selecting each: one of its own, its tab pane's or an outer tab's or tab pane's, other than
-	 * {@code false}; for SmartClient, a disabled or invisible condition; for PrimeFaces, an invisible one. Of tabs that
-	 * share a title, one with no such condition stands for them, as the browser executors click the first they select.
+	 * Finds the localised titles of a view's tabs, hidden or not, as the browser executors register them.
 	 */
 	private static final class TabFinder extends NoOpViewVisitor {
-		/** Whether the disabled conditions count, as they do in SmartClient. */
-		private final boolean disabledCounts;
-		/** The tab panes and tabs being visited, the innermost last. */
-		private final List<Object> open = new ArrayList<>();
-		/** Whether a condition may stop each tab being selected, by its localised title. */
-		private final Map<String, Boolean> conditional = new HashMap<>();
+		/** The localised titles of the view's tabs. */
+		private final Set<String> found = new HashSet<>();
 
 		/**
 		 * Creates a finder.
@@ -1357,44 +1412,25 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		 * @param module the module; never {@code null}
 		 * @param document the document; never {@code null}
 		 * @param view the view; never {@code null}
-		 * @param disabledCounts {@code true} if a disabled tab cannot be selected
 		 */
-		TabFinder(@Nonnull CustomerImpl customer,
-					@Nonnull ModuleImpl module,
-					@Nonnull DocumentImpl document,
-					@Nonnull ViewImpl view,
-					boolean disabledCounts) {
+		private TabFinder(@Nonnull CustomerImpl customer, @Nonnull ModuleImpl module, @Nonnull DocumentImpl document, @Nonnull ViewImpl view) {
 			super(customer, module, document, view, UxUi.AGENT_NAME);
-			this.disabledCounts = disabledCounts;
 		}
 
 		/**
-		 * Enters a tab pane.
+		 * Returns the localised titles of the tabs of the {@code agent} UX/UI's edit view of a context.
 		 *
-		 * @param tabPane the tab pane; never {@code null}
-		 * @param parentVisible not used
-		 * @param parentEnabled not used
+		 * @param context the context; never {@code null}
+		 * @return the titles; never {@code null}
 		 */
-		@Override
-		public void visitTabPane(@Nonnull TabPane tabPane, boolean parentVisible, boolean parentEnabled) {
-			open.add(tabPane);
+		static @Nonnull Set<String> titles(@Nonnull EngineContext context) {
+			TabFinder finder = new TabFinder((CustomerImpl) customer(), (ModuleImpl) moduleOf(context), (DocumentImpl) documentOf(context), editView(context));
+			finder.visit();
+			return finder.found;
 		}
 
 		/**
-		 * Leaves a tab pane.
-		 *
-		 * @param tabPane the tab pane; never {@code null}
-		 * @param parentVisible not used
-		 * @param parentEnabled not used
-		 */
-		@Override
-		public void visitedTabPane(@Nonnull TabPane tabPane, boolean parentVisible, boolean parentEnabled) {
-			open.remove(open.size() - 1);
-		}
-
-		/**
-		 * Enters a tab, and notes by its localised title whether a condition may stop it being selected; a title some tab
-		 * has with no such condition stays selectable.
+		 * Notes the tab's localised title.
 		 *
 		 * @param tab the tab; never {@code null}
 		 * @param parentVisible not used
@@ -1402,36 +1438,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		 */
 		@Override
 		public void visitTab(@Nonnull Tab tab, boolean parentVisible, boolean parentEnabled) {
-			open.add(tab);
-			boolean stoppable = false;
-			for (Object entered : open) {
-				stoppable = stoppable || counts(((Invisible) entered).getInvisibleCondition()) ||
-								(disabledCounts && counts(((Disableable) entered).getDisabledCondition()));
-			}
-			conditional.merge(Objects.requireNonNullElse(tab.getLocalisedTitle(), tab.getTitle()), Boolean.valueOf(stoppable),
-								(was, is) -> Boolean.valueOf(was.booleanValue() && is.booleanValue()));
-		}
-
-		/**
-		 * Leaves a tab.
-		 *
-		 * @param tab the tab; never {@code null}
-		 * @param parentVisible not used
-		 * @param parentEnabled not used
-		 */
-		@Override
-		public void visitedTab(@Nonnull Tab tab, boolean parentVisible, boolean parentEnabled) {
-			open.remove(open.size() - 1);
-		}
-
-		/**
-		 * Indicates whether a disabled or invisible condition may hold.
-		 *
-		 * @param condition the condition, or {@code null} for none
-		 * @return {@code true} unless it is none or {@code false}
-		 */
-		private static boolean counts(@Nullable String condition) {
-			return (condition != null) && (! "false".equals(condition));
+			found.add(Objects.requireNonNullElse(tab.getLocalisedTitle(), tab.getTitle()));
 		}
 	}
 
@@ -3730,8 +3737,16 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 * view hides); {@code enabled="false"} needs it listed and disabled, as a browser needs it shown and disabled, and
 	 * {@code visible="false"} needs it not listed. A download, upload, BizPort, report or print action is never listed
 	 * (the engine refuses to run one), so asserting anything of it fails as not supported;</li>
-	 * <li>a tab must be on the view; its visible and enabled states are not observed (the engine shows the fields of
-	 * every tab at once), so asserting them fails as not supported, as a browser-only check.</li>
+	 * <li>a tab must be on the view as the renderer's executor finds it, or the step fails as there; then, as both
+	 * browser executors check a widget's state ({@code InterpretedWebDriverExecutor.checkWidget}), with
+	 * {@code enabled} given it must be shown and enabled or disabled as asked, else shown or not as asked. SmartClient
+	 * ({@code SmartClientInterpretedWebDriverExecutor.executeTestWidget}) reads the path's last tab, the first shown tab
+	 * of that title ({@code smartclient-sail.js} {@code widgetState}): shown when the observation lists it, enabled
+	 * when it is not {@code disabled}. PrimeFaces ({@code PrimeFacesInterpretedWebDriverExecutor.executeTestWidget},
+	 * {@code PrimeFacesSelenide.tabState}) reads every tab with the path as its title: shown when one is listed,
+	 * enabled when a listed one is not {@code disabled}. The observation disables a tab under a disabled tab pane or tab
+	 * as SmartClient does, where PrimeFaces disables a tab only by its own condition, so for such a tab the engine
+	 * answers SmartClient's state (decision 53).</li>
 	 * </ul>
 	 * Under None it does nothing, a tab's step included, as in a browser.
 	 *
@@ -3746,8 +3761,8 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		EngineContext context = editContext(test);
 		String tabPath = test.getTabPath();
 		if (tabPath != null) {
-			requireTab(context, tabPath, "testWidget", UxUi.DESKTOP_NAME.equals(getCurrentUxUi()));
-			throw new NotYetSupportedException(NOT_YET_SUPPORTED + "testWidget of a tab's state, as the engine shows every tab's fields at once");
+			testTabWidget(context, test, tabPath);
+			return;
 		}
 		String binding = test.getBinding();
 		if (binding != null) {
@@ -3786,6 +3801,42 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 					() -> String.format("expected the action %s to be %s but it is %s",
 											actionName, state(! enabled.booleanValue()), state(disabled)));
 		}
+	}
+
+	/**
+	 * Asserts what the observation shows of a tab (see {@link #executeTestWidget}).
+	 *
+	 * @param context the context; never {@code null}
+	 * @param test the step; never {@code null}
+	 * @param tabPath the tab's path, as the step gives it; never {@code null}
+	 * @throws MetaDataException if the renderer's executor would not find the tab
+	 */
+	private void testTabWidget(@Nonnull EngineContext context, @Nonnull TestWidget test, @Nonnull String tabPath) {
+		boolean smartClient = UxUi.DESKTOP_NAME.equals(getCurrentUxUi());
+		// SmartClient's locator of a path, registered or not, is that of its last tab
+		int last = tabPath.lastIndexOf("::");
+		String title = (smartClient && (last >= 0)) ? tabPath.substring(last + 2) : tabPath;
+		requireTab(context, TabFinder.titles(context), title, tabPath, title, "testWidget");
+		List<Map<String, Object>> titled = tabsTitled(shownTabs(context, test), title);
+		boolean shown = ! titled.isEmpty();
+		boolean enabled = false;
+		for (Map<String, Object> tab : titled) {
+			enabled = enabled || (! Boolean.TRUE.equals(tab.get(AgentToolNames.DISABLED_KEY)));
+			if (smartClient) {
+				break;
+			}
+		}
+		Boolean expectedEnabled = test.getEnabled();
+		if (expectedEnabled != null) {
+			boolean expected = expectedEnabled.booleanValue();
+			String actual = shown ? state(! enabled) : "not shown";
+			check(shown && (enabled == expected),
+					() -> String.format("expected the tab [%s] to be shown and %s but it is %s", tabPath, state(! expected), actual));
+			return;
+		}
+		boolean visible = test.isExpectedVisible();
+		check(shown == visible,
+				() -> String.format("expected the tab [%s] to be %s but it is%s", tabPath, visible ? "shown" : "hidden", shown ? " shown" : " not shown"));
 	}
 
 	/**
