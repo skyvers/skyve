@@ -71,8 +71,9 @@ import jakarta.annotation.Nullable;
  * ({@link User#getAccessibleModuleNames()});</li>
  * <li>a module query the user can list, over a document the user can read;</li>
  * <li>a document's default list, which the user can list, over a document the user can read;</li>
- * <li>a document's list model, which the user can list ({@link UserAccess#modelAggregate}), over a driving document
- * the user can read;</li>
+ * <li>a document's list model that a list item of the module's menu offers, which the user can list
+ * ({@link UserAccess#modelAggregate}), over a driving document the user can read: a model only a view lists is read
+ * through its grid in a conversation;</li>
  * <li>a menu's edit item, whose document the user can open as {@value AgentToolNames#OPEN} opens it: its view in the
  * agent UX/UI and the document's access, without needing to read it;</li>
  * <li>a module whose menu has an item for the user, and in which the user can see one of the first three: a module
@@ -559,10 +560,52 @@ final class AgentDiscovery {
 	}
 
 	/**
+	 * Returns a document's list model if the module's menu offers the user a list of it, as
+	 * {@value AgentToolNames#DESCRIBE_SYSTEM} lists it ({@link #listModel}). A model only a view lists is left out,
+	 * though the view's list widget grants its access: it may read the view's bean, which a list off the menu does not
+	 * have, and is read through its grid in a conversation instead.
+	 *
+	 * <p>Complexity: O(m) time, where m is the number of items of the module's menu.
+	 *
+	 * @param module the module the menu names it in; never {@code null}
+	 * @param documentName the model's document, as the module refers to it; never {@code null}
+	 * @param modelName the model; never {@code null}
+	 * @return the model, or {@code null} if the module's menu offers the user no list of it, or the user cannot list it
+	 * @throws NullPointerException if the model has no driving document, as both browsers' list servlets fail
+	 */
+	@Nullable ListModel<Bean> menuListModel(@Nonnull Module module, @Nonnull String documentName, @Nonnull String modelName) {
+		Menu menu = ((UserImpl) user).getModuleMenu(module.getName());
+		return ((menu != null) && hasModelList(menu, documentName, modelName)) ? listModel(module, documentName, modelName) : null;
+	}
+
+	/**
+	 * Indicates whether a menu, or a group in it, has a list item of a document's list model.
+	 *
+	 * @param menu the menu or group; never {@code null}
+	 * @param documentName the model's document, as the module refers to it; never {@code null}
+	 * @param modelName the model; never {@code null}
+	 * @return {@code true} if it has one
+	 */
+	private static boolean hasModelList(@Nonnull Menu menu, @Nonnull String documentName, @Nonnull String modelName) {
+		for (MenuItem item : menu.getItems()) {
+			if (item instanceof MenuGroup group) {
+				if (hasModelList(group, documentName, modelName)) {
+					return true;
+				}
+			}
+			else if ((item instanceof ListItem list) && modelName.equals(list.getModelName()) && documentName.equals(list.getDocumentName())) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
 	 * Returns a document's list model if the user can list it, as a menu's list of it is served
 	 * (SmartClientListServlet and PrimeFaces' SkyveLazyDataModel): the user can access the model as a list in the agent
 	 * UX/UI ({@link UserAccess#modelAggregate}, which a menu item or a view's list widget grants), and can read the
-	 * model's driving document. The model is given no bean, as a menu's list has none.
+	 * model's driving document. The model is given no bean, as a menu's list has none. It does not ask whether the
+	 * menu offers the model: the caller has its menu item ({@link #menuListModel}).
 	 *
 	 * @param module the module the menu names it in; never {@code null}
 	 * @param documentName the model's document, as the module refers to it; never {@code null}
@@ -570,7 +613,7 @@ final class AgentDiscovery {
 	 * @return the model, or {@code null} if the module has no such document, or the user cannot list the model
 	 * @throws NullPointerException if the model has no driving document, as both browsers' list servlets fail
 	 */
-	@Nullable ListModel<Bean> listModel(@Nonnull Module module, @Nonnull String documentName, @Nonnull String modelName) {
+	private @Nullable ListModel<Bean> listModel(@Nonnull Module module, @Nonnull String documentName, @Nonnull String modelName) {
 		Document document = document(module, documentName);
 		// the access first, so that a model the user cannot reach is not made
 		if ((document == null) || (! user.canAccess(UserAccess.modelAggregate(module.getName(), documentName, modelName), UxUi.AGENT_NAME))) {

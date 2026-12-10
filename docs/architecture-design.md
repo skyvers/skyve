@@ -1270,9 +1270,11 @@ flowchart LR
 - **The read tools** — `describeSystem`, `describeDocument`, `searchMetadata` and `query`. They see what the user's
   menus and document permissions allow, through the same access checks (`UserAccess`) and query scopes as the UI,
   and answer a document or list the user cannot see as one that does not exist. `query` reads a query, a document's
-  default list, or a document's list model as a menu names it (document and model), checking the model as the
-  browsers' list servlets do: `UserAccess.modelAggregate` in the agent UX/UI, then `canReadDocument` of the model's
-  driving document. `describeSystem` lists those lists, and the menu's edit items (`edits`) whose documents `open`
+  default list, or a document's list model that a list item of the module's menu offers the user (document and
+  model), checking the model as the browsers' list servlets do: `UserAccess.modelAggregate` in the agent UX/UI, then
+  `canReadDocument` of the model's driving document. A model only a view's list widget lists answers `notFound`,
+  though the widget grants its `modelAggregate` access: such a model may read the view's bean, which `query` does not
+  give it, so it is read through its grid in a conversation (`rows`). `describeSystem` lists those lists, and the menu's edit items (`edits`) whose documents `open`
   would open, by the checks `open` makes (the agent UX/UI's singular access and `canAccessDocument`), so a document
   the user cannot read but can open is reached through its edit item. A date (yyyy-MM-dd) compared with a dateTime or timestamp column compares with that whole day, as
   both browsers filter a column shown as a date (`notEquals` is before it, after it, or no value). Values are typed

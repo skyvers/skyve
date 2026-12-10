@@ -13,6 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.regex.Pattern;
 
 import org.skyve.agent.AgentAnswer;
 import org.skyve.agent.AgentConfirmation;
@@ -61,6 +62,8 @@ public final class McpAgentEndpoint implements AgentEndpoint, AutoCloseable {
 	/** The MCP revision spoken, whose requests carry their version and capabilities in {@code _meta}. */
 	public static final String PROTOCOL_VERSION = "2026-07-28";
 
+	/** An IPv4 loopback address as written: 127 and three more numbers, not a name that starts {@code 127.}. */
+	private static final Pattern IPV4_LOOPBACK = Pattern.compile("127(\\.\\d{1,3}){3}");
 	/** The JSON-RPC method of a tool call. */
 	private static final String TOOLS_CALL = "tools/call";
 	/** The JSON-RPC method that asks the server's versions and capabilities. */
@@ -173,7 +176,7 @@ public final class McpAgentEndpoint implements AgentEndpoint, AutoCloseable {
 	 * @return {@code true} for {@code localhost}, an IPv4 loopback address and {@code [::1]}
 	 */
 	private static boolean isLoopback(@Nullable String host) {
-		return (host != null) && ("localhost".equalsIgnoreCase(host) || host.startsWith("127.") || "[::1]".equals(host));
+		return (host != null) && ("localhost".equalsIgnoreCase(host) || IPV4_LOOPBACK.matcher(host).matches() || "[::1]".equals(host));
 	}
 
 	/**
