@@ -55,6 +55,8 @@ class SailEngineExecutorH2Test extends AbstractEngineSail {
 	private static final String NEW_DIALOGS_FIXTURE = "<navigateEdit module=\"kitchensink\" document=\"DialogsFixture\" />";
 	/** The step that opens a new claim. */
 	private static final String NEW_CLAIM = "<navigateEdit module=\"kitchensink\" document=\"AgentFixture\" />";
+	/** The step that opens a new upload fixture, whose content fields take files. */
+	private static final String NEW_UPLOAD_FIXTURE = "<navigateEdit module=\"kitchensink\" document=\"UploadFixture\" />";
 
 	@BeforeEach
 	@SuppressWarnings("static-method") // JUnit runs it on the instance
@@ -534,7 +536,7 @@ class SailEngineExecutorH2Test extends AbstractEngineSail {
 																"<testMenu module=\"kitchensink\" />",
 																"<tabSelect path=\"Details\" />",
 																"<testDataEnter />",
-																"<upload binding=\"reference\" file=\"a.txt\" />",
+																"<upload action=\"Import\" file=\"a.txt\" />",
 																"<captureCell column=\"reference\" row=\"0\" variable=\"cell\" />",
 																"<captureTitle variable=\"title\" />",
 																"<dataGridMove binding=\"rows\" row=\"0\" to=\"1\" />",
@@ -566,6 +568,30 @@ class SailEngineExecutorH2Test extends AbstractEngineSail {
 					() -> assertEquals("not yet supported: navigateMenu to a LinkItem", reason(run, 30)),
 					reasonThat(run, 32, r -> r.startsWith("not yet supported: listGridSelect on a list of a model")),
 					reasonThat(run, 33, r -> r.startsWith("not yet supported: testGridRows on a list of a model")));
+	}
+
+	@Test
+	void anUploadToABindingAttachesTheFileTheStepNames() {
+		EngineRun run = engineString("upload", automation(TestStrategy.Verify,
+															LOGIN,
+															NEW_UPLOAD_FIXTURE,
+															"<upload binding=\"contentLinkNone\" file=\"sail/files/sail-upload.txt\" />",
+															"<upload binding=\"contentImageNone\" file=\"sail/files/sail-image.png\" />"));
+		assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED), outcomes(run), run.table());
+	}
+
+	@Test
+	void anUploadTheEngineRefusesFailsOrMeetsItsFailureCheck() {
+		String fixture = LOGIN + NEW_UPLOAD_FIXTURE;
+		EngineRun run = engineString("upload refused", interactions(fixture + "<upload binding=\"contentImageNone\" file=\"sail/files/sail-upload.txt\" />",
+																	fixture + "<upload binding=\"contentImageNone\" file=\"sail/files/sail-upload.txt\" testSuccess=\"false\" /><testFailure />",
+																	fixture + "<upload binding=\"contentLinkNone\" file=\"sail/files/no-such-file.txt\" />"));
+		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.FAILED,
+												Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED,
+												Outcome.PASSED, Outcome.PASSED, Outcome.FAILED),
+										outcomes(run), run.table()),
+					reasonThat(run, 2, r -> r.contains("expected no error messages after <upload/> to [contentImageNone] but the engine refused: typeMismatch")),
+					reasonThat(run, 9, r -> r.contains("sail/files/no-such-file.txt is not on the test classpath")));
 	}
 
 	@Test

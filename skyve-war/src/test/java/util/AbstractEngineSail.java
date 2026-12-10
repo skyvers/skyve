@@ -9,8 +9,11 @@ import java.util.Objects;
 
 import org.skyve.CORE;
 import org.skyve.EXT;
+import org.skyve.impl.content.AbstractContentManager;
+import org.skyve.impl.content.FileSystemContentManager;
 import org.skyve.impl.dialog.DialogsStaticSingleton;
 import org.skyve.impl.sail.execution.RunState;
+import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.util.XMLMetaData;
 import org.skyve.impl.web.WebContainer;
 import org.skyve.metadata.customer.Customer;
@@ -47,7 +50,9 @@ import modules.admin.domain.UserRole;
  * users that the test makes first with {@link #user(String, String, String...)}. A run asks server-side questions as
  * the agent service asks them over MCP, on a request (a mock one here) with the request-based dialogs, so that a step's
  * {@code confirm} answers them; the tests' own dialogs, which answer every question with its positive button, are put
- * back after the run.
+ * back after the run. A run stores the files its uploads attach in the file system content manager, under the test's
+ * content directory, as a deployment stores them (the tests' own content manager stores nothing), and puts the tests'
+ * one back after it.
  */
 public abstract class AbstractEngineSail extends AbstractH2TestTruncate {
 	private static final Logger LOGGER = LoggerFactory.getLogger(AbstractEngineSail.class);
@@ -191,7 +196,8 @@ public abstract class AbstractEngineSail extends AbstractH2TestTruncate {
 
 	/**
 	 * Runs an automation or scenario through the engine, and answers what each step did. The automations of a scenario
-	 * share their {@code {run}} token and variables; the first that fails ends the run.
+	 * share their {@code {run}} token and variables; the first that fails ends the run. The files their uploads attach
+	 * are stored in the file system content manager for the run.
 	 *
 	 * @param name names the script in the log; never {@code null}
 	 * @param sail the XML; never {@code null}
@@ -203,6 +209,10 @@ public abstract class AbstractEngineSail extends AbstractH2TestTruncate {
 		executor.useViewRoles(viewRoles);
 		executor.shareRun(new RunState());
 		AssertionError failure = null;
+		Class<? extends AbstractContentManager> contentManager = AbstractContentManager.IMPLEMENTATION_CLASS;
+		boolean fileStorage = UtilImpl.CONTENT_FILE_STORAGE;
+		AbstractContentManager.IMPLEMENTATION_CLASS = FileSystemContentManager.class;
+		UtilImpl.CONTENT_FILE_STORAGE = true;
 		DialogsStaticSingleton.setDefault();
 		WebContainer.setHttpServletRequestResponse(new MockHttpServletRequest("POST", "/mcp"), new MockHttpServletResponse());
 		try {
@@ -221,6 +231,8 @@ public abstract class AbstractEngineSail extends AbstractH2TestTruncate {
 		finally {
 			WebContainer.clear();
 			DialogsStaticSingleton.set(new TestDialogs());
+			AbstractContentManager.IMPLEMENTATION_CLASS = contentManager;
+			UtilImpl.CONTENT_FILE_STORAGE = fileStorage;
 		}
 		EngineRun result = new EngineRun(executor.getResults(), failure);
 		LOGGER.info("SAIL engine run of {}:\n{}", name, result.table());

@@ -1,5 +1,6 @@
 package org.skyve.impl.web.service.agent;
 
+import java.net.URLEncoder;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
@@ -14,8 +15,8 @@ import java.util.regex.Pattern;
 
 import org.skyve.content.AttachmentContent;
 import org.skyve.impl.util.UtilImpl;
+import org.skyve.impl.web.content.UploadCategory;
 import org.skyve.impl.web.content.UploadChecks;
-import org.skyve.impl.web.faces.views.UnifiedUploadState.UploadCategory;
 
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
@@ -32,10 +33,12 @@ import jakarta.annotation.Nullable;
  * <p>Threading: thread-safe; stateless.
  */
 public final class AgentContent {
-	/** The name of the tool that downloads a file, whose result the MCP transport makes into a content block. */
+	/**
+	 * The name of the tool that downloads a file, whose result the MCP transport makes into a content block. It is
+	 * {@code AgentTools.DOWNLOAD} for the transport in the {@code mcp} package, which cannot reach the package-private
+	 * tool catalogue.
+	 */
 	public static final String DOWNLOAD_TOOL = AgentTools.DOWNLOAD;
-	/** The key of a downloaded file's field binding. */
-	public static final String BINDING_KEY = AgentTools.BINDING_KEY;
 	/** The key of a file's name. */
 	public static final String FILE_NAME_KEY = "fileName";
 	/** The key of a file's media type. */
@@ -124,6 +127,28 @@ public final class AgentContent {
 		catch (@SuppressWarnings("unused") CharacterCodingException e) {
 			return null;
 		}
+	}
+
+	/**
+	 * Returns the path that names a downloaded file in an embedded resource's URI: its field's binding and its file
+	 * name, each one percent-encoded UTF-8 path segment (a space as {@code %20}), joined by a slash.
+	 *
+	 * @param structured the download's structured content: its binding and file name; must not be {@code null}
+	 * @return the path; never {@code null}
+	 */
+	public static @Nonnull String resourcePath(@Nonnull Map<String, Object> structured) {
+		return uriSegment(String.valueOf(structured.get(AgentTools.BINDING_KEY))) + '/' +
+				uriSegment(String.valueOf(structured.get(FILE_NAME_KEY)));
+	}
+
+	/**
+	 * Encodes text as one URI path segment: percent-encoded UTF-8, a space as {@code %20}.
+	 *
+	 * @param text the text; must not be {@code null}
+	 * @return the segment; never {@code null}
+	 */
+	private static @Nonnull String uriSegment(@Nonnull String text) {
+		return URLEncoder.encode(text, StandardCharsets.UTF_8).replace("+", "%20");
 	}
 
 	/**

@@ -13,7 +13,7 @@ import java.util.Objects;
 
 import org.junit.jupiter.api.Test;
 import org.skyve.content.AttachmentContent;
-import org.skyve.impl.web.faces.views.UnifiedUploadState.UploadCategory;
+import org.skyve.impl.web.content.UploadCategory;
 
 /**
  * Tests {@link AgentContent}'s helpers: a media type without its parameters, a stored file's description, the length

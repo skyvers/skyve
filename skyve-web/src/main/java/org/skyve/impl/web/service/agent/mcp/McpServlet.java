@@ -3,7 +3,6 @@ package org.skyve.impl.web.service.agent.mcp;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.PrintWriter;
-import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -701,8 +700,9 @@ public class McpServlet extends HttpServlet {
 	/**
 	 * Makes the content block of a downloaded file: an {@code image} block for an image an MCP client shows as one,
 	 * whose bytes are the image its type claims ({@link AgentContent#isImageBlock}), else an embedded {@code resource},
-	 * whose URI names the field and the file under {@value #CONTENT_URI_PREFIX}, with the file's {@code text} when it is
-	 * text in UTF-8 ({@link AgentContent#text}), so that a client shows a model the words, else its {@code blob}.
+	 * whose URI names the field and the file under {@value #CONTENT_URI_PREFIX} ({@link AgentContent#resourcePath}), with
+	 * the file's {@code text} when it is text in UTF-8 ({@link AgentContent#text}), so that a client shows a model the
+	 * words, else its {@code blob}.
 	 *
 	 * @param structured the download's structured content: its binding, file name and media type; must not be
 	 * 			{@code null}
@@ -720,8 +720,7 @@ public class McpServlet extends HttpServlet {
 			return result;
 		}
 		Map<String, Object> resource = new LinkedHashMap<>();
-		resource.put("uri", CONTENT_URI_PREFIX + uriSegment(String.valueOf(structured.get(AgentContent.BINDING_KEY))) + '/' +
-								uriSegment(String.valueOf(structured.get(AgentContent.FILE_NAME_KEY))));
+		resource.put("uri", CONTENT_URI_PREFIX + AgentContent.resourcePath(structured));
 		resource.put("mimeType", contentType);
 		String text = AgentContent.text(contentType, bytes);
 		if (text == null) {
@@ -733,16 +732,6 @@ public class McpServlet extends HttpServlet {
 		result.put(TYPE, "resource");
 		result.put("resource", resource);
 		return result;
-	}
-
-	/**
-	 * Encodes text as one URI path segment: percent-encoded UTF-8, a space as {@code %20}.
-	 *
-	 * @param text the text; must not be {@code null}
-	 * @return the segment; never {@code null}
-	 */
-	private static @Nonnull String uriSegment(@Nonnull String text) {
-		return URLEncoder.encode(text, StandardCharsets.UTF_8).replace("+", "%20");
 	}
 
 	/**

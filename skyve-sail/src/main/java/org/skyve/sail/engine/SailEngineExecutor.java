@@ -1,7 +1,10 @@
 package org.skyve.sail.engine;
 
 import java.beans.Introspector;
+import java.io.IOException;
+import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -20,6 +23,7 @@ import org.skyve.agent.AgentAnswer;
 import org.skyve.agent.AgentConfirmation;
 import org.skyve.agent.AgentPrincipal;
 import org.skyve.agent.AgentScope;
+import org.skyve.content.MimeType;
 import org.skyve.domain.messages.SecurityException;
 import org.skyve.impl.bind.BindUtil;
 import org.skyve.impl.metadata.customer.CustomerImpl;
@@ -34,6 +38,7 @@ import org.skyve.impl.metadata.view.ViewImpl;
 import org.skyve.impl.metadata.view.widget.bound.input.Combo;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.sail.execution.ContextualExecutor;
+import org.skyve.impl.web.service.agent.AgentContent;
 import org.skyve.impl.web.service.agent.AgentRefusal;
 import org.skyve.impl.web.service.agent.AgentValues;
 import org.skyve.metadata.MetaDataException;
@@ -220,6 +225,12 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	private static final String ROWS = "rows";
 	/** The tool that saves and ends the conversation. */
 	private static final String OK = "ok";
+	/** The tool that stores a file and sets a content field to it. */
+	private static final String ATTACH = "attach";
+	/** The argument of a file's bytes in base64. */
+	private static final String BASE64 = "base64";
+	/** The media type a browser sends for a file whose name gives none. */
+	private static final String UNKNOWN_MEDIA_TYPE = "application/octet-stream";
 	/** The most times one call is confirmed for the person before the step fails: each hold after the first is a replay
 	 * that reached more runs than the engine counted. */
 	private static final int MAX_CONFIRMATIONS = 5;
@@ -1532,9 +1543,72 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		throw notYetSupported(testDataEnter);
 	}
 
+	/**
+	 * Attaches the step's file to the content field it binds, as a person choosing the file in the content widget's
+	 * upload page does: the file is the classpath resource the step names, read as the browser executors read it, sent
+	 * with its name and the media type its name gives ({@link MimeType#fromFileName}, else
+	 * {@code application/octet-stream}, as a browser sends an unknown file). Unless {@code testSuccess="false"}, checks
+	 * that it was not refused, raised no error message and left the field holding a file; with it, the answer is kept
+	 * for the {@code <testFailure/>} after it. An upload through an upload action ({@code action}) is not supported:
+	 * the engine runs no upload action (they are refused for agents by kind).
+	 *
+	 * @param upload the step; never {@code null}
+	 * @throws MetaDataException if the file is not on the classpath
+	 */
 	@Override
 	public void executeUpload(@Nonnull Upload upload) {
-		throw notYetSupported(upload);
+		String binding = upload.getBinding();
+		if (binding == null) {
+			throw notYetSupported(upload);
+		}
+		EngineContext context = editContext(upload);
+		EngineContext.Conversation conversation = conversation(context, upload);
+		String resource = upload.getFile();
+		String fileName = resource.substring(resource.lastIndexOf('/') + 1);
+		MimeType mimeType = MimeType.fromFileName(fileName);
+		Map<String, Object> arguments = conversationArguments(conversation);
+		arguments.put(Observations.BINDING, binding);
+		arguments.put(AgentContent.FILE_NAME_KEY, fileName);
+		arguments.put(AgentContent.CONTENT_TYPE_KEY, (mimeType == null) ? UNKNOWN_MEDIA_TYPE : mimeType.toString());
+		arguments.put(BASE64, Base64.getEncoder().encodeToString(classpathFile(resource)));
+		AgentAnswer answer = call(ATTACH, arguments);
+		Map<String, Object> result = answer.result();
+		if ((result != null) && result.containsKey(Observations.FIELDS)) {
+			conversation.observed(c(result), result);
+		}
+		if (! Boolean.FALSE.equals(upload.getTestSuccess())) {
+			if (! (nextStep instanceof TestFailure)) {
+				refuseEngineGap(answer);
+			}
+			boolean succeeded = success(answer);
+			check(succeeded, () -> "expected no error messages after <upload/> to [" + binding + "] but " + describeFailure(answer));
+			// a success has a result: the test is for the null analysis
+			if (succeeded && (result != null)) {
+				Map<String, Object> field = Observations.entry(result, Observations.FIELDS, Observations.BINDING, binding);
+				check((field != null) && (field.get(Observations.VALUE) != null),
+						() -> "<upload/> to [" + binding + "] finished but the field holds no file");
+			}
+		}
+	}
+
+	/**
+	 * Reads a classpath resource, the file an {@code <upload/>} names, from the test JVM's classpath as the browser
+	 * executors find it.
+	 *
+	 * @param resource the resource path; never {@code null}
+	 * @return the file's bytes; never {@code null}
+	 * @throws MetaDataException if it is not on the classpath or cannot be read
+	 */
+	private static @Nonnull byte[] classpathFile(@Nonnull String resource) {
+		try (InputStream in = Thread.currentThread().getContextClassLoader().getResourceAsStream(resource)) {
+			if (in == null) {
+				throw new MetaDataException("<upload /> file " + resource + " is not on the test classpath");
+			}
+			return in.readAllBytes();
+		}
+		catch (IOException e) {
+			throw new MetaDataException("<upload /> file " + resource + " cannot be read", e);
+		}
 	}
 
 	@Override

@@ -33,12 +33,6 @@ public abstract class AbstractUploadView extends LocalisableView {
 	private static final long serialVersionUID = 8618349823087627588L;
 
 	/**
-	 * Number of bytes in one megabyte: {@link UploadChecks#MB_IN_BYTES}, the one figure the browser's and the agent's
-	 * upload checks share.
-	 */
-	public static final long MB_IN_BYTES = UploadChecks.MB_IN_BYTES;
-
-	/**
 	 * The callback parameter that carries a page's messages to the view that opened it, when the page closes itself
 	 * after a clean upload or import: the JSON of {@link #messagesJSON(FacesContext)}, which the page
 	 * shows in the view's growl as it closes, so that the user still sees them.
@@ -80,7 +74,7 @@ public abstract class AbstractUploadView extends LocalisableView {
 	 */
 	protected AbstractUploadView(@Nullable String whitelistRegex, int maximumSizeMB) {
 		this.whitelistRegex = whitelistRegex;
-		maximumSizeInBytes = maximumSizeMB * MB_IN_BYTES;
+		maximumSizeInBytes = maximumSizeMB * UploadChecks.MB_IN_BYTES;
 	}
 
 	/**
@@ -149,7 +143,7 @@ public abstract class AbstractUploadView extends LocalisableView {
 	 */
 	protected final void setUploadLimits(@Nullable String whitelistRegex, int maximumSizeMB) {
 		this.whitelistRegex = whitelistRegex;
-		maximumSizeInBytes = maximumSizeMB * MB_IN_BYTES;
+		maximumSizeInBytes = maximumSizeMB * UploadChecks.MB_IN_BYTES;
 	}
 
 	/**

@@ -1888,8 +1888,12 @@ WildFly CLI:
 reload
 ```
 
-and the same for `https-listener=https` if agents connect over it. A proxy in front of WildFly has a limit of its own
-(nginx's `client_max_body_size`, say).
+and the same for `https-listener=https` if agents connect over it. The setting is the listener's, not `/mcp`'s: it
+raises the limit for every request on that listener. It already limits browser uploads: an upload page posts a
+multipart request to the Faces servlet, whose `@MultipartConfig` sets no request size, so Undertow keeps the
+listener's `max-post-size` for it, and with the default an upload larger than about 10 MB is refused with a 413 whatever
+the `UPLOADS_*_MAXIMUM_SIZE_IN_MB` limits allow. A proxy in front of WildFly has a limit of its own (nginx's
+`client_max_body_size`, say), and can hold the paths other than `/mcp` to a smaller one.
 
 **Tokens.** A user needs two things to use an agent: a role that the customer lists in `<agentRoles>`, and the privilege
 to issue tokens, which in Skyve's metadata is `admin.AgentUser` (any role with create and the Issue action on

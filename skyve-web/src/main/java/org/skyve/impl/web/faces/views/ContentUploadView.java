@@ -36,11 +36,11 @@ import org.skyve.impl.web.AbstractWebContext;
 import org.skyve.impl.web.UserAgent;
 import org.skyve.impl.web.WebErrorUtil;
 import org.skyve.impl.web.content.ContentMediaClassifier;
+import org.skyve.impl.web.content.UploadCategory;
 import org.skyve.impl.web.content.UploadChecks;
 import org.skyve.impl.web.faces.FacesAction;
 import org.skyve.impl.web.faces.FacesWebContext;
 import org.skyve.impl.web.faces.views.UnifiedUploadState.UploadAffordance;
-import org.skyve.impl.web.faces.views.UnifiedUploadState.UploadCategory;
 import org.skyve.impl.web.faces.views.UnifiedUploadState.UploadKind;
 import org.skyve.metadata.controller.Upload;
 import org.skyve.metadata.controller.UploadAction;
@@ -394,7 +394,7 @@ public class ContentUploadView extends AbstractUploadView {
 	 */
 	@SuppressWarnings("static-method") // JSF EL resolves upload.xhtml bean properties through instance getters.
 	public long getCameraMaximumSizeInBytes() {
-		return UtilImpl.UPLOADS_IMAGE_MAXIMUM_SIZE_IN_MB * MB_IN_BYTES;
+		return UtilImpl.UPLOADS_IMAGE_MAXIMUM_SIZE_IN_MB * UploadChecks.MB_IN_BYTES;
 	}
 
 	/**

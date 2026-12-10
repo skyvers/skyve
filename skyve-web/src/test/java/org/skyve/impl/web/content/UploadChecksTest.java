@@ -7,7 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 import org.skyve.impl.util.UtilImpl;
-import org.skyve.impl.web.faces.views.UnifiedUploadState.UploadCategory;
 
 /**
  * The shared upload checks on their own: each category's limits come from its own settings, a file or content category
