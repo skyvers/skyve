@@ -264,6 +264,12 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	private static final String NULL = "null";
 	/** The tools' filter operator for a value. */
 	private static final String NOT_NULL = "notNull";
+	/**
+	 * The most terms a list's filter may have, as the query and rows tools take it ({@code AgentTools.MAX_FILTER_TERMS},
+	 * which their filter schema publishes as its {@code maxItems}; the class is private to the engine). A browser has no
+	 * such limit.
+	 */
+	private static final int MAX_FILTER_TERMS = 20;
 	/** The most rows a page of {@value #FIND} answers. */
 	private static final int FIND_PAGE = 50;
 	/** The most rows a page of {@value #QUERY} answers. */
@@ -2595,9 +2601,11 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	}
 
 	/**
-	 * Asserts how many rows of a grid contain some text, or how many it has: a list view's rows (its list, or the list
-	 * the step names) through the {@value #QUERY} tool, with no filter; a grid on the current edit view (a data grid by
-	 * binding, a list grid by query or model) from a fresh observation. Values are matched as their display text.
+	 * Asserts how many rows of a grid contain some text, or how many it has, as a browser shows them: a list view's rows
+	 * (its list, or the list the step names) through the {@value #QUERY} tool, and a list grid on the current edit view
+	 * whose list has a filter or a sort through the {@value #ROWS} tool, each with the list's filter and sort (see
+	 * {@link #executeListGridFilter}); any other grid on the edit view (a data grid by binding, or a list grid with
+	 * neither) from a fresh observation. Values are matched as their display text.
 	 *
 	 * @param test the step; never {@code null}
 	 */
@@ -2659,9 +2667,12 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 * ({@code <testGridRows/>}, {@code <listGridZoom/>}, {@code <listGridSelect/>}, {@code <captureCell/>}) until it is
 	 * cleared. The value is the column's display text, turned into the column's typed value as a browser reads it (see
 	 * {@link #filterTerms}). The list is read once with the filter, as a browser fetches it, so a filter the list cannot
-	 * take fails this step, with the engine's reason.
+	 * take fails this step, with the engine's reason. A day is two terms and a variant domain's not equals a term per
+	 * value it names, so the list's filters may need more terms than the tools take ({@value #MAX_FILTER_TERMS}), which a
+	 * browser's list does not limit: such a filter is not supported, and the list keeps its old filters.
 	 *
 	 * @param filter the step; never {@code null}
+	 * @throws NotYetSupportedException if the list's filters would need more terms than the tools take
 	 */
 	@Override
 	public void executeListGridFilter(@Nonnull ListGridFilter filter) {
@@ -2673,7 +2684,13 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 											null :
 											filterTerms(read.document(), column, filter.getEffectiveOperator(), substituteTokens(value));
 		String identifier = filter.getIdentifier(context);
-		applyCriteria(context, identifier, read, context.criteria(identifier).withFilter(column, terms));
+		EngineContext.ListCriteria criteria = context.criteria(identifier).withFilter(column, terms);
+		int count = criteria.filterTerms().size();
+		if (count > MAX_FILTER_TERMS) {
+			throw new NotYetSupportedException(NOT_YET_SUPPORTED + "listGridFilter on [" + column + "] would filter the list by " + count +
+												" terms, and the query and rows tools take at most " + MAX_FILTER_TERMS);
+		}
+		applyCriteria(context, identifier, read, criteria);
 	}
 
 	/**
@@ -2769,8 +2786,9 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 * @throws NotYetSupportedException for a list of a model, whose columns' attributes are not known, and for not
 	 * 			equals on a column filtered by the day, which is two ranges and no value, and the tools' terms must all
 	 * 			match
-	 * @throws IllegalArgumentException if the text names no option, the converter refuses it, or a variant domain does
-	 * 			not take the operator
+	 * @throws IllegalArgumentException if the text names no option, the converter refuses it, a variant domain does
+	 * 			not take the operator, or the operator is contains or starts with on a column filtered by the day, which
+	 * 			takes neither, as no date column does
 	 */
 	private static @Nonnull List<Map<String, Object>> filterTerms(@Nullable Document document,
 																	@Nonnull String column,
@@ -2789,13 +2807,13 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 			return List.of(filterTerm(column, op, text));
 		}
 		DomainType domainType = attribute.getDomainType();
+		Document owner = target.getDocument();
 		if (domainType == DomainType.variant) {
-			return variantTerms(Objects.requireNonNull(target.getDocument()), attribute, column, operator, text);
+			return variantTerms(Objects.requireNonNull(owner), attribute, column, operator, text);
 		}
 		Object value;
 		if (domainType == DomainType.constant) {
-			DocumentImpl owner = (DocumentImpl) Objects.requireNonNull(target.getDocument());
-			value = DisplayText.optionCode(owner.getDomainValues((CustomerImpl) customer, DomainType.constant, attribute, null, true), column, text);
+			value = DisplayText.optionCode(((DocumentImpl) Objects.requireNonNull(owner)).getDomainValues((CustomerImpl) customer, DomainType.constant, attribute, null, true), column, text);
 		}
 		else if (isText(attribute.getAttributeType())) {
 			value = text;
@@ -2811,8 +2829,11 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 			case equals -> List.of(filterTerm(column, GREATER_THAN_OR_EQUAL_TO, day.get(0)), filterTerm(column, FilterOperator.lessThan.name(), day.get(1)));
 			case lessThan -> List.of(filterTerm(column, op, day.get(0)));
 			case greaterThan -> List.of(filterTerm(column, GREATER_THAN_OR_EQUAL_TO, day.get(1)));
-			// not equals is outside the day or no value, which ANDed terms cannot say; contains and starts with are refused
-			default -> throw new NotYetSupportedException(NOT_YET_SUPPORTED + "listGridFilter " + op + " on [" + column + "], a column filtered by the day");
+			// outside the day, or no value, which ANDed terms cannot say
+			case notEquals -> throw new NotYetSupportedException(NOT_YET_SUPPORTED + "listGridFilter " + op + " on [" + column + "], a column filtered by the day");
+			// contains and starts with: a step error, as a browser fails it for an operator its date filter does not take
+			default -> throw new IllegalArgumentException(String.format("[%s] is filtered by the day it shows, by equals, lessThan, greaterThan or notEquals, not %s",
+																		column, op));
 		};
 	}
 

@@ -39,18 +39,14 @@ import util.AbstractEngineSail;
  * known difference would end the script and hide every step after it.
  */
 class ConvertersEngineH2Test extends AbstractEngineSail {
-	/** The groups a known difference falls in. */
+	/** The groups a known difference falls in, named in a failure's message. */
 	private enum Group {
-		/** A step with no meaning without a browser. */
-		BROWSER_ONLY,
 		/** The engine does differently what the browsers do, or cannot do it. */
 		ENGINE_DIFFERENCE,
 		/** The renderers differ, and the engine does as one of them does. */
 		RENDERER_DIFFERENCE,
 		/** The executor maps the step wrongly, or not yet. */
-		EXECUTOR_GAP,
-		/** Out of 2c's scope. */
-		OUT_OF_SCOPE
+		EXECUTOR_GAP
 	}
 
 	/**
@@ -77,17 +73,34 @@ class ConvertersEngineH2Test extends AbstractEngineSail {
 														"notEquals on a column filtered by the day is before it, after it or no value, "
 															+ "an OR the tools' filter terms (all of which must match) cannot say",
 														"^not yet supported: listGridFilter notEquals on \\[\\w+\\], a column filtered by the day$");
-	/** A check of the rows a filter the engine cannot take would have left. */
-	private static final Why AFTER_NOT_ON_THE_DAY = new Why(Group.ENGINE_DIFFERENCE,
-															"checks the rows the notEquals filter before it leaves, which the engine cannot take",
-															"step \\d+ <testGridRows .*: expected .* but found \\d+$");
-	/** A stored negative in a Decimal2DollarsAndCentsAbsolute field, saved again without typing. */
-	private static final Why SAVED_AS_ITS_MAGNITUDE = new Why(Group.RENDERER_DIFFERENCE,
-																"docs/sail.md \"Converters\", Decimal2DollarsAndCentsAbsolute: PrimeFaces saves a stored "
-																	+ "negative as its magnitude on any save of the form; SmartClient keeps it unless the "
-																	+ "field is focused, and the engine, which sets only what is typed, keeps it as "
-																	+ "SmartClient does, so record c is still -7.50",
-																"step \\d+ <testGridRows .*: expected .* but found \\d+$");
+	/**
+	 * A check of the rows a filter the engine cannot take would have left, at a step, with the rows it expects and finds.
+	 *
+	 * @param step the step's number in its interaction
+	 * @param counted the regular expression of the rows the check expects and finds, after "expected "
+	 * @return the why
+	 */
+	private static Why afterNotOnTheDay(int step, String counted) {
+		return new Why(Group.ENGINE_DIFFERENCE,
+						"checks the rows the notEquals filter before it leaves, which the engine cannot take",
+						"step " + step + " <testGridRows [^>]*>: expected " + counted + "$");
+	}
+
+	/**
+	 * A check of a list that has record c's stored negative in a Decimal2DollarsAndCentsAbsolute field, saved again
+	 * without typing, at a step, with the rows it expects and finds.
+	 *
+	 * @param step the step's number in its interaction
+	 * @param counted the regular expression of the rows the check expects and finds, after "expected "
+	 * @return the why
+	 */
+	private static Why savedAsItsMagnitude(int step, String counted) {
+		return new Why(Group.RENDERER_DIFFERENCE,
+						"docs/sail.md \"Converters\", Decimal2DollarsAndCentsAbsolute: PrimeFaces saves a stored negative as its "
+							+ "magnitude on any save of the form; SmartClient keeps it unless the field is focused, and the engine, "
+							+ "which sets only what is typed, keeps it as SmartClient does, so record c is still -7.50",
+						"step " + step + " <testGridRows [^>]*>: expected " + counted + "$");
+	}
 	/** A menu's list of a list model. */
 	private static final Why A_MODEL_LIST = new Why(Group.ENGINE_DIFFERENCE,
 													"engine gap: no tool reads a menu's list of a list model (the query tool reads a query or a "
@@ -141,17 +154,17 @@ class ConvertersEngineH2Test extends AbstractEngineSail {
 			entry("dateTimes", new Expected(Map.of(), 465, 0, 0, 0, 0)),
 			entry("timestamps", new Expected(Map.of(), 465, 0, 0, 0, 0)),
 			entry("dateOnly", new Expected(Map.ofEntries(entry(PF_DATE_ONLY_FILTERS + 41, NOT_ON_THE_DAY),
-															entry(PF_DATE_ONLY_FILTERS + 42, AFTER_NOT_ON_THE_DAY),
-															entry(PF_DATE_ONLY_FILTERS + 43, AFTER_NOT_ON_THE_DAY),
-															entry(PF_DATE_ONLY_FILTERS + 44, AFTER_NOT_ON_THE_DAY)),
+															entry(PF_DATE_ONLY_FILTERS + 42, afterNotOnTheDay(42, "2 to 2 rows but found 1")),
+															entry(PF_DATE_ONLY_FILTERS + 43, afterNotOnTheDay(43, "1 to 1 rows containing 'SAIL dateOnly \\w+ b' but found 0")),
+															entry(PF_DATE_ONLY_FILTERS + 44, afterNotOnTheDay(44, "1 to 1 rows containing 'SAIL dateOnly \\w+ c' but found 0"))),
 											461, 3, 1, 0, 0)),
 			entry("times", new Expected(Map.of(), 197, 0, 0, 0, 0)),
-			entry("numbers", new Expected(Map.ofEntries(entry(PF_NUMBER_FILTERS + 138, SAVED_AS_ITS_MAGNITUDE),
-														entry(PF_NUMBER_FILTERS + 140, SAVED_AS_ITS_MAGNITUDE),
-														entry(PF_NUMBER_FILTERS + 142, SAVED_AS_ITS_MAGNITUDE),
-														entry(PF_NUMBER_FILTERS + 144, SAVED_AS_ITS_MAGNITUDE),
-														entry(PF_NUMBER_FILTERS + 147, SAVED_AS_ITS_MAGNITUDE),
-														entry(PF_NUMBER_FILTERS + 148, SAVED_AS_ITS_MAGNITUDE),
+			entry("numbers", new Expected(Map.ofEntries(entry(PF_NUMBER_FILTERS + 138, savedAsItsMagnitude(138, "at most 0 rows but found 1")),
+														entry(PF_NUMBER_FILTERS + 140, savedAsItsMagnitude(140, "at most 0 rows but found 1")),
+														entry(PF_NUMBER_FILTERS + 142, savedAsItsMagnitude(142, "3 to 3 rows but found 2")),
+														entry(PF_NUMBER_FILTERS + 144, savedAsItsMagnitude(144, "1 to 1 rows containing 'SAIL numbers \\w+ c negative' but found 0")),
+														entry(PF_NUMBER_FILTERS + 147, savedAsItsMagnitude(147, "1 to 1 rows but found 0")),
+														entry(PF_NUMBER_FILTERS + 148, savedAsItsMagnitude(148, "1 to 1 rows containing 'SAIL numbers \\w+ c negative' but found 0")),
 														entry(MODEL_LIST + 2, A_MODEL_LIST),
 														entry(MODEL_LIST + 4, A_MODEL_LIST)),
 											1328, 6, 2, 0, 0)));
@@ -228,7 +241,7 @@ class ConvertersEngineH2Test extends AbstractEngineSail {
 				unnamed.add(outcome + " " + key + ' ' + step.step() + " -- " + reason);
 			}
 			else if (! why.reason().matcher(reason).find()) {
-				wrongCause.add(key + " is named \"" + why.text() + "\" but its reason is: " + reason);
+				wrongCause.add(key + " is named " + why.group() + " \"" + why.text() + "\" but its reason is: " + reason);
 			}
 		}
 		List<Integer> counts = new ArrayList<>();
@@ -241,6 +254,34 @@ class ConvertersEngineH2Test extends AbstractEngineSail {
 						() -> assertTrue(stale.isEmpty(), script + ": named steps that pass:\n" + String.join("\n", stale)),
 						() -> assertEquals(expected.counts(), counts, () -> script + ": the count of each outcome:\n" + run.table()),
 						() -> assertEquals(expected.vacuous(), vacuous, script + ": the checks that passed after a step that was not supported"));
+	}
+
+	/**
+	 * A check that passes after a filter that was not supported in its interaction is counted, until the column is
+	 * filtered again or the list's filters are cleared; a filter of another column does not end it, and another
+	 * interaction does not count.
+	 */
+	@Test
+	void aCheckAfterAFilterThatDidNothingIsCountedVacuous() {
+		String login = "<login user=\"admin\" password=\"admin\" />";
+		String list = "<navigateList module=\"kitchensink\" query=\"qConvertersDateOnly\" />";
+		String notOnTheDay = "<listGridFilter column=\"ddMmYyyyDateTime\" operator=\"notEquals\" value=\"05/06/2026\" />";
+		String check = "<testGridRows minRows=\"0\" maxRows=\"1000\" />";
+		EngineRun run = engineString("vacuous",
+										"<automation uxui=\"desktop\" userAgentType=\"desktop\" testStrategy=\"Verify\" xmlns=\"http://www.skyve.org/xml/sail\">" +
+											"<interaction name=\"counted\"><method>" + login + list + notOnTheDay + check +
+												"<listGridFilter column=\"name\" value=\"SAIL\" />" + check +
+												"<listGridFilter column=\"ddMmYyyyDateTime\" operator=\"equals\" value=\"05/06/2026\" />" + check +
+											"</method></interaction>" +
+											"<interaction name=\"cleared\"><method>" + login + list + notOnTheDay + "<listGridClearFilter />" + check +
+											"</method></interaction>" +
+											"<interaction name=\"another\"><method>" + login + list + check + "</method></interaction>" +
+										"</automation>");
+		assertAll(() -> assertEquals(List.of(Integer.valueOf(14), Integer.valueOf(0), Integer.valueOf(2), Integer.valueOf(0)),
+										List.of(Integer.valueOf(run.steps(Outcome.PASSED).size()), Integer.valueOf(run.steps(Outcome.FAILED).size()),
+												Integer.valueOf(run.steps(Outcome.NOT_SUPPORTED).size()), Integer.valueOf(run.steps(Outcome.NOT_RUN).size())),
+										run.table()),
+					() -> assertEquals(2, vacuous(run), run.table()));
 	}
 
 	@Test

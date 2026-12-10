@@ -527,7 +527,7 @@ final class AgentQuery {
 	/**
 	 * Adds a {@code notEquals} term that also matches a row with no value in the column, as both browsers' list grids
 	 * negate a filter (SmartClientListServlet.addNullOrCriterion; docs/sail.md "Filtering lists"): a row with no value
-	 * does not equal the value.
+	 * does not equal the value. An association's null check is on its bizId, as its term's is.
 	 *
 	 * @param model the list, for the term's own filters; never {@code null}
 	 * @param filter the list's filter; never {@code null}
@@ -544,7 +544,7 @@ final class AgentQuery {
 		Filter notEquals = Objects.requireNonNull(model.newFilter(), "A list with a filter made no new filter");
 		addTerm(notEquals, column, binding, FilterOp.NOT_EQUALS, json);
 		Filter nullOr = Objects.requireNonNull(model.newFilter(), "A list with a filter made no new filter");
-		nullOr.addNull(binding);
+		nullOr.addNull(filterBinding(column.attribute(), binding));
 		nullOr.addOr(notEquals);
 		filter.addAnd(nullOr);
 	}
@@ -567,8 +567,7 @@ final class AgentQuery {
 							@Nullable Object json) {
 		Attribute attribute = column.attribute();
 		AttributeType type = (attribute == null) ? AttributeType.text : attribute.getAttributeType();
-		// a condition on an association compares the related record's bizId, which is on the row
-		String filterBinding = (type == AttributeType.association) ? binding + '.' + Bean.DOCUMENT_ID : binding;
+		String filterBinding = filterBinding(attribute, binding);
 		switch (op) {
 			case NULL, NOT_NULL -> addNull(filter, filterBinding, op, json);
 			case IN -> filter.addIn(filterBinding, values(attribute, binding, json));
@@ -578,6 +577,18 @@ final class AgentQuery {
 			// greaterThan, greaterThanOrEqualTo, lessThan and lessThanOrEqualTo
 			default -> addRange(filter, filterBinding, op, type, value(attribute, binding, json));
 		}
+	}
+
+	/**
+	 * Returns the binding a condition on a column filters: an association's related record's bizId, which is on the
+	 * row, else the column's binding.
+	 *
+	 * @param attribute the column's attribute, or {@code null} for an implicit attribute
+	 * @param binding the column's binding; never {@code null}
+	 * @return the binding to filter; never {@code null}
+	 */
+	private static @Nonnull String filterBinding(@Nullable Attribute attribute, @Nonnull String binding) {
+		return ((attribute != null) && (attribute.getAttributeType() == AttributeType.association)) ? binding + '.' + Bean.DOCUMENT_ID : binding;
 	}
 
 	/**
