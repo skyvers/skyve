@@ -230,14 +230,18 @@ agent role run code on the server.
   `{desc:}` and `{rtel:}` are refused. A task reaches Java through an action or a Java implementation, where
   permissions apply (as the programme already says of `invoke`). One validator works on both stores, and promoting a
   saved task to a file changes nothing.
-- How (review M1): a new `ELContext` subclass, not `ELProcessor`, `ELManager` or `StandardELContext`, whose only
-  resolver reads inputs, variables and `bean` (no `setValue`, no `invoke`, nothing for an unknown base), whose import
-  handler resolves no class and no static, whose function mapper holds only the fixed functions, and whose variable
-  mapper is empty. Validation uses the same context with a resolver that answers types, and **never**
-  `ExpressionEvaluator.validate`, which evaluates the expression (`ELExpressionEvaluator.java:309-310`): a stored
-  task validated that way would run the attacker's code at save. A value an expression produced is never passed
-  through `Binder.formatMessage`, which would evaluate it again with full EL. S2 starts with a spike that shows
-  Expressly honours this context (P5's facts to settle); if it does not, the fallback is (c).
+- How (review M1, aligned with P23): the task mode is skyve-core's restricted mode for expressions from data (P23,
+  built on `cockpit` by stream `safe-el` before 3a) with the task rules added on top, not a second expression engine.
+  The data mode already refuses static classes, constructors (but the `Decimal` types'), the `class` property and
+  assignment, keeps the fixed functions, and restricts validation too. The task rules narrow it: the variables are
+  the task's inputs and variables and `bean`, which resolves to the fields the current view shows rather than the
+  bean; `user` and `stash` are not defined; no method call at all, where the data mode allows harmless methods on
+  strings, numbers and dates; `;` and lambdas are refused. Validation uses the same mode with a resolver that answers
+  types, and **never** the full-EL `ExpressionEvaluator.validate`, which evaluates the expression with the full
+  language (`ELExpressionEvaluator.java:309-310`): a stored task validated that way would run the attacker's code at
+  save. A value an expression produced is never used as the message text of `Binder.formatMessage`, whose full EL
+  would evaluate it. `safe-el`'s probe tests show which forms Expressly lets the context refuse; S2 adds the task
+  rules' tests. If a task rule cannot be enforced through the context, the fallback is (c).
 - (b) Full EL in file tasks, restricted in saved tasks: two languages, and a task promoted from the database to a file
   or the reverse changes meaning.
 - (c) A new prefix language (`{input:x}`, `{var:x}`, R1.4.4) beside EL: avoids the EL engine but needs its own
@@ -508,6 +512,8 @@ stored behaviour, and saved tasks. Each runs the full EL the probe showed.
 - **The cockpit** (`Cockpit.notify`, `Persistence.addAfterCommit`), for 3b's notifications. `CockpitEligibility`'s
   membership query is package-private and specific to cockpit roles, so the share predicate is written anew on its
   pattern (review minor 16).
+- **The restricted data mode (P23)**, stream `safe-el` on `cockpit`, merged before 3a starts; 3a's task mode is
+  built on it.
 - **Nothing from F1.** F1 and phase 3 meet at `behaviour.xsd` (P4) and at the stored behaviour XML (P5's note for F2).
 
 ## Backward compatibility
@@ -683,9 +689,9 @@ Statements not taken: `navigateMenu`, `tabSelect`, `dataEnter` and every other S
   `taskExpression`. Names `bean`, `user` and `stash` are reserved for inputs and variables.
 - `{binding}` and `{bean:binding}` read the current view's field, as `bean` does: the runner's guarded read of the
   last observation, never Skyve's `BindingExpressionEvaluator`.
-- The context is built as P5 says: an `ELContext` subclass with its own resolver, an import handler that resolves
-  nothing, the fixed functions only and an empty variable mapper; validation uses the same context answering types,
-  never `ExpressionEvaluator.validate`. Inputs and variables of a Skyve `Decimal` type are turned into `BigDecimal`
+- The context is built as P5 says: skyve-core's restricted data mode (P23) with the task rules on top (inputs,
+  variables and the view's `bean` only, no method call, no `user` or `stash`, no `;` or lambdas); validation uses
+  the same mode answering types, never the full-EL `ExpressionEvaluator.validate`. Inputs and variables of a Skyve `Decimal` type are turned into `BigDecimal`
   before they are defined, because EL treats a `Number` that is not a `BigDecimal` as a double (review minor 7).
 - `{USER}`, `{USERID}`, `{USERNAME}`, `{CONTACTID}`, `{DATAGROUPID}`, `{CUSTOMER}`, `{DATE}`, `{TIME}`, `{DATETIME}`,
   `{TIMESTAMP}`, `{i18n:...}`, `{role:...}`: as today. Any other prefix is refused.
@@ -829,8 +835,8 @@ nodes with the scheduler on do not both notify (review minor 18).
   `target/classes` cannot pass for the wrong reason (R1.7).
 - **`StatementHost` and `forEach`** (R1.4). Behaviour `forEach` with its fluent class and `convert` branch; a
   reflection test that every statement class is in all three element lists.
-- **Expressions** (P5). First a spike that shows Expressly honours the restricted context (facts to settle, 1). Then
-  the context, for run and for validation (the validation form types each input and variable, and resolves `bean`
+- **Expressions** (P5). On the restricted data mode `safe-el` delivers (P23): first check its probe tests cover what
+  the task rules rely on (facts to settle, 1). Then the task rules, for run and for validation (the validation form types each input and variable, and resolves `bean`
   against the document's attributes, without evaluating); a red test for each refused form: the probe's three
   expressions, a constructor call (`Integer(1)`), a static field, `.stream()`, an assignment, `;`, a lambda calling a
   method, `user`, `stash`. `0.1 + 0.2` on decimal inputs gives `0.3`. Return-type checks use attribute types from
@@ -894,7 +900,7 @@ commit by the orchestrator or the first stream (interfaces, empty classes, the X
 | Sub-phase | Stream | Builds | Owns |
 |---|---|---|---|
 | 3a | S1 `3a-model` | The seam (below), then: `task.xsd`, JAXB model, `XMLMetaData`, the repository path, `StatementHost`, behaviour `forEach`; fixture task files | skyve-core `repository/task`, `repository/behaviour`, `metadata/behaviour`, `metadata/task`, `XMLMetaData`; `ProvidedRepository`, `OnDemandRepository`, `MutableRepository`, `FileSystemRepository`, `MutableCachedRepository`, the delegating, no-op and dynamic repositories; both schema copies; kitchen-sink `tasks/` |
-| 3a | S2 `3a-expressions` | The Expressly spike, the restricted EL context (run and validation), its red tests | skyve-core `impl/bind` additions (package access to the fixed functions); skyve-web `TaskExpressions`, `TaskValues` |
+| 3a | S2 `3a-expressions` | The task rules on P23's restricted data mode (run and validation), their red tests | skyve-core `impl/bind` additions (package access to the fixed functions); skyve-web `TaskExpressions`, `TaskValues` |
 | 3a | S3 `3a-validator` | `TaskValidator` and `TaskScan`, the `generateDomain` hook, behaviour action validation, bad fixtures | skyve-core `TaskValidator`, `TaskScan`, `LocalDesignRepository`, `DomainGenerator`; skyve-war bad-fixture test resources |
 | 3a | S4 `3a-runner` | `TaskRunner`, `TaskCatalogue` (file half), `DefaultTaskRunner` (straight-through), the three tools, the schema mapper, `describeSystem`'s `tasks`, Java tasks, H2 and MCP tests, the claim task | skyve-ext `org.skyve.agent`; skyve-web agent package (new files, `gate`, `AgentTools`, `AgentToolNames`, `AgentDiscovery`'s `tasks`) |
 | 3b | S5 `3b-runs` | The run store, waits, the labelled question form, the task-level confirmation, preview, `endTask`, `observe` with `changes`, the conversation caps | skyve-web agent package: runner and run store, `ConversationEngine` (`changes` only), `AgentConversations`, `DefaultAgentService` (`confirm`/`answer` routing), `AgentTools` (`answer`, `endTask`), `McpServlet` (question form); skyve-ext `AgentQuestion`, `AgentConfirmation`; skyve-sail endpoints for the new question shape |
@@ -1044,9 +1050,9 @@ As phase 2, with the lighter-gates rules:
 The research and the review read code only. Each of these is settled by the stream named, first, and the plan is
 corrected if the answer differs.
 
-1. **Expressly and the restricted context** (S2's spike): an `ELContext` with an import handler that resolves nothing
-   and no `BeanELResolver` or `StaticFieldELResolver` refuses `Runtime.getRuntime()`, `Integer(1)`, `x.getClass()`,
-   `[1].stream()`, `(a -> a.toString())(1)`, `x = 1` and `a; b`. If it does not, P5 falls back to (c).
+1. **Expressly and the restricted context**: `safe-el`'s probe tests (P23) show the data mode refuses
+   `Runtime.getRuntime()`, `Integer(1)`, `x.getClass()`, `[1].stream()` and `x = 1`; S2 shows the task rules also
+   refuse every method call, `(a -> a.toString())(1)` and `a; b`. If a rule cannot be enforced, P5 falls back to (c).
 2. **EL decimal arithmetic** (S2): `BigDecimal` operands keep their precision and scale (`0.1 + 0.2`).
 3. **`generateDomain`'s cost** (S3): `DomainGenerator.validate` on the skyve-war customers before and after tasks
    and behaviour actions are validated; and that a task added with a new document validates on the first generate.
