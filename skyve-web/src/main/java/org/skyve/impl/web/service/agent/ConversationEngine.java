@@ -2,9 +2,7 @@ package org.skyve.impl.web.service.agent;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashMap;
-import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -57,6 +55,8 @@ import org.skyve.impl.web.WebUtil;
 import org.skyve.impl.web.service.agent.AgentQuery.Column;
 import org.skyve.impl.web.service.agent.AgentWebContext.Frame;
 import org.skyve.impl.web.service.agent.AgentWebContext.FrameKind;
+import org.skyve.impl.web.service.agent.PolicyGate.Held;
+import org.skyve.impl.web.service.agent.PolicyGate.Hold;
 import org.skyve.impl.web.service.smartclient.SmartClientEditServlet;
 import org.skyve.metadata.MetaDataException;
 import org.skyve.metadata.controller.AgentPolicy;
@@ -70,7 +70,6 @@ import org.skyve.metadata.model.document.Bizlet;
 import org.skyve.metadata.model.document.Bizlet.DomainValue;
 import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.model.document.DomainType;
-import org.skyve.metadata.model.document.Inverse;
 import org.skyve.metadata.model.document.Reference;
 import org.skyve.metadata.model.document.Relation;
 import org.skyve.metadata.module.Module;
@@ -86,7 +85,6 @@ import org.skyve.metadata.view.model.list.Page;
 import org.skyve.metadata.view.widget.FilterParameter;
 import org.skyve.metadata.view.widget.bound.Parameter;
 import org.skyve.persistence.DocumentQuery;
-import org.skyve.util.BeanVisitor;
 import org.skyve.util.Binder.TargetMetaData;
 import org.skyve.util.OWASP;
 import org.skyve.util.Util;
@@ -115,7 +113,8 @@ import jakarta.annotation.Nullable;
  * metadata actions alike: one tagged {@code never} is refused wherever it is reached (a button, or a handler of a
  * field, grid or lookup); a delete, or an action tagged {@code human}, holds the whole call for the person's own
  * confirmation. A refusal is thrown as an {@link AgentRefusal}; other failures propagate, and the
- * caller rolls back and does not keep the conversation.
+ * caller rolls back and does not keep the conversation. The frames are walked, pushed and popped by the call's
+ * {@link FrameStack}, and the policy is checked and the call held by its {@link PolicyGate}.
  *
  * <p>Side effects: the operations that change the conversation (all but {@code observe}, {@code get},
  * {@code find} and {@code rows}) run the bizlet, interceptor and action code the browser's request would, with the audit context
@@ -131,8 +130,6 @@ final class ConversationEngine {
 	static final String IMPLICIT = "implicit";
 	/** The most options a combo or radio group is observed with. */
 	static final int MAX_OPTIONS = 200;
-	/** How long the person has to confirm a held call (a delete, or a call that reaches an action tagged human). */
-	static final long CONFIRMATION_MILLIS = 5L * 60L * 1000L;
 	/** The action name the audit records for a save, by Save or by OK. */
 	static final String SAVE_ACTION = ImplicitActionName.Save.name();
 	/** The action name the audit records for a delete. */
@@ -141,8 +138,6 @@ final class ConversationEngine {
 	private static final String CANCEL_ACTION = ImplicitActionName.Cancel.name();
 	/** The i18n key of the renderers' confirmation of a delete, given the document's singular alias. */
 	private static final String DELETE_CONFIRMATION_KEY = "ui.delete.confirmation";
-	/** What a frame's parent is called when it must be there. */
-	private static final String FRAME_PARENT = "A zoomed-in frame's parent";
 	/** The resource of a refused update, as the edit servlets name it. */
 	private static final String UPDATE_THIS_DATA = "update this data";
 	/** What the user may not do without the right to delete a document. */
@@ -151,8 +146,6 @@ final class ConversationEngine {
 	private static final String CREATE_THIS_DATA = "create this data";
 	/** The resource of a refused read, as the edit servlets name it. */
 	private static final String READ_THIS_DATA = "read this data";
-	/** What a server event action's class must be, for a failure. */
-	private static final String EVENT_ACTION_CLASS = "The event's action class";
 
 	/** The end of the refusal of a zoom into an association with no record. */
 	private static final String EMPTY_ASSOCIATION = " has no record to zoom into: a lookup's New (add) makes one";
@@ -172,142 +165,16 @@ final class ConversationEngine {
 	private final @Nonnull AgentWebContext webContext;
 	/** The conversation's persistence, begun for this request and the thread's. */
 	private final @Nonnull AbstractPersistence persistence;
-	/**
-	 * What the person confirmed for this call: how many times it may run each action tagged {@code human},
-	 * by its key ({@link #operationKey}), and {@value #DELETE_ACTION} once, without asking again.
-	 */
-	private final @Nonnull Map<String, Integer> confirmedRuns;
-	/** How many times this call has run each action tagged {@code human}, by its key. */
-	private final @Nonnull Map<String, Integer> humanRuns = new HashMap<>();
+	/** The conversation's zoom stack. */
+	private final @Nonnull FrameStack frames;
+	/** The agent policy of the actions the call reaches, and its hold for the person's confirmation. */
+	private final @Nonnull PolicyGate gate;
 	/** Whether an operation changed the conversation, which the caller then keeps. */
 	private boolean changed;
 	/** Whether an operation ended the conversation (a delete or ok of the record), which the caller then forgets. */
 	private boolean ended;
-	/** What the call holds for the person's confirmation, or {@code null} if it holds nothing. */
-	private @Nullable Hold hold;
 	/** The record the call opens in a new conversation, or {@code null} for none. */
 	private @Nullable Opening opening;
-
-	/**
-	 * What a call holds for the person's confirmation: the operations, and what the person is asked.
-	 *
-	 * @param operations how many times the call runs each action tagged {@code human} it reached, by its
-	 * 			key ({@link #operationKey}), or {@value #DELETE_ACTION} once, with those the person confirmed already;
-	 * 			never {@code null} or empty
-	 * @param message what the person is asked, naming the operations, in plain text; never {@code null}
-	 * @param title a short plain-text title of the record the operation is on; never {@code null}
-	 */
-	record Hold(@Nonnull Map<String, Integer> operations, @Nonnull String message, @Nonnull String title) {}
-
-	/**
-	 * An action tagged {@code human} that a call reaches, as the person is asked about it.
-	 *
-	 * @param action the view's action, whose label and confirmation text the person is shown; never {@code null}
-	 * @param runs how many times the call runs it in all
-	 */
-	private record Held(@Nonnull Action action, int runs) {}
-
-	/**
-	 * Collects the beans a bean's graph reaches, as {@link Bean#hasChanged()} walks it (inverses only where they
-	 * cascade), stopping at given beans.
-	 */
-	private static final class Reached extends BeanVisitor {
-		private final @Nonnull Set<Bean> stops;
-		private final @Nonnull Set<Bean> beans = Collections.newSetFromMap(new IdentityHashMap<>());
-
-		/**
-		 * Creates the visitor.
-		 *
-		 * @param stops the beans the walk neither collects nor goes through, by identity; must not be {@code null}
-		 */
-		Reached(@Nonnull Set<Bean> stops) {
-			super(true, false);
-			this.stops = stops;
-		}
-
-		/**
-		 * Collects a bean that is not a stop, and goes on into its relations the first time it is reached.
-		 *
-		 * @return {@code true} to visit the bean's relations
-		 */
-		@Override
-		protected boolean accept(@Nonnull String binding,
-									@Nonnull Document document,
-									@Nullable Document owningDocument,
-									@Nullable Relation owningRelation,
-									@Nonnull Bean bean) {
-			return cascades(owningRelation) && (! stops.contains(bean)) && beans.add(bean);
-		}
-
-		/**
-		 * Returns the beans reached.
-		 *
-		 * @return the beans, by identity; never {@code null}
-		 */
-		@Nonnull Set<Bean> beans() {
-			return beans;
-		}
-	}
-
-	/**
-	 * Decides, as {@link Bean#hasChanged()} does, whether a graph walk goes through a relation: an inverse only when
-	 * it cascades.
-	 *
-	 * @param relation the relation the walk reached a bean by, or {@code null} for the walk's first bean
-	 * @return {@code true} to go through it
-	 */
-	private static boolean cascades(@Nullable Relation relation) {
-		return (! (relation instanceof Inverse inverse)) || Boolean.TRUE.equals(inverse.getCascade());
-	}
-
-	/**
-	 * Decides, as {@link Bean#hasChanged()} does, whether a bean's graph has a changed bean, leaving out beans that
-	 * another graph reaches, and their relations.
-	 */
-	private static final class ChangedOutside extends BeanVisitor {
-		private final @Nonnull Set<Bean> excluded;
-		private boolean changed;
-
-		/**
-		 * Creates the visitor.
-		 *
-		 * @param excluded the beans left out, by identity; must not be {@code null}
-		 */
-		ChangedOutside(@Nonnull Set<Bean> excluded) {
-			super(true, false);
-			this.excluded = excluded;
-		}
-
-		/**
-		 * Notes a changed bean that is not left out, and goes on into the relations of an unchanged one.
-		 *
-		 * @return {@code true} to visit the bean's relations
-		 */
-		@Override
-		protected boolean accept(@Nonnull String binding,
-									@Nonnull Document document,
-									@Nullable Document owningDocument,
-									@Nullable Relation owningRelation,
-									@Nonnull Bean bean) {
-			if ((! cascades(owningRelation)) || excluded.contains(bean)) {
-				return false;
-			}
-			if (bean.isChanged()) {
-				changed = true;
-				return false;
-			}
-			return true;
-		}
-
-		/**
-		 * Indicates whether the graph has a changed bean that is not left out.
-		 *
-		 * @return {@code true} if it has
-		 */
-		boolean isChanged() {
-			return changed;
-		}
-	}
 
 	/**
 	 * A record a list grid's zoom or add opens in a new conversation, as the browser opens it in a new view.
@@ -340,7 +207,8 @@ final class ConversationEngine {
 		this.customer = (CustomerImpl) user.getCustomer();
 		this.webContext = webContext;
 		this.persistence = persistence;
-		this.confirmedRuns = confirmedRuns;
+		frames = new FrameStack(user, customer, webContext, persistence);
+		gate = new PolicyGate(user, customer, confirmedRuns);
 	}
 
 	/**
@@ -356,10 +224,11 @@ final class ConversationEngine {
 	 * Indicates whether an operation ended the conversation: a delete or ok of the record, which the caller then
 	 * commits and forgets.
 	 *
-	 * @return {@code true} if the conversation ended
+	 * @return {@code true} if the conversation ended, or reading the conversation below a list grid's record again found
+	 * 			that it cannot go on
 	 */
 	boolean isEnded() {
-		return ended;
+		return ended || frames.isEnded();
 	}
 
 	/**
@@ -369,7 +238,7 @@ final class ConversationEngine {
 	 * @return the hold, or {@code null} if the call holds nothing
 	 */
 	@Nullable Hold getHold() {
-		return hold;
+		return gate.getHold();
 	}
 
 	/**
@@ -461,126 +330,12 @@ final class ConversationEngine {
 	}
 
 	/**
-	 * Returns the bean the conversation's operations work on: the top frame's bean, or the record (the conversation's
-	 * current bean) when nothing is zoomed in.
-	 *
-	 * @return the bean; never {@code null}
-	 * @throws AgentRefusal {@value AgentRefusal#NOT_FOUND} if a frame's row or association is no longer there, as
-	 * 			application code removed it while zoomed in
-	 */
-	private @Nonnull Bean currentBean() {
-		Bean result = webContext.getCurrentBean();
-		for (Frame frame : webContext.getFrames()) {
-			result = frameBean(result, frame);
-		}
-		return result;
-	}
-
-	/**
-	 * Returns the bean of the frame below the top frame, the one the top frame was zoomed into from.
-	 *
-	 * @return the bean, or {@code null} when nothing is zoomed in
-	 */
-	private @Nullable Bean parentBean() {
-		List<Frame> frames = webContext.getFrames();
-		int size = frames.size();
-		if (size == 0) {
-			return null;
-		}
-		Bean result = webContext.getCurrentBean();
-		for (Frame frame : frames.subList(0, size - 1)) {
-			result = frameBean(result, frame);
-		}
-		return result;
-	}
-
-	/**
-	 * Returns a frame's bean, given the bean of the frame below it.
-	 *
-	 * @param parent the bean of the frame below; must not be {@code null}
-	 * @param frame the frame; must not be {@code null}
-	 * @return the frame's bean; never {@code null}
-	 * @throws AgentRefusal {@value AgentRefusal#NOT_FOUND} if the frame's row or association is no longer there, as
-	 * 			application code removed it during the call, which is then rolled back
-	 */
-	private static @Nonnull Bean frameBean(@Nonnull Bean parent, @Nonnull Frame frame) {
-		Bean result = frame.bean();
-		String binding = frame.binding();
-		if (result == null) {
-			String row = frame.row();
-			result = (row == null) ? (Bean) BindUtil.get(parent, binding) : BindUtil.getElementInCollection(parent, binding, row);
-		}
-		if (result == null) {
-			throw new AgentRefusal(AgentRefusal.NOT_FOUND,
-									"The zoomed-in " + binding + " is no longer there: application code removed it, so nothing was changed");
-		}
-		return result;
-	}
-
-	/**
-	 * Puts a bean in the place of the one the operations work on, as application code may replace a bean: the
-	 * record, a list grid's frame's bean, a row of the collection below, or the association below.
-	 *
-	 * @param replacement the bean; must not be {@code null}
-	 */
-	private void replaceCurrentBean(@Nonnull Bean replacement) {
-		List<Frame> frames = webContext.getFrames();
-		int top = frames.size() - 1;
-		if (top < 0) {
-			webContext.setCurrentBean(replacement);
-			return;
-		}
-		Bean parent = Objects.requireNonNull(parentBean(), FRAME_PARENT);
-		Frame frame = frames.get(top);
-		Bean old = frameBean(parent, frame);
-		if (old == replacement) {
-			return;
-		}
-		String binding = frame.binding();
-		FrameKind kind = frame.kind();
-		if (kind == FrameKind.ROW) {
-			@SuppressWarnings("unchecked")
-			List<Bean> rows = (List<Bean>) Objects.requireNonNull(BindUtil.get(parent, binding), "A zoomed-in row's collection");
-			rows.set(rows.indexOf(old), replacement);
-		}
-		else if (kind != FrameKind.LIST_ROW) {
-			BindUtil.setAssociation(parent, binding, replacement);
-		}
-		frames.set(top, frame.with(replacement));
-	}
-
-	/**
-	 * Decides whether the conversation is zoomed in below a record: into a data grid's row or an association, not a
-	 * list grid's record opened in the conversation, which is a record of its own.
-	 *
-	 * @return {@code true} if the top frame is a row or an association
-	 */
-	private boolean isZoomed() {
-		List<Frame> frames = webContext.getFrames();
-		return (! frames.isEmpty()) && (frames.get(frames.size() - 1).kind() != FrameKind.LIST_ROW);
-	}
-
-	/**
-	 * Refuses an operation of the record itself (save, ok or delete) while zoomed in below it: in a data grid's row or
-	 * an association. A list grid's record opened in the conversation is a record of its own, as the browser shows it
-	 * in a window of its own.
-	 *
-	 * @param operation the operation, for the message; must not be {@code null}
-	 * @throws AgentRefusal {@value AgentRefusal#ZOOMED_IN} if the top frame is not a list grid's record
-	 */
-	private void refuseZoomedIn(@Nonnull String operation) {
-		if (isZoomed()) {
-			throw new AgentRefusal(AgentRefusal.ZOOMED_IN, operation + " works on the record itself: zoom out first");
-		}
-	}
-
-	/**
 	 * Observes the conversation's bean through its view, changing nothing.
 	 *
 	 * @return the observation; never {@code null}
 	 */
 	@Nonnull Map<String, Object> observe() {
-		Bean bean = currentBean();
+		Bean bean = frames.currentBean();
 		Document document = accessibleDocument(bean);
 		return observation(bean, document, view(document, bean));
 	}
@@ -601,12 +356,12 @@ final class ConversationEngine {
 		for (Map.Entry<String, Object> value : values) {
 			assign(value.getKey(), value.getValue(), true);
 		}
-		return changed(currentBean());
+		return changed(frames.currentBean());
 	}
 
 	/**
 	 * Checks, before any value is set, the handlers that setting the values reaches on the view as it is now: each
-	 * value's focus and change (or clear) handlers, as {@link #checkHandlers} checks one list. An action tagged
+	 * value's focus and change (or clear) handlers, as {@link PolicyGate#checkHandlers} checks one list. An action tagged
 	 * {@code never} anywhere refuses the call. When the lists run an action tagged
 	 * {@code human} more times than the person confirmed, the call is held before any of its handlers or
 	 * actions runs, but only once its own values are set with none of their handlers ({@link #assign}): a value the call
@@ -619,12 +374,12 @@ final class ConversationEngine {
 	 * {@link #assign} as they are reached.
 	 *
 	 * @param values the bindings and values, in order; must not be {@code null}
-	 * @throws AgentRefusal as {@link #checkHandlers} refuses, or as {@link #assign} refuses a value
+	 * @throws AgentRefusal as {@link PolicyGate#checkHandlers} refuses, or as {@link #assign} refuses a value
 	 * @throws SecurityException if the user may not run a handler's action
 	 * @throws Exception if application code fails reading a value's options
 	 */
 	private void checkSetHandlers(@Nonnull List<Map.Entry<String, Object>> values) throws Exception {
-		Bean bean = currentBean();
+		Bean bean = frames.currentBean();
 		Document document = accessibleDocument(bean);
 		View view = view(document, bean);
 		ViewGuard guard = ViewGuard.guard(user, document, view, AGENT_UX_UI, bean);
@@ -637,16 +392,16 @@ final class ConversationEngine {
 				field = (cell == null) ? null : cell.field();
 			}
 			if (field != null) {
-				refuseHandlers(binding, document, view, reached(field, value.getValue() == null), human);
+				gate.refuseHandlers(binding, document, view, reached(field, value.getValue() == null), human);
 			}
 		}
-		Map<String, Held> unconfirmed = unconfirmed(human);
+		Map<String, Held> unconfirmed = gate.unconfirmed(human);
 		if (unconfirmed != null) {
 			for (Map.Entry<String, Object> value : values) {
 				assign(value.getKey(), value.getValue(), false);
 			}
-			Bean held = currentBean();
-			throw holdActions(document(held), held, unconfirmed);
+			Bean held = frames.currentBean();
+			throw gate.holdActions(document(held), held, unconfirmed);
 		}
 	}
 
@@ -693,7 +448,7 @@ final class ConversationEngine {
 	 */
 	private void assign(@Nonnull String binding, @Nullable Object json, boolean handlers) throws Exception {
 		audit(null);
-		Bean bean = currentBean();
+		Bean bean = frames.currentBean();
 		Document document = accessibleDocument(bean);
 		View view = view(document, bean);
 		refuseSecret(document, binding);
@@ -706,7 +461,7 @@ final class ConversationEngine {
 		List<EventAction> setActions = List.of();
 		if (handlers) {
 			// both lists before anything runs, so that the person is never asked about a call one of them refuses
-			checkHandlers(binding, document, bean, view, reached(field, clearing));
+			gate.checkHandlers(binding, document, bean, view, reached(field, clearing));
 			focusActions = field.getFocusActions();
 			setActions = field.getSetActions(clearing);
 		}
@@ -716,7 +471,7 @@ final class ConversationEngine {
 			view = view(document, bean);
 			field = settableField(ViewGuard.guard(user, document, view, AGENT_UX_UI, bean), document, bean, binding, clearing);
 			setActions = field.getSetActions(clearing);
-			checkHandlers(binding, document, bean, view, setActions);
+			gate.checkHandlers(binding, document, bean, view, setActions);
 		}
 		if (value != null) {
 			value = (attribute.getAttributeType() == AttributeType.association) ?
@@ -730,8 +485,8 @@ final class ConversationEngine {
 	/**
 	 * Runs the event actions of a handler list, for any source (a field's focus, change, blur, pick or clear, a grid's
 	 * selected, removed or edited, a lookup's edited or added), in order; a server action sets the audit context's
-	 * action name to its class. The caller must have checked the list with {@link #checkHandlers} before anything ran;
-	 * each action's policy is checked again as it runs ({@link #checkPolicy}), on the document in hand.
+	 * action name to its class. The caller must have checked the list with {@link PolicyGate#checkHandlers} before anything ran;
+	 * each action's policy is checked again as it runs ({@link PolicyGate#checkPolicy}), on the document in hand.
 	 *
 	 * @param binding the widget's binding, the source of a rerender; must not be {@code null}
 	 * @param document the bean's document; must not be {@code null}
@@ -739,7 +494,7 @@ final class ConversationEngine {
 	 * @param bean the bean the handlers run against, the current frame's; must not be {@code null}
 	 * @param actions the event actions; must not be {@code null}
 	 * @return the bean afterwards, which a server action can replace; never {@code null}
-	 * @throws AgentRefusal as {@link #checkPolicy} refuses an action as it runs
+	 * @throws AgentRefusal as {@link PolicyGate#checkPolicy} refuses an action as it runs
 	 * @throws Exception if application code fails
 	 */
 	private @Nonnull Bean runHandlers(@Nonnull String binding,
@@ -756,17 +511,19 @@ final class ConversationEngine {
 			}
 			else if (action instanceof ServerSideActionEventAction server) {
 				// the browser requests an event's action by its class, as for a button; the widget's event is its trigger
-				Action viewAction = viewAction(view, server);
-				String className = Objects.requireNonNull(viewAction.getResourceName(), EVENT_ACTION_CLASS);
+				Action viewAction = PolicyGate.viewAction(view, server);
+				String className = Objects.requireNonNull(viewAction.getResourceName(), PolicyGate.EVENT_ACTION_CLASS);
 				// checked again on the document in hand: an earlier action can have put another document's bean in
 				// place, whose action of this name is another class
-				checkPolicy(resultDocument, result, className, viewAction);
+				gate.checkPolicy(resultDocument, result, className, viewAction);
 				audit(className);
 				result = runAction(resultDocument, result, className);
 				// the action can replace the bean, so the handlers that follow work on its document, which the user
 				// must be able to open
 				resultDocument = accessibleDocument(result);
 			}
+			// any other event action runs only in a browser, and the list was refused before it ran
+			// (PolicyGate.refuseClientOnly)
 		}
 		return result;
 	}
@@ -780,7 +537,7 @@ final class ConversationEngine {
 	 * 			it
 	 */
 	@Nonnull Map<String, Object> get(@Nonnull String binding) {
-		Bean bean = currentBean();
+		Bean bean = frames.currentBean();
 		Document document = accessibleDocument(bean);
 		View view = view(document, bean);
 		refuseSecret(document, binding);
@@ -813,19 +570,19 @@ final class ConversationEngine {
 	 * @throws Exception if the user may not run the action or the action fails
 	 */
 	@Nonnull Map<String, Object> action(@Nonnull String className, boolean confirmed) throws Exception {
-		Bean bean = currentBean();
+		Bean bean = frames.currentBean();
 		Document document = accessibleDocument(bean);
 		View view = view(document, bean);
 		Action viewAction = customAction(view, className);
 		// an action the view declares is refused to agents as such when it is tagged never, whether offered or not
-		AgentPolicy policy = (viewAction == null) ? AgentPolicy.allow : policy(document, className);
-		refuseNever(policy, className);
+		AgentPolicy policy = (viewAction == null) ? AgentPolicy.allow : gate.policy(document, className);
+		PolicyGate.refuseNever(policy, className);
 		if (! ActionAvailability.isDirectlyReachable(user, document, view, AGENT_UX_UI, bean, className)) {
 			throw new AgentRefusal(AgentRefusal.ACTION_NOT_OFFERED, className + " is not offered by the view");
 		}
-		refuseUnconfirmed(className, confirmation(viewAction), confirmed);
+		refuseUnconfirmed(className, PolicyGate.confirmation(viewAction), confirmed);
 		if (policy == AgentPolicy.human) {
-			countRun(document, bean, className, Objects.requireNonNull(viewAction, "The offered action"));
+			gate.countRun(document, bean, className, Objects.requireNonNull(viewAction, "The offered action"));
 		}
 		audit(className);
 		return changed(runAction(document, bean, className));
@@ -855,7 +612,7 @@ final class ConversationEngine {
 	 * @throws Exception if the list fails
 	 */
 	@Nonnull Map<String, Object> find(@Nonnull String binding, @Nullable String text, int start, int limit) throws Exception {
-		Bean bean = currentBean();
+		Bean bean = frames.currentBean();
 		Document document = accessibleDocument(bean);
 		View view = view(document, bean);
 		refuseSecret(document, binding);
@@ -1110,7 +867,7 @@ final class ConversationEngine {
 	 * @throws SecurityException if the user may not open the document
 	 */
 	private @Nonnull Here here() {
-		Bean bean = currentBean();
+		Bean bean = frames.currentBean();
 		Document document = accessibleDocument(bean);
 		View view = view(document, bean);
 		return new Here(bean, document, view, ViewGuard.guard(user, document, view, AGENT_UX_UI, bean));
@@ -1172,12 +929,12 @@ final class ConversationEngine {
 		Bean element = element(bean, grid, row);
 		Document elementDocument = accessibleDocument(element);
 		require(user.canReadDocument(elementDocument), READ_THIS_DATA);
-		refuseStranding(grid.getName(), here, grid.getEditedActions());
+		gate.refuseStranding(grid.getName(), here.document(), here.view(), grid.getEditedActions());
 		Bean edited = preExecute(ImplicitActionName.Edit, elementDocument, element, bean);
 		if (edited != element) {
 			replaceElement(bean, gridBinding, element, edited);
 		}
-		webContext.getFrames().add(new Frame(FrameKind.ROW, gridBinding, grid.getName(), edited.getBizId(), null));
+		frames.push(new Frame(FrameKind.ROW, gridBinding, grid.getName(), edited.getBizId(), null));
 		return changed(edited);
 	}
 
@@ -1202,13 +959,13 @@ final class ConversationEngine {
 		}
 		Document relatedDocument = accessibleDocument(related);
 		if (edit) {
-			refuseStranding(binding, here, Objects.requireNonNull(field, "An offered lookup").getEditedActions());
+			gate.refuseStranding(binding, here.document(), here.view(), Objects.requireNonNull(field, "An offered lookup").getEditedActions());
 		}
 		Bean edited = preExecute(ImplicitActionName.Edit, relatedDocument, related, bean);
 		if (edited != related) {
 			BindUtil.setAssociation(bean, binding, edited);
 		}
-		webContext.getFrames().add(new Frame(edit ? FrameKind.LOOKUP_EDIT : FrameKind.ASSOCIATION, binding, null, null, null));
+		frames.push(new Frame(edit ? FrameKind.LOOKUP_EDIT : FrameKind.ASSOCIATION, binding, null, null, null));
 		return changed(edited);
 	}
 
@@ -1231,7 +988,7 @@ final class ConversationEngine {
 		Refusal editRefusal = (field == null) ? Refusal.NOT_ON_VIEW : field.refuseEdit();
 		Refusal zoomRefusal = (zoomable == null) ? Refusal.NOT_ON_VIEW : zoomable.refuseZoomIn();
 		boolean result = (editRefusal == null) && user.canUpdateDocument(relatedDocument(document, binding));
-		if (result && (zoomRefusal == null) && (neverAction(document, here.view(), Objects.requireNonNull(field, "An offered lookup").getEditedActions()) != null)) {
+		if (result && (zoomRefusal == null) && (gate.neverAction(document, here.view(), Objects.requireNonNull(field, "An offered lookup").getEditedActions()) != null)) {
 			result = false;
 		}
 		if ((! result) && (zoomRefusal != null)) {
@@ -1275,7 +1032,6 @@ final class ConversationEngine {
 	 */
 	@Nonnull Map<String, Object> add(@Nonnull String binding) throws Exception {
 		audit(null);
-		List<Frame> frames = webContext.getFrames();
 		Here here = here();
 		Bean bean = here.bean();
 		Document document = here.document();
@@ -1298,11 +1054,11 @@ final class ConversationEngine {
 			boolean inline = grid.isInline();
 			String gridName = grid.getName();
 			if (! inline) {
-				refuseStranding(gridName, here, grid.getEditedActions());
+				gate.refuseStranding(gridName, here.document(), here.view(), grid.getEditedActions());
 			}
 			Bean element = WebUtil.addNewElement(user, bean, gridBinding, bean, webContext);
 			if ((element != null) && (! inline)) {
-				frames.add(new Frame(FrameKind.ROW, gridBinding, gridName, element.getBizId(), null));
+				frames.push(new Frame(FrameKind.ROW, gridBinding, gridName, element.getBizId(), null));
 				return changed(element);
 			}
 			return changed(bean);
@@ -1321,7 +1077,7 @@ final class ConversationEngine {
 		checkAccess(relatedDocument);
 		require(user.canCreateDocument(relatedDocument), CREATE_THIS_DATA);
 		LookupDescription lookup = lookup(field, binding);
-		refuseStranding(binding, here, field.getAddedActions());
+		gate.refuseStranding(binding, here.document(), here.view(), field.getAddedActions());
 		Bean related = relatedDocument.newInstance(user);
 		SmartClientEditServlet.applyNewParameters(customer,
 													user,
@@ -1333,7 +1089,7 @@ final class ConversationEngine {
 													AGENT_UX_UI);
 		related = preExecute(ImplicitActionName.Add, relatedDocument, related, bean);
 		BindUtil.setAssociation(bean, binding, related);
-		frames.add(new Frame(FrameKind.LOOKUP_NEW, binding, null, null, null));
+		frames.push(new Frame(FrameKind.LOOKUP_NEW, binding, null, null, null));
 		return changed(related);
 	}
 
@@ -1357,36 +1113,15 @@ final class ConversationEngine {
 			opening = listed;
 			return Map.of();
 		}
-		if (hasUnsavedChanges()) {
+		if (frames.hasUnsavedChanges()) {
 			String singular = here.document().getLocalisedSingularAlias();
 			throw new AgentRefusal(Refusal.DISABLED.getCode(),
 									"There are unsaved changes in the " + singular + ". Save your changes to the " + singular +
 										" first: " + grid.getName() + " opens its records in this conversation");
 		}
 		Bean opened = load(listed);
-		webContext.getFrames().add(new Frame(FrameKind.LIST_ROW, grid.getName(), null, opened.getBizId(), opened));
+		frames.push(new Frame(FrameKind.LIST_ROW, grid.getName(), null, opened.getBizId(), opened));
 		return changed(opened);
-	}
-
-	/**
-	 * Decides whether the conversation has unsaved changes, as SmartClient's {@code _changed} decides for a view
-	 * ({@code ViewJSONManipulator}: {@link Bean#hasChanged()} of the conversation's bean): the record, or a list grid's
-	 * record opened in the conversation, or anything reachable from either (a row zoomed into is in its record's
-	 * graph), changed since it was read or saved.
-	 *
-	 * @return {@code true} if the conversation has unsaved changes
-	 */
-	private boolean hasUnsavedChanges() {
-		if (webContext.getCurrentBean().hasChanged()) {
-			return true;
-		}
-		for (Frame frame : webContext.getFrames()) {
-			Bean bean = frame.bean();
-			if ((bean != null) && bean.hasChanged()) {
-				return true;
-			}
-		}
-		return false;
 	}
 
 	/**
@@ -1495,11 +1230,11 @@ final class ConversationEngine {
 		Document elementDocument = accessibleDocument(element);
 		require(user.canDeleteDocument(relatedDocument(document, gridBinding)), DELETE_THIS_DATA);
 		List<EventAction> removedActions = grid.getRemovedActions();
-		checkHandlers(gridBinding, document, bean, view, removedActions);
+		gate.checkHandlers(gridBinding, document, bean, view, removedActions);
 		element = preExecute(ImplicitActionName.Remove, elementDocument, element, null);
 		BindUtil.removeElementFromCollection(bean, gridBinding, element);
 		runHandlers(gridBinding, document, view, bean, removedActions);
-		return changed(currentBean());
+		return changed(frames.currentBean());
 	}
 
 	/**
@@ -1510,31 +1245,29 @@ final class ConversationEngine {
 	 * @throws Exception if application code fails
 	 */
 	private @Nonnull Map<String, Object> removeFrame() throws Exception {
-		if (! isZoomed()) {
+		if (! frames.isZoomed()) {
 			throw new AgentRefusal(AgentRefusal.NOT_ZOOMED_IN, "Remove works on a row zoomed into");
 		}
 		Here here = here();
 		Bean child = here.bean();
 		Document childDocument = here.document();
-		Bean parent = Objects.requireNonNull(parentBean(), FRAME_PARENT);
+		Bean parent = Objects.requireNonNull(frames.parentBean(), FrameStack.FRAME_PARENT);
 		Document parentDocument = accessibleDocument(parent);
 		View parentView = view(parentDocument, parent);
 		ViewGuard parentGuard = ViewGuard.guard(user, parentDocument, parentView, AGENT_UX_UI, parent);
-		List<Frame> frames = webContext.getFrames();
-		int top = frames.size() - 1;
-		Frame frame = frames.get(top);
+		Frame frame = frames.top();
 		AgentRefusal refusal = frameRemoveRefusal(here, frame, parentGuard);
 		if (refusal != null) {
 			throw refusal;
 		}
 		String binding = frame.binding();
 		List<EventAction> removedActions = frameGrid(parentGuard, frame).getRemovedActions();
-		checkHandlers(binding, parentDocument, parent, parentView, removedActions);
+		gate.checkHandlers(binding, parentDocument, parent, parentView, removedActions);
 		Bean removed = preExecute(ImplicitActionName.Remove, childDocument, child, null);
-		frames.remove(top);
+		frames.pop();
 		BindUtil.removeElementFromCollection(parent, binding, removed);
 		runHandlers(binding, parentDocument, parentView, parent, removedActions);
-		return changed(currentBean());
+		return changed(frames.currentBean());
 	}
 
 	/**
@@ -1600,7 +1333,7 @@ final class ConversationEngine {
 		Document document = here.document();
 		View view = here.view();
 		List<EventAction> selectedActions = grid.getSelectedActions();
-		checkHandlers(binding, document, bean, view, selectedActions);
+		gate.checkHandlers(binding, document, bean, view, selectedActions);
 		String selectedIdBinding = grid.getSelectedIdBinding();
 		if (selectedIdBinding != null) {
 			BindUtil.set(bean, selectedIdBinding, row);
@@ -1654,17 +1387,15 @@ final class ConversationEngine {
 	 * @throws Exception if application code fails
 	 */
 	@Nonnull Map<String, Object> zoomOut() throws Exception {
-		if (! isZoomed()) {
+		if (! frames.isZoomed()) {
 			throw new AgentRefusal(AgentRefusal.NOT_ZOOMED_IN, "Nothing is zoomed into: save, ok, cancel or delete the record");
 		}
 		audit(null);
-		List<Frame> frames = webContext.getFrames();
-		int top = frames.size() - 1;
-		Frame frame = frames.get(top);
+		Frame frame = frames.top();
 		FrameKind kind = frame.kind();
-		Bean child = currentBean();
+		Bean child = frames.currentBean();
 		Document childDocument = accessibleDocument(child);
-		Bean parent = Objects.requireNonNull(parentBean(), FRAME_PARENT);
+		Bean parent = Objects.requireNonNull(frames.parentBean(), FrameStack.FRAME_PARENT);
 		Document parentDocument = accessibleDocument(parent);
 		View parentView = view(parentDocument, parent);
 		ViewGuard parentGuard = ViewGuard.guard(user, parentDocument, parentView, AGENT_UX_UI, parent);
@@ -1679,19 +1410,19 @@ final class ConversationEngine {
 				handlers = (kind == FrameKind.LOOKUP_NEW) ? field.getAddedActions() : field.getEditedActions();
 			}
 		}
-		checkHandlers(binding, parentDocument, parent, parentView, handlers);
+		gate.checkHandlers(binding, parentDocument, parent, parentView, handlers);
 
 		// as both renderers do, the bizlet's ZoomOut runs before the bean is validated
 		Bean zoomed = preExecute(ImplicitActionName.ZoomOut, childDocument, child, null);
 		if (zoomed != child) {
-			replaceCurrentBean(zoomed);
+			frames.replaceCurrentBean(zoomed);
 		}
 		ValidationUtil.validateBeanAgainstDocument(childDocument, zoomed);
 		Bizlet<Bean> bizlet = ((DocumentImpl) childDocument).getBizlet(customer);
 		if (bizlet != null) {
 			ValidationUtil.validateBeanAgainstBizlet(bizlet, zoomed);
 		}
-		frames.remove(top);
+		frames.pop();
 		if (kind == FrameKind.ROW) {
 			BindUtil.orderByMetaData(parent, binding);
 		}
@@ -2067,7 +1798,7 @@ final class ConversationEngine {
 		Map<String, AttributeType> types = new LinkedHashMap<>();
 		List<Map<String, Object>> columns = dataColumns(grid, rowDocument, types);
 		// a zoom the agent could not leave is not offered, nor an add that zooms
-		boolean leavable = neverAction(document, here.view(), grid.getEditedActions()) == null;
+		boolean leavable = gate.neverAction(document, here.view(), grid.getEditedActions()) == null;
 		result.put(AgentTools.CAN_ADD_KEY, Boolean.valueOf((grid.refuse(Operation.ADD) == null) && user.canCreateDocument(rowDocument) &&
 															(leavable || grid.isInline())));
 		result.put(AgentTools.COLUMNS_KEY, columns);
@@ -2264,11 +1995,11 @@ final class ConversationEngine {
 	 * @return a new list, empty at the record itself; never {@code null}
 	 */
 	private @Nonnull List<Map<String, Object>> zoomPath() {
-		List<Frame> frames = webContext.getFrames();
-		List<Map<String, Object>> result = new ArrayList<>(frames.size());
+		List<Frame> path = frames.frames();
+		List<Map<String, Object>> result = new ArrayList<>(path.size());
 		Bean bean = webContext.getCurrentBean();
-		for (Frame frame : frames) {
-			bean = frameBean(bean, frame);
+		for (Frame frame : path) {
+			bean = FrameStack.frameBean(bean, frame);
 			Document document = document(bean);
 			Map<String, Object> entry = new LinkedHashMap<>(8);
 			entry.put(AgentTools.BINDING_KEY, frame.binding());
@@ -2328,129 +2059,18 @@ final class ConversationEngine {
 	@Nonnull Map<String, Object> cancel() {
 		Map<String, Object> result = new LinkedHashMap<>(4);
 		result.put(AgentTools.CANCELLED_KEY, Boolean.TRUE);
-		List<Frame> frames = webContext.getFrames();
-		if (isZoomed()) {
+		if (frames.isZoomed()) {
 			// the whole conversation is cancelled, as no zoomed-in view offers Cancel
 			frames.clear();
 		}
 		else if (! frames.isEmpty()) {
-			refuseLosingBelow(CANCEL_ACTION);
+			frames.refuseLosingBelow(CANCEL_ACTION);
 			persistence.evictAllCached();
 			close(result);
-			rereadBelow();
+			frames.rereadBelow();
 			return result;
 		}
 		close(result);
-		return result;
-	}
-
-	/**
-	 * Refuses to leave a list grid's record opened in the conversation when reading the conversation below it again
-	 * would lose a change: as the conversation below had no unsaved changes when the record was opened
-	 * ({@link #openListed}), any change below now was made while the record was open. One the record's own graph reaches
-	 * (the same category as the record below's, say) is the record's own, which leaving it discards; its graph stops at
-	 * the records below (the record, and each frame's record or row), which a listed record usually references, as its
-	 * grid is filtered by the record below. A change it does not reach, made by application code, is not its own, and is
-	 * never silently lost.
-	 *
-	 * @param operation the operation, for the message; must not be {@code null}
-	 * @throws AgentRefusal {@value AgentRefusal#UNSUPPORTED} if a record below has a change the list grid's record does
-	 * 			not reach
-	 */
-	private void refuseLosingBelow(@Nonnull String operation) {
-		List<Frame> frames = webContext.getFrames();
-		int top = frames.size() - 1;
-		Bean listed = Objects.requireNonNull(frames.get(top).bean(), "A list grid's record");
-		Bean root = webContext.getCurrentBean();
-		Set<Bean> stops = Collections.newSetFromMap(new IdentityHashMap<>());
-		stops.add(root);
-		List<Bean> below = new ArrayList<>(top + 1);
-		below.add(root);
-		Bean frameBean = root;
-		for (Frame frame : frames.subList(0, top)) {
-			frameBean = frameBean(frameBean, frame);
-			stops.add(frameBean);
-			if (frame.bean() != null) {
-				below.add(frameBean);
-			}
-		}
-		// a record opened from itself is its own
-		stops.remove(listed);
-		Reached reached = new Reached(stops);
-		reached.visit(document(listed), listed, customer);
-		for (Bean bean : below) {
-			ChangedOutside outside = new ChangedOutside(reached.beans());
-			outside.visit(document(bean), bean, customer);
-			if (outside.isChanged()) {
-				String alias = document(listed).getLocalisedSingularAlias();
-				throw new AgentRefusal(AgentRefusal.UNSUPPORTED,
-										operation + " would lose changes below this " + alias + " that are not its own, so nothing was changed: " +
-											AgentTools.OK + " saves them with it");
-			}
-		}
-	}
-
-	/**
-	 * Reads the conversation below a list grid's record left by a cancel or delete again from the database, after the
-	 * conversation's session was cleared as the browsers clear it for a delete, so that nothing the record changed or
-	 * reached stays in the session for a later save of the record below to write: the record and each list grid's
-	 * record below, as {@link #refuseLosingBelow} found them without unsaved changes; the rows and associations zoomed
-	 * into below are found again in them. A record never saved is kept as it is: none of it was in the session.
-	 *
-	 * <p>Side effects: each record's bizlet {@code postLoad} runs again, as for any read.
-	 *
-	 * @throws AgentRefusal {@value AgentRefusal#NOT_FOUND} if a record, row or association below is no longer there,
-	 * 			or {@value AgentRefusal#SECURITY} if the user may no longer read a record below, either ending the
-	 * 			conversation
-	 */
-	private void rereadBelow() {
-		Bean root = webContext.getCurrentBean();
-		if (root.isPersisted()) {
-			webContext.setCurrentBean(reread(root));
-		}
-		List<Frame> frames = webContext.getFrames();
-		for (int i = 0, l = frames.size(); i < l; i++) {
-			Frame frame = frames.get(i);
-			Bean bean = frame.bean();
-			if ((bean != null) && bean.isPersisted()) {
-				frames.set(i, frame.with(reread(bean)));
-			}
-		}
-		try {
-			currentBean();
-		}
-		catch (AgentRefusal e) {
-			ended = true;
-			throw new AgentRefusal(AgentRefusal.NOT_FOUND, "The record below is no longer as it was, so the conversation has ended: " + e.getMessage());
-		}
-	}
-
-	/**
-	 * Reads a record of the conversation again from the database.
-	 *
-	 * @param bean the record; must not be {@code null}
-	 * @return the record as stored; never {@code null}
-	 * @throws AgentRefusal {@value AgentRefusal#NOT_FOUND} if it is no longer there, or
-	 * 			{@value AgentRefusal#SECURITY} if the user can no longer read it, either ending the conversation
-	 */
-	private @Nonnull Bean reread(@Nonnull Bean bean) {
-		Document document = document(bean);
-		PersistentBean result = persistence.retrieve(document, bean.getBizId());
-		if (result == null) {
-			ended = true;
-			throw new AgentRefusal(AgentRefusal.NOT_FOUND,
-									"The " + document.getLocalisedSingularAlias() + " below is no longer there, so the conversation has ended and nothing was changed");
-		}
-		if (! user.canReadBean(result.getBizId(),
-								result.getBizModule(),
-								result.getBizDocument(),
-								result.getBizCustomer(),
-								result.getBizDataGroupId(),
-								result.getBizUserId())) {
-			ended = true;
-			throw new AgentRefusal(AgentRefusal.SECURITY,
-									"You may no longer read the " + document.getLocalisedSingularAlias() + " below, so the conversation has ended and nothing was changed");
-		}
 		return result;
 	}
 
@@ -2461,12 +2081,11 @@ final class ConversationEngine {
 	 * @param result the answer, to which the conversation is added when it goes on; must not be {@code null}
 	 */
 	private void close(@Nonnull Map<String, Object> result) {
-		List<Frame> frames = webContext.getFrames();
 		if (frames.isEmpty()) {
 			ended = true;
 		}
 		else {
-			frames.remove(frames.size() - 1);
+			frames.pop();
 			result.put(AgentTools.CONVERSATION_KEY, webContext.getWebId());
 		}
 		changed = true;
@@ -2486,12 +2105,12 @@ final class ConversationEngine {
 	 */
 	private @Nonnull Bean persist(@Nonnull ImplicitActionName action, boolean confirmed) throws Exception {
 		String actionName = action.name();
-		refuseZoomedIn(actionName);
-		Bean bean = currentBean();
+		frames.refuseZoomedIn(actionName);
+		Bean bean = frames.currentBean();
 		Document document = accessibleDocument(bean);
 		View view = view(document, bean);
 		refuseUnoffered(document, view, bean, action);
-		refuseUnconfirmed(actionName, confirmation(implicitAction(view, action)), confirmed);
+		refuseUnconfirmed(actionName, PolicyGate.confirmation(implicitAction(view, action)), confirmed);
 		// OK is a save, which the audit names as 1b names a save
 		audit(SAVE_ACTION);
 		Bean saved = preExecute(action, document, bean, null);
@@ -2503,7 +2122,7 @@ final class ConversationEngine {
 			throw new SecurityException(persisted ? UPDATE_THIS_DATA : CREATE_THIS_DATA, user.getName());
 		}
 		saved = persistence.save(document, persistent);
-		replaceCurrentBean(saved);
+		frames.replaceCurrentBean(saved);
 		return saved;
 	}
 
@@ -2513,7 +2132,7 @@ final class ConversationEngine {
 	 * confirms its confirmation text, the person confirmed it, the user may delete it, it has not been changed or
 	 * deleted by someone else since it was read, and the bizlet's {@code preExecute} for Delete runs before the delete.
 	 *
-	 * <p>Without the person's confirmation, the delete is held ({@link #hold}), titled from the stored copy, and
+	 * <p>Without the person's confirmation, the delete is held ({@link PolicyGate#holdDelete}), titled from the stored copy, and
 	 * refused {@value AgentRefusal#HUMAN_CONFIRMATION_REQUIRED}.
 	 *
 	 * @param confirmed whether the agent confirms the delete's confirmation text
@@ -2524,12 +2143,12 @@ final class ConversationEngine {
 	 * @throws Exception if the user may not delete the bean, it changed since it was read, or application code fails
 	 */
 	@Nonnull Map<String, Object> delete(boolean confirmed) throws Exception {
-		refuseZoomedIn(DELETE_ACTION);
-		boolean listed = ! webContext.getFrames().isEmpty();
+		frames.refuseZoomedIn(DELETE_ACTION);
+		boolean listed = ! frames.isEmpty();
 		if (listed) {
-			refuseLosingBelow(DELETE_ACTION);
+			frames.refuseLosingBelow(DELETE_ACTION);
 		}
-		Bean bean = currentBean();
+		Bean bean = frames.currentBean();
 		Document document = accessibleDocument(bean);
 		View view = view(document, bean);
 		refuseUnoffered(document, view, bean, ImplicitActionName.Delete);
@@ -2542,10 +2161,7 @@ final class ConversationEngine {
 		audit(DELETE_ACTION);
 		// the stored copy, not the conversation's bean, which the agent may have changed without saving
 		Bean beanToDelete = persisted ? retrieveForDelete(document, (PersistentBean) bean) : bean;
-		if (! confirmedRuns.containsKey(DELETE_ACTION)) {
-			throw hold(Map.of(DELETE_ACTION, Integer.valueOf(1)), confirmation, document, beanToDelete,
-						"The person must confirm this delete: ask them to delete it in Skyve");
-		}
+		gate.holdDelete(confirmation, document, beanToDelete);
 		beanToDelete = preExecute(ImplicitActionName.Delete, document, beanToDelete, null);
 		if (persisted) {
 			persistence.delete(document, (PersistentBean) beanToDelete);
@@ -2557,43 +2173,9 @@ final class ConversationEngine {
 		if (listed) {
 			// nothing the record reached stays in the session for a later save of the record below to write
 			persistence.evictAllCached();
-			rereadBelow();
+			frames.rereadBelow();
 		}
 		return result;
-	}
-
-	/**
-	 * Holds the call for the person's confirmation: sets the hold, for the caller to keep as a pending confirmation,
-	 * single use and good for {@link #CONFIRMATION_MILLIS} milliseconds, on the conversation as it was before the call;
-	 * titled from the record the operation is on (its business key, if an agent may see what it reads): for a delete
-	 * its stored copy, which is what is deleted; for an action the bean it runs on, with a set's own values set
-	 * ({@link #checkSetHandlers}), as the replayed call will have changed it, so that what the person is asked to
-	 * confirm is what would change.
-	 *
-	 * @param operations the operations to confirm, by key, each with how many times the call runs it; must not be
-	 * 			{@code null} or empty
-	 * @param message what the person is asked, naming the operations, in plain text; must not be {@code null}
-	 * @param document the record's document; must not be {@code null}
-	 * @param subject the record the title names; must not be {@code null}
-	 * @param refusal what the agent is told, in plain text; must not be {@code null}
-	 * @return the {@value AgentRefusal#HUMAN_CONFIRMATION_REQUIRED} refusal to throw; never {@code null}
-	 */
-	private @Nonnull AgentRefusal hold(@Nonnull Map<String, Integer> operations,
-										@Nonnull String message,
-										@Nonnull Document document,
-										@Nonnull Bean subject,
-										@Nonnull String refusal) {
-		String alias = document.getLocalisedSingularAlias();
-		// a bizKey that reads what an agent may not see is left out: the title goes to the agent's client
-		String bizKey = isDescribed(document, Bean.BIZ_KEY) ? subject.getBizKey() : null;
-		String title = (bizKey == null) ? alias : alias + ": " + OWASP.messageText(bizKey);
-		// what the person confirmed already for this call, and what it now also needs
-		Map<String, Integer> all = new LinkedHashMap<>(confirmedRuns);
-		for (Map.Entry<String, Integer> operation : operations.entrySet()) {
-			all.merge(operation.getKey(), operation.getValue(), Math::max);
-		}
-		hold = new Hold(Collections.unmodifiableMap(all), message, title);
-		return new AgentRefusal(AgentRefusal.HUMAN_CONFIRMATION_REQUIRED, refusal);
 	}
 
 	/**
@@ -2766,340 +2348,6 @@ final class ConversationEngine {
 	}
 
 	/**
-	 * Checks a handler list before any of it runs: refuses what the engine cannot run ({@link #refuseUnrunnable}), an
-	 * action tagged {@code never} ({@value AgentRefusal#NOT_FOR_AGENTS}), and an action the user may not
-	 * run, all across the whole list first; then holds the call for the person when the list runs an action tagged
-	 * {@code human} more times than the person confirmed for this call, counting the runs the call has made already,
-	 * titled with the record the handlers run on. An action tagged {@code allow} runs as in a browser: the widget's
-	 * event is what fires it.
-	 *
-	 * @param binding the widget's binding; must not be {@code null}
-	 * @param document the document of the bean the handlers run against; must not be {@code null}
-	 * @param bean the bean the handlers run against: the view's, below the frame being left on a zoom out or a zoomed-in
-	 * 			remove; must not be {@code null}
-	 * @param view the view whose widget's handlers hold the event actions; must not be {@code null}
-	 * @param actions the handlers' event actions; must not be {@code null}
-	 * @throws AgentRefusal {@value AgentRefusal#CLIENT_ONLY_HANDLER}, {@value AgentRefusal#UNSUPPORTED},
-	 * 			{@value AgentRefusal#NOT_FOR_AGENTS}, or {@value AgentRefusal#HUMAN_CONFIRMATION_REQUIRED} with the hold
-	 * 			set
-	 * @throws SecurityException if the user may not run an action of the list
-	 */
-	private void checkHandlers(@Nonnull String binding,
-								@Nonnull Document document,
-								@Nonnull Bean bean,
-								@Nonnull View view,
-								@Nonnull List<EventAction> actions) {
-		Map<String, Held> human = new LinkedHashMap<>();
-		refuseHandlers(binding, document, view, actions, human);
-		holdUnconfirmed(document, bean, human);
-	}
-
-	/**
-	 * Refuses a handler list that runs what the engine cannot run, an action tagged {@code never}, or an
-	 * action the user may not run, and counts the runs of each action tagged {@code human} in it.
-	 *
-	 * @param binding the widget's binding; must not be {@code null}
-	 * @param document the document of the bean the handlers run against; must not be {@code null}
-	 * @param view the view whose widget's handlers hold the event actions; must not be {@code null}
-	 * @param actions the handlers' event actions; must not be {@code null}
-	 * @param human the actions tagged human by key, each with how many times the lists counted so far run it, which
-	 * 			this adds to; must not be {@code null}
-	 * @throws AgentRefusal {@value AgentRefusal#CLIENT_ONLY_HANDLER}, {@value AgentRefusal#UNSUPPORTED} or
-	 * 			{@value AgentRefusal#NOT_FOR_AGENTS}
-	 * @throws SecurityException if the user may not run an action of the list
-	 */
-	private void refuseHandlers(@Nonnull String binding,
-								@Nonnull Document document,
-								@Nonnull View view,
-								@Nonnull List<EventAction> actions,
-								@Nonnull Map<String, Held> human) {
-		refuseUnrunnable(binding, view, actions);
-		for (EventAction action : actions) {
-			if (action instanceof ServerSideActionEventAction server) {
-				Action viewAction = viewAction(view, server);
-				String className = Objects.requireNonNull(viewAction.getResourceName(), EVENT_ACTION_CLASS);
-				AgentPolicy policy = policy(document, className);
-				refuseNever(policy, className);
-				// as runAction would refuse it, so that the person is never asked about an action the user cannot run
-				if (! user.canExecuteAction(document, className)) {
-					throw new SecurityException(className, user.getName());
-				}
-				if (policy == AgentPolicy.human) {
-					human.merge(operationKey(document, className),
-								new Held(viewAction, 1),
-								(counted, again) -> new Held(counted.action(), counted.runs() + 1));
-				}
-			}
-		}
-	}
-
-	/**
-	 * Holds the call for the person when it is about to run actions tagged {@code human} more times than
-	 * the person confirmed: the runs counted, after those the call has made already.
-	 *
-	 * @param document the document of the record the actions run on; must not be {@code null}
-	 * @param bean the record the actions run on; must not be {@code null}
-	 * @param human the actions tagged human about to run by key, each with how many times; must not be {@code null}
-	 * @throws AgentRefusal {@value AgentRefusal#HUMAN_CONFIRMATION_REQUIRED} with the hold set, naming every action
-	 * 			with how many times the call runs it in all
-	 */
-	private void holdUnconfirmed(@Nonnull Document document, @Nonnull Bean bean, @Nonnull Map<String, Held> human) {
-		Map<String, Held> unconfirmed = unconfirmed(human);
-		if (unconfirmed != null) {
-			throw holdActions(document, bean, unconfirmed);
-		}
-	}
-
-	/**
-	 * Decides whether actions tagged {@code human} about to run would run more times than the person
-	 * confirmed, counting the runs the call has made already.
-	 *
-	 * @param human the actions tagged human about to run by key, each with how many times; must not be {@code null}
-	 * @return every action by key with how many times the call runs it in all, if one would run unconfirmed; else
-	 * 			{@code null}
-	 */
-	private @Nullable Map<String, Held> unconfirmed(@Nonnull Map<String, Held> human) {
-		boolean result = false;
-		Map<String, Held> all = new LinkedHashMap<>();
-		for (Map.Entry<String, Held> entry : human.entrySet()) {
-			String key = entry.getKey();
-			Held held = entry.getValue();
-			int runs = ranAlready(key) + held.runs();
-			result = result || (runs > confirmedRuns.getOrDefault(key, Integer.valueOf(0)).intValue());
-			all.put(key, new Held(held.action(), runs));
-		}
-		return result ? all : null;
-	}
-
-	/**
-	 * Returns how many times this call has run an action tagged {@code human}.
-	 *
-	 * @param key the action's key ({@link #operationKey}); must not be {@code null}
-	 * @return the runs; 0 for none
-	 */
-	private int ranAlready(@Nonnull String key) {
-		return humanRuns.getOrDefault(key, Integer.valueOf(0)).intValue();
-	}
-
-	/**
-	 * Returns the key the person's confirmation names an action by: its module, document and class, so that an action
-	 * of the same class name on another document is another operation.
-	 *
-	 * @param document the document the action is on; must not be {@code null}
-	 * @param className the action's class (resource) name; must not be {@code null}
-	 * @return {@code <module>.<document>.<class>}; never {@code null}
-	 */
-	private static @Nonnull String operationKey(@Nonnull Document document, @Nonnull String className) {
-		return document.getOwningModuleName() + '.' + document.getName() + '.' + className;
-	}
-
-	/**
-	 * Returns the view's action that a {@code server} event action names.
-	 *
-	 * @param view the view the handler is in; must not be {@code null}
-	 * @param server the event action; must not be {@code null}
-	 * @return the action; never {@code null}
-	 */
-	private static @Nonnull Action viewAction(@Nonnull View view, @Nonnull ServerSideActionEventAction server) {
-		// the view validator requires an event's action to be declared in the view the handler is in
-		return Objects.requireNonNull(view.getAction(server.getActionName()), "The event's view action");
-	}
-
-	/**
-	 * Returns an action's {@link ServerSideAction#getAgentPolicy() agent policy}, read from the action the customer
-	 * resolves, Java or metadata.
-	 *
-	 * @param document the document the action is on; must not be {@code null}
-	 * @param className the action's class (resource) name; must not be {@code null}
-	 * @return the policy; never {@code null}
-	 * @throws AgentRefusal {@value AgentRefusal#UNSUPPORTED} if the class is not a server-side action of the document:
-	 * 			a policy that cannot be read is never taken as {@code allow}
-	 */
-	private @Nonnull AgentPolicy policy(@Nonnull Document document, @Nonnull String className) {
-		return serverSideAction(document, className).getAgentPolicy();
-	}
-
-	/**
-	 * Returns a document's server-side action by its class name.
-	 *
-	 * @param document the document the action is on; must not be {@code null}
-	 * @param className the action's class (resource) name; must not be {@code null}
-	 * @return the action; never {@code null}
-	 * @throws AgentRefusal {@value AgentRefusal#UNSUPPORTED} if the class is not a server-side action of the document
-	 */
-	private @Nonnull ServerSideAction<Bean> serverSideAction(@Nonnull Document document, @Nonnull String className) {
-		try {
-			return document.getServerSideAction(customer, className, true);
-		}
-		catch (@SuppressWarnings("unused") MetaDataException | ClassCastException e) {
-			throw new AgentRefusal(AgentRefusal.UNSUPPORTED, className + " is not a server-side action");
-		}
-	}
-
-	/**
-	 * Checks an action as it is about to run: refuses one tagged {@code never}, and for one tagged
-	 * {@code human}, counts the run, holding the call for the person when it is one more than they confirmed.
-	 *
-	 * @param document the document of the bean the action runs on; must not be {@code null}
-	 * @param bean the bean the action runs on; must not be {@code null}
-	 * @param className the action's class name; must not be {@code null}
-	 * @param viewAction the view's action, for the person's question; must not be {@code null}
-	 * @throws AgentRefusal {@value AgentRefusal#NOT_FOR_AGENTS}, or {@value AgentRefusal#HUMAN_CONFIRMATION_REQUIRED}
-	 * 			with the hold set
-	 */
-	private void checkPolicy(@Nonnull Document document, @Nonnull Bean bean, @Nonnull String className, @Nonnull Action viewAction) {
-		AgentPolicy policy = policy(document, className);
-		refuseNever(policy, className);
-		if (policy == AgentPolicy.human) {
-			countRun(document, bean, className, viewAction);
-		}
-	}
-
-	/**
-	 * Counts a run of an action tagged {@code human} that is about to run, holding the call for the
-	 * person when the run is one more than they confirmed for it.
-	 *
-	 * @param document the document of the bean the action runs on; must not be {@code null}
-	 * @param bean the bean the action runs on; must not be {@code null}
-	 * @param className the action's class name; must not be {@code null}
-	 * @param viewAction the view's action, for the person's question; must not be {@code null}
-	 * @throws AgentRefusal {@value AgentRefusal#HUMAN_CONFIRMATION_REQUIRED} with the hold set
-	 */
-	private void countRun(@Nonnull Document document, @Nonnull Bean bean, @Nonnull String className, @Nonnull Action viewAction) {
-		String key = operationKey(document, className);
-		int runs = ranAlready(key) + 1;
-		if (runs > confirmedRuns.getOrDefault(key, Integer.valueOf(0)).intValue()) {
-			throw holdActions(document, bean, Map.of(key, new Held(viewAction, runs)));
-		}
-		humanRuns.put(key, Integer.valueOf(runs));
-	}
-
-	/**
-	 * Refuses an action tagged {@code never}.
-	 *
-	 * @param policy the action's policy; must not be {@code null}
-	 * @param className the action's class name; must not be {@code null}
-	 * @throws AgentRefusal {@value AgentRefusal#NOT_FOR_AGENTS} if the policy is {@code never}
-	 */
-	private static void refuseNever(@Nonnull AgentPolicy policy, @Nonnull String className) {
-		if (policy == AgentPolicy.never) {
-			throw new AgentRefusal(AgentRefusal.NOT_FOR_AGENTS, className + " is not for agents: only a person can run it in Skyve");
-		}
-	}
-
-	/**
-	 * Returns the first action tagged {@code never} that a handler list runs.
-	 *
-	 * @param document the document of the bean the handlers run against; must not be {@code null}
-	 * @param view the view whose widget's handlers hold the event actions; must not be {@code null}
-	 * @param actions the handlers' event actions; must not be {@code null}
-	 * @return the action's class name, or {@code null} if the list runs none
-	 * @throws AgentRefusal {@value AgentRefusal#UNSUPPORTED} if an action's class is not a server-side action
-	 */
-	private @Nullable String neverAction(@Nonnull Document document, @Nonnull View view, @Nonnull List<EventAction> actions) {
-		for (EventAction action : actions) {
-			if (action instanceof ServerSideActionEventAction server) {
-				String className = viewAction(view, server).getResourceName();
-				if ((className != null) && (policy(document, className) == AgentPolicy.never)) {
-					return className;
-				}
-			}
-		}
-		return null;
-	}
-
-	/**
-	 * Refuses to open a frame the agent could not leave: one whose zoom out runs an action tagged
-	 * {@code never} in the handlers of the view it is opened from, as {@code zoomOut} would then always
-	 * be refused, and {@code cancel} would end the whole conversation.
-	 *
-	 * @param source the grid's name or the lookup's binding, for the message; must not be {@code null}
-	 * @param here the view the frame is opened from; must not be {@code null}
-	 * @param exitActions the event actions zooming out of the frame runs on that view; must not be {@code null}
-	 * @throws AgentRefusal {@value AgentRefusal#NOT_FOR_AGENTS} naming the action
-	 */
-	private void refuseStranding(@Nonnull String source, @Nonnull Here here, @Nonnull List<EventAction> exitActions) {
-		String never = neverAction(here.document(), here.view(), exitActions);
-		if (never != null) {
-			throw new AgentRefusal(AgentRefusal.NOT_FOR_AGENTS,
-									source + " is not for agents to zoom into: zooming out runs " + never + ", which only a person can run in Skyve");
-		}
-	}
-
-	/**
-	 * Holds the call for the person's confirmation of actions tagged {@code human}: asks them to run the
-	 * actions, by their labels, each with how many times the call runs it when more than once, with their confirmation
-	 * texts, on the record the call works on, as it is when they run (for a set, with its own values set).
-	 *
-	 * @param document the document of the record the actions run on; must not be {@code null}
-	 * @param bean the record the actions run on, which titles the question; must not be {@code null}
-	 * @param actions the actions by key, in order, each with how many times the call runs it in all; must not be
-	 * 			{@code null} or empty
-	 * @return the {@value AgentRefusal#HUMAN_CONFIRMATION_REQUIRED} refusal to throw; never {@code null}
-	 */
-	private @Nonnull AgentRefusal holdActions(@Nonnull Document document, @Nonnull Bean bean, @Nonnull Map<String, Held> actions) {
-		StringBuilder labels = new StringBuilder(64);
-		StringBuilder texts = new StringBuilder(128);
-		Map<String, Integer> operations = new LinkedHashMap<>();
-		for (Map.Entry<String, Held> entry : actions.entrySet()) {
-			Held held = entry.getValue();
-			Action action = held.action();
-			int runs = held.runs();
-			operations.put(entry.getKey(), Integer.valueOf(runs));
-			String displayName = action.getLocalisedDisplayName();
-			if (! labels.isEmpty()) {
-				labels.append(", ");
-			}
-			labels.append(OWASP.messageText((displayName == null) ? String.valueOf(action.getResourceName()) : displayName));
-			if (runs > 1) {
-				labels.append(" (").append(runs).append(" times)");
-			}
-			String confirmation = confirmation(action);
-			if (confirmation != null) {
-				texts.append(' ').append(confirmation);
-			}
-		}
-		return hold(operations,
-					"Run " + labels + '?' + texts,
-					document,
-					bean,
-					"The person must confirm " + labels + ": ask them, or ask them to run it in Skyve");
-	}
-
-	/**
-	 * Refuses, before anything runs, a set whose handlers hold event actions the engine cannot run: ones that run only
-	 * in the browser, and server actions that name a built-in action (such as Save or Delete), which the browser runs
-	 * by name and the engine does not.
-	 *
-	 * @param binding the binding being set; must not be {@code null}
-	 * @param view the view whose widget's handlers hold the event actions; must not be {@code null}
-	 * @param actions the handlers' event actions; must not be {@code null}
-	 * @throws AgentRefusal {@value AgentRefusal#CLIENT_ONLY_HANDLER} naming the client-only event actions, if there are
-	 * 			any; else {@value AgentRefusal#UNSUPPORTED} naming the built-in actions, if there are any
-	 */
-	private static void refuseUnrunnable(@Nonnull String binding, @Nonnull View view, @Nonnull List<EventAction> actions) {
-		Set<String> clientOnly = new LinkedHashSet<>();
-		Set<String> implicit = new LinkedHashSet<>();
-		for (EventAction action : actions) {
-			if (action instanceof ServerSideActionEventAction server) {
-				String actionName = server.getActionName();
-				if (viewAction(view, server).getResourceName() == null) {
-					implicit.add(actionName);
-				}
-			}
-			else if (! (action instanceof RerenderEventAction)) {
-				clientOnly.add(action.getClass().getSimpleName());
-			}
-		}
-		if (! clientOnly.isEmpty()) {
-			throw new AgentRefusal(AgentRefusal.CLIENT_ONLY_HANDLER, binding + " has event actions that run only in a browser: " + clientOnly);
-		}
-		if (! implicit.isEmpty()) {
-			throw new AgentRefusal(AgentRefusal.UNSUPPORTED, binding + " has event actions that run built-in actions: " + implicit);
-		}
-	}
-
-	/**
 	 * Refuses a built-in action that no toolbar action, button or link of the bean's view offers the user.
 	 *
 	 * @param document the bean's document; must not be {@code null}
@@ -3169,17 +2417,6 @@ final class ConversationEngine {
 	}
 
 	/**
-	 * Returns an action's confirmation text, localised, as plain text.
-	 *
-	 * @param action the action, or {@code null} for none
-	 * @return the text, or {@code null} when the action asks for no confirmation
-	 */
-	private static @Nullable String confirmation(@Nullable Action action) {
-		String text = (action == null) ? null : action.getLocalisedConfirmationText();
-		return (text == null) ? null : OWASP.messageText(text);
-	}
-
-	/**
 	 * Returns the confirmation text of the view's Delete, as the renderers show it: the action's own, else their
 	 * default, which names the document's singular alias ({@code ViewRenderer.preProcessAction}).
 	 *
@@ -3188,7 +2425,7 @@ final class ConversationEngine {
 	 * @return the text, as plain text; never {@code null}
 	 */
 	static @Nonnull String deleteConfirmation(@Nonnull Document document, @Nonnull View view) {
-		String result = confirmation(implicitAction(view, ImplicitActionName.Delete));
+		String result = PolicyGate.confirmation(implicitAction(view, ImplicitActionName.Delete));
 		return (result == null) ?
 					OWASP.messageText(Util.nullSafeI18n(DELETE_CONFIRMATION_KEY, document.getLocalisedSingularAlias())) :
 					result;
@@ -3509,14 +2746,14 @@ final class ConversationEngine {
 		if (! user.canExecuteAction(document, className)) {
 			throw new SecurityException(className, user.getName());
 		}
-		ServerSideAction<Bean> action = serverSideAction(document, className);
+		ServerSideAction<Bean> action = gate.serverSideAction(document, className);
 		Bean result = bean;
 		if (! customer.interceptBeforeServerSideAction(document, className, result, webContext)) {
 			ServerSideActionResult<Bean> actionResult = action.execute(result, webContext);
 			customer.interceptAfterServerSideAction(document, className, actionResult, webContext);
 			result = actionResult.getBean();
 		}
-		replaceCurrentBean(result);
+		frames.replaceCurrentBean(result);
 		return result;
 	}
 
@@ -3605,7 +2842,7 @@ final class ConversationEngine {
 	 * session is cleared ({@code SmartClientEditServlet}, PrimeFaces' {@code DeleteAction}), so that the delete's flush
 	 * writes no other record's unsaved change; the user must be able to read the copy; and it must not have been changed
 	 * or deleted by someone else since the conversation read it. A list grid's record's delete then reads the
-	 * conversation below it again ({@link #rereadBelow}).
+	 * conversation below it again ({@link FrameStack#rereadBelow}).
 	 *
 	 * @param document the bean's document; must not be {@code null}
 	 * @param bean the conversation's bean; must not be {@code null}
@@ -3687,7 +2924,7 @@ final class ConversationEngine {
 		result.put(Bean.DOCUMENT_ID, bean.getBizId());
 		result.put(AgentTools.CREATED_KEY, Boolean.valueOf(bean.isCreated()));
 		result.put(AgentTools.PERSISTED_KEY, Boolean.valueOf(bean.isPersisted()));
-		if (! webContext.getFrames().isEmpty()) {
+		if (! frames.isEmpty()) {
 			result.put(AgentTools.ZOOM_KEY, zoomPath());
 		}
 
@@ -3948,7 +3185,7 @@ final class ConversationEngine {
 		View view = here.view();
 		Bean bean = here.bean();
 		List<Map<String, Object>> result = customActions(document, view, bean);
-		if (isZoomed()) {
+		if (frames.isZoomed()) {
 			if (ActionAvailability.isFrameActionOffered(user, document, view, AGENT_UX_UI, bean, ImplicitActionName.ZoomOut, true)) {
 				result.add(implicitActionEntry(document, view, ImplicitActionName.ZoomOut));
 			}
@@ -4004,8 +3241,8 @@ final class ConversationEngine {
 					ActionAvailability.isDirectlyReachable(user, document, view, AGENT_UX_UI, bean, className)) {
 				names.add(className);
 				String displayName = action.getLocalisedDisplayName();
-				Map<String, Object> entry = action(className, (displayName == null) ? className : displayName, confirmation(action));
-				AgentPolicy policy = policy(document, className);
+				Map<String, Object> entry = action(className, (displayName == null) ? className : displayName, PolicyGate.confirmation(action));
+				AgentPolicy policy = gate.policy(document, className);
 				if (policy != AgentPolicy.allow) {
 					entry.put(AgentTools.POLICY_KEY, policy.name());
 				}
@@ -4023,11 +3260,10 @@ final class ConversationEngine {
 	 * @return {@code true} to list it
 	 */
 	private boolean isFrameRemoveListed(@Nonnull Here here) {
-		Bean parent = Objects.requireNonNull(parentBean(), FRAME_PARENT);
+		Bean parent = Objects.requireNonNull(frames.parentBean(), FrameStack.FRAME_PARENT);
 		Document parentDocument = accessibleDocument(parent);
 		ViewGuard parentGuard = ViewGuard.guard(user, parentDocument, view(parentDocument, parent), AGENT_UX_UI, parent);
-		List<Frame> frames = webContext.getFrames();
-		return frameRemoveRefusal(here, frames.get(frames.size() - 1), parentGuard) == null;
+		return frameRemoveRefusal(here, frames.top(), parentGuard) == null;
 	}
 
 	/**
@@ -4046,7 +3282,7 @@ final class ConversationEngine {
 		String displayName = (action == null) ? null : action.getLocalisedDisplayName();
 		return action(implicitName.name(),
 						(displayName == null) ? implicitName.getLocalisedDisplayName() : displayName,
-						(implicitName == ImplicitActionName.Delete) ? deleteConfirmation(document, view) : confirmation(action));
+						(implicitName == ImplicitActionName.Delete) ? deleteConfirmation(document, view) : PolicyGate.confirmation(action));
 	}
 
 	/**

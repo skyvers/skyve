@@ -37,8 +37,8 @@ import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.metadata.view.ViewGuard;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.web.service.agent.AgentWebContext.PendingConfirmation;
-import org.skyve.impl.web.service.agent.ConversationEngine.Hold;
 import org.skyve.impl.web.service.agent.ConversationEngine.Opening;
+import org.skyve.impl.web.service.agent.PolicyGate.Hold;
 import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.metadata.user.User;
 import org.skyve.util.OWASP;
@@ -527,7 +527,7 @@ public class DefaultAgentService implements AgentService {
 																	hold.operations(),
 																	cached.getBizId(),
 																	lockText(cached),
-																	System.currentTimeMillis() + ConversationEngine.CONFIRMATION_MILLIS,
+																	System.currentTimeMillis() + PolicyGate.CONFIRMATION_MILLIS,
 																	hold.message(),
 																	hold.title());
 			before.setPendingConfirmation(pending);
