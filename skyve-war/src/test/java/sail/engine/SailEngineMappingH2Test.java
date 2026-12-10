@@ -401,7 +401,7 @@ class SailEngineMappingH2Test extends AbstractEngineSail {
 	void aDeleteIsConfirmedWithTheSameArguments() {
 		fake.answer(root(false));
 		fake.answers.add(new AgentAnswer(null, AgentAnswer.HUMAN_CONFIRMATION_REQUIRED, "Confirm", null,
-											new AgentConfirmation("k1", "Delete this?", "Delete")));
+											new AgentConfirmation("k1", "Delete this?", "Delete"), null));
 		fake.answer(Map.of("deleted", Boolean.TRUE));
 		EngineRun run = run("<delete />");
 		assertAll(() -> assertEquals(List.of(OPEN_CALL, "delete {c=c1, confirmed=true}", "confirm k1 delete {c=c1, confirmed=true}"), fake.calls),
@@ -414,7 +414,7 @@ class SailEngineMappingH2Test extends AbstractEngineSail {
 	void anyHeldOperationIsConfirmedWithTheSameToolAndArguments() {
 		fake.answer(root(false));
 		fake.answers.add(new AgentAnswer(null, AgentAnswer.HUMAN_CONFIRMATION_REQUIRED, "Confirm", null,
-											new AgentConfirmation("k2", "Run this?", "Hold")));
+											new AgentConfirmation("k2", "Run this?", "Hold"), null));
 		fake.answer(root(false));
 		EngineRun run = run("<action name=\"Hold\" />");
 		assertAll(() -> assertEquals(List.of(OPEN_CALL, "action {c=c1, confirmed=true, name=Hold}", "confirm k2 action {c=c1, confirmed=true, name=Hold}"),
@@ -426,10 +426,10 @@ class SailEngineMappingH2Test extends AbstractEngineSail {
 	void aReplayHeldAgainIsConfirmedAgain() {
 		fake.answer(root(false));
 		fake.answers.add(new AgentAnswer(null, AgentAnswer.HUMAN_CONFIRMATION_REQUIRED, "Confirm", null,
-											new AgentConfirmation("k1", "Run Hold?", "Hold")));
+											new AgentConfirmation("k1", "Run Hold?", "Hold"), null));
 		// the replay reached a second run, so the engine holds it again with the count raised
 		fake.answers.add(new AgentAnswer(null, AgentAnswer.HUMAN_CONFIRMATION_REQUIRED, "Confirm", null,
-											new AgentConfirmation("k2", "Run Hold (2 times)?", "Hold")));
+											new AgentConfirmation("k2", "Run Hold (2 times)?", "Hold"), null));
 		fake.answer(root(false));
 		EngineRun run = run("<action name=\"Hold\" />");
 		assertAll(() -> assertEquals(List.of(OPEN_CALL,
@@ -447,7 +447,7 @@ class SailEngineMappingH2Test extends AbstractEngineSail {
 		fake.answer(root(false));
 		for (int i = 0; i < 6; i++) {
 			fake.answers.add(new AgentAnswer(null, AgentAnswer.HUMAN_CONFIRMATION_REQUIRED, "Confirm", null,
-												new AgentConfirmation("k" + i, "Run Hold?", "Hold")));
+												new AgentConfirmation("k" + i, "Run Hold?", "Hold"), null));
 		}
 		EngineRun held = engineString("mapping", automation("<action name=\"Hold\" />"));
 		String reason = held.steps().get(2).reason();
@@ -485,7 +485,7 @@ class SailEngineMappingH2Test extends AbstractEngineSail {
 		// the open, the observation before the call, the hold, the observation after it
 		fake.answer(root(false), root(false));
 		fake.answers.add(new AgentAnswer(null, AgentAnswer.HUMAN_CONFIRMATION_REQUIRED, "Confirm", null,
-											new AgentConfirmation("k1", "Run Hold?", "Hold")));
+											new AgentConfirmation("k1", "Run Hold?", "Hold"), null));
 		fake.answer(root(false));
 		EngineRun run = run("<action name=\"Hold\" confirm=\"false\" />", "<testSuccess />");
 		assertAll(() -> assertEquals(List.of(OPEN_CALL,
@@ -553,7 +553,7 @@ class SailEngineMappingH2Test extends AbstractEngineSail {
 		changed.put("messages", List.of(Map.of("severity", "info", "text", "It ran")));
 		fake.answer(root(false), root(false));
 		fake.answers.add(new AgentAnswer(null, AgentAnswer.HUMAN_CONFIRMATION_REQUIRED, "Confirm", null,
-											new AgentConfirmation("k1", "Run Hold?", "Hold")));
+											new AgentConfirmation("k1", "Run Hold?", "Hold"), null));
 		fake.answer(changed);
 		EngineRun run = engineString("mapping", automation("<action name=\"Hold\" confirm=\"false\" />"));
 		String reason = run.steps().get(2).reason();

@@ -1411,7 +1411,8 @@ flowchart LR
   lock, 5 minutes, single use, the replay (the call that asked, its arguments as JSON, and the answers so far, as
   `DialogsProtocol.Answer`s), the runs the person confirmed for it, and what was asked (title from the engine's current
   frame, message as text, buttons, the ones that end the call). It answers `questionPending` with the question (`asked:
-  true`), and the observation shows it. While it waits only `observe`, `get`, `find`, `rows`, `download`, `cancel`
+  true`), typed for a transport as `AgentAnswer.question()` (an `AgentQuestion`, with the buttons that go on), and the
+  observation shows it. While it waits only `observe`, `get`, `find`, `rows`, `download`, `cancel`
   (which drops it) and its answer run; anything else is refused `questionPending` (`asked: false`). The agent answers
   with the `answer` tool (by id); a transport answers for the person with `AgentService.answer`, which also checks the
   tool and arguments of the call it retries. Either uses the question up, then sets every answer on the request
@@ -1420,7 +1421,11 @@ flowchart LR
   and a question in a confirmed replay, carry the replay and the confirmed runs, so nothing is asked twice. The rollback
   undoes only the transaction: `addAfterCommit` work is dropped and runs once after the answer, but work the asking code
   started outside it before it asked (`EXT.runAsync`, asynchronous mail, calls to other systems, stored content) is not
-  undone and runs again on the replay, as on a browser's resent request. Each answer is logged with the call it replays:
+  undone and runs again on the replay, as on a browser's resent request. A `human` action reached at run time after
+  `cacheConversationAndCycleTransaction()` fails loudly rather than being held, as a question there does (the cached
+  conversation is half applied; `AgentWebContext.isCycled()`). The replay keeps the call's arguments, so an `attach`
+  whose field handler asked would keep its file (base64) in the cached conversation until the question is answered,
+  cancelled or expires; no content widget takes handlers today. Each answer is logged with the call it replays:
   principal, conversation, person or agent, the question's dialogs id and the code.
 - **`McpServlet`** (skyve-web, `/mcp`) — the Model Context Protocol's Streamable HTTP transport with JSON answers, for
   both protocol eras on one endpoint (revision 2026-07-28, and 2025-03-26 to 2025-11-25 through `initialize`). It is

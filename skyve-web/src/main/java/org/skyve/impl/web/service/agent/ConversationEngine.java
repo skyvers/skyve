@@ -3540,7 +3540,7 @@ final class ConversationEngine {
 		}
 		PendingQuestion waiting = webContext.getWaitingQuestion();
 		if (waiting != null) {
-			result.put(AgentRefusal.PENDING_QUESTION_KEY, DefaultAgentService.observed(waiting));
+			result.put(AgentRefusal.PENDING_QUESTION_KEY, DefaultAgentService.observed(DefaultAgentService.agentQuestion(waiting)));
 		}
 		return result;
 	}

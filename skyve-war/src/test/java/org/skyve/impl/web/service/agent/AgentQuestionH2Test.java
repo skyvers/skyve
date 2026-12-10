@@ -38,6 +38,7 @@ import org.skyve.CORE;
 import org.skyve.EXT;
 import org.skyve.agent.AgentAnswer;
 import org.skyve.agent.AgentConfirmation;
+import org.skyve.agent.AgentQuestion;
 import org.skyve.dialog.Question;
 import org.skyve.domain.Bean;
 import org.skyve.domain.PersistentBean;
@@ -251,6 +252,7 @@ class AgentQuestionH2Test extends AbstractSkyveTest {
 
 	/**
 	 * Ask Once is refused with its question, titled with the record and naming its buttons, and changes nothing; the
+	 * answer carries the question typed as in its detail, and a second call, refused because it waits, does not; the
 	 * observation shows it waiting; the agent's OK runs the action again, which answers as the browser's does, and the
 	 * saved record holds the outcome.
 	 */
@@ -259,11 +261,18 @@ class AgentQuestionH2Test extends AbstractSkyveTest {
 		String conversation = client.conversation(DIALOGS_FIXTURE);
 		AgentAnswer asked = client.action(conversation, ASK_ONCE);
 		Map<String, Object> question = question(asked, true);
+		AgentQuestion typed = Objects.requireNonNull(asked.question(), "the call that asked carries the question");
+		AgentAnswer again = client.action(conversation, ASK_ONCE);
 		Map<String, Object> waiting = ok(client.observe(conversation));
 		Map<String, Object> answered = ok(answer(conversation, question, OK));
 		assertAnswerSchema(answered);
 
-		assertAll(() -> assertEquals(List.of(OK, CANCEL), question.get(AgentTools.BUTTONS_KEY)),
+		assertAll(() -> assertEquals(List.of(question.get(AgentTools.ID_KEY), question.get(AgentTools.TITLE_KEY), question.get(AgentTools.MESSAGE_KEY),
+												question.get(AgentTools.BUTTONS_KEY), question.get(AgentTools.ABORTS_KEY), List.of(OK)),
+										List.of(typed.id(), typed.title(), typed.message(), typed.buttons(), typed.aborts(), typed.goingOn())),
+					() -> assertEquals(question, question(again, false)),
+					() -> assertNull(again.question(), "a call refused because a question waits did not ask it"),
+					() -> assertEquals(List.of(OK, CANCEL), question.get(AgentTools.BUTTONS_KEY)),
 					() -> assertEquals(List.of(CANCEL), question.get(AgentTools.ABORTS_KEY)),
 					() -> assertEquals("Ask once: Carry on with Ask once?", question.get(AgentTools.MESSAGE_KEY)),
 					() -> assertTrue(((String) question.get(AgentTools.TITLE_KEY)).startsWith("Dialogs Fixture"), question.toString()),
@@ -332,11 +341,7 @@ class AgentQuestionH2Test extends AbstractSkyveTest {
 			return new ServerSideActionResult<>(notCreated((AgentGridFixture) bean));
 		});
 		String conversation = client.conversation(GRID_FIXTURE);
-		Map<String, Object> setArguments = args(conversation,
-												AgentTools.VALUES_KEY,
-												List.of(Map.of(AgentTools.BINDING_KEY, AgentGridFixture.lockRowsPropertyName, AgentTools.VALUE_KEY, Boolean.TRUE),
-														Map.of(AgentTools.BINDING_KEY, AgentGridFixture.namePropertyName, AgentTools.VALUE_KEY, "Recreated")));
-		String questionId = (String) question(client.call(AgentTools.SET, setArguments), true).get(AgentTools.ID_KEY);
+		String questionId = (String) question(client.call(AgentTools.SET, lockAndName(conversation)), true).get(AgentTools.ID_KEY);
 		AgentAnswer held = client.answer(conversation, questionId, OK);
 		AgentConfirmation confirmation = Objects.requireNonNull(held.confirmation(), () -> "held: " + held.code() + ' ' + held.message());
 		AgentAnswer repeated = client.answer(conversation, questionId, OK);
@@ -349,6 +354,24 @@ class AgentQuestionH2Test extends AbstractSkyveTest {
 					() -> assertEquals(Integer.valueOf(1), value(confirmed, AgentGridFixture.humanCountPropertyName)),
 					() -> assertNull(confirmed.get(AgentRefusal.PENDING_QUESTION_KEY), "not asked again"),
 					() -> assertEquals(3, asking.get()));
+	}
+
+	/**
+	 * A call that reaches an action tagged {@code human} only at run time, after application code committed the
+	 * conversation ({@code cacheConversationAndCycleTransaction}), fails loudly, as a question there does: what was
+	 * committed cannot be rolled back, so the person cannot be asked about the call as it was.
+	 */
+	@Test
+	void aHoldAfterApplicationCodeCommittedFailsLoudly() {
+		AgentFixtures.substituteView(c, KITCHEN_SINK, GRID_FIXTURE, ViewType.edit.toString(), GRID_EDIT_VIEW);
+		AgentFixtures.substituteView(c, KITCHEN_SINK, GRID_FIXTURE, ViewType.create.toString(), GRID_CREATE_VIEW);
+		AgentFixtures.substituteAction(GRID_FIXTURE, "LookupEdited", (ServerSideAction<Bean>) (bean, webContext) -> {
+			Objects.requireNonNull(webContext).cacheConversationAndCycleTransaction();
+			return new ServerSideActionResult<>(notCreated((AgentGridFixture) bean));
+		});
+		String conversation = client.conversation(GRID_FIXTURE);
+		String failure = loud(() -> client.call(AgentTools.SET, lockAndName(conversation)));
+		assertTrue(failure.contains("cacheConversationAndCycleTransaction"), failure);
 	}
 
 	/**
@@ -881,6 +904,16 @@ class AgentQuestionH2Test extends AbstractSkyveTest {
 		IllegalStateException cause = ExceptionUtils.throwableOfType(e, IllegalStateException.class);
 		assertNotNull(cause, () -> "Not an IllegalStateException: " + e);
 		return String.valueOf(cause.getMessage());
+	}
+
+	/**
+	 * Returns a set's arguments that tick the grid fixture's Lock Rows (running Lookup Edited) and then set its Name.
+	 */
+	private static Map<String, Object> lockAndName(String conversation) {
+		return args(conversation,
+					AgentTools.VALUES_KEY,
+					List.of(Map.of(AgentTools.BINDING_KEY, AgentGridFixture.lockRowsPropertyName, AgentTools.VALUE_KEY, Boolean.TRUE),
+							Map.of(AgentTools.BINDING_KEY, AgentGridFixture.namePropertyName, AgentTools.VALUE_KEY, "Recreated")));
 	}
 
 	/**

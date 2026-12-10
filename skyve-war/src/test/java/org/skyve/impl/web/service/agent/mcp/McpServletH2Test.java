@@ -377,6 +377,7 @@ class McpServletH2Test extends AbstractH2TestTruncate {
 																			"refused",
 																			"The service's message",
 																			Map.of("code", "detail's code", "message", "detail's message", "extra", "kept"),
+																			null,
 																			null)));
 
 		Map<String, Object> result = result(client.post(client.call("describeSystem", Map.of())));

@@ -50,7 +50,7 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 	/** A step with no meaning without a browser. */
 	private static final String BROWSER_ONLY = "browser only: no meaning without a browser";
 	/** A step the engine has no operation for yet. */
-	private static final String NO_OPERATION = "2b/2c: the engine has no operation for it yet";
+	private static final String NO_OPERATION = "2c: the engine has no operation for it yet";
 
 	/** Why each kind of step is not yet supported, by op-code. */
 	private static final Map<String, String> NOT_YET_BY_OP_CODE = Map.<String, String> ofEntries(
@@ -66,7 +66,7 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 			entry("tabSelect", "2c: the agent view shows every tab's fields; no tab to select"),
 			entry("testWidget", "2c: the observation's visible and disabled state is not mapped yet"),
 			entry("testMenu", "2c: an agent has no menu"),
-			entry("upload", "2b: content (attach)"),
+			entry("upload", "browser only: an upload chooses a file in the browser; an agent sends one with attach, which no SAIL step maps to"),
 			entry("testDataEnter", NO_OPERATION),
 			entry("listGridFilter", "2c: list filters through rows or query"),
 			entry("listGridSort", "2c: list sorts through rows or query"),
@@ -98,7 +98,7 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 	private static final Why AFTER_A_MOVE = new Why("names a row by the order the dataGridMove before it makes, which is not yet supported",
 												"has no row containing");
 	/** A check of what an upload did, when the upload is not yet supported. */
-	private static final Why AFTER_UPLOAD = new Why("checks what the upload before it did, which is not yet supported (2b: content)",
+	private static final Why AFTER_UPLOAD = new Why("checks what the upload before it did, which is browser only",
 												"<test\\w+ .*: expected");
 	/** A Remove declined, which the engine does not ask about. */
 	private static final Why REMOVE_ASKS_NOTHING = new Why("difference: a browser's Remove asks first and the engine's holds nothing, so there is no confirmation to decline: the row was removed",

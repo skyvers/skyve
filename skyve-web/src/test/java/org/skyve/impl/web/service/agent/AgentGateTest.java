@@ -139,13 +139,13 @@ class AgentGateTest {
 		// a mock, as constructing a security exception logs it through a persistence this test does not have
 		SecurityException denied = mock(SecurityException.class);
 		when(denied.getMessage()).thenReturn("You do not have access");
-		AgentAnswer security = DefaultAgentService.refusal(denied, null);
+		AgentAnswer security = DefaultAgentService.refusal(denied, DefaultAgentService.Replying.NOTHING);
 		ConversationEndedException browserEnded = new ConversationEndedException(Locale.ENGLISH);
-		AgentAnswer conversationEnded = DefaultAgentService.refusal(browserEnded, null);
+		AgentAnswer conversationEnded = DefaultAgentService.refusal(browserEnded, DefaultAgentService.Replying.NOTHING);
 		IllegalStateException other = new IllegalStateException("bug");
-		Boolean confirmation = Boolean.FALSE;
-		AgentAnswer expiredAnswer = DefaultAgentService.refusal(ended, Boolean.TRUE);
-		assertAll(() -> assertRefused(AgentRefusal.CONVERSATION_ENDED, DefaultAgentService.refusal(ended, null)),
+		DefaultAgentService.Replying confirmation = DefaultAgentService.Replying.CONFIRMATION;
+		AgentAnswer expiredAnswer = DefaultAgentService.refusal(ended, DefaultAgentService.Replying.QUESTION);
+		assertAll(() -> assertRefused(AgentRefusal.CONVERSATION_ENDED, DefaultAgentService.refusal(ended, DefaultAgentService.Replying.NOTHING)),
 					() -> assertRefused(AgentRefusal.CONFIRMATION_EXPIRED, DefaultAgentService.refusal(ended, confirmation)),
 					() -> assertRefused(AgentRefusal.CONFIRMATION_EXPIRED, expiredAnswer),
 					() -> assertTrue(expiredAnswer.message().contains("question"), expiredAnswer.message()),
@@ -154,7 +154,7 @@ class AgentGateTest {
 					() -> assertRefused(AgentRefusal.CONVERSATION_ENDED, conversationEnded),
 					() -> assertEquals(AgentConversations.ended().getMessage(), conversationEnded.message()),
 					() -> assertRefused(AgentRefusal.CONFIRMATION_EXPIRED, DefaultAgentService.refusal(browserEnded, confirmation)),
-					() -> assertSame(other, assertThrows(IllegalStateException.class, () -> DefaultAgentService.refusal(other, null))));
+					() -> assertSame(other, assertThrows(IllegalStateException.class, () -> DefaultAgentService.refusal(other, DefaultAgentService.Replying.NOTHING))));
 	}
 
 	/**

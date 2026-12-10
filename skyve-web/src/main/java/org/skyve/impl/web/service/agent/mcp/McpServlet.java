@@ -17,6 +17,7 @@ import org.skyve.EXT;
 import org.skyve.agent.AgentAnswer;
 import org.skyve.agent.AgentConfirmation;
 import org.skyve.agent.AgentPrincipal;
+import org.skyve.agent.AgentQuestion;
 import org.skyve.agent.AgentRateLimitException;
 import org.skyve.agent.AgentScope;
 import org.skyve.agent.AgentService;
@@ -208,10 +209,6 @@ public class McpServlet extends HttpServlet {
 	private static final String REQUIRED = "required";
 	/** The member of a JSON Schema listing a value's choices. */
 	private static final String ENUM = "enum";
-	/** The member of a pending question listing its buttons' codes. */
-	private static final String BUTTONS = "buttons";
-	/** The member of a pending question listing the codes of the buttons that end the call. */
-	private static final String ABORTS = "aborts";
 	/** The tool error code of a held call the person did not confirm when asked; the transport's, not the service's. */
 	static final String HUMAN_DECLINED = "humanDeclined";
 
@@ -672,9 +669,9 @@ public class McpServlet extends HttpServlet {
 				if (confirmation != null) {
 					return inputRequired(confirmation);
 				}
-				Map<?, ?> asked = asked(detail);
-				if (asked != null) {
-					return questionRequired(asked);
+				AgentQuestion question = answer.question();
+				if (question != null) {
+					return questionRequired(question);
 				}
 			}
 			return refusal(code, Objects.requireNonNull(answer.message()), detail);
@@ -756,23 +753,6 @@ public class McpServlet extends HttpServlet {
 		persistence.evictAllCached();
 		persistence.begin();
 		persistence.setUser(principal.user());
-	}
-
-	/**
-	 * Returns the question a call asked, from its refusal's detail: the {@value AgentRefusal#PENDING_QUESTION_KEY} of a
-	 * {@value AgentRefusal#QUESTION_PENDING} whose {@value AgentRefusal#ASKED_KEY} is {@code true}. A call refused
-	 * because an earlier call's question waits is not asked about here: its retry would not be the call that asked.
-	 *
-	 * @param detail the refusal's detail, or {@code null} for none
-	 * @return the question, or {@code null} if the call asked none
-	 */
-	private static @Nullable Map<?, ?> asked(@Nullable Map<String, Object> detail) {
-		if ((detail != null) &&
-				Boolean.TRUE.equals(detail.get(AgentRefusal.ASKED_KEY)) &&
-				(detail.get(AgentRefusal.PENDING_QUESTION_KEY) instanceof Map<?, ?> question)) {
-			return question;
-		}
-		return null;
 	}
 
 	/**
@@ -930,28 +910,21 @@ public class McpServlet extends HttpServlet {
 	 * pending question's id as the {@code requestState} for the client to send back with the person's answer. There is
 	 * always a choice: a {@link org.skyve.dialog.Question} has a positive button, which never ends the call.
 	 *
-	 * @param question the pending question, as the refusal's detail holds it; must not be {@code null}
+	 * @param question the question the call asked; must not be {@code null}
 	 * @return a new mutable result; never {@code null}
 	 */
-	private static @Nonnull Map<String, Object> questionRequired(@Nonnull Map<?, ?> question) {
-		List<Object> choices = new ArrayList<>();
-		if (question.get(BUTTONS) instanceof List<?> buttons) {
-			choices.addAll(buttons);
-		}
-		if (question.get(ABORTS) instanceof List<?> aborts) {
-			choices.removeAll(aborts);
-		}
+	private static @Nonnull Map<String, Object> questionRequired(@Nonnull AgentQuestion question) {
 		Map<String, Object> field = new LinkedHashMap<>();
 		field.put(TYPE, "string");
-		field.put(TITLE, question.get(TITLE));
-		field.put(ENUM, choices);
+		field.put(TITLE, question.title());
+		field.put(ENUM, question.goingOn());
 		Map<String, Object> schema = new LinkedHashMap<>();
 		schema.put(TYPE, "object");
 		schema.put(PROPERTIES, Map.of(ANSWER, field));
 		schema.put(REQUIRED, List.of(ANSWER));
 		Map<String, Object> elicitation = new LinkedHashMap<>();
 		elicitation.put("mode", FORM);
-		elicitation.put(MESSAGE, question.get(MESSAGE));
+		elicitation.put(MESSAGE, question.message());
 		elicitation.put("requestedSchema", schema);
 		Map<String, Object> request = new LinkedHashMap<>();
 		request.put(METHOD, ELICITATION + "/create");
@@ -959,7 +932,7 @@ public class McpServlet extends HttpServlet {
 		Map<String, Object> result = new LinkedHashMap<>();
 		result.put(RESULT_TYPE, "input_required");
 		result.put("inputRequests", Map.of(ANSWER, request));
-		result.put(REQUEST_STATE, question.get(ID));
+		result.put(REQUEST_STATE, question.id());
 		return result;
 	}
 

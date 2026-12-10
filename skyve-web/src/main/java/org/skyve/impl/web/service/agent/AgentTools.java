@@ -329,6 +329,8 @@ final class AgentTools {
 	static final int MAX_SET_VALUES = 50;
 	/** The kinds of display widget an observation lists, as the view's XML names them. */
 	private static final List<String> DISPLAY_KINDS = Arrays.stream(Display.Kind.values()).map(Display.Kind::getName).toList();
+	/** The codes of every button a question can have. */
+	private static final List<String> BUTTON_CODES = Arrays.stream(Button.values()).map(Button::name).toList();
 	/** The most members one membership is set to by one {@value #SET}. */
 	static final int MAX_MEMBERS = 500;
 	/** The most rows a page of {@value #FIND} answers. */
@@ -856,22 +858,9 @@ final class AgentTools {
 								"question is theirs. A button in aborts ends the call with nothing run, and answers " +
 								"the observation. An answer for another or an expired question is refused " +
 								"confirmationExpired.",
-							object(map(CONVERSATION_KEY, string(), ID_KEY, string(), CODE_KEY, enumeration(buttonCodes())),
+							object(map(CONVERSATION_KEY, string(), ID_KEY, string(), CODE_KEY, enumeration(BUTTON_CODES)),
 									CONVERSATION_KEY, ID_KEY, CODE_KEY),
 							answered(observation)));
-	}
-
-	/**
-	 * Returns the codes of every button a question can have.
-	 *
-	 * @return the codes; never {@code null}
-	 */
-	private static @Nonnull List<String> buttonCodes() {
-		List<String> result = new ArrayList<>(4);
-		for (Button button : Button.values()) {
-			result.add(button.name());
-		}
-		return result;
 	}
 
 	/**
@@ -968,7 +957,7 @@ final class AgentTools {
 											BINDING_KEY, DOCUMENT_KEY, TITLE_KEY);
 		Map<String, Object> override = object(map(BINDING_KEY, string(), DISABLED_KEY, bool(), INVISIBLE_KEY, bool()), BINDING_KEY);
 		Map<String, Object> question = object(map(ID_KEY, string(), TITLE_KEY, string(), MESSAGE_KEY, string(),
-													BUTTONS_KEY, array(enumeration(buttonCodes())), ABORTS_KEY, array(enumeration(buttonCodes()))),
+													BUTTONS_KEY, array(enumeration(BUTTON_CODES)), ABORTS_KEY, array(enumeration(BUTTON_CODES))),
 												ID_KEY, TITLE_KEY, MESSAGE_KEY, BUTTONS_KEY);
 		Map<String, Object> properties = map(CONVERSATION_KEY, string(), TITLE_KEY, string(), MODULE_KEY, string(),
 												DOCUMENT_KEY, string(), Bean.DOCUMENT_ID, string(), CREATED_KEY, bool(),

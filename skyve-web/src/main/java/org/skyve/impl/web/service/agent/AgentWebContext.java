@@ -123,9 +123,7 @@ final class AgentWebContext extends AbstractWebContext {
 					@Nonnull String title,
 					@Nonnull String message,
 					@Nonnull List<String> buttons,
-					@Nonnull List<String> aborts) implements Serializable {
-		// nothing to see here
-	}
+					@Nonnull List<String> aborts) implements Serializable {}
 
 	/**
 	 * A question a call asked, awaiting its answer, as the conversation keeps it until it is answered, expires, or the
@@ -260,6 +258,11 @@ final class AgentWebContext extends AbstractWebContext {
 	private transient @Nullable List<Map<String, String>> growls;
 	/** The messages of this request, as sanitised markup, or {@code null} until the first. */
 	private transient @Nullable List<Map<String, String>> messages;
+	/**
+	 * Whether application code committed the conversation during this request
+	 * ({@link #cacheConversationAndCycleTransaction()}); not serialised, so each request starts without.
+	 */
+	private transient boolean cycled;
 
 	/**
 	 * Creates the web context of a new conversation, with no HTTP session.
@@ -406,14 +409,26 @@ final class AgentWebContext extends AbstractWebContext {
 	}
 
 	/**
+	 * Returns whether application code committed the conversation during this request
+	 * ({@link #cacheConversationAndCycleTransaction()}), after which a call cannot be held for the person: what was
+	 * committed cannot be rolled back, and the conversation cached is half applied.
+	 *
+	 * @return {@code true} once committed in this request
+	 */
+	boolean isCycled() {
+		return cycled;
+	}
+
+	/**
 	 * Commits the conversation's transaction and keeps the conversation in the agent conversation cache
 	 * ({@link AgentConversations#put(AgentWebContext)} does both), then begins a new transaction for the code that
 	 * carries on, as {@code ViewWebContext} does. The call can no longer ask a question from here on
 	 * ({@link DialogsProtocol#unmarkAskable()}): what it committed would not be rolled back for the question, so a
-	 * question after it fails loudly.
+	 * question after it fails loudly; nor can the call be held for the person ({@link #isCycled()}).
 	 */
 	@Override
 	public void cacheConversationAndCycleTransaction() {
+		cycled = true;
 		DialogsProtocol.unmarkAskable();
 		AgentConversations.put(this);
 		Objects.requireNonNull(getConversation(), "The conversation's persistence").begin();
