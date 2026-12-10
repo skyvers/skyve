@@ -70,28 +70,6 @@ class AgentGridEngineH2Test extends AbstractEngineSail {
 		p.begin();
 	}
 
-	/**
-	 * Wraps steps in an automation of one interaction, under Verify.
-	 *
-	 * @param steps the steps
-	 * @return the SAIL
-	 */
-	private static String automation(String... steps) {
-		return "<automation uxui=\"desktop\" userAgentType=\"desktop\" testStrategy=\"" + TestStrategy.Verify +
-				"\" xmlns=\"http://www.skyve.org/xml/sail\"><interaction name=\"Test\"><method>" +
-				String.join("", steps) + "</method></interaction></automation>";
-	}
-
-	/**
-	 * Returns a run's outcomes, in step order.
-	 *
-	 * @param run the run
-	 * @return the outcomes
-	 */
-	private static List<Outcome> outcomes(EngineRun run) {
-		return run.steps().stream().map(step -> step.outcome()).toList();
-	}
-
 	@Test
 	void everyGridZoomAndLookupStepOfTheScriptPasses() {
 		EngineRun run = sailResource(SCRIPT);
@@ -103,7 +81,7 @@ class AgentGridEngineH2Test extends AbstractEngineSail {
 
 	@Test
 	void anActionNotForAgentsFailsAndAHeldOneIsConfirmed() {
-		EngineRun run = engineString("actions", automation("<login user=\"admin\" password=\"admin\" />",
+		EngineRun run = engineString("actions", automation(TestStrategy.Verify, "<login user=\"admin\" password=\"admin\" />",
 															"<navigateEdit module=\"kitchensink\" document=\"AgentGridFixture\" />",
 															"<action name=\"NeverAction\" testSuccess=\"false\" />",
 															"<testFailure message=\"not for agents\" />",
@@ -118,17 +96,17 @@ class AgentGridEngineH2Test extends AbstractEngineSail {
 
 	@Test
 	void aContinuingListGridIsRefusedWhileTheRecordHasUnsavedChanges() {
-		EngineRun run = engineString("unsaved", automation(FRAME_FIXTURE,
+		EngineRun run = engineString("unsaved", automation(TestStrategy.Verify, FRAME_FIXTURE,
 															"<listGridNew module=\"kitchensink\" query=\"qAgentFrameFixtureNotes\" />",
 															"<testFailure message=\"There are unsaved changes in the Agent Frame Fixture\" />",
 															"<testValue binding=\"name\" value=\"SAIL frame\" />"));
 		assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED),
-						outcomes(run), run.table());
+						run.outcomes(), run.table());
 	}
 
 	@Test
 	void okOrCancelInAContinuingListGridsRecordGoesBackToTheRecordBelow() {
-		EngineRun run = engineString("notes", automation(FRAME_FIXTURE,
+		EngineRun run = engineString("notes", automation(TestStrategy.Verify, FRAME_FIXTURE,
 															"<save />",
 															"<listGridNew module=\"kitchensink\" query=\"qAgentFrameFixtureNotes\" />",
 															"<dataEnter binding=\"text\" value=\"SAIL note\" />",
