@@ -1269,8 +1269,15 @@ flowchart LR
   answered as refusals (`security`, `conversationEnded`, `invalid` with the messages as text).
 - **The read tools** — `describeSystem`, `describeDocument`, `searchMetadata` and `query`. They see what the user's
   menus and document permissions allow, through the same access checks (`UserAccess`) and query scopes as the UI,
-  and answer a document or list the user cannot see as one that does not exist. Values are typed JSON by attribute
-  type (`AgentValues`), never display text. A read's transaction is the caller's, which rolls it back.
+  and answer a document or list the user cannot see as one that does not exist. `query` reads a query, a document's
+  default list, or a document's list model as a menu names it (document and model), checking the model as the
+  browsers' list servlets do: `UserAccess.modelAggregate` in the agent UX/UI, then `canReadDocument` of the model's
+  driving document. `describeSystem` lists those lists, and the menu's edit items (`edits`) whose documents `open`
+  would open, by the checks `open` makes (the agent UX/UI's singular access and `canAccessDocument`), so a document
+  the user cannot read but can open is reached through its edit item. A date (yyyy-MM-dd) compared with a dateTime or timestamp column compares with that whole day, as
+  both browsers filter a column shown as a date (`notEquals` is before it, after it, or no value). Values are typed
+  JSON by attribute type (`AgentValues`), never display text. A read's transaction is the caller's, which rolls it
+  back.
 - **The conversation tools** (`write` scope) — `open`, `observe`, `set` (one binding or an ordered list, all or nothing;
   a cell of an inline grid by `grid` and `row`), `get`, `action`, `find`, `save`, `ok`, `cancel` and `delete`, the
   grid and zoom tools `rows`, `select`, `add`, `remove`, `zoomIn` and `zoomOut`, `answer`, and the file tools `attach`
@@ -1312,7 +1319,9 @@ flowchart LR
   them is `notFound`), but a filtered page of it is refused `badRequest`. A data grid's column of a combo or radio
   group whose domain is constant or variant lists its `options`, as a field does (a dynamic domain's are each row's
   own, so none are listed). A secret column is never listed. Each observation reads every list grid of the view
-  again, so a view with several list grids costs a query each per call.
+  again, so a view with several list grids costs a query each per call. `select` without a row deselects, as each
+  browser's Deselect does: it clears the grid's selected id binding and runs its selected handlers, after the same
+  guard and policy checks as a select; a grid whose binding holds no id runs nothing, as a browser sends nothing.
   `ViewGuard.Grid` decides what a grid offers and `ActionAvailability.frameOffer` the OK, Cancel, ZoomOut and
   Remove buttons (OK, Cancel and ZoomOut listed disabled when the view disables them; Remove only when it can run). Zooming
   pushes a frame on the conversation's `AgentWebContext` (`Frame`: a data grid row, an association's `zoomIn`, a

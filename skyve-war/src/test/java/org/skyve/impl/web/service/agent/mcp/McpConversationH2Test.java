@@ -533,6 +533,26 @@ class McpConversationH2Test extends AbstractH2TestTruncate {
 					() -> assertNotNull(saved.get("bizId")));
 	}
 
+	/**
+	 * Select with no row (a deselect) and a query of a menu's list of a list model, through the servlet, answer what
+	 * their output schemas say: the deselect runs the grid's selected handler again, and the model's list names its
+	 * model and its document.
+	 */
+	@Test
+	void aDeselectAndAListModelsQueryAnswerWhatTheirSchemasSay() throws Exception {
+		String conversation = gridFixture(client, "Deselect");
+		String zoomed = c(ok("add", args(conversation, "binding", "rows")));
+		Map<String, Object> out = ok("zoomOut", args(c(ok("set", args(zoomed, "binding", "name", "value", "A row")))));
+		String row = (String) list(list(out, "grids").get(0), "rows").get(0).get("bizId");
+		Map<String, Object> selected = ok("select", args(c(out), "binding", "rows", "row", row));
+		Map<String, Object> deselected = ok("select", args(c(selected), "binding", "rows"));
+		Map<String, Object> listed = ok("query", Map.of("module", KITCHEN_SINK, "document", "ConvertersFixture", "model", "ConvertersNumbersModel"));
+
+		assertAll(() -> assertEquals("2", String.valueOf(value(deselected, "selectedCount"))),
+					() -> assertEquals("ConvertersNumbersModel", listed.get("model")),
+					() -> assertEquals("ConvertersFixture", listed.get("document")));
+	}
+
 	// harness
 
 	/**

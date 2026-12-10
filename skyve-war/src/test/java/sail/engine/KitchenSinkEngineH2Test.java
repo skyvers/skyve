@@ -7,18 +7,13 @@ import static sail.engine.KnownDifferences.AFTER_A_MOVE;
 import static sail.engine.KnownDifferences.AFTER_A_ROW_LINK;
 import static sail.engine.KnownDifferences.AFTER_A_SCRIPT;
 import static sail.engine.KnownDifferences.AFTER_IN_A_CELL;
-import static sail.engine.KnownDifferences.AFTER_NOT_ON_THE_DAY;
-import static sail.engine.KnownDifferences.AFTER_NO_DESELECT;
 import static sail.engine.KnownDifferences.AFTER_OUT_OF_SCOPE;
 import static sail.engine.KnownDifferences.AFTER_UNSUPPORTED;
 import static sail.engine.KnownDifferences.AFTER_UPLOAD;
 import static sail.engine.KnownDifferences.AGENT_MENU;
-import static sail.engine.KnownDifferences.EDIT_ITEM_NOT_DESCRIBED;
 import static sail.engine.KnownDifferences.IN_A_CELL;
 import static sail.engine.KnownDifferences.MENU_TREE_CALENDAR;
 import static sail.engine.KnownDifferences.NOT_IN_A_MENU;
-import static sail.engine.KnownDifferences.NOT_ON_THE_DAY;
-import static sail.engine.KnownDifferences.NO_DESELECT;
 import static sail.engine.KnownDifferences.NO_SIGN_IN_HISTORY;
 import static sail.engine.KnownDifferences.OUT_LINK;
 import static sail.engine.KnownDifferences.OUT_MOVE;
@@ -29,7 +24,6 @@ import static sail.engine.KnownDifferences.OUT_UPLOAD_ACTION;
 import static sail.engine.KnownDifferences.TAB_SELECT_STATE;
 import static sail.engine.KnownDifferences.TAB_STATE;
 import static sail.engine.KnownDifferences.TRANSFER_ACTION_STATE;
-import static sail.engine.KnownDifferences.VACUOUS_AFTER_NO_DESELECT;
 
 import java.util.Map;
 
@@ -55,7 +49,6 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 	/** The PrimeFaces conformance script's known differences. */
 	private static final Table PF = new Table()
 			.opCode("dataGridMove", OUT_MOVE)
-			.opCode("listGridFilter", NOT_ON_THE_DAY)
 			.opCode("listMembershipMove", OUT_MOVE)
 			.opCode("lookupDescriptionAutoComplete", IN_A_CELL)
 			.opCode("navigateLink", OUT_LINK)
@@ -67,9 +60,6 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 					"Lookup description columns in an inline data grid #6",
 					"Lookup description columns in an inline data grid #11",
 					"Lookup description columns in an inline data grid #12")
-			.step(AFTER_NOT_ON_THE_DAY,
-					"List Grid Fixture: filters on each column type #92",
-					"List Grid Fixture: filters on each column type #93")
 			.step(AFTER_A_LINK,
 					"Links: a link in page markup, and tokens in href and bizId #7",
 					"Windows, back and refresh #8",
@@ -91,8 +81,6 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 					"Ordered list membership: keep its order once saved #23",
 					"Ordered list membership: keep its order once saved #26",
 					"Ordered list membership: keep its order once saved #30")
-			.step(EDIT_ITEM_NOT_DESCRIBED,
-					"Menus #3")
 			.end("Contexts, links, maps and scripts #5", 33)
 			.end("Escaping Fixture: zoom in #1", 20)
 			.end("Links: a link in page markup, and tokens in href and bizId #7", 8)
@@ -111,7 +99,6 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 			.opCode("dataGridMove", OUT_MOVE)
 			.opCode("execute", OUT_SCRIPT)
 			.opCode("executeAsync", OUT_SCRIPT)
-			.opCode("listGridTool", NO_DESELECT)
 			.opCode("navigateCalendar", OUT_TREE_MAP_CALENDAR)
 			.opCode("navigateLink", OUT_LINK)
 			.opCode("navigateTree", OUT_TREE_MAP_CALENDAR)
@@ -122,10 +109,7 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 			.opCode("upload", OUT_UPLOAD_ACTION)
 			.opCode("waitFor", OUT_SCRIPT)
 			.after("dataGridLink", AFTER_OUT_OF_SCOPE)
-			.after("listGridTool", VACUOUS_AFTER_NO_DESELECT)
 			.after("upload", AFTER_OUT_OF_SCOPE)
-			.step(EDIT_ITEM_NOT_DESCRIBED,
-					"Menus #2")
 			.step(AGENT_MENU,
 					"Menus #5")
 			.step(AFTER_UNSUPPORTED,
@@ -134,8 +118,6 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 					"Actions Fixture: a refused upload, a link in a row, a cell and the title #6",
 					"Actions Fixture: a refused upload, a link in a row, a cell and the title #9",
 					"Actions Fixture: a refused upload, a link in a row, a cell and the title #12")
-			.step(AFTER_NO_DESELECT,
-					"Windows, back, refresh and list grid tools #6")
 			.step(AFTER_A_LINK,
 					"Windows, back, refresh and list grid tools #11")
 			.step(AFTER_A_SCRIPT,
@@ -173,7 +155,7 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 
 	@Test
 	void thePrimeFacesConformanceScriptMeetsItsKnownDifferences() {
-		assertKnown(engineMember(SUITE, "pf/pf-kitchensink-sail.xml", VARIABLES), PF, 668, 19, 17, 118, 16);
+		assertKnown(engineMember(SUITE, "pf/pf-kitchensink-sail.xml", VARIABLES), PF, 672, 16, 16, 118, 16);
 	}
 
 	@Test
@@ -183,7 +165,7 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 
 	@Test
 	void theSmartClientConformanceScriptMeetsItsKnownDifferences() {
-		assertKnown(engineMember(SUITE, "sc/sc-kitchensink-sail.xml", VARIABLES), SC, 303, 15, 24, 91, 3);
+		assertKnown(engineMember(SUITE, "sc/sc-kitchensink-sail.xml", VARIABLES), SC, 307, 13, 23, 91, 2);
 	}
 
 	@Test

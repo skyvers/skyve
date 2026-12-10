@@ -1904,36 +1904,58 @@ final class ConversationEngine {
 	}
 
 	/**
-	 * Selects a grid's row, as clicking it does: the grid offers select, and the row is in it (a data grid's collection,
-	 * or a list grid's list, which the user must be able to read); the grid's selected id binding is set to the row's
-	 * bizId, and its selected handlers run.
+	 * Selects a grid's row, as clicking it does, or clears the grid's selection, as its Deselect does: the grid offers
+	 * select, and the row is in it (a data grid's collection, or a list grid's list, which the user must be able to
+	 * read); the grid's selected id binding is set to the row's bizId, or to {@code null} to deselect, and its selected
+	 * handlers run.
+	 *
+	 * <p>A deselect is as the three renderers' (SmartClient's {@code selectionUpdated} with no record in
+	 * {@code listgrid.js} and {@code datagrid.js}; PrimeFaces' {@code FacesView.selectGridRow} and the Vue list grid's
+	 * {@code onRowUnselect} with no bizId): it is offered wherever select is, and needs a row selected. A grid with a
+	 * selected id binding has its row selected while the binding holds the bizId of a row in it, as SmartClient selects
+	 * that row when it shows the view: with the binding empty nothing runs, as a deselect with no row selected changes
+	 * nothing, and a bizId the grid does not have is refused. A grid without one keeps no selection the engine could
+	 * read, so its selected handlers run, as for a row the agent selected before.
 	 *
 	 * @param binding a data grid's binding or a list grid's name; must not be {@code null}
-	 * @param row the row's bizId; must not be {@code null}
+	 * @param row the row's bizId, or {@code null} to deselect
 	 * @return the observation; never {@code null}
 	 * @throws AgentRefusal {@code notOnView}, {@code invisible} or {@code disabled} as the guard refuses the grid's
-	 * 			select; {@value AgentRefusal#NOT_FOUND} for a row not in the grid
+	 * 			select; {@value AgentRefusal#NOT_FOUND} for a row not in the grid, or a deselect whose selected id is not
 	 * @throws SecurityException if the user may not read the list
 	 * @throws Exception if application code or the list fails
 	 */
-	@Nonnull Map<String, Object> select(@Nonnull String binding, @Nonnull String row) throws Exception {
+	@Nonnull Map<String, Object> select(@Nonnull String binding, @Nullable String row) throws Exception {
 		DialogsProtocol.markAskable();
 		audit(null);
 		Here here = here();
 		Bean bean = here.bean();
 		Grid grid = grid(here.guard(), binding);
 		refuseGrid(grid, Operation.SELECT);
-		if (isList(grid)) {
-			listedRow(here, grid, row);
+		String selectedIdBinding = grid.getSelectedIdBinding();
+		// the row a select names, or the row a deselect clears when the grid keeps the selected row's id
+		String selected = row;
+		if ((selected == null) && (selectedIdBinding != null)) {
+			Object kept = BindUtil.get(bean, selectedIdBinding);
+			if (kept == null) {
+				// nothing is selected, so a deselect changes nothing, and a browser sends no request
+				DialogsProtocol.unmarkAskable();
+				return observation(here, null, null);
+			}
+			selected = kept.toString();
 		}
-		else {
-			element(bean, grid, row);
+		if (selected != null) {
+			if (isList(grid)) {
+				listedRow(here, grid, selected);
+			}
+			else {
+				element(bean, grid, selected);
+			}
 		}
 		Document document = here.document();
 		View view = here.view();
 		List<EventAction> selectedActions = grid.getSelectedActions();
 		gate.checkHandlers(binding, document, bean, view, selectedActions);
-		String selectedIdBinding = grid.getSelectedIdBinding();
 		if (selectedIdBinding != null) {
 			BindUtil.set(bean, selectedIdBinding, row);
 		}

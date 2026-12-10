@@ -541,21 +541,16 @@ class SailEngineExecutorH2Test extends AbstractEngineSail {
 																"<waitFor>true</waitFor>",
 																"<testScript>true</testScript>",
 																"<testValue binding=\"reference\" value=\"\" />",
-																"<navigateMenu module=\"kitchensink\" item=\"Calendar\" />",
-																"<navigateMenu module=\"kitchensink\" item=\"Converters Numbers Model\" />",
-																"<listGridSelect row=\"0\" />",
-																"<testGridRows minRows=\"1\" />"));
+																"<navigateMenu module=\"kitchensink\" item=\"Calendar\" />"));
 		assertAll(() -> assertEquals(List.of("navigateTree", "navigateMap", "navigateCalendar", "closeWindow", "navigateBack",
 												"refresh", "upload", "dataGridMove", "dataGridLink", "listMembershipMove",
 												"execute", "executeAsync", "waitFor", "testScript",
-												"navigateMenu", "listGridSelect", "testGridRows"),
+												"navigateMenu"),
 										opCodes(run, Outcome.NOT_SUPPORTED), run.table()),
-					() -> assertEquals(List.of("login", "navigateEdit", "navigateMenu"), opCodes(run, Outcome.PASSED), run.table()),
+					() -> assertEquals(List.of("login", "navigateEdit"), opCodes(run, Outcome.PASSED), run.table()),
 					// the check after steps that did nothing holds only because they did nothing
 					() -> assertEquals(List.of("testValue"), opCodes(run, Outcome.VACUOUS), run.table()),
-					() -> assertEquals("not yet supported: navigateMenu to a LinkItem", reason(run, 17)),
-					reasonThat(run, 19, r -> r.startsWith("not yet supported: listGridSelect on a list of a model")),
-					reasonThat(run, 20, r -> r.startsWith("not yet supported: testGridRows on a list of a model")));
+					() -> assertEquals("not yet supported: navigateMenu to a LinkItem", reason(run, 17)));
 	}
 
 	@Test

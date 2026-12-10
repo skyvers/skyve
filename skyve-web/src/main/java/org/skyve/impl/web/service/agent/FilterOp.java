@@ -10,6 +10,10 @@ import jakarta.annotation.Nullable;
  * The filter operators of the {@value AgentTools#QUERY} tool, each with the code its input schema lists and a call
  * names, so that the schema and the parsing of a call cannot disagree.
  *
+ * <p>On a date-time or timestamp column, a date value ({@code yyyy-MM-dd}) makes equals, notEquals and the four
+ * comparisons compare with that whole day, as the browsers' list grids filter a date-time shown as a date
+ * ({@link AgentQuery}).
+ *
  * <p>Threading: immutable.
  */
 enum FilterOp {
