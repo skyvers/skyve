@@ -26,7 +26,7 @@ import static sail.engine.KnownDifferences.OUT_ROW_LINK;
 import static sail.engine.KnownDifferences.OUT_SCRIPT;
 import static sail.engine.KnownDifferences.OUT_TREE_MAP_CALENDAR;
 import static sail.engine.KnownDifferences.OUT_UPLOAD_ACTION;
-import static sail.engine.KnownDifferences.REMOVE_ASKS_NOTHING;
+import static sail.engine.KnownDifferences.TAB_SELECT_STATE;
 import static sail.engine.KnownDifferences.TAB_STATE;
 import static sail.engine.KnownDifferences.VACUOUS_AFTER_NO_DESELECT;
 
@@ -73,8 +73,6 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 					"Links: a link in page markup, and tokens in href and bizId #7",
 					"Windows, back and refresh #8",
 					"Contexts, links, maps and scripts #5")
-			.step(REMOVE_ASKS_NOTHING,
-					"Kitchen Sink: every widget #89")
 			.step(AFTER_UNSUPPORTED,
 					"Actions Fixture: actions, buttons and change events #15",
 					"Actions Fixture: actions, buttons and change events #18",
@@ -94,7 +92,6 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 					"Menus #3")
 			.end("Contexts, links, maps and scripts #5", 33)
 			.end("Escaping Fixture: zoom in #1", 20)
-			.end("Kitchen Sink: every widget #89", 34)
 			.end("Links: a link in page markup, and tokens in href and bizId #7", 8)
 			.end("Lookup description columns in an inline data grid #12", 7)
 			.end("Ordered grid: drag rows into a new order, and keep it once saved #15", 18)
@@ -115,6 +112,7 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 			.opCode("navigateCalendar", OUT_TREE_MAP_CALENDAR)
 			.opCode("navigateLink", OUT_LINK)
 			.opCode("navigateTree", OUT_TREE_MAP_CALENDAR)
+			.opCode("tabSelect", TAB_SELECT_STATE)
 			.opCode("testMenu", MENU_TREE_CALENDAR)
 			.opCode("testScript", OUT_SCRIPT)
 			.opCode("testWidget", TAB_STATE)
@@ -172,7 +170,7 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 
 	@Test
 	void thePrimeFacesConformanceScriptMeetsItsKnownDifferences() {
-		assertKnown(engineMember(SUITE, "pf/pf-kitchensink-sail.xml", VARIABLES), PF, 633, 20, 16, 152, 17);
+		assertKnown(engineMember(SUITE, "pf/pf-kitchensink-sail.xml", VARIABLES), PF, 668, 19, 16, 118, 17);
 	}
 
 	@Test
@@ -182,7 +180,7 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 
 	@Test
 	void theSmartClientConformanceScriptMeetsItsKnownDifferences() {
-		assertKnown(engineMember(SUITE, "sc/sc-kitchensink-sail.xml", VARIABLES), SC, 304, 15, 23, 91, 3);
+		assertKnown(engineMember(SUITE, "sc/sc-kitchensink-sail.xml", VARIABLES), SC, 303, 15, 24, 91, 3);
 	}
 
 	@Test

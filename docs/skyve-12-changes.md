@@ -2259,9 +2259,15 @@ see [The agent engine executor](sail.md#the-agent-engine-executor). What changed
   `navigateMenu` item kind (through `describeSystem`, so the agent's menu), `captureTitle`, `captureCell` of a data
   grid, `call` of a call that needs no browser, and `testDataEnter`. The steps that need a browser fail as "not yet
   supported".
-- A new outcome, VACUOUS (`EngineStepResult.Outcome`): a check that held after a step of its interaction that did
-  nothing, which is not a pass (a list filter that did nothing stops counting once a later filter of its column, or
-  a clear, puts the list back). Code that counts outcomes by position gets one more.
+- A new outcome, VACUOUS (`EngineStepResult.Outcome`): a check that held after a step that did nothing, with no
+  navigate, login or logout step since (into an interaction's `<after>` and the next interaction too), which is not
+  a pass (a list filter that did nothing stops counting once a later filter of its column, or a clear, puts the list
+  back). Code that counts outcomes by position gets one more.
+- Where the engine cannot tell what a browser would show, the step is not supported rather than passed: a tab a
+  condition may disable or hide (`tabSelect`), and a secret attribute's widget (`testWidget`). A `testWidget` of a
+  binding no widget of the view binds fails, as in the browsers. A `<call/>` of an `AbstractSailCall` is not supported; a call's
+  `TestAbortedException` skips the test, as in the browser. `<remove confirm="false"/>` passes without a call, as
+  both browsers always ask before a Remove.
 - The kitchen-sink and admin suite members run through it on H2 in `KitchenSinkEngineH2Test` and
   `AdminSuiteEngineH2Test`, against tables of the differences from a browser run; `AbstractEngineSail.engineMember`
   runs a suite member under its suite strategy.

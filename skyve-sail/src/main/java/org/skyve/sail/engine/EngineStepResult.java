@@ -38,11 +38,15 @@ public record EngineStepResult(@Nonnull String procedure,
 		FAILED,
 		/** The executor has no mapping for the step yet: it failed with "not yet supported". */
 		NOT_SUPPORTED,
-		/** An earlier step of the procedure threw, so the step did not run. */
+		/**
+		 * An earlier step of the procedure threw, so the step did not run; or the step skipped the test (its reason says
+		 * so), as a browser skips it, and no later step runs.
+		 */
 		NOT_RUN,
 		/**
-		 * A check that held, but after a step of its procedure that did nothing (not supported), so it may hold only
-		 * because that step did nothing: not a pass, and not parity. Its reason names that step.
+		 * A check that held, but after a step that did nothing (not supported), with no navigation, login or logout
+		 * since, so it may hold only because that step did nothing: not a pass, and not parity. Its reason names that
+		 * step, and its procedure when it is another.
 		 */
 		VACUOUS
 	}
