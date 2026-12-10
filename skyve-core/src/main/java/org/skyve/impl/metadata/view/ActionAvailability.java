@@ -62,6 +62,11 @@ import jakarta.annotation.Nullable;
  * {@link #check(User, Document, View, String, Bean, ImplicitActionName)}).
  * A view with no actions offers none of them.
  *
+ * <p>{@link #directOffer} and {@link #frameOffer} also tell a trigger the view shows but disables from one it does not
+ * show: a toolbar action in the action panel that is visible but disabled, or a button that is visible, with a visible
+ * action, in a visible container, but whose container or action is disabled. A link never counts as disabled, as it is a
+ * trigger whether or not its action is enabled.
+ *
  * <p>This class only interprets view metadata; permission checks such as
  * {@link User#canExecuteAction(Document, String)} stay with the callers.
  *
@@ -77,6 +82,18 @@ import jakarta.annotation.Nullable;
  * @see ActionUnavailableException
  */
 public final class ActionAvailability extends NoOpViewVisitor {
+	/**
+	 * How a view offers a user an action through the triggers the user can use directly.
+	 */
+	public enum Offer {
+		/** A trigger is shown and enabled: the user can run the action. */
+		ENABLED,
+		/** Triggers are shown, but every one is disabled: the user sees the action and cannot run it. */
+		DISABLED,
+		/** No trigger is shown: the action is hidden, or the view has none for it. */
+		NONE
+	}
+
 	/** The bean the view's conditions are evaluated against. */
 	private final @Nonnull Bean bean;
 	
@@ -94,6 +111,12 @@ public final class ActionAvailability extends NoOpViewVisitor {
 	
 	/** Whether a reachable trigger outside data widgets has been found for the requested action; {@link #checkRow} ignores it. */
 	private boolean reachable;
+
+	/**
+	 * Whether a trigger the view shows but disables (a toolbar action or a button) has been found for the requested
+	 * action; it matters only when no reachable trigger is found.
+	 */
+	private boolean shownDisabled;
 	
 	/** Whether the walk is inside a data grid or repeater; they do not nest. */
 	private boolean inDataWidget;
@@ -106,13 +129,13 @@ public final class ActionAvailability extends NoOpViewVisitor {
 
 	/**
 	 * Whether only triggers the user can use directly count (toolbar actions, buttons and links), as for
-	 * {@link #isDirectlyReachable(User, Document, View, String, Bean, String)}; event actions then do not.
+	 * {@link #directOffer(User, Document, View, String, Bean, String)}; event actions then do not.
 	 */
 	private boolean directOnly;
 
 	/**
 	 * Whether the toolbar's Cancel, ZoomOut and Remove count as triggers, as for
-	 * {@link #isFrameActionOffered(User, Document, View, String, Bean, ImplicitActionName, boolean)}; the other entry
+	 * {@link #frameOffer(User, Document, View, String, Bean, ImplicitActionName, boolean)}; the other entry
 	 * points never recognise them on the toolbar.
 	 */
 	private boolean frameActions;
@@ -213,9 +236,10 @@ public final class ActionAvailability extends NoOpViewVisitor {
 	}
 
 	/**
-	 * Indicates whether the view offers the user a trigger they can use directly for a custom or class-based action:
-	 * a toolbar action, a button or a link, reachable by the rules of
-	 * {@link #check(User, Document, View, String, Bean, String)}. A {@code <server>} event action does not count, as it
+	 * Decides how the view offers the user a custom or class-based action through a trigger they can use directly: a
+	 * toolbar action, a button or a link. {@link Offer#ENABLED} when one is reachable by the rules of
+	 * {@link #check(User, Document, View, String, Bean, String)}; else {@link Offer#DISABLED} when the view shows one but
+	 * disables it (see the class comment); else {@link Offer#NONE}. A {@code <server>} event action does not count, as it
 	 * runs only when its widget's event fires. Unlike {@code check}, nothing is logged when there is no such trigger.
 	 *
 	 * <p>Complexity: as for {@link #check(User, Document, View, String, Bean, String)}.
@@ -226,9 +250,9 @@ public final class ActionAvailability extends NoOpViewVisitor {
 	 * @param uxui the UX/UI, which resolves component fragments; must not be {@code null}
 	 * @param bean the bean the view is rendered for; must not be {@code null}
 	 * @param actionName the action's resource (class) name; must not be {@code null}
-	 * @return {@code true} if a toolbar action, button or link for the action is reachable
+	 * @return how the view offers the action; never {@code null}
 	 */
-	public static boolean isDirectlyReachable(@Nonnull User user,
+	public static @Nonnull Offer directOffer(@Nonnull User user,
 												@Nonnull Document document,
 												@Nonnull View view,
 												@Nonnull String uxui,
@@ -236,16 +260,16 @@ public final class ActionAvailability extends NoOpViewVisitor {
 												@Nonnull String actionName) {
 		ActionAvailability availability = new ActionAvailability((CustomerImpl) user.getCustomer(), document, view, uxui, bean, actionName);
 		availability.directOnly = true;
-		availability.visit();
-		return availability.reachable;
+		return availability.visitForOffer();
 	}
 
 	/**
-	 * Indicates whether the view offers the user a trigger they can use directly for a built-in action: a toolbar
-	 * action, a button or a link, reachable by the rules of
-	 * {@link #check(User, Document, View, String, Bean, ImplicitActionName)}. A {@code <server>} event action does not
-	 * count, as it runs only when its widget's event fires. Unlike {@code check}, nothing is logged when there is no such
-	 * trigger.
+	 * Decides how the view offers the user a built-in action through a trigger they can use directly: a toolbar action,
+	 * a button or a link. {@link Offer#ENABLED} when one is reachable by the rules of
+	 * {@link #check(User, Document, View, String, Bean, ImplicitActionName)}; else {@link Offer#DISABLED} when the view
+	 * shows one but disables it (see the class comment); else {@link Offer#NONE}. A {@code <server>} event action does
+	 * not count, as it runs only when its widget's event fires. Unlike {@code check}, nothing is logged when there is no
+	 * such trigger.
 	 *
 	 * <p>Complexity: as for {@link #check(User, Document, View, String, Bean, ImplicitActionName)}.
 	 *
@@ -255,9 +279,9 @@ public final class ActionAvailability extends NoOpViewVisitor {
 	 * @param uxui the UX/UI, which resolves component fragments; must not be {@code null}
 	 * @param bean the bean the view is rendered for; must not be {@code null}
 	 * @param implicitName the built-in action; must not be {@code null}
-	 * @return {@code true} if a toolbar action, button or link for the action is reachable
+	 * @return how the view offers the action; never {@code null}
 	 */
-	public static boolean isDirectlyReachable(@Nonnull User user,
+	public static @Nonnull Offer directOffer(@Nonnull User user,
 												@Nonnull Document document,
 												@Nonnull View view,
 												@Nonnull String uxui,
@@ -266,20 +290,21 @@ public final class ActionAvailability extends NoOpViewVisitor {
 		ActionAvailability availability = new ActionAvailability((CustomerImpl) user.getCustomer(), document, view, uxui, bean, implicitName.name());
 		availability.requestedImplicitName = implicitName;
 		availability.directOnly = true;
-		availability.visit();
-		return availability.reachable;
+		return availability.visitForOffer();
 	}
 
 	/**
-	 * Indicates whether the view offers the user a built-in action that leaves or ends the view: OK and Cancel at the
-	 * root of a conversation, ZoomOut and Remove in a zoomed-in view.
+	 * Decides how the view offers the user a built-in action that leaves or ends the view: OK and Cancel at the root of
+	 * a conversation, ZoomOut and Remove in a zoomed-in view.
 	 *
 	 * <p>As SmartClient's toolbar ({@code editView.js} {@code _handleToolVisibility}), a zoomed-in view never offers OK,
 	 * Save, Cancel or Delete, and a view at the root never offers ZoomOut or Remove. Otherwise the action is offered when
 	 * a trigger the user can use directly is reachable by the rules of
 	 * {@link #check(User, Document, View, String, Bean, ImplicitActionName)}: the toolbar action (declared, or expanded
 	 * from {@code <defaults/>}) is in the action panel, visible and enabled; or a button or link for it is reachable. A
-	 * {@code <server>} event action does not count.
+	 * {@code <server>} event action does not count. When none is, the action is {@link Offer#DISABLED} if the view shows
+	 * such a trigger but disables it (see the class comment), and {@link Offer#NONE} otherwise, as it always is where
+	 * the rule above leaves it out.
 	 *
 	 * <p>For {@link ImplicitActionName#Remove} the answer covers only the zoomed-in view's own trigger. The caller must
 	 * also decide: that the frame was opened from a data grid's row (SmartClient shows Remove only then,
@@ -302,10 +327,10 @@ public final class ActionAvailability extends NoOpViewVisitor {
 	 * @param implicitName {@link ImplicitActionName#OK}, {@link ImplicitActionName#Cancel},
 	 * 			{@link ImplicitActionName#ZoomOut} or {@link ImplicitActionName#Remove}; must not be {@code null}
 	 * @param zoomed whether the view is shown zoomed into a row or an association, rather than at the root
-	 * @return {@code true} if the view offers the action
+	 * @return how the view offers the action; never {@code null}
 	 * @throws IllegalArgumentException if {@code implicitName} is another action
 	 */
-	public static boolean isFrameActionOffered(@Nonnull User user,
+	public static @Nonnull Offer frameOffer(@Nonnull User user,
 												@Nonnull Document document,
 												@Nonnull View view,
 												@Nonnull String uxui,
@@ -319,14 +344,13 @@ public final class ActionAvailability extends NoOpViewVisitor {
 		};
 		// Rule: a zoomed-in view offers only ZoomOut and Remove of these, and the root only OK and Cancel
 		if (zoomedAction != zoomed) {
-			return false;
+			return Offer.NONE;
 		}
 		ActionAvailability availability = new ActionAvailability((CustomerImpl) user.getCustomer(), document, view, uxui, bean, implicitName.name());
 		availability.requestedImplicitName = implicitName;
 		availability.directOnly = true;
 		availability.frameActions = true;
-		availability.visit();
-		return availability.reachable;
+		return availability.visitForOffer();
 	}
 
 	/**
@@ -391,6 +415,20 @@ public final class ActionAvailability extends NoOpViewVisitor {
 										formBean.getBizId());
 			throw new ActionUnavailableException(user, rowDocument.getName(), actionName);
 		}
+	}
+
+	/**
+	 * Walks the view and answers how it offers the requested form-level action: enabled when a reachable trigger was
+	 * found, else disabled when a trigger it shows but disables was, else not at all.
+	 *
+	 * @return the offer; never {@code null}
+	 */
+	private @Nonnull Offer visitForOffer() {
+		visit();
+		if (reachable) {
+			return Offer.ENABLED;
+		}
+		return shownDisabled ? Offer.DISABLED : Offer.NONE;
 	}
 
 	/**
@@ -487,18 +525,23 @@ public final class ActionAvailability extends NoOpViewVisitor {
 	}
 
 	/**
-	 * Records a toolbar action as reachable when it is the requested action.
+	 * Records a toolbar action as reachable, or as shown but disabled, when it is the requested action.
 	 *
 	 * @param action the action metadata; must not be {@code null}
 	 * @param actionImplicitName the implicit action the action stands for here, or {@code null} for a custom action
 	 */
 	private void visitToolbarAction(@Nonnull ActionImpl action, @Nullable ImplicitActionName actionImplicitName) {
-		// Rule: a toolbar action is a trigger when it is in the action panel, visible and enabled
+		// Rule: a toolbar action is a trigger when it is in the action panel, visible and enabled; shown disabled when
+		// it is in the action panel and visible but disabled
 		if (isRequested(action, actionImplicitName) &&
 				(! Boolean.FALSE.equals(action.getInActionPanel())) &&
-				visible(action) &&
-				enabled(action)) {
-			reachable = true;
+				visible(action)) {
+			if (enabled(action)) {
+				reachable = true;
+			}
+			else {
+				shownDisabled = true;
+			}
 		}
 	}
 
@@ -546,7 +589,7 @@ public final class ActionAvailability extends NoOpViewVisitor {
 	/**
 	 * Records the toolbar Cancel action, declared or expanded from {@code <defaults/>}, as reachable when it is requested,
 	 * available and in the action panel; only for
-	 * {@link #isFrameActionOffered(User, Document, View, String, Bean, ImplicitActionName, boolean)}.
+	 * {@link #frameOffer(User, Document, View, String, Bean, ImplicitActionName, boolean)}.
 	 *
 	 * @param action the declaring action metadata, which may be the {@code <defaults/>} action; must not be {@code null}
 	 */
@@ -560,7 +603,7 @@ public final class ActionAvailability extends NoOpViewVisitor {
 	/**
 	 * Records the toolbar ZoomOut action, declared or expanded from {@code <defaults/>}, as reachable when it is
 	 * requested, available and in the action panel; only for
-	 * {@link #isFrameActionOffered(User, Document, View, String, Bean, ImplicitActionName, boolean)}.
+	 * {@link #frameOffer(User, Document, View, String, Bean, ImplicitActionName, boolean)}.
 	 *
 	 * @param action the declaring action metadata, which may be the {@code <defaults/>} action; must not be {@code null}
 	 */
@@ -574,7 +617,7 @@ public final class ActionAvailability extends NoOpViewVisitor {
 	/**
 	 * Records the toolbar Remove action, declared or expanded from {@code <defaults/>}, as reachable when it is
 	 * requested, available and in the action panel; only for
-	 * {@link #isFrameActionOffered(User, Document, View, String, Bean, ImplicitActionName, boolean)}.
+	 * {@link #frameOffer(User, Document, View, String, Bean, ImplicitActionName, boolean)}.
 	 *
 	 * @param action the declaring action metadata, which may be the {@code <defaults/>} action; must not be {@code null}
 	 */
@@ -618,20 +661,25 @@ public final class ActionAvailability extends NoOpViewVisitor {
 	}
 
 	/**
-	 * Records the button's action as reachable when it is requested and the button can be clicked.
+	 * Records the button's action as reachable when it is requested and the button can be clicked, or as shown but
+	 * disabled when it is requested and the button is shown but cannot be clicked.
 	 */
 	@Override
 	public void visitButton(@Nonnull Button button, boolean parentVisible, boolean parentEnabled) {
 		Action action = view.getAction(button.getActionName());
-		// Rule: a button is a trigger when its container is visible and enabled and its action is visible and enabled
+		// Rule: a button is a trigger when its container is visible and enabled and its action is visible and enabled;
+		// shown disabled when its container and action are visible but either is disabled
 		// A button whose action does not exist triggers nothing, as for a link
 		if ((action != null) &&
 				isRequested(action, action.getImplicitName()) &&
 				parentVisible &&
-				parentEnabled &&
-				visible(action) &&
-				enabled(action)) {
-			reachable = true;
+				visible(action)) {
+			if (parentEnabled && enabled(action)) {
+				reachable = true;
+			}
+			else {
+				shownDisabled = true;
+			}
 		}
 	}
 

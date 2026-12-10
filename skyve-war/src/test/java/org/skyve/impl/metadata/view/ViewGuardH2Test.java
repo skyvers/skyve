@@ -2,7 +2,6 @@ package org.skyve.impl.metadata.view;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -27,6 +26,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.skyve.CORE;
 import org.skyve.domain.Bean;
+import org.skyve.impl.metadata.view.ActionAvailability.Offer;
 import org.skyve.impl.metadata.view.ViewGuard.Cell;
 import org.skyve.impl.metadata.view.ViewGuard.Field;
 import org.skyve.impl.metadata.view.ViewGuard.Grid;
@@ -174,13 +174,13 @@ class ViewGuardH2Test extends AbstractH2Test {
 		View fixtureView = fixtureDocument.getView(UXUI, customer, ViewType.edit.toString());
 		Document rowDocument = document(AgentGridFixtureRow.MODULE_NAME, AgentGridFixtureRow.DOCUMENT_NAME);
 		View rowView = rowDocument.getView(UXUI, customer, ViewType.edit.toString());
-		assertAll(() -> assertTrue(ActionAvailability.isFrameActionOffered(user, fixtureDocument, fixtureView, UXUI, fixture, ImplicitActionName.OK, false)),
-					() -> assertTrue(ActionAvailability.isFrameActionOffered(user, fixtureDocument, fixtureView, UXUI, fixture, ImplicitActionName.Cancel, false)),
-					() -> assertFalse(ActionAvailability.isFrameActionOffered(user, fixtureDocument, fixtureView, UXUI, fixture, ImplicitActionName.ZoomOut, false)),
-					() -> assertFalse(ActionAvailability.isFrameActionOffered(user, fixtureDocument, fixtureView, UXUI, fixture, ImplicitActionName.Remove, false)),
-					() -> assertTrue(ActionAvailability.isFrameActionOffered(user, rowDocument, rowView, UXUI, row, ImplicitActionName.ZoomOut, true)),
-					() -> assertTrue(ActionAvailability.isFrameActionOffered(user, rowDocument, rowView, UXUI, row, ImplicitActionName.Remove, true)),
-					() -> assertFalse(ActionAvailability.isFrameActionOffered(user, rowDocument, rowView, UXUI, row, ImplicitActionName.OK, true)));
+		assertAll(() -> assertEquals(Offer.ENABLED, ActionAvailability.frameOffer(user, fixtureDocument, fixtureView, UXUI, fixture, ImplicitActionName.OK, false)),
+					() -> assertEquals(Offer.ENABLED, ActionAvailability.frameOffer(user, fixtureDocument, fixtureView, UXUI, fixture, ImplicitActionName.Cancel, false)),
+					() -> assertEquals(Offer.NONE, ActionAvailability.frameOffer(user, fixtureDocument, fixtureView, UXUI, fixture, ImplicitActionName.ZoomOut, false)),
+					() -> assertEquals(Offer.NONE, ActionAvailability.frameOffer(user, fixtureDocument, fixtureView, UXUI, fixture, ImplicitActionName.Remove, false)),
+					() -> assertEquals(Offer.ENABLED, ActionAvailability.frameOffer(user, rowDocument, rowView, UXUI, row, ImplicitActionName.ZoomOut, true)),
+					() -> assertEquals(Offer.ENABLED, ActionAvailability.frameOffer(user, rowDocument, rowView, UXUI, row, ImplicitActionName.Remove, true)),
+					() -> assertEquals(Offer.NONE, ActionAvailability.frameOffer(user, rowDocument, rowView, UXUI, row, ImplicitActionName.OK, true)));
 	}
 
 	/**

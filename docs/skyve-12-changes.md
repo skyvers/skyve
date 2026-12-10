@@ -1718,8 +1718,10 @@ what the view shows the user and lets the user change, and runs only the actions
 - `open`: a record of a document, new or by its id, in its edit view. It starts a conversation, whose id `c` the
   agent passes to every call on it, and answers an observation: the view's title, its fields (each with its label,
   help, the titles of the tabs and bordered forms around it, its value, whether it is required or disabled, a combo's
-  or radio group's options, a lookup's description of its value) and the actions the agent may run, each with its
-  label and the view's confirmation text.
+  or radio group's options, a lookup's description of its value) and the view's actions, each with its label and the
+  view's confirmation text. An action the view shows but disables (a toolbar action, or a button in a form or tab,
+  that is disabled) is listed with `disabled: true`, as a disabled field is, and running it is refused `disabled`; an
+  action the view hides is not listed.
 - `observe`, `get`: the observation again; one field's value.
 - `set`: one field, or several in order in one call (up to 50), each as the user would set it, with its change
   handlers and rerenders. A value the widget would not offer (a combo's or lookup's), a field the view hides or
@@ -1729,7 +1731,8 @@ what the view shows the user and lets the user change, and runs only the actions
 - `find`: the records a lookup would offer for a search text, a page at a time, as the lookup's own list (its filter
   parameters included) shows them. The text is matched as PrimeFaces' lookup matches it, so case matters where the
   database compares text with case (H2 and PostgreSQL). `set` of a lookup takes one of their ids.
-- `action`: a view action, as its button would run it.
+- `action`: a view action, as its button would run it. `action`, `save`, `ok` and `delete` refuse an action the view
+  does not offer (`actionNotOffered`) or shows disabled (`disabled`) before anything runs.
 - `save`, which also needs `confirmed: true` when the view gives Save a confirm text; `ok`, which saves as the view's
   OK does (its bizlet's `preExecute(OK)`) and ends the conversation, answering the saved record's id; `cancel`, which
   ends the conversation and discards what was not saved; `delete`.
