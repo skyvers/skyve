@@ -180,6 +180,41 @@ class AgentAccessH2Test extends AbstractSkyveTest {
 	}
 
 	/**
+	 * A module whose menu reaches an agent only lists of its own queries (here the kitchen sink, its user's document
+	 * accesses refused in the agent UX/UI but not its queries') is kept in {@value AgentTools#DESCRIBE_SYSTEM}, with
+	 * no document to open and no list but of a query.
+	 */
+	@Test
+	void aModuleWithOnlyAQueryForAnAgentIsKept() {
+		AgentConversationClient dev = new AgentConversationClient(u, agentUser(AGENT_USER, DEV));
+		AgentPrincipal agent = dev.principal();
+		UserImpl queriesOnly = spy((UserImpl) agent.user());
+		doAnswer(invocation -> {
+			UserAccess access = invocation.getArgument(0);
+			if (KITCHEN_SINK.equals(access.getModuleName()) && (! access.isQueryAggregate()) && UxUi.AGENT_NAME.equals(invocation.getArgument(1))) {
+				return Boolean.FALSE;
+			}
+			return invocation.callRealMethod();
+		}).when(queriesOnly).canAccess(any(UserAccess.class), anyString());
+		dev.actAs(new AgentPrincipal(queriesOnly, agent.key(), agent.actedBy(), agent.scopes()));
+		Map<String, Object> system = result(dev.call(AgentTools.DESCRIBE_SYSTEM, Map.of()));
+		List<Object> modules = names(system);
+		List<Map<String, Object>> lists = new ArrayList<>();
+		List<Map<String, Object>> documents = new ArrayList<>();
+		for (Map<String, Object> module : list(system, AgentTools.MODULES_KEY)) {
+			if (KITCHEN_SINK.equals(module.get(AgentTools.NAME_KEY))) {
+				lists.addAll(list(module, AgentTools.LISTS_KEY));
+				documents.addAll(list(module, AgentTools.DOCUMENTS_KEY));
+			}
+		}
+		AgentAnswer described = dev.call(AgentTools.DESCRIBE_DOCUMENT, Map.of(AgentTools.MODULE_KEY, KITCHEN_SINK, AgentTools.DOCUMENT_KEY, "ListAttributes"));
+		assertAll(() -> assertTrue(modules.contains(KITCHEN_SINK), modules.toString()),
+					() -> assertTrue(lists.stream().allMatch(entry -> entry.containsKey(AgentTools.QUERY_KEY)), lists.toString()),
+					() -> assertEquals(List.of(), documents, "no document of its own to open"),
+					() -> assertRefused(described, AgentRefusal.NOT_FOUND));
+	}
+
+	/**
 	 * The router has the {@value UxUi#AGENT_NAME} UX/UI, with one route, to the external home page, whose criteria
 	 * name the admin module, and no direct path selects it; the selector never puts a person in it: not by a preference
 	 * stored in the session, not for any user agent, not when emulating, and it is not offered to switch to; resolving

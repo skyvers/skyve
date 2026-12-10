@@ -299,7 +299,7 @@ class AgentClientOnlyH2Test extends AbstractSkyveTest {
 
 	/**
 	 * The snapshot: a condition reads the bean as at the view's last server answer, not as it is now. Text is set (no
-	 * handler), then Number, whose handler disables Event Target when Text is not empty: Text was empty at the last
+	 * handler), then Number, whose handler disables Event Target when Text is x: Text was empty at the last
 	 * answer, so Event Target is enabled; once a rerender has answered with Text set, Number's handler disables it.
 	 */
 	@Test

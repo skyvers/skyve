@@ -1073,7 +1073,7 @@ public class ConditionsFixture extends AbstractTransientBean {
 	/**
 	 * Number
 	 * <br/>
-	 * Enter 6 or more to flip the two el:bean.number gt 5 labels on the Condition forms tab. Changing it does not refresh the view: tick Show or Allow, or save, to see the effect. Its change handler disables Event Target on the client when Text is not empty, as Text was at the last server answer (typing into Text alone does not count until the view is refreshed).
+	 * Enter 6 or more to flip the two el:bean.number gt 5 labels on the Condition forms tab. Changing it does not refresh the view: tick Show or Allow, or save, to see the effect. Its change handler disables Event Target on the client when Text is x, as Text was at the last server answer (typing into Text alone does not count until the view is refreshed).
 	 **/
 	private Integer number;
 

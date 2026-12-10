@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.AGENT_USER;
+import static org.skyve.impl.web.service.agent.AgentConversationClient.KITCHEN_SINK;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.args;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.assertRefused;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.c;
@@ -14,6 +15,7 @@ import static org.skyve.impl.web.service.agent.AgentConversationClient.field;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.ok;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.value;
 import static org.skyve.impl.web.service.agent.AgentFixtures.DEV;
+import static org.skyve.impl.web.service.agent.AgentFixtures.SECURITY_ADMINISTRATOR;
 import static org.skyve.impl.web.service.agent.AgentFixtures.agentUser;
 import static org.skyve.impl.web.service.agent.AgentFixtures.list;
 
@@ -25,8 +27,10 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.skyve.agent.AgentAnswer;
+import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
+import org.skyve.metadata.repository.ProvidedRepository;
 
 import modules.kitchensink.domain.ConditionsFixture;
 import modules.kitchensink.domain.ListAttributes;
@@ -78,8 +82,9 @@ class AgentWidgetsH2Test extends AbstractSkyveTest {
 	/**
 	 * A list membership takes lookup values, its candidates, as members, listed in its field with the candidates as
 	 * options; it is emptied with no members; a bizId the candidates do not give (another document's row), a bizId
-	 * given twice, a value instead of members, or members and a value at once are refused and change nothing; a get
-	 * says to observe it. A check membership is set the same way.
+	 * given twice, a value instead of members, members and a value at once, members that are not bizIds, or not a
+	 * list, are refused and change nothing; a get says to observe it. A check membership is set the same way, and a
+	 * null value clears it.
 	 */
 	@Test
 	void aMembershipIsSetToItsCandidates() {
@@ -97,9 +102,12 @@ class AgentWidgetsH2Test extends AbstractSkyveTest {
 		AgentAnswer both = client.call(AgentTools.SET, args(c(set), AgentTools.BINDING_KEY, LIST_MEMBERSHIP, AgentTools.VALUE_KEY, first,
 															AgentTools.MEMBERS_KEY, List.of(first)));
 		AgentAnswer got = client.get(c(set), LIST_MEMBERSHIP);
+		AgentAnswer notABizId = client.call(AgentTools.SET, args(c(set), AgentTools.BINDING_KEY, LIST_MEMBERSHIP, AgentTools.MEMBERS_KEY, List.of(Long.valueOf(1))));
+		AgentAnswer notAList = client.call(AgentTools.SET, args(c(set), AgentTools.BINDING_KEY, LIST_MEMBERSHIP, AgentTools.MEMBERS_KEY, first));
 		Map<String, Object> unchanged = ok(client.observe(c(set)));
 		Map<String, Object> emptied = ok(members(c(set), LIST_MEMBERSHIP, List.of()));
 		Map<String, Object> checked = ok(members(c(emptied), CHECK_MEMBERSHIP, List.of(second)));
+		Map<String, Object> cleared = ok(client.set(c(checked), CHECK_MEMBERSHIP, null));
 
 		Map<String, Object> membership = field(set, LIST_MEMBERSHIP);
 		assertNotNull(membership, LIST_MEMBERSHIP);
@@ -114,14 +122,17 @@ class AgentWidgetsH2Test extends AbstractSkyveTest {
 					() -> assertRefused(scalar, AgentRefusal.TYPE_MISMATCH),
 					() -> assertRefused(both, AgentRefusal.BAD_REQUEST),
 					() -> assertRefused(got, AgentRefusal.UNSUPPORTED),
+					() -> assertRefused(notABizId, AgentRefusal.BAD_REQUEST),
+					() -> assertRefused(notAList, AgentRefusal.BAD_REQUEST),
 					() -> assertEquals(List.of(first, second), field(unchanged, LIST_MEMBERSHIP).get(AgentTools.MEMBERS_KEY)),
 					() -> assertEquals(List.of(), field(emptied, LIST_MEMBERSHIP).get(AgentTools.MEMBERS_KEY)),
-					() -> assertEquals(List.of(second), field(checked, CHECK_MEMBERSHIP).get(AgentTools.MEMBERS_KEY)));
+					() -> assertEquals(List.of(second), field(checked, CHECK_MEMBERSHIP).get(AgentTools.MEMBERS_KEY)),
+					() -> assertEquals(List.of(), field(cleared, CHECK_MEMBERSHIP).get(AgentTools.MEMBERS_KEY), "a null value clears it"));
 	}
 
 	/**
-	 * An ordered collection's members take the order they are given in, as SmartClient's apply puts them; an unordered
-	 * one keeps its members where they are and adds the new ones after them.
+	 * An ordered collection's members take the order they are given in, as SmartClient's apply puts them, and those
+	 * no longer given are removed; an unordered one keeps its members where they are and adds the new ones after them.
 	 */
 	@Test
 	void anOrderedMembershipTakesTheGivenOrder() {
@@ -131,11 +142,13 @@ class AgentWidgetsH2Test extends AbstractSkyveTest {
 		String ordered = client.conversation(OrderedGridFixture.DOCUMENT_NAME);
 		Map<String, Object> given = ok(members(ordered, OrderedGridFixture.membersPropertyName, List.of(second, first)));
 		Map<String, Object> reordered = ok(members(c(given), OrderedGridFixture.membersPropertyName, List.of(first, third, second)));
+		Map<String, Object> shortened = ok(members(c(reordered), OrderedGridFixture.membersPropertyName, List.of(third)));
 		String unordered = client.conversation(CONDITIONS);
 		Map<String, Object> kept = ok(members(c(ok(members(unordered, LIST_MEMBERSHIP, List.of(second, first)))), LIST_MEMBERSHIP,
 												List.of(third, first, second)));
 		assertAll(() -> assertEquals(List.of(second, first), field(given, OrderedGridFixture.membersPropertyName).get(AgentTools.MEMBERS_KEY)),
 					() -> assertEquals(List.of(first, third, second), field(reordered, OrderedGridFixture.membersPropertyName).get(AgentTools.MEMBERS_KEY)),
+					() -> assertEquals(List.of(third), field(shortened, OrderedGridFixture.membersPropertyName).get(AgentTools.MEMBERS_KEY), "those after it removed"),
 					() -> assertEquals(List.of(second, first, third), field(kept, LIST_MEMBERSHIP).get(AgentTools.MEMBERS_KEY)));
 	}
 
@@ -162,6 +175,63 @@ class AgentWidgetsH2Test extends AbstractSkyveTest {
 					() -> assertRefused(number, AgentRefusal.TYPE_MISMATCH),
 					() -> assertEquals(polygon, value(unchanged, GEOMETRY)),
 					() -> assertNull(value(cleared, GEOMETRY)));
+	}
+
+	/**
+	 * A membership bound through an association that is empty reaches no collection to set, and is refused.
+	 */
+	@Test
+	void aMembershipThroughAnEmptyAssociationIsRefused() {
+		ProvidedRepository original = AgentFixtures.spyRepository();
+		try {
+			AgentFixtures.substituteView(c, KITCHEN_SINK, CONDITIONS, """
+					<listMembership binding="nested.listMembership1" />
+					<actions>
+						<defaults />
+					</actions>""");
+			assertRefused(members(client.conversation(CONDITIONS), "nested.listMembership1", List.of()), AgentRefusal.UNSUPPORTED);
+		}
+		finally {
+			ProvidedRepositoryFactory.set(original);
+		}
+	}
+
+	/**
+	 * A label bound to a {@code secret} attribute (a user's password) is not listed as a display widget, while one
+	 * bound to a plain attribute is (to a security administrator's agent, who can open users).
+	 */
+	@Test
+	void aDisplayOfASecretAttributeIsLeftOut() {
+		ProvidedRepository original = AgentFixtures.spyRepository();
+		try {
+			AgentFixtures.substituteView(c, "admin", "User", """
+					<form>
+						<column />
+						<row>
+							<item>
+								<label binding="userName" />
+							</item>
+						</row>
+						<row>
+							<item>
+								<label binding="password" />
+							</item>
+						</row>
+					</form>
+					<actions>
+						<defaults />
+					</actions>""");
+			AgentConversationClient administrator = new AgentConversationClient(u, agentUser(AGENT_USER, SECURITY_ADMINISTRATOR));
+			Map<String, Object> observed = ok(administrator.open(AgentConversationClient.open("admin", "User", null)));
+			List<Object> bindings = new ArrayList<>();
+			for (Map<String, Object> display : list(observed, AgentTools.DISPLAY_KEY)) {
+				bindings.add(display.get(AgentTools.BINDING_KEY));
+			}
+			assertEquals(List.of("userName"), bindings);
+		}
+		finally {
+			ProvidedRepositoryFactory.set(original);
+		}
 	}
 
 	/**

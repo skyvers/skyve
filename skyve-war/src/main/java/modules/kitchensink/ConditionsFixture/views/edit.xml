@@ -36,7 +36,7 @@
 			<item showHelp="true">
 				<spinner binding="number">
 					<onChangedHandlers>
-						<setDisabled binding="eventTarget" disabled="{el:not empty bean.text}" />
+						<setDisabled binding="eventTarget" disabled="{el:bean.text eq 'x'}" />
 					</onChangedHandlers>
 				</spinner>
 			</item>
