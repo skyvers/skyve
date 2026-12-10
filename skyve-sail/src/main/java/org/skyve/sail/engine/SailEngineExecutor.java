@@ -55,7 +55,9 @@ import org.skyve.impl.sail.execution.ContextualExecutor;
 import org.skyve.impl.sail.execution.TestDataEnterViewVisitor;
 import org.skyve.impl.web.service.agent.AgentContent;
 import org.skyve.impl.web.service.agent.AgentRefusal;
+import org.skyve.impl.web.service.agent.AgentToolNames;
 import org.skyve.impl.web.service.agent.AgentValues;
+import org.skyve.impl.web.service.agent.FilterOp;
 import org.skyve.metadata.MetaData;
 import org.skyve.metadata.MetaDataException;
 import org.skyve.metadata.SortDirection;
@@ -210,7 +212,7 @@ import jakarta.annotation.Nullable;
  * <p><b>Steps without a browser.</b> {@code <switchMode/>} does nothing (the engine has one UX/UI); {@code <tabSelect/>}
  * checks the tab is on the view, as the automation's renderer finds it, and is not supported where a condition may
  * stop the renderer selecting it; {@code <testMenu/>} and {@code <navigateMenu/>} read the agent's menu
- * ({@value #DESCRIBE_SYSTEM}); {@code <call/>} runs a call that needs no browser; {@code <testDataEnter/>} enters
+ * ({@value AgentToolNames#DESCRIBE_SYSTEM}); {@code <call/>} runs a call that needs no browser; {@code <testDataEnter/>} enters
  * generated data. The steps that need a browser (a tree, map or calendar, the JavaScript steps, row and member moves,
  * row links, windows, history, pauses and upload actions) are not supported.
  *
@@ -237,42 +239,6 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 																												ImplicitActionName.Report,
 																												ImplicitActionName.Print));
 
-	/** The tool that opens a record. */
-	private static final String OPEN = "open";
-	/** The tool that sets fields. */
-	private static final String SET = "set";
-	/** The tool that reads a field. */
-	private static final String GET = "get";
-	/** The tool that runs a custom action. */
-	private static final String ACTION = "action";
-	/** The tool that lists a lookup's records. */
-	private static final String FIND = "find";
-	/** The tool that saves. */
-	private static final String SAVE = "save";
-	/** The tool that ends a conversation. */
-	private static final String CANCEL = "cancel";
-	/** The tool that deletes. */
-	private static final String DELETE = "delete";
-	/** The tool that reads a page of a list. */
-	private static final String QUERY = "query";
-	/** The tool that zooms into a grid row or an association. */
-	private static final String ZOOM_IN = "zoomIn";
-	/** The tool that leaves a zoom. */
-	private static final String ZOOM_OUT = "zoomOut";
-	/** The tool that adds a grid row or a new record. */
-	private static final String ADD = "add";
-	/** The tool that removes a grid row. */
-	private static final String REMOVE = "remove";
-	/** The tool that selects a grid row. */
-	private static final String SELECT = "select";
-	/** The tool that reads more rows of a grid. */
-	private static final String ROWS = "rows";
-	/** The tool that saves and ends the conversation. */
-	private static final String OK = "ok";
-	/** The tool that stores a file and sets a content field to it. */
-	private static final String ATTACH = "attach";
-	/** The argument of a file's bytes in base64. */
-	private static final String BASE64 = "base64";
 	/** The media type a browser sends for a file whose name gives none. */
 	private static final String UNKNOWN_MEDIA_TYPE = "application/octet-stream";
 	/** The most times one call is confirmed for the person before the step fails: each hold after the first is a replay
@@ -284,70 +250,6 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	private static final List<String> AFFIRMATIVE = List.of(Button.YES.name(), Button.OK.name());
 	/** The buttons a step that declines chooses, the first a question has: No, else Cancel. */
 	private static final List<String> NEGATIVE = List.of(Button.NO.name(), Button.CANCEL.name());
-	/** The tool that observes the conversation's view. */
-	private static final String OBSERVE = "observe";
-	/** The tool that describes the modules, lists and documents the user can see. */
-	private static final String DESCRIBE_SYSTEM = "describeSystem";
-	/** The modules {@value #DESCRIBE_SYSTEM} describes. */
-	private static final String MODULES = "modules";
-	/** A module's lists, as {@value #DESCRIBE_SYSTEM} describes them. */
-	private static final String LISTS = "lists";
-	/** A module's edit items, as {@value #DESCRIBE_SYSTEM} describes them. */
-	private static final String EDITS = "edits";
-	/** The user {@value #DESCRIBE_SYSTEM} describes. */
-	private static final String USER = "user";
-	/** A list's label, or an observation's title. */
-	private static final String TITLE = "title";
-	/** The labels of the menu groups a list or an edit item is in. */
-	private static final String PATH = "path";
-	/** The observation's display widgets. */
-	private static final String DISPLAY = "display";
-	/** A field's disabled state. */
-	private static final String DISABLED = "disabled";
-	/** The word a check's reason uses for a widget or an action that is not disabled. */
-	private static final String ENABLED = "enabled";
-	/** Whether the record an observation shows has been created, as against new. */
-	private static final String CREATED = "created";
-	/** The argument that says the user confirmed. */
-	private static final String CONFIRMED = "confirmed";
-	/** The argument that names a grid row. */
-	private static final String ROW = "row";
-	/** The argument that names the grid of an inline cell. */
-	private static final String GRID = "grid";
-	/** The argument that searches a lookup's records. */
-	private static final String TEXT = "text";
-	/** The argument of the first row of a page. */
-	private static final String START = "start";
-	/** The argument of the first row of a grid's page. */
-	private static final String OFFSET = "offset";
-	/** The argument of a page's size. */
-	private static final String LIMIT = "limit";
-	/** The argument of a list's filter terms. */
-	private static final String FILTER = "filter";
-	/** The argument of a list's sort terms. */
-	private static final String SORT = "sort";
-	/** A filter term's operator. */
-	private static final String OP = "op";
-	/** A sort term's direction. */
-	private static final String DIRECTION = "direction";
-	/** The tools' filter operator for a value in a set of values. */
-	private static final String IN = "in";
-	/** The tools' filter operator for no value. */
-	private static final String NULL = "null";
-	/** The tools' filter operator for a value. */
-	private static final String NOT_NULL = "notNull";
-	/**
-	 * The most terms a list's filter may have, as the query and rows tools take it ({@code AgentTools.MAX_FILTER_TERMS},
-	 * which their filter schema publishes as its {@code maxItems}; the class is private to the engine). A browser has no
-	 * such limit.
-	 */
-	private static final int MAX_FILTER_TERMS = 20;
-	/** The most rows a page of {@value #FIND} answers. */
-	private static final int FIND_PAGE = 50;
-	/** The most rows a page of {@value #QUERY} answers. */
-	private static final int QUERY_PAGE = 100;
-	/** The most rows a page of {@value #ROWS} answers. */
-	private static final int ROWS_PAGE = 200;
 	/** The procedure name of the automation's before steps. */
 	private static final String BEFORE_AUTOMATION = "Before Automation";
 	/** The procedure name of the automation's after steps. */
@@ -422,7 +324,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 * an interaction's after procedure, and the next interaction, read the same view until a step opens another.
 	 */
 	private final List<DidNothing> didNothing = new ArrayList<>();
-	/** What {@value #DESCRIBE_SYSTEM} answered the signed-in user, or {@code null} until a step asks for it. */
+	/** What {@value AgentToolNames#DESCRIBE_SYSTEM} answered the signed-in user, or {@code null} until a step asks for it. */
 	private @Nullable Map<String, Object> system;
 	/** The inline grid row whose cells the steps address, or {@code null} when they address the view's fields. */
 	private @Nullable InlineRow inlineRow;
@@ -856,7 +758,8 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	}
 
 	/**
-	 * Indicates whether the automation makes no assertions.
+	 * Indicates whether the automation makes no assertions: as in a browser, a check step under None does no work, so
+	 * it neither reads the view nor fails for what it would have checked.
 	 *
 	 * @return {@code true} for the None test strategy
 	 */
@@ -1087,13 +990,13 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		push(context);
 
 		Map<String, Object> arguments = new LinkedHashMap<>();
-		arguments.put(Observations.MODULE, moduleName);
-		arguments.put(Observations.DOCUMENT, documentName);
+		arguments.put(AgentToolNames.MODULE_KEY, moduleName);
+		arguments.put(AgentToolNames.DOCUMENT_KEY, documentName);
 		String bizId = edit.getBizId();
 		if (bizId != null) {
-			arguments.put(Observations.BIZ_ID, substituteTokens(bizId));
+			arguments.put(Bean.DOCUMENT_ID, substituteTokens(bizId));
 		}
-		Map<String, Object> observation = result(call(OPEN, arguments));
+		Map<String, Object> observation = result(call(AgentToolNames.OPEN, arguments));
 		if (observation != null) {
 			context.frame(new EngineContext.Conversation(c(observation), observation), 0);
 		}
@@ -1137,7 +1040,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	/**
 	 * Follows a module's menu item, found in the module's menu metadata by its path of names or labels: a list item
 	 * pushes a list context, as {@code <navigateList/>} does, and an edit item opens a new record, as
-	 * {@code <navigateEdit/>} does. The item must be one the user's menu offers an agent ({@value #DESCRIBE_SYSTEM}'s
+	 * {@code <navigateEdit/>} does. The item must be one the user's menu offers an agent ({@value AgentToolNames#DESCRIBE_SYSTEM}'s
 	 * lists and edit items, which leave out what the {@code agent} UX/UI does not give the user), as a browser can
 	 * follow only an item its menu shows; the tools check the user's access again when they read a list or open a
 	 * record. A tree, map, calendar or link item has no meaning without a browser, and a group only opens in a
@@ -1192,7 +1095,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	}
 
 	/**
-	 * A menu item, and the labels of the groups it is in, outermost first, joined as {@value #DESCRIBE_SYSTEM} joins
+	 * A menu item, and the labels of the groups it is in, outermost first, joined as {@value AgentToolNames#DESCRIBE_SYSTEM} joins
 	 * them.
 	 *
 	 * @param item the item; never {@code null}
@@ -1246,7 +1149,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	}
 
 	/**
-	 * Indicates whether the user's menu offers an agent a list or edit item: {@value #DESCRIBE_SYSTEM} lists a list or
+	 * Indicates whether the user's menu offers an agent a list or edit item: {@value AgentToolNames#DESCRIBE_SYSTEM} lists a list or
 	 * edit item of the module with the item's label, groups, and query, document or model (see {@link #names}). A
 	 * group is offered when an item in it is, as a browser's menu shows a group that has an item for the user.
 	 *
@@ -1271,8 +1174,8 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 			}
 			return false;
 		}
-		for (Map<String, Object> entry : Observations.list(module, (item instanceof ListItem) ? LISTS : EDITS)) {
-			if (Objects.equals(label, entry.get(TITLE)) && Objects.equals(groups, entry.get(PATH)) && names(item, entry)) {
+		for (Map<String, Object> entry : Observations.list(module, (item instanceof ListItem) ? AgentToolNames.LISTS_KEY : AgentToolNames.EDITS_KEY)) {
+			if (Objects.equals(label, entry.get(AgentToolNames.TITLE_KEY)) && Objects.equals(groups, entry.get(AgentToolNames.PATH_KEY)) && names(item, entry)) {
 				return true;
 			}
 		}
@@ -1280,7 +1183,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	}
 
 	/**
-	 * Indicates whether an entry of {@value #DESCRIBE_SYSTEM}'s lists or edit items names what a menu item does: a list
+	 * Indicates whether an entry of {@value AgentToolNames#DESCRIBE_SYSTEM}'s lists or edit items names what a menu item does: a list
 	 * of a model by its document and model, of a query by its query, and of a document by its document alone; an edit
 	 * item by its document.
 	 *
@@ -1289,23 +1192,23 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 * @return {@code true} if it names it
 	 */
 	private static boolean names(@Nonnull MenuItem item, @Nonnull Map<String, Object> entry) {
-		Object document = entry.get(Observations.DOCUMENT);
+		Object document = entry.get(AgentToolNames.DOCUMENT_KEY);
 		if (item instanceof ListItem list) {
 			String modelName = list.getModelName();
 			String queryName = list.getQueryName();
 			if (modelName != null) {
-				return modelName.equals(entry.get(Observations.MODEL)) && Objects.equals(list.getDocumentName(), document);
+				return modelName.equals(entry.get(AgentToolNames.MODEL_KEY)) && Objects.equals(list.getDocumentName(), document);
 			}
 			if (queryName != null) {
-				return queryName.equals(entry.get(QUERY));
+				return queryName.equals(entry.get(AgentToolNames.QUERY));
 			}
-			return Objects.equals(list.getDocumentName(), document) && (! entry.containsKey(QUERY)) && (! entry.containsKey(Observations.MODEL));
+			return Objects.equals(list.getDocumentName(), document) && (! entry.containsKey(AgentToolNames.QUERY)) && (! entry.containsKey(AgentToolNames.MODEL_KEY));
 		}
 		return (item instanceof EditItem edit) && Objects.equals(edit.getDocumentName(), document);
 	}
 
 	/**
-	 * Returns a module as {@value #DESCRIBE_SYSTEM} describes it to the signed-in user, asking the engine once for each
+	 * Returns a module as {@value AgentToolNames#DESCRIBE_SYSTEM} describes it to the signed-in user, asking the engine once for each
 	 * sign in.
 	 *
 	 * @param moduleName the module; never {@code null}
@@ -1315,14 +1218,14 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	private @Nullable Map<String, Object> systemModule(@Nonnull String moduleName) {
 		Map<String, Object> described = system;
 		if (described == null) {
-			AgentAnswer answer = call(DESCRIBE_SYSTEM, new LinkedHashMap<>());
+			AgentAnswer answer = call(AgentToolNames.DESCRIBE_SYSTEM, new LinkedHashMap<>());
 			described = answer.result();
 			if (described == null) {
 				throw new IllegalStateException("The engine refused to describe the system: " + describeAnswer(answer));
 			}
 			system = described;
 		}
-		return Observations.entry(described, MODULES, Observations.NAME, moduleName);
+		return Observations.entry(described, AgentToolNames.MODULES_KEY, AgentToolNames.NAME_KEY, moduleName);
 	}
 
 	/**
@@ -1332,18 +1235,19 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 */
 	private @Nonnull String signedInName() {
 		Map<String, Object> described = system;
-		Object user = (described == null) ? null : described.get(USER);
-		Object name = (user instanceof Map<?, ?> map) ? map.get(Observations.NAME) : null;
+		Object user = (described == null) ? null : described.get(AgentToolNames.USER_KEY);
+		Object name = (user instanceof Map<?, ?> map) ? map.get(AgentToolNames.NAME_KEY) : null;
 		return (name == null) ? "the user" : name.toString();
 	}
 
 	/**
 	 * Asserts that the user's menu shows the module, or an item of it, or does not ({@code present="false"}), as an
-	 * agent's menu has them ({@value #DESCRIBE_SYSTEM}, which leaves out what the {@code agent} UX/UI does not give the
+	 * agent's menu has them ({@value AgentToolNames#DESCRIBE_SYSTEM}, which leaves out what the {@code agent} UX/UI does not give the
 	 * user): a module is shown when it is described; a list or edit item when it is one of the module's lists or edit
 	 * items, and a group when an item in it is (see {@link #offers}). As in a browser, under None it does nothing, and
 	 * a module or item the menu metadata does not have fails the step whether or not it is expected. A tree, map,
-	 * calendar or link item, which the agent's menu does not list, fails as not yet supported.
+	 * calendar or link item, which the engine does not navigate (the agent's menu lists a tree item with the lists, and
+	 * no map, calendar or link item), fails as not yet supported.
 	 *
 	 * @param test the step; never {@code null}
 	 * @throws IllegalStateException if the module's menu has no such item
@@ -1353,7 +1257,6 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		String moduleName = test.getModuleName();
 		String itemName = test.getItemName();
 		if (isNoneStrategy()) {
-			// as in the browser: under None a check does no work
 			return;
 		}
 		boolean present = ! Boolean.FALSE.equals(test.getPresent());
@@ -1550,9 +1453,9 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		String text = Optional.ofNullable(dataEnter.getValue()).map(value -> substituteTokens(value).replace("\r\n", "\n")).orElse(null);
 		InlineRow row = inlineRow(context, conversation, binding);
 		Map<String, Object> field = (row == null) ?
-										Observations.entry(conversation.observation(), Observations.FIELDS, Observations.BINDING, binding) :
+										Observations.entry(conversation.observation(), AgentToolNames.FIELDS_KEY, AgentToolNames.BINDING_KEY, binding) :
 										row.column(conversation.observation(), binding);
-		if ((row == null) && (field != null) && field.containsKey(Observations.LOOKUP)) {
+		if ((row == null) && (field != null) && field.containsKey(AgentToolNames.LOOKUP_KEY)) {
 			if ((text == null) || text.isEmpty()) {
 				setLookup(conversation, binding, null);
 			}
@@ -1561,7 +1464,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 			}
 			return;
 		}
-		if ((row == null) && (field != null) && field.containsKey(Observations.MEMBERS)) {
+		if ((row == null) && (field != null) && field.containsKey(AgentToolNames.MEMBERS_KEY)) {
 			setMembers(conversation, binding, field, text);
 			return;
 		}
@@ -1569,18 +1472,18 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 
 		Map<String, Object> arguments = conversationArguments(conversation);
 		if (row == null) {
-			arguments.put(Observations.BINDING, binding);
-			arguments.put(Observations.VALUE, json);
+			arguments.put(AgentToolNames.BINDING_KEY, binding);
+			arguments.put(AgentToolNames.VALUE_KEY, json);
 		}
 		else {
 			Map<String, Object> cell = new LinkedHashMap<>();
-			cell.put(Observations.BINDING, binding);
-			cell.put(Observations.VALUE, json);
-			cell.put(GRID, row.grid());
-			cell.put(ROW, row.bizId());
-			arguments.put(Observations.VALUES, List.of(cell));
+			cell.put(AgentToolNames.BINDING_KEY, binding);
+			cell.put(AgentToolNames.VALUE_KEY, json);
+			cell.put(AgentToolNames.GRID_KEY, row.grid());
+			cell.put(AgentToolNames.ROW_KEY, row.bizId());
+			arguments.put(AgentToolNames.VALUES_KEY, List.of(cell));
 		}
-		observed(conversation, call(SET, arguments));
+		observed(conversation, call(AgentToolNames.SET, arguments));
 	}
 
 	/**
@@ -1599,15 +1502,15 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 							@Nonnull String binding,
 							@Nonnull Map<String, Object> field,
 							@Nullable String text) {
-		List<Map<String, Object>> options = Observations.list(field, Observations.OPTIONS);
+		List<Map<String, Object>> options = Observations.list(field, AgentToolNames.OPTIONS_KEY);
 		List<String> members = new ArrayList<>();
 		for (String description : membershipItems(text)) {
 			members.add(option(options, binding, description, Match.label));
 		}
 		Map<String, Object> arguments = conversationArguments(conversation);
-		arguments.put(Observations.BINDING, binding);
-		arguments.put(Observations.MEMBERS, members);
-		observed(conversation, call(SET, arguments));
+		arguments.put(AgentToolNames.BINDING_KEY, binding);
+		arguments.put(AgentToolNames.MEMBERS_KEY, members);
+		observed(conversation, call(AgentToolNames.SET, arguments));
 	}
 
 	/**
@@ -1662,7 +1565,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		if ((options != null) && (text != null)) {
 			return indexedOption(context, row, options, binding, text);
 		}
-		if ((field != null) && field.containsKey(Observations.LOOKUP)) {
+		if ((field != null) && field.containsKey(AgentToolNames.LOOKUP_KEY)) {
 			throw new NotYetSupportedException(NOT_YET_SUPPORTED + "dataEnter into a lookup description in a grid cell");
 		}
 		Attribute attribute = attribute(context, row, binding);
@@ -1685,7 +1588,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 * @return the options, or {@code null} if it is not a combo or radio
 	 */
 	private static @Nullable List<Map<String, Object>> options(@Nonnull Map<String, Object> field) {
-		return field.containsKey(Observations.OPTIONS) ? Observations.list(field, Observations.OPTIONS) : null;
+		return field.containsKey(AgentToolNames.OPTIONS_KEY) ? Observations.list(field, AgentToolNames.OPTIONS_KEY) : null;
 	}
 
 	/**
@@ -1702,12 +1605,12 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 											@Nonnull String binding,
 											@Nonnull String value,
 											@Nonnull Match match) {
-		String key = (match == Match.code) ? Observations.CODE : Observations.DESCRIPTION;
+		String key = (match == Match.code) ? AgentToolNames.CODE_KEY : AgentToolNames.DESCRIPTION_KEY;
 		String result = null;
 		int matches = 0;
 		for (Map<String, Object> option : options) {
 			if (value.equals(option.get(key))) {
-				result = (String) option.get(Observations.CODE);
+				result = (String) option.get(AgentToolNames.CODE_KEY);
 				matches++;
 			}
 		}
@@ -1750,7 +1653,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		if ((position < -1) || (position >= options.size()) || ((position == -1) && (! combo))) {
 			throw new IllegalStateException(String.format("[%s] has no option at %d: it has %d", binding, Integer.valueOf(index), Integer.valueOf(options.size())));
 		}
-		return (position == -1) ? null : (String) options.get(position).get(Observations.CODE);
+		return (position == -1) ? null : (String) options.get(position).get(AgentToolNames.CODE_KEY);
 	}
 
 	/**
@@ -1823,11 +1726,10 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	@Override
 	public void executeTestValue(@Nonnull TestValue test) {
 		String binding = test.getBinding();
-		// SAIL XML turns a blank value into null, whatever the getter's annotation says
 		if (isNoneStrategy()) {
-			// as in the browser: under None a check does no work
 			return;
 		}
+		// SAIL XML turns a blank value into null, whatever the getter's annotation says
 		String expected = substituteTokens(Objects.toString(test.getValue(), ""));
 		EngineContext context = editContext(test);
 		EngineContext.Conversation conversation = conversation(context, test);
@@ -1854,8 +1756,8 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 * @return the field, or {@code null} if the view shows no membership with the binding
 	 */
 	private static @Nullable Map<String, Object> membership(@Nonnull Map<String, Object> observation, @Nonnull String binding) {
-		Map<String, Object> field = Observations.entry(observation, Observations.FIELDS, Observations.BINDING, binding);
-		return ((field != null) && field.containsKey(Observations.MEMBERS)) ? field : null;
+		Map<String, Object> field = Observations.entry(observation, AgentToolNames.FIELDS_KEY, AgentToolNames.BINDING_KEY, binding);
+		return ((field != null) && field.containsKey(AgentToolNames.MEMBERS_KEY)) ? field : null;
 	}
 
 	/**
@@ -1867,11 +1769,11 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 */
 	private static @Nonnull List<String> memberDescriptions(@Nonnull Map<String, Object> field) {
 		Map<Object, Object> descriptions = new HashMap<>();
-		for (Map<String, Object> option : Observations.list(field, Observations.OPTIONS)) {
-			descriptions.put(option.get(Observations.CODE), option.get(Observations.DESCRIPTION));
+		for (Map<String, Object> option : Observations.list(field, AgentToolNames.OPTIONS_KEY)) {
+			descriptions.put(option.get(AgentToolNames.CODE_KEY), option.get(AgentToolNames.DESCRIPTION_KEY));
 		}
 		List<String> result = new ArrayList<>();
-		for (Object member : (List<?>) field.get(Observations.MEMBERS)) {
+		for (Object member : (List<?>) field.get(AgentToolNames.MEMBERS_KEY)) {
 			result.add(String.valueOf(descriptions.getOrDefault(member, member)));
 		}
 		return result;
@@ -1906,24 +1808,25 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		Object json;
 		if (row == null) {
 			Map<String, Object> arguments = conversationArguments(conversation);
-			arguments.put(Observations.BINDING, binding);
-			Map<String, Object> answer = observed(conversation, call(GET, arguments));
+			arguments.put(AgentToolNames.BINDING_KEY, binding);
+			Map<String, Object> answer = observed(conversation, call(AgentToolNames.GET, arguments));
 			if (answer == null) {
 				throw new IllegalStateException("[" + binding + "] cannot be read: " + lastRefusal());
 			}
-			field = Observations.entry(answer, Observations.FIELDS, Observations.BINDING, binding);
-			json = answer.get(Observations.VALUE);
+			field = Observations.entry(answer, AgentToolNames.FIELDS_KEY, AgentToolNames.BINDING_KEY, binding);
+			json = answer.get(AgentToolNames.VALUE_KEY);
 		}
 		else {
-			field = row.column(conversation.observation(), binding);
-			json = row.value(conversation.observation(), binding);
+			Map<String, Object> observation = conversation.observation();
+			field = row.column(observation, binding);
+			json = row.value(observation, binding);
 		}
 		List<Map<String, Object>> options = (field == null) ? null : options(field);
 		if (options != null) {
 			return optionTexts(context, row, options, binding, json);
 		}
-		if ((field != null) && field.containsKey(Observations.LOOKUP)) {
-			Object description = field.get(Observations.DESCRIPTION);
+		if ((field != null) && field.containsKey(AgentToolNames.LOOKUP_KEY)) {
+			Object description = field.get(AgentToolNames.DESCRIPTION_KEY);
 			return List.of((description == null) ? "" : description.toString());
 		}
 		Attribute attribute = attribute(context, row, binding);
@@ -1957,8 +1860,8 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		String code = json.toString();
 		for (int i = 0, l = options.size(); i < l; i++) {
 			Map<String, Object> option = options.get(i);
-			if (code.equals(option.get(Observations.CODE))) {
-				return List.of(String.valueOf(option.get(Observations.DESCRIPTION)), code, String.valueOf(combo ? i + 1 : i));
+			if (code.equals(option.get(AgentToolNames.CODE_KEY))) {
+				return List.of(String.valueOf(option.get(AgentToolNames.DESCRIPTION_KEY)), code, String.valueOf(combo ? i + 1 : i));
 			}
 		}
 		return List.of(code);
@@ -2039,13 +1942,13 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		String fileName = resource.substring(resource.lastIndexOf('/') + 1);
 		MimeType mimeType = MimeType.fromFileName(fileName);
 		Map<String, Object> arguments = conversationArguments(conversation);
-		arguments.put(Observations.BINDING, binding);
+		arguments.put(AgentToolNames.BINDING_KEY, binding);
 		arguments.put(AgentContent.FILE_NAME_KEY, fileName);
 		arguments.put(AgentContent.CONTENT_TYPE_KEY, (mimeType == null) ? UNKNOWN_MEDIA_TYPE : mimeType.toString());
-		arguments.put(BASE64, Base64.getEncoder().encodeToString(classpathFile(resource)));
-		AgentAnswer answer = call(ATTACH, arguments);
+		arguments.put(AgentToolNames.BASE64_KEY, Base64.getEncoder().encodeToString(classpathFile(resource)));
+		AgentAnswer answer = call(AgentToolNames.ATTACH, arguments);
 		Map<String, Object> result = answer.result();
-		if ((result != null) && result.containsKey(Observations.FIELDS)) {
+		if ((result != null) && result.containsKey(AgentToolNames.FIELDS_KEY)) {
 			conversation.observed(c(result), result);
 		}
 		if (! Boolean.FALSE.equals(upload.getTestSuccess())) {
@@ -2056,8 +1959,8 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 			check(succeeded, () -> "expected no error messages after <upload/> to [" + binding + "] but " + describeFailure(answer));
 			// a success has a result: the test is for the null analysis
 			if (succeeded && (result != null)) {
-				Map<String, Object> field = Observations.entry(result, Observations.FIELDS, Observations.BINDING, binding);
-				check((field != null) && (field.get(Observations.VALUE) != null),
+				Map<String, Object> field = Observations.entry(result, AgentToolNames.FIELDS_KEY, AgentToolNames.BINDING_KEY, binding);
+				check((field != null) && (field.get(AgentToolNames.VALUE_KEY) != null),
 						() -> "<upload/> to [" + binding + "] finished but the field holds no file");
 			}
 		}
@@ -2116,8 +2019,8 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		Map<String, Object> grid = Observations.dataGrid(conversation.observation(), binding);
 		String bizId = gridRow(context, conversation, binding, grid, capture);
 		String column = capture.getColumn();
-		Map<String, Object> row = Observations.entry(grid, Observations.ROWS, Observations.BIZ_ID, bizId);
-		Object values = (row == null) ? null : displayed(rowDocument(context, grid), List.of(row)).get(0).get(Observations.VALUES);
+		Map<String, Object> row = Observations.entry(grid, AgentToolNames.ROWS_KEY, Bean.DOCUMENT_ID, bizId);
+		Object values = (row == null) ? null : displayed(rowDocument(context, grid), List.of(row)).get(0).get(AgentToolNames.VALUES_KEY);
 		if ((! (values instanceof Map<?, ?> cells)) || (! cells.containsKey(column))) {
 			throw new IllegalStateException(String.format("[%s] shows no column [%s] in its %s", binding, column, describeRow(capture)));
 		}
@@ -2138,7 +2041,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		if (context.getViewType() == ViewType.list) {
 			throw new NotYetSupportedException(NOT_YET_SUPPORTED + "captureTitle of a list view, whose title the engine does not answer");
 		}
-		Object title = conversation(context, capture).observation().get(TITLE);
+		Object title = conversation(context, capture).observation().get(AgentToolNames.TITLE_KEY);
 		keepCapture(capture, "The title", title);
 	}
 
@@ -2183,9 +2086,9 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		EngineContext.Conversation conversation = conversation(context, action);
 		String name = actionClassName(context, action.getActionName());
 		Map<String, Object> arguments = conversationArguments(conversation);
-		arguments.put(Observations.NAME, name);
-		arguments.put(CONFIRMED, Boolean.TRUE);
-		AgentAnswer answer = confirming(action.getConfirm(), conversation, name, ACTION, arguments);
+		arguments.put(AgentToolNames.NAME_KEY, name);
+		arguments.put(AgentToolNames.CONFIRMED_KEY, Boolean.TRUE);
+		AgentAnswer answer = confirming(action.getConfirm(), conversation, name, AgentToolNames.ACTION, arguments);
 		if (answer != null) {
 			succeeded(action, conversation, answer);
 		}
@@ -2214,7 +2117,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 */
 	private static @Nonnull ViewImpl editView(@Nonnull EngineContext context) {
 		EngineContext.Conversation conversation = context.getConversation();
-		boolean created = (conversation == null) || (! Boolean.FALSE.equals(conversation.observation().get(CREATED)));
+		boolean created = (conversation == null) || (! Boolean.FALSE.equals(conversation.observation().get(AgentToolNames.CREATED_KEY)));
 		String viewType = created ? ViewType.edit.toString() : ViewType.create.toString();
 		return (ViewImpl) documentOf(context).getView(UxUi.AGENT_NAME, customer(), viewType);
 	}
@@ -2249,8 +2152,8 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	public void executeSave(@Nonnull Save save) {
 		EngineContext.Conversation conversation = conversation(editContext(save), save);
 		Map<String, Object> arguments = conversationArguments(conversation);
-		arguments.put(CONFIRMED, Boolean.TRUE);
-		AgentAnswer answer = confirming(save.getConfirm(), conversation, "Save", SAVE, arguments);
+		arguments.put(AgentToolNames.CONFIRMED_KEY, Boolean.TRUE);
+		AgentAnswer answer = confirming(save.getConfirm(), conversation, "Save", AgentToolNames.SAVE, arguments);
 		if (answer != null) {
 			succeeded(save, conversation, answer);
 		}
@@ -2266,8 +2169,8 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	public void executeOk(@Nonnull Ok ok) {
 		EngineContext.Conversation conversation = conversation(editContext(ok), ok);
 		Map<String, Object> arguments = conversationArguments(conversation);
-		arguments.put(CONFIRMED, Boolean.TRUE);
-		AgentAnswer answer = confirming(ok.getConfirm(), conversation, "OK", OK, arguments);
+		arguments.put(AgentToolNames.CONFIRMED_KEY, Boolean.TRUE);
+		AgentAnswer answer = confirming(ok.getConfirm(), conversation, "OK", AgentToolNames.OK, arguments);
 		if ((answer != null) && succeeded(ok, conversation, answer)) {
 			closed(conversation, answer);
 		}
@@ -2281,7 +2184,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	@Override
 	public void executeCancel(@Nonnull Cancel cancel) {
 		EngineContext.Conversation conversation = conversation(editContext(cancel), cancel);
-		AgentAnswer answer = call(CANCEL, conversationArguments(conversation));
+		AgentAnswer answer = call(AgentToolNames.CANCEL, conversationArguments(conversation));
 		if (succeeded(cancel, conversation, answer)) {
 			closed(conversation, answer);
 		}
@@ -2298,8 +2201,8 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	public void executeDelete(@Nonnull Delete delete) {
 		EngineContext.Conversation conversation = conversation(editContext(delete), delete);
 		Map<String, Object> arguments = conversationArguments(conversation);
-		arguments.put(CONFIRMED, Boolean.TRUE);
-		AgentAnswer answer = confirming(delete.getConfirm(), conversation, "Delete", DELETE, arguments);
+		arguments.put(AgentToolNames.CONFIRMED_KEY, Boolean.TRUE);
+		AgentAnswer answer = confirming(delete.getConfirm(), conversation, "Delete", AgentToolNames.DELETE, arguments);
 		if ((answer != null) && succeeded(delete, conversation, answer)) {
 			closed(conversation, answer);
 		}
@@ -2314,7 +2217,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	@Override
 	public void executeZoomOut(@Nonnull ZoomOut zoomOut) {
 		EngineContext.Conversation conversation = conversation(editContext(zoomOut), zoomOut);
-		AgentAnswer answer = confirming(zoomOut.getConfirm(), conversation, "ZoomOut", ZOOM_OUT, conversationArguments(conversation));
+		AgentAnswer answer = confirming(zoomOut.getConfirm(), conversation, "ZoomOut", AgentToolNames.ZOOM_OUT, conversationArguments(conversation));
 		if ((answer != null) && succeeded(zoomOut, conversation, answer)) {
 			pop();
 		}
@@ -2334,13 +2237,13 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		EngineContext.Conversation conversation = conversation(editContext(remove), remove);
 		Boolean confirm = remove.getConfirm();
 		if (Boolean.FALSE.equals(confirm)) {
-			Map<String, Object> action = Observations.entry(conversation.observation(), Observations.ACTIONS, Observations.NAME, "Remove");
-			Object text = (action == null) ? null : action.get(Observations.CONFIRM);
-			holds.add(new EngineStepResult.Hold(HoldKind.VIEW_CONFIRMATION, REMOVE, "Remove",
+			Map<String, Object> action = Observations.entry(conversation.observation(), AgentToolNames.ACTIONS_KEY, AgentToolNames.NAME_KEY, "Remove");
+			Object text = (action == null) ? null : action.get(AgentRefusal.CONFIRM_KEY);
+			holds.add(new EngineStepResult.Hold(HoldKind.VIEW_CONFIRMATION, AgentToolNames.REMOVE, "Remove",
 												(text == null) ? "the browsers ask before every Remove" : text.toString(), HoldAnswer.DECLINED));
 			return;
 		}
-		AgentAnswer answer = confirming(confirm, conversation, "Remove", REMOVE, conversationArguments(conversation));
+		AgentAnswer answer = confirming(confirm, conversation, "Remove", AgentToolNames.REMOVE, conversationArguments(conversation));
 		if ((answer != null) && succeeded(remove, conversation, answer)) {
 			pop();
 		}
@@ -2356,8 +2259,8 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		EngineContext context = editContext(zoom);
 		EngineContext.Conversation conversation = conversation(context, zoom);
 		Map<String, Object> arguments = conversationArguments(conversation);
-		arguments.put(Observations.BINDING, zoom.getBinding());
-		if (succeeded(zoom, conversation, call(ZOOM_IN, arguments))) {
+		arguments.put(AgentToolNames.BINDING_KEY, zoom.getBinding());
+		if (succeeded(zoom, conversation, call(AgentToolNames.ZOOM_IN, arguments))) {
 			pushFrame(context, conversation);
 		}
 	}
@@ -2394,9 +2297,9 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 												@Nonnull Map<String, Object> arguments) {
 		boolean declining = Boolean.FALSE.equals(confirm);
 		HoldAnswer answered = declining ? HoldAnswer.DECLINED : HoldAnswer.CONFIRMED;
-		Map<String, Object> action = Observations.entry(conversation.observation(), Observations.ACTIONS, Observations.NAME, viewAction);
+		Map<String, Object> action = Observations.entry(conversation.observation(), AgentToolNames.ACTIONS_KEY, AgentToolNames.NAME_KEY, viewAction);
 		// a disabled action cannot be pressed, so its confirmation never shows: the call is made and refused disabled
-		Object text = ((action == null) || Boolean.TRUE.equals(action.get(DISABLED))) ? null : action.get(Observations.CONFIRM);
+		Object text = ((action == null) || Boolean.TRUE.equals(action.get(AgentToolNames.DISABLED_KEY))) ? null : action.get(AgentRefusal.CONFIRM_KEY);
 		if (text != null) {
 			holds.add(new EngineStepResult.Hold(HoldKind.VIEW_CONFIRMATION, tool, viewAction, text.toString(), answered));
 			LOGGER.info("Confirmation of {} {}", viewAction, answered);
@@ -2433,7 +2336,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 * @throws IllegalStateException if the engine refuses
 	 */
 	private @Nonnull Map<String, Object> observation(@Nonnull EngineContext.Conversation conversation) {
-		AgentAnswer answer = call(OBSERVE, conversationArguments(conversation), true).answer();
+		AgentAnswer answer = call(AgentToolNames.OBSERVE, conversationArguments(conversation), true).answer();
 		Map<String, Object> result = answer.result();
 		if (result == null) {
 			throw new IllegalStateException("The view cannot be observed: " + describeAnswer(answer));
@@ -2452,7 +2355,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 */
 	private boolean succeeded(@Nonnull AbstractAction step, @Nonnull EngineContext.Conversation conversation, @Nonnull AgentAnswer answer) {
 		Map<String, Object> result = answer.result();
-		if ((result != null) && result.containsKey(Observations.FIELDS)) {
+		if ((result != null) && result.containsKey(AgentToolNames.FIELDS_KEY)) {
 			conversation.observed(c(result), result);
 		}
 		boolean success = success(answer);
@@ -2478,8 +2381,8 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		String binding = nu.getBinding();
 		Set<String> before = bizIds(Observations.dataGrid(conversation.observation(), binding));
 		Map<String, Object> arguments = conversationArguments(conversation);
-		arguments.put(Observations.BINDING, binding);
-		Map<String, Object> observation = observed(conversation, call(ADD, arguments));
+		arguments.put(AgentToolNames.BINDING_KEY, binding);
+		Map<String, Object> observation = observed(conversation, call(AgentToolNames.ADD, arguments));
 		if (observation == null) {
 			return;
 		}
@@ -2518,7 +2421,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		EngineContext.Conversation conversation = conversation(context, edit);
 		String binding = edit.getBinding();
 		Map<String, Object> grid = Observations.dataGrid(conversation.observation(), binding);
-		if (Boolean.TRUE.equals(grid.get(Observations.INLINE))) {
+		if (Boolean.TRUE.equals(grid.get(AgentToolNames.INLINE_KEY))) {
 			inlineRow = new InlineRow(context, binding, gridRow(context, conversation, binding, grid, edit));
 			return;
 		}
@@ -2536,9 +2439,9 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		EngineContext.Conversation conversation = conversation(context, step);
 		Map<String, Object> grid = Observations.dataGrid(conversation.observation(), binding);
 		Map<String, Object> arguments = conversationArguments(conversation);
-		arguments.put(Observations.BINDING, binding);
-		arguments.put(ROW, gridRow(context, conversation, binding, grid, step));
-		if (observed(conversation, call(ZOOM_IN, arguments)) != null) {
+		arguments.put(AgentToolNames.BINDING_KEY, binding);
+		arguments.put(AgentToolNames.ROW_KEY, gridRow(context, conversation, binding, grid, step));
+		if (observed(conversation, call(AgentToolNames.ZOOM_IN, arguments)) != null) {
 			pushFrame(context, conversation);
 		}
 	}
@@ -2550,7 +2453,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 */
 	@Override
 	public void executeDataGridRemove(@Nonnull DataGridRemove remove) {
-		rowOperation(remove, remove.getBinding(), REMOVE);
+		rowOperation(remove, remove.getBinding(), AgentToolNames.REMOVE);
 	}
 
 	/**
@@ -2560,7 +2463,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 */
 	@Override
 	public void executeDataGridSelect(@Nonnull DataGridSelect select) {
-		rowOperation(select, select.getBinding(), SELECT);
+		rowOperation(select, select.getBinding(), AgentToolNames.SELECT);
 	}
 
 	/**
@@ -2568,15 +2471,15 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 *
 	 * @param step the step naming the row; never {@code null}
 	 * @param binding the grid's binding; never {@code null}
-	 * @param tool {@value #REMOVE} or {@value #SELECT}; never {@code null}
+	 * @param tool {@value AgentToolNames#REMOVE} or {@value AgentToolNames#SELECT}; never {@code null}
 	 */
 	private void rowOperation(@Nonnull GridRowStep step, @Nonnull String binding, @Nonnull String tool) {
 		EngineContext context = editContext(step);
 		EngineContext.Conversation conversation = conversation(context, step);
 		Map<String, Object> grid = Observations.dataGrid(conversation.observation(), binding);
 		Map<String, Object> arguments = conversationArguments(conversation);
-		arguments.put(Observations.BINDING, binding);
-		arguments.put(ROW, gridRow(context, conversation, binding, grid, step));
+		arguments.put(AgentToolNames.BINDING_KEY, binding);
+		arguments.put(AgentToolNames.ROW_KEY, gridRow(context, conversation, binding, grid, step));
 		observed(conversation, call(tool, arguments));
 	}
 
@@ -2615,8 +2518,8 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		EngineContext.Conversation conversation = conversation(context, nu);
 		Map<String, Object> grid = listGridOf(conversation, queryName, documentName, modelName);
 		Map<String, Object> arguments = conversationArguments(conversation);
-		arguments.put(Observations.BINDING, grid.get(Observations.NAME));
-		enterFromListGrid(context, conversation, call(ADD, arguments));
+		arguments.put(AgentToolNames.BINDING_KEY, grid.get(AgentToolNames.NAME_KEY));
+		enterFromListGrid(context, conversation, call(AgentToolNames.ADD, arguments));
 	}
 
 	/**
@@ -2643,7 +2546,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		}
 		EngineContext.Conversation conversation = conversation(context, zoom);
 		Map<String, Object> arguments = listGridRowArguments(context, conversation, listGridOf(conversation, queryName, documentName, modelName), criteria, zoom);
-		enterFromListGrid(context, conversation, call(ZOOM_IN, arguments));
+		enterFromListGrid(context, conversation, call(AgentToolNames.ZOOM_IN, arguments));
 	}
 
 	/**
@@ -2668,7 +2571,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		}
 		EngineContext.Conversation conversation = conversation(context, select);
 		Map<String, Object> arguments = listGridRowArguments(context, conversation, listGridOf(conversation, queryName, documentName, modelName), criteria, select);
-		observed(conversation, call(SELECT, arguments));
+		observed(conversation, call(AgentToolNames.SELECT, arguments));
 	}
 
 	/**
@@ -2704,14 +2607,14 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 																@Nonnull Map<String, Object> grid,
 																@Nonnull EngineContext.ListCriteria criteria,
 																@Nonnull GridRowStep step) {
-		String name = Objects.requireNonNull((String) grid.get(Observations.NAME), "A list grid with no name");
+		String name = Objects.requireNonNull((String) grid.get(AgentToolNames.NAME_KEY), "A list grid with no name");
 		Map<String, Object> result = conversationArguments(conversation);
-		result.put(Observations.BINDING, name);
+		result.put(AgentToolNames.BINDING_KEY, name);
 		// the observation's rows are the list as it lists itself: a filtered or sorted list is read with the rows tool
 		String row = criteria.isEmpty() ?
 						gridRow(context, conversation, name, grid, step) :
 						bizIdOf(listedRow(viewListRead(context, conversation, grid).with(criteria), step));
-		result.put(ROW, row);
+		result.put(AgentToolNames.ROW_KEY, row);
 		return result;
 	}
 
@@ -2729,7 +2632,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		if (observation == null) {
 			return;
 		}
-		if ((! observation.containsKey(Observations.OPENED_FROM)) && (Observations.depth(observation) > context.getDepth())) {
+		if ((! observation.containsKey(AgentToolNames.OPENED_FROM_KEY)) && (Observations.depth(observation) > context.getDepth())) {
 			conversation.observed(c(observation), observation);
 			pushFrame(context, conversation);
 			return;
@@ -2796,18 +2699,18 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 * @return the bizId; never {@code null}
 	 */
 	private static @Nonnull String bizIdOf(@Nonnull Map<String, Object> row) {
-		return Objects.requireNonNull((String) row.get(Observations.BIZ_ID), "A row with no bizId");
+		return Objects.requireNonNull((String) row.get(Bean.DOCUMENT_ID), "A row with no bizId");
 	}
 
 	/**
 	 * How a list grid step reads a list's rows, as its filter and sort leave them: a list view's list through the
-	 * {@value #QUERY} tool, or a list grid on an edit view through the {@value #ROWS} tool.
+	 * {@value AgentToolNames#QUERY} tool, or a list grid on an edit view through the {@value AgentToolNames#ROWS} tool.
 	 *
-	 * @param tool {@value #QUERY} or {@value #ROWS}; never {@code null}
+	 * @param tool {@value AgentToolNames#QUERY} or {@value AgentToolNames#ROWS}; never {@code null}
 	 * @param arguments the tool's arguments, with the filter and sort, without the page's start; never {@code null}
 	 * @param startKey the argument of the page's first row; never {@code null}
-	 * @param grid the list grid's name, whose page the {@value #ROWS} tool's observation holds, or {@code null} for
-	 * 			the {@value #QUERY} tool, which answers the page itself
+	 * @param grid the list grid's name, whose page the {@value AgentToolNames#ROWS} tool's observation holds, or {@code null} for
+	 * 			the {@value AgentToolNames#QUERY} tool, which answers the page itself
 	 * @param document the rows' document, to show their values as display text, or {@code null} to leave the values as
 	 * 			the tools answer them
 	 */
@@ -2826,11 +2729,11 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 			Map<String, Object> result = new LinkedHashMap<>(arguments);
 			List<Map<String, Object>> terms = criteria.filterTerms();
 			if (! terms.isEmpty()) {
-				result.put(FILTER, terms);
+				result.put(AgentToolNames.FILTER_KEY, terms);
 			}
 			Map<String, Object> sort = criteria.sort();
 			if (sort != null) {
-				result.put(SORT, List.of(sort));
+				result.put(AgentToolNames.SORT_KEY, List.of(sort));
 			}
 			return new ListRead(tool, result, startKey, grid, document);
 		}
@@ -2862,17 +2765,17 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	}
 
 	/**
-	 * Builds the read of a list view's list, as it lists itself, through the {@value #QUERY} tool.
+	 * Builds the read of a list view's list, as it lists itself, through the {@value AgentToolNames#QUERY} tool.
 	 *
 	 * @param list the list's context; never {@code null}
 	 * @return the read; never {@code null}
 	 */
 	private static @Nonnull ListRead listViewRead(@Nonnull EngineContext list) {
-		return new ListRead(QUERY, queryArguments(Objects.requireNonNull(list.getList())), START, null, documentOf(list));
+		return new ListRead(AgentToolNames.QUERY, queryArguments(Objects.requireNonNull(list.getList())), AgentToolNames.START_KEY, null, documentOf(list));
 	}
 
 	/**
-	 * Builds the read of a list grid on an edit view, as it lists itself, through the {@value #ROWS} tool.
+	 * Builds the read of a list grid on an edit view, as it lists itself, through the {@value AgentToolNames#ROWS} tool.
 	 *
 	 * @param context the edit view's context; never {@code null}
 	 * @param conversation its conversation; never {@code null}
@@ -2882,11 +2785,11 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	private static @Nonnull ListRead viewListRead(@Nonnull EngineContext context,
 													@Nonnull EngineContext.Conversation conversation,
 													@Nonnull Map<String, Object> grid) {
-		String name = Objects.requireNonNull((String) grid.get(Observations.NAME), "A list grid with no name");
+		String name = Objects.requireNonNull((String) grid.get(AgentToolNames.NAME_KEY), "A list grid with no name");
 		Map<String, Object> arguments = conversationArguments(conversation);
-		arguments.put(Observations.BINDING, name);
-		arguments.put(LIMIT, Integer.valueOf(ROWS_PAGE));
-		return new ListRead(ROWS, arguments, OFFSET, name, rowDocument(context, grid));
+		arguments.put(AgentToolNames.BINDING_KEY, name);
+		arguments.put(AgentToolNames.LIMIT_KEY, Integer.valueOf(AgentToolNames.MAX_ROWS_LIMIT));
+		return new ListRead(AgentToolNames.ROWS, arguments, AgentToolNames.OFFSET_KEY, name, rowDocument(context, grid));
 	}
 
 	/**
@@ -2894,7 +2797,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 *
 	 * @param read the read; never {@code null}
 	 * @param start the page's first row, from 0
-	 * @return the page: its rows ({@value Observations#ROWS}) and whether more follow; never {@code null}
+	 * @return the page: its rows ({@value AgentToolNames#ROWS_KEY}) and whether more follow; never {@code null}
 	 * @throws IllegalStateException if the engine refuses the read
 	 */
 	private @Nonnull Map<String, Object> listPage(@Nonnull ListRead read, int start) {
@@ -2925,7 +2828,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		int start = 0;
 		while (true) {
 			Map<String, Object> page = listPage(read, start);
-			List<Map<String, Object>> rows = displayed(read.document(), Observations.list(page, Observations.ROWS));
+			List<Map<String, Object>> rows = displayed(read.document(), Observations.list(page, AgentToolNames.ROWS_KEY));
 			for (int i = 0, l = rows.size(); i < l; i++) {
 				Map<String, Object> candidate = rows.get(i);
 				if ((row == null) ? Observations.contains(candidate, Objects.requireNonNull(text)) : (row.intValue() == start + i)) {
@@ -2953,7 +2856,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		Map<String, Object> row = listedRow(read.with(context.criteria(capture.getIdentifier(context))), capture);
 		String column = capture.getColumn();
 		String variable = capture.getVariable();
-		if (! ((row.get(Observations.VALUES) instanceof Map<?, ?> values) && values.containsKey(column))) {
+		if (! ((row.get(AgentToolNames.VALUES_KEY) instanceof Map<?, ?> values) && values.containsKey(column))) {
 			throw new IllegalStateException(String.format("The list has no column [%s] to keep in {var:%s}", column, variable));
 		}
 		keepCapture(capture, "Column [" + column + "] of the " + describeRow(capture), values.get(column));
@@ -2971,7 +2874,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		int start = 0;
 		while (true) {
 			Map<String, Object> page = listPage(read, start);
-			List<Map<String, Object>> rows = Observations.list(page, Observations.ROWS);
+			List<Map<String, Object>> rows = Observations.list(page, AgentToolNames.ROWS_KEY);
 			result += Observations.count(displayed(read.document(), rows), rowContaining);
 			if (rows.isEmpty() || (! Observations.hasMore(page, start + rows.size()))) {
 				return result;
@@ -2981,7 +2884,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	}
 
 	/**
-	 * Starts the {@value #QUERY} tool's arguments for a list: a list of a document's default query names the document
+	 * Starts the {@value AgentToolNames#QUERY} tool's arguments for a list: a list of a document's default query names the document
 	 * as its query (ContextualExecutor.newContext), and is passed as the document; a list of a model is passed as its
 	 * document and model, as the menu names it.
 	 *
@@ -2992,16 +2895,16 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		String moduleName = Objects.requireNonNull(push.getModuleName());
 		String modelName = push.getModelName();
 		Map<String, Object> result = new LinkedHashMap<>();
-		result.put(Observations.MODULE, moduleName);
+		result.put(AgentToolNames.MODULE_KEY, moduleName);
 		if (modelName == null) {
 			String queryName = Objects.requireNonNull(push.getQueryName());
-			result.put((customer().getModule(moduleName).getMetaDataQuery(queryName) == null) ? Observations.DOCUMENT : QUERY, queryName);
+			result.put((customer().getModule(moduleName).getMetaDataQuery(queryName) == null) ? AgentToolNames.DOCUMENT_KEY : AgentToolNames.QUERY, queryName);
 		}
 		else {
-			result.put(Observations.DOCUMENT, Objects.requireNonNull(push.getDocumentName()));
-			result.put(Observations.MODEL, modelName);
+			result.put(AgentToolNames.DOCUMENT_KEY, Objects.requireNonNull(push.getDocumentName()));
+			result.put(AgentToolNames.MODEL_KEY, modelName);
 		}
-		result.put(LIMIT, Integer.valueOf(QUERY_PAGE));
+		result.put(AgentToolNames.LIMIT_KEY, Integer.valueOf(AgentToolNames.MAX_QUERY_LIMIT));
 		return result;
 	}
 
@@ -3016,12 +2919,12 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	private static @Nullable Document rowDocument(@Nonnull EngineContext context, @Nonnull Map<String, Object> grid) {
 		Customer customer = customer();
 		Module module = moduleOf(context);
-		if (grid.get(Observations.BINDING) instanceof String binding) {
+		if (grid.get(AgentToolNames.BINDING_KEY) instanceof String binding) {
 			Document document = documentOf(context);
 			Attribute attribute = BindUtil.getMetaDataForBinding(customer, module, document, binding).getAttribute();
 			return (attribute instanceof Relation relation) ? module.getDocument(customer, relation.getDocumentName()) : null;
 		}
-		if (grid.get(Observations.QUERY) instanceof String queryName) {
+		if (grid.get(AgentToolNames.QUERY_KEY) instanceof String queryName) {
 			MetaDataQueryDefinition query = module.getMetaDataQuery(queryName);
 			// as the list grid does, a query name that is not a query is a document's default query
 			return (query == null) ?
@@ -3050,13 +2953,13 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		List<Map<String, Object>> result = new ArrayList<>(rows.size());
 		for (Map<String, Object> row : rows) {
 			Map<String, Object> displayed = new LinkedHashMap<>(row);
-			if (row.get(Observations.VALUES) instanceof Map<?, ?> values) {
+			if (row.get(AgentToolNames.VALUES_KEY) instanceof Map<?, ?> values) {
 				Map<String, Object> texts = new LinkedHashMap<>();
 				for (Map.Entry<String, Object> value : ((Map<String, Object>) values).entrySet()) {
 					String binding = value.getKey();
 					texts.put(binding, displayed(customer, module, document, binding, value.getValue()));
 				}
-				displayed.put(Observations.VALUES, texts);
+				displayed.put(AgentToolNames.VALUES_KEY, texts);
 			}
 			result.add(displayed);
 		}
@@ -3094,12 +2997,12 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 */
 	private void openInNewContext(@Nonnull String moduleName, @Nonnull String documentName, @Nullable String bizId) {
 		Map<String, Object> arguments = new LinkedHashMap<>();
-		arguments.put(Observations.MODULE, moduleName);
-		arguments.put(Observations.DOCUMENT, documentName);
+		arguments.put(AgentToolNames.MODULE_KEY, moduleName);
+		arguments.put(AgentToolNames.DOCUMENT_KEY, documentName);
 		if (bizId != null) {
-			arguments.put(Observations.BIZ_ID, bizId);
+			arguments.put(Bean.DOCUMENT_ID, bizId);
 		}
-		Map<String, Object> observation = result(call(OPEN, arguments));
+		Map<String, Object> observation = result(call(AgentToolNames.OPEN, arguments));
 		if (observation != null) {
 			pushRoot(new EngineContext.Conversation(c(observation), observation));
 		}
@@ -3107,7 +3010,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 
 	/**
 	 * Returns the bizId of the row of a grid on the view that a step names, reading further pages through the
-	 * {@value #ROWS} tool when the observation's first rows do not have it.
+	 * {@value AgentToolNames#ROWS} tool when the observation's first rows do not have it.
 	 *
 	 * @param context the view's context; never {@code null}
 	 * @param conversation the conversation; never {@code null}
@@ -3128,12 +3031,12 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 			rowContaining = substituteTokens(rowContaining);
 		}
 		Document document = rowDocument(context, grid);
-		String result = Observations.rowBizId(displayed(document, Observations.list(grid, Observations.ROWS)), row, rowContaining);
-		if ((result == null) && Boolean.TRUE.equals(grid.get(Observations.TRUNCATED))) {
+		String result = Observations.rowBizId(displayed(document, Observations.list(grid, AgentToolNames.ROWS_KEY)), row, rowContaining);
+		if ((result == null) && Boolean.TRUE.equals(grid.get(AgentToolNames.TRUNCATED_KEY))) {
 			Map<String, Object> arguments = conversationArguments(conversation);
-			arguments.put(Observations.BINDING, binding);
-			arguments.put(LIMIT, Integer.valueOf(ROWS_PAGE));
-			result = pagedRow(ROWS, arguments, OFFSET, step, document);
+			arguments.put(AgentToolNames.BINDING_KEY, binding);
+			arguments.put(AgentToolNames.LIMIT_KEY, Integer.valueOf(AgentToolNames.MAX_ROWS_LIMIT));
+			result = pagedRow(AgentToolNames.ROWS, arguments, AgentToolNames.OFFSET_KEY, step, document);
 		}
 		if (result == null) {
 			throw new IllegalStateException("[" + binding + "] has no " + describeRow(step));
@@ -3170,10 +3073,10 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 				throw new IllegalStateException("The rows cannot be read: " + lastRefusal());
 			}
 			// the rows tool answers an observation with the page in its grid; query and find answer the page itself
-			Map<String, Object> source = page.containsKey(Observations.GRIDS) ?
-											Observations.grid(page, (String) Objects.requireNonNull(arguments.get(Observations.BINDING))) :
+			Map<String, Object> source = page.containsKey(AgentToolNames.GRIDS_KEY) ?
+											Observations.grid(page, (String) Objects.requireNonNull(arguments.get(AgentToolNames.BINDING_KEY))) :
 											page;
-			List<Map<String, Object>> rows = Observations.list(source, Observations.ROWS);
+			List<Map<String, Object>> rows = Observations.list(source, AgentToolNames.ROWS_KEY);
 			Integer index = (row == null) ? null : Integer.valueOf(row.intValue() - start);
 			String result = Observations.rowBizId(displayed(document, rows), index, rowContaining);
 			if ((result != null) || rows.isEmpty() || (! Observations.hasMore(source, start + rows.size()))) {
@@ -3202,23 +3105,28 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 */
 	private static @Nonnull Set<String> bizIds(@Nonnull Map<String, Object> grid) {
 		Set<String> result = new HashSet<>();
-		for (Map<String, Object> row : Observations.list(grid, Observations.ROWS)) {
-			result.add((String) row.get(Observations.BIZ_ID));
+		for (Map<String, Object> row : Observations.list(grid, AgentToolNames.ROWS_KEY)) {
+			result.add((String) row.get(Bean.DOCUMENT_ID));
 		}
 		return result;
 	}
 
 	/**
 	 * Asserts how many rows of a grid contain some text, or how many it has, as a browser shows them: a list view's rows
-	 * (its list, or the list the step names) through the {@value #QUERY} tool, and a list grid on the current edit view
-	 * whose list has a filter or a sort through the {@value #ROWS} tool, each with the list's filter and sort (see
+	 * (its list, or the list the step names) through the {@value AgentToolNames#QUERY} tool, and a list grid on the current edit view
+	 * whose list has a filter or a sort through the {@value AgentToolNames#ROWS} tool, each with the list's filter and sort (see
 	 * {@link #executeListGridFilter}); any other grid on the edit view (a data grid by binding, or a list grid with
-	 * neither) from a fresh observation. Values are matched as their display text.
+	 * neither) from a fresh observation. Values are matched as their display text. Under None it does nothing, as in a
+	 * browser; a browser still waits out the step's timeout there, for rows a job adds, which the engine has no need of
+	 * (it runs no jobs, and has no waits).
 	 *
 	 * @param test the step; never {@code null}
 	 */
 	@Override
 	public void executeTestGridRows(@Nonnull TestGridRows test) {
+		if (isNoneStrategy()) {
+			return;
+		}
 		EngineContext context = context(test);
 		String containing = test.getRowContaining();
 		String rowContaining = (containing == null) ? null : substituteTokens(containing);
@@ -3255,7 +3163,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 */
 	private int viewGridRows(@Nonnull EngineContext context, @Nonnull TestGridRows test, @Nullable String rowContaining) {
 		EngineContext.Conversation conversation = conversation(context, test);
-		Map<String, Object> observation = observed(conversation, call(OBSERVE, conversationArguments(conversation)));
+		Map<String, Object> observation = observed(conversation, call(AgentToolNames.OBSERVE, conversationArguments(conversation)));
 		if (observation == null) {
 			throw new IllegalStateException("The view cannot be observed: " + lastRefusal());
 		}
@@ -3263,10 +3171,10 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		Map<String, Object> grid = (binding == null) ?
 										Observations.listGrid(observation, listName(test.getQueryName(), test.getDocumentName()), test.getModelName()) :
 										Observations.dataGrid(observation, binding);
-		if (Boolean.TRUE.equals(grid.get(Observations.TRUNCATED))) {
+		if (Boolean.TRUE.equals(grid.get(AgentToolNames.TRUNCATED_KEY))) {
 			throw new NotYetSupportedException(NOT_YET_SUPPORTED + "testGridRows of a grid with more rows than the observation shows");
 		}
-		return Observations.count(displayed(rowDocument(context, grid), Observations.list(grid, Observations.ROWS)), rowContaining);
+		return Observations.count(displayed(rowDocument(context, grid), Observations.list(grid, AgentToolNames.ROWS_KEY)), rowContaining);
 	}
 
 	/**
@@ -3276,7 +3184,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 * cleared. The value is the column's display text, turned into the column's typed value as a browser reads it (see
 	 * {@link #filterTerms}). The list is read once with the filter, as a browser fetches it, so a filter the list cannot
 	 * take fails this step, with the engine's reason. A variant domain's not equals is a term per value it names, so the
-	 * list's filters may need more terms than the tools take ({@value #MAX_FILTER_TERMS}), which a
+	 * list's filters may need more terms than the tools take ({@value AgentToolNames#MAX_FILTER_TERMS}), which a
 	 * browser's list does not limit: such a filter is not supported, and the list keeps its old filters.
 	 *
 	 * @param filter the step; never {@code null}
@@ -3294,9 +3202,9 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		String identifier = filter.getIdentifier(context);
 		EngineContext.ListCriteria criteria = context.criteria(identifier).withFilter(column, terms);
 		int count = criteria.filterTerms().size();
-		if (count > MAX_FILTER_TERMS) {
+		if (count > AgentToolNames.MAX_FILTER_TERMS) {
 			throw new NotYetSupportedException(NOT_YET_SUPPORTED + "listGridFilter on [" + column + "] would filter the list by " + count +
-												" terms, and the query and rows tools take at most " + MAX_FILTER_TERMS);
+												" terms, and the query and rows tools take at most " + AgentToolNames.MAX_FILTER_TERMS);
 		}
 		applyCriteria(context, identifier, read, criteria);
 	}
@@ -3326,8 +3234,8 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		EngineContext context = context(sort);
 		ListRead read = listRead(context, sort, sort.getModuleName(), sort.getQueryName(), sort.getDocumentName(), sort.getModelName());
 		Map<String, Object> term = new LinkedHashMap<>();
-		term.put(Observations.BINDING, sort.getColumn());
-		term.put(DIRECTION, Boolean.TRUE.equals(sort.getDescending()) ? SortDirection.descending.name() : SortDirection.ascending.name());
+		term.put(AgentToolNames.BINDING_KEY, sort.getColumn());
+		term.put(AgentToolNames.DIRECTION_KEY, Boolean.TRUE.equals(sort.getDescending()) ? SortDirection.descending.name() : SortDirection.ascending.name());
 		String identifier = sort.getIdentifier(context);
 		applyCriteria(context, identifier, read, context.criteria(identifier).withSort(term));
 	}
@@ -3336,7 +3244,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 * Presses a list grid's tool. Refresh reads the list again, with its filter and sort, as SmartClient's Refresh
 	 * fetches it: the engine reads the list afresh at every step, so the read only checks the list is there. Clear
 	 * selection on a list view changes nothing on the server, so it too only checks the list is there; on a list grid of
-	 * an edit view it is the {@value #SELECT} tool with no row, which clears the grid's selection as SmartClient's
+	 * an edit view it is the {@value AgentToolNames#SELECT} tool with no row, which clears the grid's selection as SmartClient's
 	 * Deselect does (its selected id binding and its selected handlers).
 	 *
 	 * @param tool the step; never {@code null}
@@ -3347,8 +3255,8 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		if ((tool.getTool() == ListGridTool.Tool.clearSelection) && (context.getViewType() != ViewType.list)) {
 			EngineContext.Conversation conversation = conversation(context, tool);
 			Map<String, Object> arguments = conversationArguments(conversation);
-			arguments.put(Observations.BINDING, listGridOf(conversation, tool.getQueryName(), tool.getDocumentName(), tool.getModelName()).get(Observations.NAME));
-			observed(conversation, call(SELECT, arguments));
+			arguments.put(AgentToolNames.BINDING_KEY, listGridOf(conversation, tool.getQueryName(), tool.getDocumentName(), tool.getModelName()).get(AgentToolNames.NAME_KEY));
+			observed(conversation, call(AgentToolNames.SELECT, arguments));
 			return;
 		}
 		ListRead read = listRead(context, tool, tool.getModuleName(), tool.getQueryName(), tool.getDocumentName(), tool.getModelName());
@@ -3494,11 +3402,11 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 			}
 		}
 		else if (codes.isEmpty()) {
-			result.add(filterTerm(column, NULL, null));
-			result.add(filterTerm(column, NOT_NULL, null));
+			result.add(filterTerm(column, FilterOp.NULL.code(), null));
+			result.add(filterTerm(column, FilterOp.NOT_NULL.code(), null));
 		}
 		else {
-			result.add(filterTerm(column, IN, codes));
+			result.add(filterTerm(column, FilterOp.IN.code(), codes));
 		}
 		return result;
 	}
@@ -3513,17 +3421,17 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 */
 	private static @Nonnull Map<String, Object> filterTerm(@Nonnull String column, @Nonnull String op, @Nullable Object value) {
 		Map<String, Object> result = new LinkedHashMap<>();
-		result.put(Observations.BINDING, column);
-		result.put(OP, op);
+		result.put(AgentToolNames.BINDING_KEY, column);
+		result.put(AgentToolNames.OP_KEY, op);
 		if (value != null) {
-			result.put(Observations.VALUE, value);
+			result.put(AgentToolNames.VALUE_KEY, value);
 		}
 		return result;
 	}
 
 	/**
 	 * Picks a lookup's record: the row at a position of its drop down, or the first row containing some text, from the
-	 * records {@value #FIND} answers, then sets the lookup to it.
+	 * records {@value AgentToolNames#FIND} answers, then sets the lookup to it.
 	 *
 	 * @param pick the step; never {@code null}
 	 */
@@ -3534,9 +3442,9 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		String binding = pick.getBinding();
 		refuseInlineLookup(context, conversation, binding, pick);
 		Map<String, Object> arguments = conversationArguments(conversation);
-		arguments.put(Observations.BINDING, binding);
-		arguments.put(LIMIT, Integer.valueOf(FIND_PAGE));
-		String bizId = pagedRow(FIND, arguments, START, pick, null);
+		arguments.put(AgentToolNames.BINDING_KEY, binding);
+		arguments.put(AgentToolNames.LIMIT_KEY, Integer.valueOf(AgentToolNames.MAX_FIND_LIMIT));
+		String bizId = pagedRow(AgentToolNames.FIND, arguments, AgentToolNames.START_KEY, pick, null);
 		if (bizId == null) {
 			throw new IllegalStateException("Lookup [" + binding + "] offers no " + describeRow(pick));
 		}
@@ -3574,16 +3482,16 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 								@Nonnull String search,
 								@Nullable String picked) {
 		Map<String, Object> arguments = conversationArguments(conversation);
-		arguments.put(Observations.BINDING, binding);
-		arguments.put(TEXT, search);
-		arguments.put(LIMIT, Integer.valueOf(FIND_PAGE));
-		arguments.put(START, Integer.valueOf(0));
-		Map<String, Object> found = result(call(FIND, arguments));
+		arguments.put(AgentToolNames.BINDING_KEY, binding);
+		arguments.put(AgentToolNames.TEXT_KEY, search);
+		arguments.put(AgentToolNames.LIMIT_KEY, Integer.valueOf(AgentToolNames.MAX_FIND_LIMIT));
+		arguments.put(AgentToolNames.START_KEY, Integer.valueOf(0));
+		Map<String, Object> found = result(call(AgentToolNames.FIND, arguments));
 		if (found == null) {
 			// refused, and the next step is a <testFailure/> (or the strategy None), which checks the refusal
 			return;
 		}
-		List<Map<String, Object>> rows = Observations.list(found, Observations.ROWS);
+		List<Map<String, Object>> rows = Observations.list(found, AgentToolNames.ROWS_KEY);
 		String bizId = (picked == null) ? Observations.rowBizId(rows, Integer.valueOf(0), null) : Observations.rowBizId(rows, null, picked);
 		if (bizId == null) {
 			throw new IllegalStateException(String.format("Lookup [%s] offers no record for '%s'%s",
@@ -3618,9 +3526,9 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 */
 	private void setLookup(@Nonnull EngineContext.Conversation conversation, @Nonnull String binding, @Nullable String bizId) {
 		Map<String, Object> arguments = conversationArguments(conversation);
-		arguments.put(Observations.BINDING, binding);
-		arguments.put(Observations.VALUE, bizId);
-		observed(conversation, call(SET, arguments));
+		arguments.put(AgentToolNames.BINDING_KEY, binding);
+		arguments.put(AgentToolNames.VALUE_KEY, bizId);
+		observed(conversation, call(AgentToolNames.SET, arguments));
 	}
 
 	/**
@@ -3630,7 +3538,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 */
 	@Override
 	public void executeLookupDescriptionNew(@Nonnull LookupDescriptionNew nu) {
-		zoomIntoLookup(nu.getBinding(), ADD, nu);
+		zoomIntoLookup(nu.getBinding(), AgentToolNames.ADD, nu);
 	}
 
 	/**
@@ -3640,21 +3548,21 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 */
 	@Override
 	public void executeLookupDescriptionEdit(@Nonnull LookupDescriptionEdit edit) {
-		zoomIntoLookup(edit.getBinding(), ZOOM_IN, edit);
+		zoomIntoLookup(edit.getBinding(), AgentToolNames.ZOOM_IN, edit);
 	}
 
 	/**
 	 * Runs a lookup's New or Edit and pushes a context for its frame.
 	 *
 	 * @param binding the lookup's binding; never {@code null}
-	 * @param tool {@value #ADD} or {@value #ZOOM_IN}; never {@code null}
+	 * @param tool {@value AgentToolNames#ADD} or {@value AgentToolNames#ZOOM_IN}; never {@code null}
 	 * @param step the step; never {@code null}
 	 */
 	private void zoomIntoLookup(@Nonnull String binding, @Nonnull String tool, @Nonnull Step step) {
 		EngineContext context = editContext(step);
 		EngineContext.Conversation conversation = conversation(context, step);
 		Map<String, Object> arguments = conversationArguments(conversation);
-		arguments.put(Observations.BINDING, binding);
+		arguments.put(AgentToolNames.BINDING_KEY, binding);
 		if (observed(conversation, call(tool, arguments)) != null) {
 			pushFrame(context, conversation);
 		}
@@ -3736,7 +3644,6 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	@Override
 	public void executeTestMessage(@Nonnull TestMessage test) {
 		if (isNoneStrategy()) {
-			// as in the browser: under None a check does no work
 			return;
 		}
 		String contains = substituteTokens(test.getContains());
@@ -3749,7 +3656,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		}
 		List<Map<String, Object>> messages = shownMessages(test);
 		for (Map<String, Object> message : messages) {
-			Object summary = message.get(Observations.SUMMARY);
+			Object summary = message.get(AgentToolNames.SUMMARY_KEY);
 			if ((summary != null) && summary.toString().contains(contains) && hasSeverity(message, type)) {
 				return;
 			}
@@ -3770,18 +3677,18 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		if (answer == null) {
 			EngineContext context = context(step);
 			EngineContext.Conversation conversation = context.getConversation();
-			return (conversation == null) ? List.of() : Observations.list(conversation.observation(), Observations.MESSAGES);
+			return (conversation == null) ? List.of() : Observations.list(conversation.observation(), AgentToolNames.MESSAGES_KEY);
 		}
 		Map<String, Object> result = answer.result();
 		if (result != null) {
-			return Observations.list(result, Observations.MESSAGES);
+			return Observations.list(result, AgentToolNames.MESSAGES_KEY);
 		}
 		List<Map<String, Object>> errors = new ArrayList<>();
-		errors.add(Map.of(Observations.SEVERITY, TestMessage.MessageType.error.name(), Observations.SUMMARY, Objects.requireNonNull(answer.message())));
+		errors.add(Map.of(AgentToolNames.SEVERITY_KEY, TestMessage.MessageType.error.name(), AgentToolNames.SUMMARY_KEY, Objects.requireNonNull(answer.message())));
 		Map<String, Object> detail = answer.detail();
-		if ((detail != null) && (detail.get(Observations.MESSAGES) instanceof List<?> texts)) {
+		if ((detail != null) && (detail.get(AgentToolNames.MESSAGES_KEY) instanceof List<?> texts)) {
 			for (Object text : texts) {
-				errors.add(Map.of(Observations.SEVERITY, TestMessage.MessageType.error.name(), Observations.SUMMARY, String.valueOf(text)));
+				errors.add(Map.of(AgentToolNames.SEVERITY_KEY, TestMessage.MessageType.error.name(), AgentToolNames.SUMMARY_KEY, String.valueOf(text)));
 			}
 		}
 		return errors;
@@ -3800,7 +3707,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		if (type == null) {
 			return true;
 		}
-		Object severity = message.get(Observations.SEVERITY);
+		Object severity = message.get(AgentToolNames.SEVERITY_KEY);
 		return switch (type) {
 			case error -> ERRORS.contains(severity);
 			case warning -> WARN.equals(severity);
@@ -3825,28 +3732,28 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 * <li>a tab must be on the view; its visible and enabled states are not observed (the engine shows the fields of
 	 * every tab at once), so asserting them fails as not supported, as a browser-only check.</li>
 	 * </ul>
+	 * Under None it does nothing, a tab's step included, as in a browser.
 	 *
 	 * @param test the step; never {@code null}
 	 * @throws MetaDataException if the view has no widget with the binding, or no such tab
 	 */
 	@Override
 	public void executeTestWidget(@Nonnull TestWidget test) {
+		if (isNoneStrategy()) {
+			return;
+		}
 		EngineContext context = editContext(test);
 		String tabPath = test.getTabPath();
 		if (tabPath != null) {
 			requireTab(context, tabPath, "testWidget", UxUi.DESKTOP_NAME.equals(getCurrentUxUi()));
 			throw new NotYetSupportedException(NOT_YET_SUPPORTED + "testWidget of a tab's state, as the engine shows every tab's fields at once");
 		}
-		if (isNoneStrategy()) {
-			// as in the browser: under None a check does no work
-			return;
-		}
 		String binding = test.getBinding();
 		if (binding != null) {
 			requireBinding(context, binding);
 		}
 		EngineContext.Conversation conversation = conversation(context, test);
-		Map<String, Object> observation = observed(conversation, call(OBSERVE, conversationArguments(conversation)));
+		Map<String, Object> observation = observed(conversation, call(AgentToolNames.OBSERVE, conversationArguments(conversation)));
 		if (observation == null) {
 			throw new IllegalStateException("The view cannot be observed: " + lastRefusal());
 		}
@@ -3863,11 +3770,11 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		if ((implicitName != null) && TRANSFER_ACTIONS.contains(implicitName)) {
 			throw new NotYetSupportedException(NOT_YET_SUPPORTED + "testWidget of " + actionName + " (" + implicitName + "), which the engine never lists");
 		}
-		Map<String, Object> entry = Observations.entry(observation, Observations.ACTIONS, Observations.NAME, name);
+		Map<String, Object> entry = Observations.entry(observation, AgentToolNames.ACTIONS_KEY, AgentToolNames.NAME_KEY, name);
 		if ((entry == null) && (! isImplicitAction(name)) && (viewAction == null)) {
 			throw new IllegalStateException(String.format("The %s view has no action %s", UxUi.AGENT_NAME, actionName));
 		}
-		boolean disabled = (entry != null) && Boolean.TRUE.equals(entry.get(DISABLED));
+		boolean disabled = (entry != null) && Boolean.TRUE.equals(entry.get(AgentToolNames.DISABLED_KEY));
 		if (! visible) {
 			check(entry == null, () -> String.format("expected the action %s to be hidden but the view shows it%s", actionName, disabled ? ", disabled" : ""));
 			return;
@@ -3876,7 +3783,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		if ((entry != null) && (enabled != null)) {
 			check(disabled != enabled.booleanValue(),
 					() -> String.format("expected the action %s to be %s but it is %s",
-											actionName, enabled.booleanValue() ? ENABLED : DISABLED, disabled ? DISABLED : ENABLED));
+											actionName, state(! enabled.booleanValue()), state(disabled)));
 		}
 	}
 
@@ -4111,10 +4018,10 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 * @param enabled whether it must be enabled or disabled, or {@code null} for either
 	 */
 	private void testBindingWidget(@Nonnull Map<String, Object> observation, @Nonnull String binding, boolean visible, @Nullable Boolean enabled) {
-		Map<String, Object> field = Observations.entry(observation, Observations.FIELDS, Observations.BINDING, binding);
+		Map<String, Object> field = Observations.entry(observation, AgentToolNames.FIELDS_KEY, AgentToolNames.BINDING_KEY, binding);
 		boolean shown = (field != null) ||
-							(Observations.entry(observation, Observations.GRIDS, Observations.BINDING, binding) != null) ||
-							(Observations.entry(observation, DISPLAY, Observations.BINDING, binding) != null);
+							(Observations.entry(observation, AgentToolNames.GRIDS_KEY, AgentToolNames.BINDING_KEY, binding) != null) ||
+							(Observations.entry(observation, AgentToolNames.DISPLAY_KEY, AgentToolNames.BINDING_KEY, binding) != null);
 		if (! visible) {
 			check(! shown, () -> "expected [" + binding + "] to be hidden but the view shows it");
 			return;
@@ -4124,11 +4031,21 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 			if (field == null) {
 				throw new NotYetSupportedException(NOT_YET_SUPPORTED + "testWidget of a grid's or display widget's enabled state, which the observation does not give");
 			}
-			boolean disabled = Boolean.TRUE.equals(field.get(DISABLED));
+			boolean disabled = Boolean.TRUE.equals(field.get(AgentToolNames.DISABLED_KEY));
 			boolean enabledExpected = enabled.booleanValue();
 			check(disabled != enabledExpected,
-					() -> String.format("expected [%s] to be %s but it is %s", binding, enabledExpected ? ENABLED : DISABLED, disabled ? DISABLED : ENABLED));
+					() -> String.format("expected [%s] to be %s but it is %s", binding, state(! enabledExpected), state(disabled)));
 		}
+	}
+
+	/**
+	 * Names a widget's or an action's enabled state, as a check's reason says it.
+	 *
+	 * @param disabled whether it is disabled
+	 * @return {@code disabled} or {@code enabled}; never {@code null}
+	 */
+	private static @Nonnull String state(boolean disabled) {
+		return disabled ? "disabled" : "enabled";
 	}
 
 	/**
@@ -4174,7 +4091,8 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	/**
 	 * Runs the step's {@link SailCall} in this JVM, as the browser executors do, with this executor as its executor: a
 	 * call that only computes (such as {@code EchoCall}) means the same without a browser. A call that needs the browser
-	 * (an {@link AbstractSailCall}, which refuses any executor but a browser's) is not yet supported. Its result is kept
+	 * (an {@link AbstractSailCall}, which refuses any executor but a browser's) is not yet supported, and is not run, so
+	 * that its parameters are not checked either. Its result is kept
 	 * in the step's variable, if it names one; an {@link AssertionError} it throws is a failed check, a
 	 * {@link TestAbortedException} skips the test, and anything else it throws fails the step, as in the browser.
 	 *
@@ -4187,11 +4105,14 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	@SuppressWarnings("java:S1181") // a call's AssertionError is a failed check, as the browser executors take it
 	public void executeCall(@Nonnull Call call) {
 		String className = call.getClassName();
+		SailCall handler = sailCall(className);
+		if (handler instanceof AbstractSailCall) {
+			throw new NotYetSupportedException(NOT_YET_SUPPORTED + "call of " + className + ", which needs the browser");
+		}
 		Map<String, String> values = new HashMap<>();
 		for (CallParameter parameter : call.getParameters()) {
 			values.put(parameter.getName(), substituteTokens(parameter.getValue()));
 		}
-		SailCall handler = sailCall(className);
 		String result;
 		try {
 			result = handler.call(values, this);
@@ -4199,12 +4120,6 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		catch (SailFailure | TestAbortedException e) {
 			// a step the call ran through this executor failed, and said so; or the call skips the test, as in the browser
 			throw e;
-		}
-		catch (IllegalStateException e) {
-			if (needsBrowser(handler, e)) {
-				throw new NotYetSupportedException(NOT_YET_SUPPORTED + "call of " + className + ", which needs the browser (" + e.getMessage() + ")");
-			}
-			throw new IllegalStateException(String.format("<call className=\"%s\" /> threw %s", className, reason(e)), e);
 		}
 		catch (AssertionError e) {
 			String message = e.getMessage();
@@ -4221,21 +4136,6 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 			}
 			putVariable(variable, result);
 		}
-	}
-
-	/**
-	 * Indicates whether what a call threw is the refusal of an {@link AbstractSailCall} to run without a browser, and
-	 * not a failure of the call itself: thrown by {@link AbstractSailCall} with its message.
-	 *
-	 * @param handler the call; never {@code null}
-	 * @param e what it threw; never {@code null}
-	 * @return {@code true} if the call needs the browser
-	 */
-	private boolean needsBrowser(@Nonnull SailCall handler, @Nonnull IllegalStateException e) {
-		StackTraceElement[] trace = e.getStackTrace();
-		return (handler instanceof AbstractSailCall) &&
-				(trace.length > 0) && AbstractSailCall.class.getName().equals(trace[0].getClassName()) &&
-				(handler.getClass().getSimpleName() + " needs a browser, but runs under " + getClass().getSimpleName()).equals(e.getMessage());
 	}
 
 	/**
@@ -4365,7 +4265,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 * @return the kind; never {@code null}
 	 */
 	private static @Nonnull HoldKind holdKind(@Nonnull String tool) {
-		return DELETE.equals(tool) ? HoldKind.DELETE : HoldKind.HUMAN_ACTION;
+		return AgentToolNames.DELETE.equals(tool) ? HoldKind.DELETE : HoldKind.HUMAN_ACTION;
 	}
 
 	/**
@@ -4563,7 +4463,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 */
 	private @Nullable Map<String, Object> observed(@Nonnull EngineContext.Conversation conversation, @Nonnull AgentAnswer answer) {
 		Map<String, Object> result = result(answer);
-		if ((result != null) && result.containsKey(Observations.FIELDS)) {
+		if ((result != null) && result.containsKey(AgentToolNames.FIELDS_KEY)) {
 			conversation.observed(c(result), result);
 		}
 		return result;
@@ -4576,7 +4476,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 * @return the conversation's {@code c}; never {@code null}
 	 */
 	private static @Nonnull String c(@Nonnull Map<String, Object> observation) {
-		return (String) Objects.requireNonNull(observation.get(Observations.C), "The observation has no c");
+		return (String) Objects.requireNonNull(observation.get(AgentToolNames.CONVERSATION_KEY), "The observation has no c");
 	}
 
 	/**
@@ -4587,7 +4487,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 */
 	private static @Nonnull Map<String, Object> conversationArguments(@Nonnull EngineContext.Conversation conversation) {
 		Map<String, Object> result = new LinkedHashMap<>();
-		result.put(Observations.C, conversation.c());
+		result.put(AgentToolNames.CONVERSATION_KEY, conversation.c());
 		return result;
 	}
 
@@ -4616,7 +4516,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		if (result == null) {
 			texts.add(Objects.requireNonNull(answer.message()));
 			Map<String, Object> detail = answer.detail();
-			Object messages = (detail == null) ? null : detail.get(Observations.MESSAGES);
+			Object messages = (detail == null) ? null : detail.get(AgentToolNames.MESSAGES_KEY);
 			if (messages instanceof List<?> list) {
 				for (Object text : (List<Object>) list) {
 					texts.add(String.valueOf(text));
@@ -4648,10 +4548,10 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 */
 	private static @Nonnull List<String> errorMessages(@Nonnull Map<String, Object> observation) {
 		List<String> result = new ArrayList<>();
-		for (Map<String, Object> message : Observations.list(observation, Observations.MESSAGES)) {
-			Object severity = message.get(Observations.SEVERITY);
+		for (Map<String, Object> message : Observations.list(observation, AgentToolNames.MESSAGES_KEY)) {
+			Object severity = message.get(AgentToolNames.SEVERITY_KEY);
 			if ((severity != null) && ERRORS.contains(severity)) {
-				result.add(String.valueOf(message.get(Observations.SUMMARY)));
+				result.add(String.valueOf(message.get(AgentToolNames.SUMMARY_KEY)));
 			}
 		}
 		return result;
@@ -4677,10 +4577,10 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	private static @Nonnull String describeAnswer(@Nonnull AgentAnswer answer) {
 		Map<String, Object> result = answer.result();
 		if (result != null) {
-			return "it answered with the messages " + Observations.list(result, Observations.MESSAGES);
+			return "it answered with the messages " + Observations.list(result, AgentToolNames.MESSAGES_KEY);
 		}
 		Map<String, Object> detail = answer.detail();
-		Object messages = (detail == null) ? null : detail.get(Observations.MESSAGES);
+		Object messages = (detail == null) ? null : detail.get(AgentToolNames.MESSAGES_KEY);
 		return answer.code() + ": " + answer.message() + ((messages == null) ? "" : " " + messages);
 	}
 
@@ -4772,8 +4672,8 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 */
 	private @Nonnull EngineContext editContextFor(@Nonnull Map<String, Object> observation) {
 		PushEditContext push = new PushEditContext();
-		push.setModuleName((String) observation.get(Observations.MODULE));
-		push.setDocumentName((String) observation.get(Observations.DOCUMENT));
+		push.setModuleName((String) observation.get(AgentToolNames.MODULE_KEY));
+		push.setDocumentName((String) observation.get(AgentToolNames.DOCUMENT_KEY));
 		return newContext(push, new EngineContext());
 	}
 
@@ -4789,7 +4689,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 */
 	private void closed(@Nonnull EngineContext.Conversation conversation, @Nonnull AgentAnswer answer) {
 		Map<String, Object> result = answer.result();
-		if ((result == null) || (! result.containsKey(Observations.C))) {
+		if ((result == null) || (! result.containsKey(AgentToolNames.CONVERSATION_KEY))) {
 			popConversation(conversation);
 			return;
 		}
@@ -4800,7 +4700,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 			throw new IllegalStateException("The engine went back to the record below, but no context shows it");
 		}
 		goesOn.observed(c(result), goesOn.observation());
-		observed(goesOn, call(OBSERVE, conversationArguments(goesOn)));
+		observed(goesOn, call(AgentToolNames.OBSERVE, conversationArguments(goesOn)));
 		lastAnswer = answer;
 	}
 
@@ -4849,8 +4749,8 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		 * @return the column, or {@code null} if the grid has none with the binding
 		 */
 		@Nullable Map<String, Object> column(@Nonnull Map<String, Object> observation, @Nonnull String binding) {
-			Map<String, Object> shownGrid = Observations.entry(observation, Observations.GRIDS, Observations.BINDING, grid());
-			return (shownGrid == null) ? null : Observations.entry(shownGrid, "columns", Observations.BINDING, binding);
+			Map<String, Object> shownGrid = Observations.entry(observation, AgentToolNames.GRIDS_KEY, AgentToolNames.BINDING_KEY, grid());
+			return (shownGrid == null) ? null : Observations.entry(shownGrid, "columns", AgentToolNames.BINDING_KEY, binding);
 		}
 
 		/**
@@ -4865,11 +4765,11 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		@Nullable Object value(@Nonnull Map<String, Object> observation, @Nonnull String binding) {
 			String gridBinding = grid();
 			String rowId = bizId();
-			Map<String, Object> row = Observations.entry(Observations.dataGrid(observation, gridBinding), Observations.ROWS, Observations.BIZ_ID, rowId);
+			Map<String, Object> row = Observations.entry(Observations.dataGrid(observation, gridBinding), AgentToolNames.ROWS_KEY, Bean.DOCUMENT_ID, rowId);
 			if (row == null) {
 				throw new IllegalStateException("[" + gridBinding + "] no longer shows the row " + rowId);
 			}
-			Object values = row.get(Observations.VALUES);
+			Object values = row.get(AgentToolNames.VALUES_KEY);
 			return (values instanceof Map<?, ?> map) ? ((Map<String, Object>) map).get(binding) : null;
 		}
 	}

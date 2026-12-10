@@ -73,7 +73,7 @@ import util.TestDialogs;
  * Drives the kitchen sink's dialogs fixture through the agent service with the request-based dialogs, as the agent
  * service runs over MCP: each of its server-side questions (once, twice, yes or no, on save, on delete, on a rerender,
  * from a change handler, from a grid's remove and a zoom out) is refused {@value AgentRefusal#QUESTION_PENDING} with
- * the question, keeps nothing of the call's transaction, and is answered by the agent ({@value AgentTools#ANSWER}) or the person
+ * the question, keeps nothing of the call's transaction, and is answered by the agent ({@value AgentToolNames#ANSWER}) or the person
  * ({@link org.skyve.agent.AgentService#answer}), which runs the call again with the outcome the browser gives; while it
  * waits, the conversation refuses every call that would change it; an answer for another question, conversation or
  * call, an expired, used or cancelled question, or a code that is not one of its buttons is refused, and a request's
@@ -267,16 +267,16 @@ class AgentQuestionH2Test extends AbstractSkyveTest {
 		Map<String, Object> answered = ok(answer(conversation, question, OK));
 		assertAnswerSchema(answered);
 
-		assertAll(() -> assertEquals(List.of(question.get(AgentTools.ID_KEY), question.get(AgentTools.TITLE_KEY), question.get(AgentTools.MESSAGE_KEY),
-												question.get(AgentTools.BUTTONS_KEY), question.get(AgentTools.ABORTS_KEY), List.of(OK)),
+		assertAll(() -> assertEquals(List.of(question.get(AgentToolNames.ID_KEY), question.get(AgentToolNames.TITLE_KEY), question.get(AgentToolNames.MESSAGE_KEY),
+												question.get(AgentToolNames.BUTTONS_KEY), question.get(AgentToolNames.ABORTS_KEY), List.of(OK)),
 										List.of(typed.id(), typed.title(), typed.message(), typed.buttons(), typed.aborts(), typed.goingOn())),
 					() -> assertEquals(question, question(again, false)),
 					() -> assertNull(again.question(), "a call refused because a question waits did not ask it"),
-					() -> assertEquals(List.of(OK, CANCEL), question.get(AgentTools.BUTTONS_KEY)),
-					() -> assertEquals(List.of(CANCEL), question.get(AgentTools.ABORTS_KEY)),
-					() -> assertEquals("Ask once: Carry on with Ask once?", question.get(AgentTools.MESSAGE_KEY)),
-					() -> assertTrue(((String) question.get(AgentTools.TITLE_KEY)).startsWith("Dialogs Fixture"), question.toString()),
-					() -> assertFalse(((String) question.get(AgentTools.ID_KEY)).isBlank()),
+					() -> assertEquals(List.of(OK, CANCEL), question.get(AgentToolNames.BUTTONS_KEY)),
+					() -> assertEquals(List.of(CANCEL), question.get(AgentToolNames.ABORTS_KEY)),
+					() -> assertEquals("Ask once: Carry on with Ask once?", question.get(AgentToolNames.MESSAGE_KEY)),
+					() -> assertTrue(((String) question.get(AgentToolNames.TITLE_KEY)).startsWith("Dialogs Fixture"), question.toString()),
+					() -> assertFalse(((String) question.get(AgentToolNames.ID_KEY)).isBlank()),
 					() -> assertEquals(question, waiting.get(AgentRefusal.PENDING_QUESTION_KEY)),
 					() -> assertNull(value(waiting, OUTCOME), "nothing of the call is kept"),
 					() -> assertEquals("Ask once answered OK", value(answered, OUTCOME)),
@@ -291,34 +291,34 @@ class AgentQuestionH2Test extends AbstractSkyveTest {
 	@Test
 	void askTwiceAsksAgainOnItsReplayWithEveryAnswerSoFar() {
 		String conversation = client.conversation(DIALOGS_FIXTURE);
-		AgentAnswer asked = client.call(AgentTools.ACTION, args(conversation, AgentTools.NAME_KEY, "AskTwice", AgentTools.CONFIRMED_KEY, Boolean.TRUE));
+		AgentAnswer asked = client.call(AgentToolNames.ACTION, args(conversation, AgentToolNames.NAME_KEY, "AskTwice", AgentToolNames.CONFIRMED_KEY, Boolean.TRUE));
 		Map<String, Object> first = question(asked, true);
 		Map<String, Object> second = question(answer(conversation, first, "NO"), true);
 		Map<String, Object> answered = ok(answer(conversation, second, OK));
 
-		assertAll(() -> assertEquals(List.of("YES", "NO"), first.get(AgentTools.BUTTONS_KEY)),
-					() -> assertNull(first.get(AgentTools.ABORTS_KEY), "neither button ends the call"),
-					() -> assertEquals("Ask twice: You answered NO to the first question. Carry on?", second.get(AgentTools.MESSAGE_KEY)),
-					() -> assertNotEquals(first.get(AgentTools.ID_KEY), second.get(AgentTools.ID_KEY)),
+		assertAll(() -> assertEquals(List.of("YES", "NO"), first.get(AgentToolNames.BUTTONS_KEY)),
+					() -> assertNull(first.get(AgentToolNames.ABORTS_KEY), "neither button ends the call"),
+					() -> assertEquals("Ask twice: You answered NO to the first question. Carry on?", second.get(AgentToolNames.MESSAGE_KEY)),
+					() -> assertNotEquals(first.get(AgentToolNames.ID_KEY), second.get(AgentToolNames.ID_KEY)),
 					() -> assertEquals("Ask twice answered NO then OK", value(answered, OUTCOME)),
 					() -> assertEquals("Ask twice answered NO then OK", savedOutcome(answered)));
 	}
 
 	/**
-	 * A question the {@value AgentTools#ANSWER} tool's replay asks (Ask Twice's second) is answered by the person, the
-	 * transport retrying that {@value AgentTools#ANSWER} call: the question is bound to the {@value AgentTools#ANSWER}
+	 * A question the {@value AgentToolNames#ANSWER} tool's replay asks (Ask Twice's second) is answered by the person, the
+	 * transport retrying that {@value AgentToolNames#ANSWER} call: the question is bound to the {@value AgentToolNames#ANSWER}
 	 * call and its arguments, which is the call the client made.
 	 */
 	@Test
 	void thePersonAnswersAQuestionTheAnswerToolsReplayAsked() {
 		String conversation = client.conversation(DIALOGS_FIXTURE);
-		AgentAnswer asked = client.call(AgentTools.ACTION, args(conversation, AgentTools.NAME_KEY, "AskTwice", AgentTools.CONFIRMED_KEY, Boolean.TRUE));
-		String firstId = (String) question(asked, true).get(AgentTools.ID_KEY);
-		Map<String, Object> answerArguments = args(conversation, AgentTools.ID_KEY, firstId, AgentTools.CODE_KEY, "NO");
-		String secondId = (String) question(client.call(AgentTools.ANSWER, answerArguments), true).get(AgentTools.ID_KEY);
-		AgentAnswer asTheAsker = client.personAnswers(secondId, OK, AgentTools.ACTION,
-														args(conversation, AgentTools.NAME_KEY, "AskTwice", AgentTools.CONFIRMED_KEY, Boolean.TRUE));
-		Map<String, Object> answered = ok(client.personAnswers(secondId, OK, AgentTools.ANSWER, answerArguments));
+		AgentAnswer asked = client.call(AgentToolNames.ACTION, args(conversation, AgentToolNames.NAME_KEY, "AskTwice", AgentToolNames.CONFIRMED_KEY, Boolean.TRUE));
+		String firstId = (String) question(asked, true).get(AgentToolNames.ID_KEY);
+		Map<String, Object> answerArguments = args(conversation, AgentToolNames.ID_KEY, firstId, AgentToolNames.CODE_KEY, "NO");
+		String secondId = (String) question(client.call(AgentToolNames.ANSWER, answerArguments), true).get(AgentToolNames.ID_KEY);
+		AgentAnswer asTheAsker = client.personAnswers(secondId, OK, AgentToolNames.ACTION,
+														args(conversation, AgentToolNames.NAME_KEY, "AskTwice", AgentToolNames.CONFIRMED_KEY, Boolean.TRUE));
+		Map<String, Object> answered = ok(client.personAnswers(secondId, OK, AgentToolNames.ANSWER, answerArguments));
 
 		assertAll(() -> assertRefused(asTheAsker, EXPIRED),
 					() -> assertEquals("Ask twice answered NO then OK", value(answered, OUTCOME)));
@@ -326,7 +326,7 @@ class AgentQuestionH2Test extends AbstractSkyveTest {
 
 	/**
 	 * A call that asks, answered by the agent, whose replay then reaches an action tagged {@code human} only at run
-	 * time (D1): the answer is held for the person, bound to the {@value AgentTools#ANSWER} call; the agent cannot
+	 * time (D1): the answer is held for the person, bound to the {@value AgentToolNames#ANSWER} call; the agent cannot
 	 * repeat the used-up answer; the person's confirmation runs the replay with the answer, which is not asked again.
 	 * The asking handler runs three times: to ask, on the answer's replay up to the hold, and on the confirmed replay.
 	 */
@@ -341,12 +341,12 @@ class AgentQuestionH2Test extends AbstractSkyveTest {
 			return new ServerSideActionResult<>(notCreated((AgentGridFixture) bean));
 		});
 		String conversation = client.conversation(GRID_FIXTURE);
-		String questionId = (String) question(client.call(AgentTools.SET, lockAndName(conversation)), true).get(AgentTools.ID_KEY);
+		String questionId = (String) question(client.call(AgentToolNames.SET, lockAndName(conversation)), true).get(AgentToolNames.ID_KEY);
 		AgentAnswer held = client.answer(conversation, questionId, OK);
 		AgentConfirmation confirmation = Objects.requireNonNull(held.confirmation(), () -> "held: " + held.code() + ' ' + held.message());
 		AgentAnswer repeated = client.answer(conversation, questionId, OK);
-		Map<String, Object> answerArguments = args(conversation, AgentTools.ID_KEY, questionId, AgentTools.CODE_KEY, OK);
-		Map<String, Object> confirmed = ok(client.confirm(confirmation.id(), AgentTools.ANSWER, answerArguments));
+		Map<String, Object> answerArguments = args(conversation, AgentToolNames.ID_KEY, questionId, AgentToolNames.CODE_KEY, OK);
+		Map<String, Object> confirmed = ok(client.confirm(confirmation.id(), AgentToolNames.ANSWER, answerArguments));
 
 		assertAll(() -> assertRefused(held, AgentRefusal.HUMAN_CONFIRMATION_REQUIRED),
 					() -> assertRefused(repeated, EXPIRED),
@@ -370,7 +370,7 @@ class AgentQuestionH2Test extends AbstractSkyveTest {
 			return new ServerSideActionResult<>(notCreated((AgentGridFixture) bean));
 		});
 		String conversation = client.conversation(GRID_FIXTURE);
-		String failure = loud(() -> client.call(AgentTools.SET, lockAndName(conversation)));
+		String failure = loud(() -> client.call(AgentToolNames.SET, lockAndName(conversation)));
 		assertTrue(failure.contains("cacheConversationAndCycleTransaction"), failure);
 	}
 
@@ -392,21 +392,21 @@ class AgentQuestionH2Test extends AbstractSkyveTest {
 	@Test
 	void aSaveOrOkWhosePreSaveAsksSavesOnceAnswered() {
 		String saving = client.setOk(client.conversation(DIALOGS_FIXTURE), ASK_ON_SAVE, Boolean.TRUE);
-		Map<String, Object> question = question(client.call(AgentTools.SAVE, args(saving)), true);
+		Map<String, Object> question = question(client.call(AgentToolNames.SAVE, args(saving)), true);
 		Map<String, Object> notSaved = ok(client.observe(saving));
 		Map<String, Object> saved = ok(answer(saving, question, OK));
 
 		String okaying = client.setOk(client.conversation(DIALOGS_FIXTURE), ASK_ON_SAVE, Boolean.TRUE);
-		Map<String, Object> okQuestion = question(client.call(AgentTools.OK, args(okaying)), true);
+		Map<String, Object> okQuestion = question(client.call(AgentToolNames.OK, args(okaying)), true);
 		Map<String, Object> okayed = ok(answer(okaying, okQuestion, OK));
 		AgentAnswer ended = client.observe(okaying);
 		assertAnswerSchema(okayed);
 
-		assertAll(() -> assertEquals("Save: Save this dialogs fixture?", question.get(AgentTools.MESSAGE_KEY)),
-					() -> assertEquals(Boolean.FALSE, notSaved.get(AgentTools.PERSISTED_KEY)),
-					() -> assertEquals(Boolean.TRUE, saved.get(AgentTools.PERSISTED_KEY)),
+		assertAll(() -> assertEquals("Save: Save this dialogs fixture?", question.get(AgentToolNames.MESSAGE_KEY)),
+					() -> assertEquals(Boolean.FALSE, notSaved.get(AgentToolNames.PERSISTED_KEY)),
+					() -> assertEquals(Boolean.TRUE, saved.get(AgentToolNames.PERSISTED_KEY)),
 					() -> assertEquals("preSave answered OK", stored(bizId(saved)).getOutcome()),
-					() -> assertEquals(Boolean.TRUE, okayed.get(AgentTools.SAVED_KEY)),
+					() -> assertEquals(Boolean.TRUE, okayed.get(AgentToolNames.SAVED_KEY)),
 					() -> assertEquals("preSave answered OK", stored((String) okayed.get(Bean.DOCUMENT_ID)).getOutcome()),
 					() -> assertRefused(ended, AgentRefusal.CONVERSATION_ENDED));
 	}
@@ -428,10 +428,10 @@ class AgentQuestionH2Test extends AbstractSkyveTest {
 		boolean storedWhileAsked = exists(bizId);
 		Map<String, Object> saved = ok(answer(saving, saveQuestion, OK));
 
-		assertAll(() -> assertEquals("Ask wrapped: Carry on with Ask wrapped?", wrapped.get(AgentTools.MESSAGE_KEY)),
+		assertAll(() -> assertEquals("Ask wrapped: Carry on with Ask wrapped?", wrapped.get(AgentToolNames.MESSAGE_KEY)),
 					() -> assertEquals("Ask wrapped answered OK", value(unwrapped, OUTCOME)),
 					() -> assertFalse(storedWhileAsked, "the save before the question was rolled back"),
-					() -> assertEquals(Boolean.TRUE, saved.get(AgentTools.PERSISTED_KEY)),
+					() -> assertEquals(Boolean.TRUE, saved.get(AgentToolNames.PERSISTED_KEY)),
 					() -> assertTrue(exists(bizId), "saved once answered"));
 	}
 
@@ -444,17 +444,17 @@ class AgentQuestionH2Test extends AbstractSkyveTest {
 	void aDeleteIsHeldFirstThenItsPreDeleteAsks() {
 		String bizId = savedFixture(true).getBizId();
 		String conversation = c(ok(client.open(open(KITCHEN_SINK, DIALOGS_FIXTURE, bizId))));
-		Map<String, Object> arguments = args(conversation, AgentTools.CONFIRMED_KEY, Boolean.TRUE);
-		AgentAnswer held = client.call(AgentTools.DELETE, arguments);
+		Map<String, Object> arguments = args(conversation, AgentToolNames.CONFIRMED_KEY, Boolean.TRUE);
+		AgentAnswer held = client.call(AgentToolNames.DELETE, arguments);
 		AgentConfirmation confirmation = Objects.requireNonNull(held.confirmation(), "the person is asked first");
 		Map<String, Object> question = question(client.confirm(confirmation.id(), arguments), true);
 		boolean storedWhileAsked = exists(bizId);
 		Map<String, Object> deleted = ok(answer(conversation, question, OK));
 		assertAnswerSchema(deleted);
 
-		assertAll(() -> assertEquals("Delete: Delete this dialogs fixture?", question.get(AgentTools.MESSAGE_KEY)),
+		assertAll(() -> assertEquals("Delete: Delete this dialogs fixture?", question.get(AgentToolNames.MESSAGE_KEY)),
 					() -> assertTrue(storedWhileAsked, "nothing is deleted while the question waits"),
-					() -> assertEquals(Boolean.TRUE, deleted.get(AgentTools.DELETED_KEY)),
+					() -> assertEquals(Boolean.TRUE, deleted.get(AgentToolNames.DELETED_KEY)),
 					() -> assertFalse(exists(bizId)));
 	}
 
@@ -478,12 +478,12 @@ class AgentQuestionH2Test extends AbstractSkyveTest {
 			}
 		});
 		String conversation = client.conversation(DIALOGS_FIXTURE);
-		Map<String, Object> arguments = args(conversation, AgentTools.NAME_KEY, ASK_ONCE);
+		Map<String, Object> arguments = args(conversation, AgentToolNames.NAME_KEY, ASK_ONCE);
 		AgentConfirmation confirmation = Objects.requireNonNull(client.action(conversation, ASK_ONCE).confirmation(), "the person is asked first");
-		Map<String, Object> question = question(client.confirm(confirmation.id(), AgentTools.ACTION, arguments), true);
+		Map<String, Object> question = question(client.confirm(confirmation.id(), AgentToolNames.ACTION, arguments), true);
 		Map<String, Object> answered = ok(answer(conversation, question, OK));
 
-		assertAll(() -> assertEquals("Human: Carry on?", question.get(AgentTools.MESSAGE_KEY)),
+		assertAll(() -> assertEquals("Human: Carry on?", question.get(AgentToolNames.MESSAGE_KEY)),
 					() -> assertEquals("human answered OK", value(answered, OUTCOME)));
 	}
 
@@ -495,19 +495,19 @@ class AgentQuestionH2Test extends AbstractSkyveTest {
 	void thePersonAnswersByRetryingTheCallThatAsked() {
 		String bizId = savedFixture(true).getBizId();
 		String conversation = c(ok(client.open(open(KITCHEN_SINK, DIALOGS_FIXTURE, bizId))));
-		Map<String, Object> arguments = args(conversation, AgentTools.CONFIRMED_KEY, Boolean.TRUE);
-		AgentConfirmation confirmation = Objects.requireNonNull(client.call(AgentTools.DELETE, arguments).confirmation());
+		Map<String, Object> arguments = args(conversation, AgentToolNames.CONFIRMED_KEY, Boolean.TRUE);
+		AgentConfirmation confirmation = Objects.requireNonNull(client.call(AgentToolNames.DELETE, arguments).confirmation());
 		Map<String, Object> question = question(client.confirm(confirmation.id(), arguments), true);
-		String questionId = (String) question.get(AgentTools.ID_KEY);
-		AgentAnswer otherArguments = client.personAnswers(questionId, OK, AgentTools.DELETE, args(conversation));
-		AgentAnswer otherTool = client.personAnswers(questionId, OK, AgentTools.SAVE, arguments);
-		AgentAnswer endingButton = client.personAnswers(questionId, CANCEL, AgentTools.DELETE, arguments);
-		Map<String, Object> deleted = ok(client.personAnswers(questionId, OK, AgentTools.DELETE, arguments));
+		String questionId = (String) question.get(AgentToolNames.ID_KEY);
+		AgentAnswer otherArguments = client.personAnswers(questionId, OK, AgentToolNames.DELETE, args(conversation));
+		AgentAnswer otherTool = client.personAnswers(questionId, OK, AgentToolNames.SAVE, arguments);
+		AgentAnswer endingButton = client.personAnswers(questionId, CANCEL, AgentToolNames.DELETE, arguments);
+		Map<String, Object> deleted = ok(client.personAnswers(questionId, OK, AgentToolNames.DELETE, arguments));
 
 		assertAll(() -> assertRefused(otherArguments, EXPIRED),
 					() -> assertRefused(otherTool, EXPIRED),
 					() -> assertRefused(endingButton, AgentRefusal.BAD_REQUEST),
-					() -> assertEquals(Boolean.TRUE, deleted.get(AgentTools.DELETED_KEY)),
+					() -> assertEquals(Boolean.TRUE, deleted.get(AgentToolNames.DELETED_KEY)),
 					() -> assertFalse(exists(bizId)));
 	}
 
@@ -517,11 +517,11 @@ class AgentQuestionH2Test extends AbstractSkyveTest {
 	@Test
 	void thePersonsDeclineRunsNothing() {
 		String conversation = client.conversation(DIALOGS_FIXTURE);
-		Map<String, Object> arguments = args(conversation, AgentTools.NAME_KEY, ASK_ONCE);
-		Map<String, Object> question = question(client.call(AgentTools.ACTION, arguments), true);
-		String questionId = (String) question.get(AgentTools.ID_KEY);
-		Map<String, Object> declined = ok(client.personAnswers(questionId, null, AgentTools.ACTION, arguments));
-		AgentAnswer again = client.personAnswers(questionId, OK, AgentTools.ACTION, arguments);
+		Map<String, Object> arguments = args(conversation, AgentToolNames.NAME_KEY, ASK_ONCE);
+		Map<String, Object> question = question(client.call(AgentToolNames.ACTION, arguments), true);
+		String questionId = (String) question.get(AgentToolNames.ID_KEY);
+		Map<String, Object> declined = ok(client.personAnswers(questionId, null, AgentToolNames.ACTION, arguments));
+		AgentAnswer again = client.personAnswers(questionId, OK, AgentToolNames.ACTION, arguments);
 		Map<String, Object> carriesOn = ok(client.set(conversation, ASK_ON_SAVE, Boolean.FALSE));
 
 		assertAll(() -> assertNull(value(declined, OUTCOME)),
@@ -543,11 +543,11 @@ class AgentQuestionH2Test extends AbstractSkyveTest {
 		Map<String, Object> handler = question(client.set(conversation, ACTION_TEXT, "Go"), true);
 		Map<String, Object> handled = ok(answer(conversation, handler, OK));
 
-		assertAll(() -> assertEquals("Text changed: You changed the text to Hello. Carry on?", rerender.get(AgentTools.MESSAGE_KEY)),
-					() -> assertNull(notSet.get(AgentTools.VALUE_KEY)),
+		assertAll(() -> assertEquals("Text changed: You changed the text to Hello. Carry on?", rerender.get(AgentToolNames.MESSAGE_KEY)),
+					() -> assertNull(notSet.get(AgentToolNames.VALUE_KEY)),
 					() -> assertEquals("Hello", value(set, TEXT)),
 					() -> assertEquals("Text change to Hello answered OK", value(set, OUTCOME)),
-					() -> assertEquals("Ask once: Carry on with Ask once?", handler.get(AgentTools.MESSAGE_KEY)),
+					() -> assertEquals("Ask once: Carry on with Ask once?", handler.get(AgentToolNames.MESSAGE_KEY)),
 					() -> assertEquals("Go", value(handled, ACTION_TEXT)),
 					() -> assertEquals("Ask once answered OK", value(handled, OUTCOME)));
 	}
@@ -565,7 +565,7 @@ class AgentQuestionH2Test extends AbstractSkyveTest {
 
 		assertAll(() -> assertNull(value(cancelled, OUTCOME)),
 					() -> assertNull(cancelled.get(AgentRefusal.PENDING_QUESTION_KEY)),
-					() -> assertNotEquals(question.get(AgentTools.ID_KEY), askedAgain.get(AgentTools.ID_KEY)));
+					() -> assertNotEquals(question.get(AgentToolNames.ID_KEY), askedAgain.get(AgentToolNames.ID_KEY)));
 	}
 
 	/**
@@ -582,18 +582,18 @@ class AgentQuestionH2Test extends AbstractSkyveTest {
 		List<AgentAnswer> refused = new ArrayList<>();
 		refused.add(client.set(conversation, TEXT, "Changed"));
 		refused.add(client.action(conversation, "AskYesNo"));
-		refused.add(client.call(AgentTools.SAVE, args(conversation)));
-		refused.add(client.call(AgentTools.OK, args(conversation)));
-		refused.add(client.call(AgentTools.DELETE, args(conversation, AgentTools.CONFIRMED_KEY, Boolean.TRUE)));
-		refused.add(client.call(AgentTools.ZOOM_IN, args(conversation, AgentTools.BINDING_KEY, ROWS, AgentTools.ROW_KEY, row)));
-		refused.add(client.call(AgentTools.ZOOM_OUT, args(conversation)));
-		refused.add(client.call(AgentTools.ADD, args(conversation, AgentTools.BINDING_KEY, ROWS)));
-		refused.add(client.call(AgentTools.REMOVE, args(conversation, AgentTools.BINDING_KEY, ROWS, AgentTools.ROW_KEY, row)));
-		refused.add(client.call(AgentTools.SELECT, args(conversation, AgentTools.BINDING_KEY, ROWS, AgentTools.ROW_KEY, row)));
+		refused.add(client.call(AgentToolNames.SAVE, args(conversation)));
+		refused.add(client.call(AgentToolNames.OK, args(conversation)));
+		refused.add(client.call(AgentToolNames.DELETE, args(conversation, AgentToolNames.CONFIRMED_KEY, Boolean.TRUE)));
+		refused.add(client.call(AgentToolNames.ZOOM_IN, args(conversation, AgentToolNames.BINDING_KEY, ROWS, AgentToolNames.ROW_KEY, row)));
+		refused.add(client.call(AgentToolNames.ZOOM_OUT, args(conversation)));
+		refused.add(client.call(AgentToolNames.ADD, args(conversation, AgentToolNames.BINDING_KEY, ROWS)));
+		refused.add(client.call(AgentToolNames.REMOVE, args(conversation, AgentToolNames.BINDING_KEY, ROWS, AgentToolNames.ROW_KEY, row)));
+		refused.add(client.call(AgentToolNames.SELECT, args(conversation, AgentToolNames.BINDING_KEY, ROWS, AgentToolNames.ROW_KEY, row)));
 		Map<String, Object> observed = ok(client.observe(conversation));
 		AgentAnswer got = client.get(conversation, TEXT);
-		AgentAnswer rows = client.call(AgentTools.ROWS, args(conversation, AgentTools.BINDING_KEY, ROWS));
-		AgentAnswer found = client.call(AgentTools.FIND, args(conversation, AgentTools.BINDING_KEY, TEXT));
+		AgentAnswer rows = client.call(AgentToolNames.ROWS, args(conversation, AgentToolNames.BINDING_KEY, ROWS));
+		AgentAnswer found = client.call(AgentToolNames.FIND, args(conversation, AgentToolNames.BINDING_KEY, TEXT));
 		Map<String, Object> answered = ok(answer(conversation, question, OK));
 
 		List<Executable> checks = new ArrayList<>();
@@ -604,7 +604,7 @@ class AgentQuestionH2Test extends AbstractSkyveTest {
 		checks.add(() -> assertNull(got.code(), got.message()));
 		checks.add(() -> assertNull(rows.code(), rows.message()));
 		checks.add(() -> assertNotEquals(PENDING, found.code(), found.message()));
-		checks.add(() -> assertEquals(Boolean.TRUE, observed.get(AgentTools.PERSISTED_KEY), "nothing was deleted"));
+		checks.add(() -> assertEquals(Boolean.TRUE, observed.get(AgentToolNames.PERSISTED_KEY), "nothing was deleted"));
 		checks.add(() -> assertNull(value(answered, TEXT), "nothing was set"));
 		checks.add(() -> assertEquals("Ask once answered OK", value(answered, OUTCOME)));
 		assertAll(checks);
@@ -619,18 +619,18 @@ class AgentQuestionH2Test extends AbstractSkyveTest {
 	void anAnswerMustBeForTheWaitingQuestion() {
 		String conversation = client.conversation(DIALOGS_FIXTURE);
 		Map<String, Object> question = question(client.action(conversation, ASK_ONCE), true);
-		String questionId = (String) question.get(AgentTools.ID_KEY);
+		String questionId = (String) question.get(AgentToolNames.ID_KEY);
 		String other = client.conversation(DIALOGS_FIXTURE);
 		Map<String, Object> otherQuestion = question(client.action(other, ASK_ONCE), true);
 		AgentAnswer wrongId = client.answer(conversation, "not-the-id", OK);
-		AgentAnswer otherConversations = client.answer(conversation, (String) otherQuestion.get(AgentTools.ID_KEY), OK);
+		AgentAnswer otherConversations = client.answer(conversation, (String) otherQuestion.get(AgentToolNames.ID_KEY), OK);
 		AgentAnswer notAButton = client.answer(conversation, questionId, "YES");
 		Map<String, Object> stillWaiting = ok(client.observe(conversation));
 		ok(client.answer(conversation, questionId, OK));
 		AgentAnswer twice = client.answer(conversation, questionId, OK);
 
 		String expiring = client.conversation(DIALOGS_FIXTURE);
-		String expiringId = (String) question(client.action(expiring, ASK_ONCE), true).get(AgentTools.ID_KEY);
+		String expiringId = (String) question(client.action(expiring, ASK_ONCE), true).get(AgentToolNames.ID_KEY);
 		rewrite(expiring, pending -> new PendingQuestion(pending.id(), pending.tool(), pending.digest(), pending.bizId(), pending.bizLock(),
 															System.currentTimeMillis() - 1L, pending.replay(), pending.operations(), pending.asked()));
 		AgentAnswer expired = client.answer(expiring, expiringId, OK);
@@ -638,19 +638,19 @@ class AgentQuestionH2Test extends AbstractSkyveTest {
 		Map<String, Object> runsAgain = ok(client.set(expiring, ASK_ON_SAVE, Boolean.FALSE));
 
 		String locked = client.conversation(DIALOGS_FIXTURE);
-		String lockedId = (String) question(client.action(locked, ASK_ONCE), true).get(AgentTools.ID_KEY);
+		String lockedId = (String) question(client.action(locked, ASK_ONCE), true).get(AgentToolNames.ID_KEY);
 		rewrite(locked, pending -> new PendingQuestion(pending.id(), pending.tool(), pending.digest(), "another record", pending.bizLock(),
 														pending.expires(), pending.replay(), pending.operations(), pending.asked()));
 		AgentAnswer anotherRecord = client.answer(locked, lockedId, OK);
 		String relocked = client.conversation(DIALOGS_FIXTURE);
-		String relockedId = (String) question(client.action(relocked, ASK_ONCE), true).get(AgentTools.ID_KEY);
+		String relockedId = (String) question(client.action(relocked, ASK_ONCE), true).get(AgentToolNames.ID_KEY);
 		rewrite(relocked, pending -> new PendingQuestion(pending.id(), pending.tool(), pending.digest(), pending.bizId(), "another lock",
 															pending.expires(), pending.replay(), pending.operations(), pending.asked()));
 		AgentAnswer anotherLock = client.answer(relocked, relockedId, OK);
 
 		String cancelled = client.conversation(DIALOGS_FIXTURE);
-		String cancelledId = (String) question(client.action(cancelled, ASK_ONCE), true).get(AgentTools.ID_KEY);
-		ok(client.call(AgentTools.CANCEL, args(cancelled)));
+		String cancelledId = (String) question(client.action(cancelled, ASK_ONCE), true).get(AgentToolNames.ID_KEY);
+		ok(client.call(AgentToolNames.CANCEL, args(cancelled)));
 		AgentAnswer afterCancel = client.answer(cancelled, cancelledId, OK);
 
 		assertAll(() -> assertRefused(wrongId, EXPIRED),
@@ -675,11 +675,11 @@ class AgentQuestionH2Test extends AbstractSkyveTest {
 	void aQuestionIsBoundToItsAgent() {
 		AgentConversationClient sameUser = new AgentConversationClient(u, agentUser);
 		String conversation = client.conversation(DIALOGS_FIXTURE);
-		Map<String, Object> arguments = args(conversation, AgentTools.NAME_KEY, ASK_ONCE);
-		Map<String, Object> question = question(client.call(AgentTools.ACTION, arguments), true);
-		String questionId = (String) question.get(AgentTools.ID_KEY);
+		Map<String, Object> arguments = args(conversation, AgentToolNames.NAME_KEY, ASK_ONCE);
+		Map<String, Object> question = question(client.call(AgentToolNames.ACTION, arguments), true);
+		String questionId = (String) question.get(AgentToolNames.ID_KEY);
 		AgentAnswer byTool = sameUser.answer(conversation, questionId, OK);
-		AgentAnswer byRetry = sameUser.personAnswers(questionId, OK, AgentTools.ACTION, arguments);
+		AgentAnswer byRetry = sameUser.personAnswers(questionId, OK, AgentToolNames.ACTION, arguments);
 		Map<String, Object> own = ok(answer(conversation, question, OK));
 
 		assertAll(() -> assertRefused(byTool, EXPIRED),
@@ -757,19 +757,19 @@ class AgentQuestionH2Test extends AbstractSkyveTest {
 		DialogsFixture fixture = savedFixture(false);
 		String row = fixture.getRows().get(0).getBizId();
 		String conversation = c(ok(client.open(open(KITCHEN_SINK, DIALOGS_FIXTURE, fixture.getBizId()))));
-		Map<String, Object> removeQuestion = question(client.call(AgentTools.REMOVE, args(conversation, AgentTools.BINDING_KEY, ROWS, AgentTools.ROW_KEY, row)), true);
+		Map<String, Object> removeQuestion = question(client.call(AgentToolNames.REMOVE, args(conversation, AgentToolNames.BINDING_KEY, ROWS, AgentToolNames.ROW_KEY, row)), true);
 		int rowsWhileAsked = rows(ok(client.observe(conversation)));
 		Map<String, Object> removed = ok(answer(conversation, removeQuestion, OK));
 
-		String zoomed = client.setOk(c(ok(client.call(AgentTools.ADD, args(c(removed), AgentTools.BINDING_KEY, ROWS)))), NAME, "Added");
-		Map<String, Object> zoomOutQuestion = question(client.call(AgentTools.ZOOM_OUT, args(zoomed)), true);
+		String zoomed = client.setOk(c(ok(client.call(AgentToolNames.ADD, args(c(removed), AgentToolNames.BINDING_KEY, ROWS)))), NAME, "Added");
+		Map<String, Object> zoomOutQuestion = question(client.call(AgentToolNames.ZOOM_OUT, args(zoomed)), true);
 		Map<String, Object> stillZoomed = ok(client.observe(zoomed));
 		Map<String, Object> zoomedOut = ok(answer(zoomed, zoomOutQuestion, OK));
 
 		AgentFixtures.substituteView(c, KITCHEN_SINK, DIALOGS_FIXTURE, SELECT_VIEW);
 		String root = c(zoomedOut);
 		String added = bizId(rowOf(zoomedOut));
-		Map<String, Object> selectQuestion = question(client.call(AgentTools.SELECT, args(root, AgentTools.BINDING_KEY, ROWS, AgentTools.ROW_KEY, added)), true);
+		Map<String, Object> selectQuestion = question(client.call(AgentToolNames.SELECT, args(root, AgentToolNames.BINDING_KEY, ROWS, AgentToolNames.ROW_KEY, added)), true);
 		Map<String, Object> selected = ok(answer(root, selectQuestion, OK));
 
 		AgentFixtures.substituteBizlet(ROW_DOCUMENT, new Bizlet<DialogsFixtureRow>() {
@@ -782,22 +782,22 @@ class AgentQuestionH2Test extends AbstractSkyveTest {
 				return bean;
 			}
 		});
-		Map<String, Object> addQuestion = question(client.call(AgentTools.ADD, args(c(selected), AgentTools.BINDING_KEY, ROWS)), true);
+		Map<String, Object> addQuestion = question(client.call(AgentToolNames.ADD, args(c(selected), AgentToolNames.BINDING_KEY, ROWS)), true);
 		Map<String, Object> addedAgain = ok(answer(c(selected), addQuestion, OK));
 
-		assertAll(() -> assertEquals("Remove: Remove this row?", removeQuestion.get(AgentTools.MESSAGE_KEY)),
+		assertAll(() -> assertEquals("Remove: Remove this row?", removeQuestion.get(AgentToolNames.MESSAGE_KEY)),
 					() -> assertEquals(1, rowsWhileAsked, "the row is kept while the question waits"),
 					() -> assertEquals(0, rows(removed)),
-					() -> assertEquals("ZoomOut: ZoomOut this row?", zoomOutQuestion.get(AgentTools.MESSAGE_KEY)),
-					() -> assertTrue(((String) zoomOutQuestion.get(AgentTools.TITLE_KEY)).startsWith("Dialogs Fixture Row"), zoomOutQuestion.toString()),
-					() -> assertNotNull(stillZoomed.get(AgentTools.ZOOM_KEY), "still zoomed into the row"),
+					() -> assertEquals("ZoomOut: ZoomOut this row?", zoomOutQuestion.get(AgentToolNames.MESSAGE_KEY)),
+					() -> assertTrue(((String) zoomOutQuestion.get(AgentToolNames.TITLE_KEY)).startsWith("Dialogs Fixture Row"), zoomOutQuestion.toString()),
+					() -> assertNotNull(stillZoomed.get(AgentToolNames.ZOOM_KEY), "still zoomed into the row"),
 					() -> assertEquals("Added", value(stillZoomed, NAME)),
-					() -> assertNull(zoomedOut.get(AgentTools.ZOOM_KEY), "zoomed out once answered"),
+					() -> assertNull(zoomedOut.get(AgentToolNames.ZOOM_KEY), "zoomed out once answered"),
 					() -> assertEquals(1, rows(zoomedOut)),
-					() -> assertEquals("Ask once: Carry on with Ask once?", selectQuestion.get(AgentTools.MESSAGE_KEY)),
+					() -> assertEquals("Ask once: Carry on with Ask once?", selectQuestion.get(AgentToolNames.MESSAGE_KEY)),
 					() -> assertEquals("Ask once answered OK", value(selected, OUTCOME)),
-					() -> assertEquals("Add: Add a row?", addQuestion.get(AgentTools.MESSAGE_KEY)),
-					() -> assertNotNull(addedAgain.get(AgentTools.ZOOM_KEY), "zoomed into the new row once answered"));
+					() -> assertEquals("Add: Add a row?", addQuestion.get(AgentToolNames.MESSAGE_KEY)),
+					() -> assertNotNull(addedAgain.get(AgentToolNames.ZOOM_KEY), "zoomed into the new row once answered"));
 	}
 
 	/**
@@ -840,7 +840,7 @@ class AgentQuestionH2Test extends AbstractSkyveTest {
 				}
 			}
 		});
-		String postRenderOfOk = loud(() -> client.call(AgentTools.OK, args(okaying)));
+		String postRenderOfOk = loud(() -> client.call(AgentToolNames.OK, args(okaying)));
 		AgentFixtures.substituteBizlet(DIALOGS_FIXTURE, new Bizlet<DialogsFixture>() {
 			@Override
 			public DialogsFixture newInstance(DialogsFixture bean) throws Exception {
@@ -870,7 +870,7 @@ class AgentQuestionH2Test extends AbstractSkyveTest {
 				return List.of();
 			}
 		});
-		String observed = loud(() -> client.call(AgentTools.ADD, args(conversation, AgentTools.BINDING_KEY, "inlineGrid")));
+		String observed = loud(() -> client.call(AgentToolNames.ADD, args(conversation, AgentToolNames.BINDING_KEY, "inlineGrid")));
 		assertTrue(observed.contains("AgentQuestionH2Test.observed"), observed);
 	}
 
@@ -881,7 +881,7 @@ class AgentQuestionH2Test extends AbstractSkyveTest {
 	 */
 	@Test
 	void aQuestionAsAListGridOpensANewRecordFailsLoudly() {
-		String saved = c(ok(client.call(AgentTools.SAVE,
+		String saved = c(ok(client.call(AgentToolNames.SAVE,
 										args(client.setOk(client.conversation(GRID_FIXTURE),
 															AgentGridFixture.namePropertyName,
 															"Lists categories")))));
@@ -892,7 +892,7 @@ class AgentQuestionH2Test extends AbstractSkyveTest {
 				return bean;
 			}
 		});
-		String opened = loud(() -> client.call(AgentTools.ADD, args(saved, AgentTools.BINDING_KEY, LISTED_CATEGORIES)));
+		String opened = loud(() -> client.call(AgentToolNames.ADD, args(saved, AgentToolNames.BINDING_KEY, LISTED_CATEGORIES)));
 		assertTrue(opened.contains("AgentQuestionH2Test.opened"), opened);
 	}
 
@@ -911,9 +911,9 @@ class AgentQuestionH2Test extends AbstractSkyveTest {
 	 */
 	private static Map<String, Object> lockAndName(String conversation) {
 		return args(conversation,
-					AgentTools.VALUES_KEY,
-					List.of(Map.of(AgentTools.BINDING_KEY, AgentGridFixture.lockRowsPropertyName, AgentTools.VALUE_KEY, Boolean.TRUE),
-							Map.of(AgentTools.BINDING_KEY, AgentGridFixture.namePropertyName, AgentTools.VALUE_KEY, "Recreated")));
+					AgentToolNames.VALUES_KEY,
+					List.of(Map.of(AgentToolNames.BINDING_KEY, AgentGridFixture.lockRowsPropertyName, AgentToolNames.VALUE_KEY, Boolean.TRUE),
+							Map.of(AgentToolNames.BINDING_KEY, AgentGridFixture.namePropertyName, AgentToolNames.VALUE_KEY, "Recreated")));
 	}
 
 	/**
@@ -934,18 +934,18 @@ class AgentQuestionH2Test extends AbstractSkyveTest {
 	}
 
 	/**
-	 * Asserts a result the {@value AgentTools#ANSWER} tool returned is valid by its own output schema: an observation,
+	 * Asserts a result the {@value AgentToolNames#ANSWER} tool returned is valid by its own output schema: an observation,
 	 * or a replayed ok's or delete's result.
 	 */
 	private static void assertAnswerSchema(Map<String, Object> result) {
-		AgentSchemas.assertValid(result, Objects.requireNonNull(AgentTools.tool(AgentTools.ANSWER)).outputSchema(), AgentTools.ANSWER);
+		AgentSchemas.assertValid(result, Objects.requireNonNull(AgentTools.tool(AgentToolNames.ANSWER)).outputSchema(), AgentToolNames.ANSWER);
 	}
 
 	/**
 	 * Answers a question as the agent.
 	 */
 	private AgentAnswer answer(String conversation, Map<String, Object> question, String code) {
-		return client.answer(conversation, (String) question.get(AgentTools.ID_KEY), code);
+		return client.answer(conversation, (String) question.get(AgentToolNames.ID_KEY), code);
 	}
 
 	/**
@@ -962,7 +962,7 @@ class AgentQuestionH2Test extends AbstractSkyveTest {
 	 * Saves the conversation of an observation through the agent and returns the stored outcome.
 	 */
 	private String savedOutcome(Map<String, Object> observation) {
-		return stored(bizId(ok(client.call(AgentTools.SAVE, args(c(observation)))))).getOutcome();
+		return stored(bizId(ok(client.call(AgentToolNames.SAVE, args(c(observation)))))).getOutcome();
 	}
 
 	/**
@@ -1004,22 +1004,22 @@ class AgentQuestionH2Test extends AbstractSkyveTest {
 	 * Returns how many rows an observation's rows grid shows.
 	 */
 	private static int rows(Map<String, Object> observation) {
-		return AgentFixtures.list(grid(observation), AgentTools.ROWS_KEY).size();
+		return AgentFixtures.list(grid(observation), AgentToolNames.ROWS_KEY).size();
 	}
 
 	/**
 	 * Returns the first row of an observation's rows grid.
 	 */
 	private static Map<String, Object> rowOf(Map<String, Object> observation) {
-		return AgentFixtures.list(grid(observation), AgentTools.ROWS_KEY).get(0);
+		return AgentFixtures.list(grid(observation), AgentToolNames.ROWS_KEY).get(0);
 	}
 
 	/**
 	 * Returns an observation's rows grid.
 	 */
 	private static Map<String, Object> grid(Map<String, Object> observation) {
-		for (Map<String, Object> grid : AgentFixtures.list(observation, AgentTools.GRIDS_KEY)) {
-			if (ROWS.equals(grid.get(AgentTools.BINDING_KEY))) {
+		for (Map<String, Object> grid : AgentFixtures.list(observation, AgentToolNames.GRIDS_KEY)) {
+			if (ROWS.equals(grid.get(AgentToolNames.BINDING_KEY))) {
 				return grid;
 			}
 		}

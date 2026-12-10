@@ -48,7 +48,7 @@ import modules.test.AbstractSkyveTest;
  * The widgets 2b adds to what an agent can use, on the kitchen sink's fixtures: a list or check membership is set to
  * a list of bizIds its candidates give (a lookup value's list), in the given order for an ordered collection, and
  * refused one they do not give; a geometry is set and read as WKT through its converter, and malformed WKT refused; and
- * blurbs, labels, links and progress bars are shown in the observation's {@value AgentTools#DISPLAY_KEY}, as plain
+ * blurbs, labels, links and progress bars are shown in the observation's {@value AgentToolNames#DISPLAY_KEY}, as plain
  * text, and refused to {@code set}.
  */
 @SuppressWarnings("java:S5960") // assertions are test-only
@@ -105,11 +105,11 @@ class AgentWidgetsH2Test extends AbstractSkyveTest {
 		AgentAnswer notOffered = members(c(set), LIST_MEMBERSHIP, List.of(first, stranger));
 		AgentAnswer twice = members(c(set), LIST_MEMBERSHIP, List.of(first, first));
 		AgentAnswer scalar = client.set(c(set), LIST_MEMBERSHIP, first);
-		AgentAnswer both = client.call(AgentTools.SET, args(c(set), AgentTools.BINDING_KEY, LIST_MEMBERSHIP, AgentTools.VALUE_KEY, first,
-															AgentTools.MEMBERS_KEY, List.of(first)));
+		AgentAnswer both = client.call(AgentToolNames.SET, args(c(set), AgentToolNames.BINDING_KEY, LIST_MEMBERSHIP, AgentToolNames.VALUE_KEY, first,
+															AgentToolNames.MEMBERS_KEY, List.of(first)));
 		AgentAnswer got = client.get(c(set), LIST_MEMBERSHIP);
-		AgentAnswer notABizId = client.call(AgentTools.SET, args(c(set), AgentTools.BINDING_KEY, LIST_MEMBERSHIP, AgentTools.MEMBERS_KEY, List.of(Long.valueOf(1))));
-		AgentAnswer notAList = client.call(AgentTools.SET, args(c(set), AgentTools.BINDING_KEY, LIST_MEMBERSHIP, AgentTools.MEMBERS_KEY, first));
+		AgentAnswer notABizId = client.call(AgentToolNames.SET, args(c(set), AgentToolNames.BINDING_KEY, LIST_MEMBERSHIP, AgentToolNames.MEMBERS_KEY, List.of(Long.valueOf(1))));
+		AgentAnswer notAList = client.call(AgentToolNames.SET, args(c(set), AgentToolNames.BINDING_KEY, LIST_MEMBERSHIP, AgentToolNames.MEMBERS_KEY, first));
 		Map<String, Object> unchanged = ok(client.observe(c(set)));
 		Map<String, Object> emptied = ok(members(c(set), LIST_MEMBERSHIP, List.of()));
 		Map<String, Object> checked = ok(members(c(emptied), CHECK_MEMBERSHIP, List.of(second)));
@@ -118,10 +118,10 @@ class AgentWidgetsH2Test extends AbstractSkyveTest {
 		Map<String, Object> membership = field(set, LIST_MEMBERSHIP);
 		assertNotNull(membership, LIST_MEMBERSHIP);
 		List<Object> options = codes(membership);
-		assertAll(() -> assertEquals(List.of(first, second), membership.get(AgentTools.MEMBERS_KEY)),
-					() -> assertEquals("collection", membership.get(AgentTools.TYPE_KEY)),
-					() -> assertFalse(membership.containsKey(AgentTools.VALUE_KEY), "members, not a value"),
-					() -> assertTrue(options.contains(first) || Boolean.TRUE.equals(membership.get(AgentTools.OPTIONS_TRUNCATED_KEY)), options.toString()),
+		assertAll(() -> assertEquals(List.of(first, second), membership.get(AgentToolNames.MEMBERS_KEY)),
+					() -> assertEquals("collection", membership.get(AgentToolNames.TYPE_KEY)),
+					() -> assertFalse(membership.containsKey(AgentToolNames.VALUE_KEY), "members, not a value"),
+					() -> assertTrue(options.contains(first) || Boolean.TRUE.equals(membership.get(AgentToolNames.OPTIONS_TRUNCATED_KEY)), options.toString()),
 					() -> assertFalse(options.contains(stranger), "not a candidate"),
 					() -> assertRefused(notOffered, AgentRefusal.NOT_OFFERED),
 					() -> assertRefused(twice, AgentRefusal.TYPE_MISMATCH),
@@ -130,10 +130,10 @@ class AgentWidgetsH2Test extends AbstractSkyveTest {
 					() -> assertRefused(got, AgentRefusal.UNSUPPORTED),
 					() -> assertRefused(notABizId, AgentRefusal.BAD_REQUEST),
 					() -> assertRefused(notAList, AgentRefusal.BAD_REQUEST),
-					() -> assertEquals(List.of(first, second), field(unchanged, LIST_MEMBERSHIP).get(AgentTools.MEMBERS_KEY)),
-					() -> assertEquals(List.of(), field(emptied, LIST_MEMBERSHIP).get(AgentTools.MEMBERS_KEY)),
-					() -> assertEquals(List.of(second), field(checked, CHECK_MEMBERSHIP).get(AgentTools.MEMBERS_KEY)),
-					() -> assertEquals(List.of(), field(cleared, CHECK_MEMBERSHIP).get(AgentTools.MEMBERS_KEY), "a null value clears it"));
+					() -> assertEquals(List.of(first, second), field(unchanged, LIST_MEMBERSHIP).get(AgentToolNames.MEMBERS_KEY)),
+					() -> assertEquals(List.of(), field(emptied, LIST_MEMBERSHIP).get(AgentToolNames.MEMBERS_KEY)),
+					() -> assertEquals(List.of(second), field(checked, CHECK_MEMBERSHIP).get(AgentToolNames.MEMBERS_KEY)),
+					() -> assertEquals(List.of(), field(cleared, CHECK_MEMBERSHIP).get(AgentToolNames.MEMBERS_KEY), "a null value clears it"));
 	}
 
 	/**
@@ -161,9 +161,9 @@ class AgentWidgetsH2Test extends AbstractSkyveTest {
 
 		Map<String, Object> membership = field(observed, LIST_MEMBERSHIP);
 		assertNotNull(membership, LIST_MEMBERSHIP);
-		assertAll(() -> assertEquals(List.of(first), membership.get(AgentTools.MEMBERS_KEY)),
-					() -> assertEquals(List.of(), membership.get(AgentTools.OPTIONS_KEY), "no candidates"),
-					() -> assertEquals(List.of(), field(kept, LIST_MEMBERSHIP).get(AgentTools.MEMBERS_KEY), "a removal needs no candidate"),
+		assertAll(() -> assertEquals(List.of(first), membership.get(AgentToolNames.MEMBERS_KEY)),
+					() -> assertEquals(List.of(), membership.get(AgentToolNames.OPTIONS_KEY), "no candidates"),
+					() -> assertEquals(List.of(), field(kept, LIST_MEMBERSHIP).get(AgentToolNames.MEMBERS_KEY), "a removal needs no candidate"),
 					() -> assertRefused(added, AgentRefusal.SECURITY),
 					() -> assertRefused(lookup, AgentRefusal.SECURITY));
 	}
@@ -184,10 +184,10 @@ class AgentWidgetsH2Test extends AbstractSkyveTest {
 		String unordered = client.conversation(CONDITIONS);
 		Map<String, Object> kept = ok(members(c(ok(members(unordered, LIST_MEMBERSHIP, List.of(second, first)))), LIST_MEMBERSHIP,
 												List.of(third, first, second)));
-		assertAll(() -> assertEquals(List.of(second, first), field(given, OrderedGridFixture.membersPropertyName).get(AgentTools.MEMBERS_KEY)),
-					() -> assertEquals(List.of(first, third, second), field(reordered, OrderedGridFixture.membersPropertyName).get(AgentTools.MEMBERS_KEY)),
-					() -> assertEquals(List.of(third), field(shortened, OrderedGridFixture.membersPropertyName).get(AgentTools.MEMBERS_KEY), "those after it removed"),
-					() -> assertEquals(List.of(second, first, third), field(kept, LIST_MEMBERSHIP).get(AgentTools.MEMBERS_KEY)));
+		assertAll(() -> assertEquals(List.of(second, first), field(given, OrderedGridFixture.membersPropertyName).get(AgentToolNames.MEMBERS_KEY)),
+					() -> assertEquals(List.of(first, third, second), field(reordered, OrderedGridFixture.membersPropertyName).get(AgentToolNames.MEMBERS_KEY)),
+					() -> assertEquals(List.of(third), field(shortened, OrderedGridFixture.membersPropertyName).get(AgentToolNames.MEMBERS_KEY), "those after it removed"),
+					() -> assertEquals(List.of(second, first, third), field(kept, LIST_MEMBERSHIP).get(AgentToolNames.MEMBERS_KEY)));
 	}
 
 	/**
@@ -206,9 +206,9 @@ class AgentWidgetsH2Test extends AbstractSkyveTest {
 		Map<String, Object> unchanged = ok(client.observe(c(shape)));
 		Map<String, Object> cleared = ok(client.set(c(shape), GEOMETRY, null));
 		assertAll(() -> assertEquals("POINT (1 2)", value(point, GEOMETRY)),
-					() -> assertEquals("geometry", field(point, GEOMETRY).get(AgentTools.TYPE_KEY)),
+					() -> assertEquals("geometry", field(point, GEOMETRY).get(AgentToolNames.TYPE_KEY)),
 					() -> assertEquals(polygon, value(shape, GEOMETRY)),
-					() -> assertEquals(polygon, got.get(AgentTools.VALUE_KEY)),
+					() -> assertEquals(polygon, got.get(AgentToolNames.VALUE_KEY)),
 					() -> assertRefused(malformed, AgentRefusal.TYPE_MISMATCH),
 					() -> assertRefused(number, AgentRefusal.TYPE_MISMATCH),
 					() -> assertEquals(polygon, value(unchanged, GEOMETRY)),
@@ -262,8 +262,8 @@ class AgentWidgetsH2Test extends AbstractSkyveTest {
 			AgentConversationClient administrator = new AgentConversationClient(u, agentUser(AGENT_USER, SECURITY_ADMINISTRATOR));
 			Map<String, Object> observed = ok(administrator.open(AgentConversationClient.open("admin", "User", null)));
 			List<Object> bindings = new ArrayList<>();
-			for (Map<String, Object> display : list(observed, AgentTools.DISPLAY_KEY)) {
-				bindings.add(display.get(AgentTools.BINDING_KEY));
+			for (Map<String, Object> display : list(observed, AgentToolNames.DISPLAY_KEY)) {
+				bindings.add(display.get(AgentToolNames.BINDING_KEY));
 			}
 			assertEquals(List.of("userName"), bindings);
 		}
@@ -284,18 +284,18 @@ class AgentWidgetsH2Test extends AbstractSkyveTest {
 		AgentAnswer set = client.set(conversation, PROGRESS_BAR, Integer.valueOf(5));
 		Map<String, Object> hidden = ok(client.set(conversation, ConditionsFixture.showPropertyName, Boolean.FALSE));
 
-		List<Map<String, Object>> displays = list(observed, AgentTools.DISPLAY_KEY);
+		List<Map<String, Object>> displays = list(observed, AgentToolNames.DISPLAY_KEY);
 		List<Object> kinds = new ArrayList<>();
 		for (Map<String, Object> display : displays) {
-			kinds.add(display.get(AgentTools.KIND_KEY));
+			kinds.add(display.get(AgentToolNames.KIND_KEY));
 		}
 		Map<String, Object> progress = display(displays, PROGRESS_BAR);
-		Object hiddenDisplays = hidden.get(AgentTools.DISPLAY_KEY);
+		Object hiddenDisplays = hidden.get(AgentToolNames.DISPLAY_KEY);
 		assertAll(() -> assertTrue(shows(displays, "blurb", "blurb"), displays.toString()),
 					() -> assertTrue(shows(displays, "label", "label"), displays.toString()),
 					() -> assertTrue(shows(displays, "link", "link"), displays.toString()),
 					() -> assertTrue(kinds.contains("progressBar"), kinds.toString()),
-					() -> assertEquals("", progress.get(AgentTools.TEXT_KEY), "no value"),
+					() -> assertEquals("", progress.get(AgentToolNames.TEXT_KEY), "no value"),
 					() -> assertNull(field(observed, PROGRESS_BAR), "not a field"),
 					() -> assertRefused(set, "disabled"),
 					() -> assertTrue(set.message().contains("progressBar"), set.message()),
@@ -314,14 +314,14 @@ class AgentWidgetsH2Test extends AbstractSkyveTest {
 
 	/** Sets a membership's members. */
 	private AgentAnswer members(String conversation, String binding, List<String> members) {
-		return client.call(AgentTools.SET, args(conversation, AgentTools.BINDING_KEY, binding, AgentTools.MEMBERS_KEY, members));
+		return client.call(AgentToolNames.SET, args(conversation, AgentToolNames.BINDING_KEY, binding, AgentToolNames.MEMBERS_KEY, members));
 	}
 
 	/** Returns the codes of a field's options. */
 	private static List<Object> codes(Map<String, Object> field) {
 		List<Object> result = new ArrayList<>();
-		for (Map<String, Object> option : list(field, AgentTools.OPTIONS_KEY)) {
-			result.add(option.get(AgentTools.CODE_KEY));
+		for (Map<String, Object> option : list(field, AgentToolNames.OPTIONS_KEY)) {
+			result.add(option.get(AgentToolNames.CODE_KEY));
 		}
 		return result;
 	}
@@ -329,8 +329,8 @@ class AgentWidgetsH2Test extends AbstractSkyveTest {
 	/** Indicates whether a display entry of a kind, with no binding, shows a text. */
 	private static boolean shows(List<Map<String, Object>> displays, String kind, String text) {
 		for (Map<String, Object> display : displays) {
-			if (kind.equals(display.get(AgentTools.KIND_KEY)) && text.equals(display.get(AgentTools.TEXT_KEY)) &&
-					(! display.containsKey(AgentTools.BINDING_KEY))) {
+			if (kind.equals(display.get(AgentToolNames.KIND_KEY)) && text.equals(display.get(AgentToolNames.TEXT_KEY)) &&
+					(! display.containsKey(AgentToolNames.BINDING_KEY))) {
 				return true;
 			}
 		}
@@ -340,7 +340,7 @@ class AgentWidgetsH2Test extends AbstractSkyveTest {
 	/** Returns the display entry of a binding, which must be listed. */
 	private static Map<String, Object> display(List<Map<String, Object>> displays, String binding) {
 		for (Map<String, Object> display : displays) {
-			if (binding.equals(display.get(AgentTools.BINDING_KEY))) {
+			if (binding.equals(display.get(AgentToolNames.BINDING_KEY))) {
 				return display;
 			}
 		}

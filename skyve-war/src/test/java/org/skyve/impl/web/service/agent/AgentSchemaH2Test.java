@@ -15,6 +15,7 @@ import static org.skyve.impl.web.service.agent.AgentFixtures.user;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 import org.junit.jupiter.api.Test;
@@ -57,8 +58,8 @@ class AgentSchemaH2Test extends AbstractH2TestTruncate {
 		}
 		assertAll(() -> assertEquals(4, AgentTools.tools(dev).size(), "the read tools"),
 					() -> assertEquals(23, tools.size(), "the read and conversation tools"),
-					() -> assertEquals(List.of(AgentTools.ATTACH, AgentTools.DOWNLOAD),
-										tools.stream().map(AgentTool::name).filter(n -> n.equals(AgentTools.ATTACH) || n.equals(AgentTools.DOWNLOAD)).toList(),
+					() -> assertEquals(List.of(AgentToolNames.ATTACH, AgentToolNames.DOWNLOAD),
+										tools.stream().map(AgentTool::name).filter(n -> n.equals(AgentToolNames.ATTACH) || n.equals(AgentToolNames.DOWNLOAD)).toList(),
 										"the content tools"));
 		assertAll(checks);
 	}
@@ -72,10 +73,10 @@ class AgentSchemaH2Test extends AbstractH2TestTruncate {
 		Map<String, Object> listAttributes = Map.of("module", KITCHENSINK, "document", LIST_ATTRIBUTES);
 
 		// result() checks each answer against its tool's output schema
-		Map<String, Object> system = result(dev, AgentTools.DESCRIBE_SYSTEM, Map.of());
-		Map<String, Object> document = result(dev, AgentTools.DESCRIBE_DOCUMENT, listAttributes);
-		Map<String, Object> search = result(dev, AgentTools.SEARCH_METADATA, Map.of("text", "list"));
-		Map<String, Object> query = result(dev, AgentTools.QUERY, listAttributes);
+		Map<String, Object> system = result(dev, AgentToolNames.DESCRIBE_SYSTEM, Map.of());
+		Map<String, Object> document = result(dev, AgentToolNames.DESCRIBE_DOCUMENT, listAttributes);
+		Map<String, Object> search = result(dev, AgentToolNames.SEARCH_METADATA, Map.of("text", "list"));
+		Map<String, Object> query = result(dev, AgentToolNames.QUERY, listAttributes);
 
 		Map<String, Object> kitchensink = list(system, "modules").stream().filter(module -> KITCHENSINK.equals(module.get("name"))).findFirst().orElseThrow();
 		assertAll(() -> assertFalse(list(system, "modules").isEmpty()),
@@ -89,7 +90,7 @@ class AgentSchemaH2Test extends AbstractH2TestTruncate {
 
 	@Test
 	void noCallerCanChangeASchema() {
-		AgentTool tool = AgentTools.tool(AgentTools.QUERY);
+		AgentTool tool = AgentTools.tool(AgentToolNames.QUERY);
 		Map<String, Object> input = (tool == null) ? Map.of() : tool.inputSchema();
 		Map<?, ?> properties = (Map<?, ?>) input.get("properties");
 		Map<?, ?> filter = (Map<?, ?>) properties.get("filter");
@@ -99,5 +100,26 @@ class AgentSchemaH2Test extends AbstractH2TestTruncate {
 					() -> assertThrows(UnsupportedOperationException.class, () -> properties.remove("module")),
 					() -> assertThrows(UnsupportedOperationException.class, filter::clear),
 					() -> assertThrows(UnsupportedOperationException.class, required::clear));
+	}
+
+	/**
+	 * An agent is told that a filter's notEquals also lists the rows with no value, as the list grids do: by the query
+	 * and rows tools' descriptions, and by both filters' operator.
+	 */
+	@Test
+	void theFilterSaysWhatNotEqualsLists() {
+		String note = "notEquals also lists the rows with no value, as the list grids do; add a notNull term to leave them out.";
+		List<Executable> checks = new ArrayList<>();
+		for (String name : List.of(AgentToolNames.QUERY, AgentToolNames.ROWS)) {
+			AgentTool tool = Objects.requireNonNull(AgentTools.tool(name), name);
+			String description = tool.description();
+			Map<?, ?> properties = (Map<?, ?>) tool.inputSchema().get("properties");
+			Map<?, ?> filter = (Map<?, ?>) properties.get(AgentToolNames.FILTER_KEY);
+			Map<?, ?> term = (Map<?, ?>) filter.get("items");
+			Map<?, ?> op = (Map<?, ?>) ((Map<?, ?>) term.get("properties")).get(AgentToolNames.OP_KEY);
+			checks.add(() -> assertTrue(description.contains(note), name + ": " + description));
+			checks.add(() -> assertEquals(note, op.get("description"), name + "'s filter operator"));
+		}
+		assertAll(checks);
 	}
 }

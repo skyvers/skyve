@@ -141,8 +141,8 @@ class AgentContentTest {
 	@Test
 	@SuppressWarnings("static-method") // JUnit test methods are instance methods
 	void attachsBase64IsAsLongAsAFileAtTheContentLimit() {
-		Map<?, ?> properties = (Map<?, ?>) Objects.requireNonNull(AgentTools.tool(AgentTools.ATTACH)).inputSchema().get("properties");
-		Map<?, ?> base64 = (Map<?, ?>) properties.get(AgentTools.BASE64_KEY);
+		Map<?, ?> properties = (Map<?, ?>) Objects.requireNonNull(AgentTools.tool(AgentToolNames.ATTACH)).inputSchema().get("properties");
+		Map<?, ?> base64 = (Map<?, ?>) properties.get(AgentToolNames.BASE64_KEY);
 		assertEquals(Integer.valueOf((int) AgentContent.maximumAttachBase64Length()), base64.get("maxLength"));
 	}
 

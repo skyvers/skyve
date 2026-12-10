@@ -1262,8 +1262,8 @@ flowchart LR
   user, a user with no agent role and one who must change their password. A `write` token's principal holds both
   scopes. It marks the user with who is acting (`User.getActedBy()`), which `RDBMSAuditInterceptor` writes to
   `ADM_Audit.actedBy`, and `SuperUser(User)` keeps. Each authenticated request counts once against a limit of
-  requests a minute per user, all of the user's tokens together (`skyve.json`'s `agent.requestsPerMinute`, 120 by
-  default, in `UtilImpl.AGENT_REQUESTS_PER_MINUTE`; in memory, per node; over it, `authenticate` throws
+  `agent.requestsPerMinute` requests a minute per user (`skyve.json`, 120 by default), all of the user's tokens
+  together (in `UtilImpl.AGENT_REQUESTS_PER_MINUTE`; in memory, per node; over it, `authenticate` throws
   `AgentRateLimitException`, which `/mcp` answers 429 with `Retry-After`). Each call is checked against the token's scope, run with the user as the persistence's
   user, and logged once; Skyve's `SecurityException`, `ConversationEndedException` and validation messages are
   answered as refusals (`security`, `conversationEnded`, `invalid` with the messages as text).
@@ -1282,7 +1282,9 @@ flowchart LR
   a cell of an inline grid by `grid` and `row`), `get`, `action`, `find`, `save`, `ok`, `cancel` and `delete`, the
   grid and zoom tools `rows`, `select`, `add`, `remove`, `zoomIn` and `zoomOut`, `answer`, and the file tools `attach`
   and `download`, defined with their JSON schemas in
-  `AgentTools` and run by `ConversationEngine` (skyve-web, package-private). The engine drives a view as a browser
+  `AgentTools` and run by `ConversationEngine` (skyve-web, package-private). The tools' names, argument and answer keys
+  and limits are the public `AgentToolNames`, which the SAIL engine executor and its endpoints use too, so a client
+  cannot keep a stale copy. The engine drives a view as a browser
   would, with the view as the guard: `ViewGuard` (skyve-core) records what the view shows, hides and disables, with each
   field's label, help and group titles; `ActionAvailability.directOffer` decides which actions the view offers, and
   which of them it shows but disables (a toolbar action in the action panel, or a button in a visible container, that

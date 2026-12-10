@@ -3,77 +3,19 @@ package org.skyve.sail.engine;
 import java.util.List;
 import java.util.Map;
 
+import org.skyve.domain.Bean;
+import org.skyve.impl.web.service.agent.AgentToolNames;
+
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 
 /**
  * Reads the agent engine's observation as an MCP client reads it (maps, lists and scalars): its fields, actions, grids
- * and zoom path, and a grid's rows. The keys are the agent tools' contract (phase 1b's observation, and phase 2a's
- * {@code zoom} and {@code grids}).
+ * and zoom path, and a grid's rows. The keys are the agent tools' contract ({@link AgentToolNames}).
  */
 final class Observations {
-	/** The key of a conversation's {@code c}. */
-	static final String C = "c";
-	/** The key of an observation's fields. */
-	static final String FIELDS = "fields";
-	/** The key of an observation's actions. */
-	static final String ACTIONS = "actions";
-	/** The key of an observation's grids. */
-	static final String GRIDS = "grids";
-	/** The key of an observation's zoom path, outermost first; absent at the root. */
-	static final String ZOOM = "zoom";
-	/** The key of an observation's messages. */
-	static final String MESSAGES = "messages";
-	/** The key of a field's, column's or data grid's binding. */
-	static final String BINDING = "binding";
-	/** The key of an action's name, or a list grid's name. */
-	static final String NAME = "name";
-	/** The key of an action's confirmation text. */
-	static final String CONFIRM = "confirm";
-	/** The key of a field's options. */
-	static final String OPTIONS = "options";
-	/** The key of an option's code. */
-	static final String CODE = "code";
-	/** The key of an option's description, or a lookup's description of its value. */
-	static final String DESCRIPTION = "description";
-	/** The key of a lookup field's query or model. */
-	static final String LOOKUP = "lookup";
-	/** The key of a value. */
-	static final String VALUE = "value";
-	/** The key of a membership's members, a list of bizIds. */
-	static final String MEMBERS = "members";
-	/** The key of a grid's or a page's rows. */
-	static final String ROWS = "rows";
-	/** The key of a row's values. */
-	static final String VALUES = "values";
-	/** The key of a row's bizId. */
-	static final String BIZ_ID = "bizId";
-	/** The conversation an observation's conversation was opened from, by a list grid's zoom or add. */
-	static final String OPENED_FROM = "openedFrom";
-	/** How many rows a grid has, of which its observation shows a page. */
-	static final String TOTAL = "total";
-	/** Whether a page of query or find rows has more after it. */
-	static final String MORE = "more";
-	/** A query row's business key. */
-	static final String BIZ_KEY = "bizKey";
-	/** The key of a list grid's query. */
-	static final String QUERY = "query";
-	/** The key of a list grid's model. */
-	static final String MODEL = "model";
-	/** The key of whether a data grid edits its rows in place. */
-	static final String INLINE = "inline";
-	/** The key of whether a grid has more rows than it shows. */
-	static final String TRUNCATED = "truncated";
-	/** The key of a message's severity. */
-	static final String SEVERITY = "severity";
-	/** The key of a message's text. */
-	static final String SUMMARY = "summary";
-	/** The key of the document of an observation. */
-	static final String DOCUMENT = "document";
-	/** The key of the module of an observation. */
-	static final String MODULE = "module";
-	/** The keys of a row's description: a grid row's {@value #DESCRIPTION}, or a query row's {@value #BIZ_KEY}. */
-	private static final List<String> DESCRIBED_BY = List.of(DESCRIPTION, BIZ_KEY);
+	/** The keys of a row's description: a grid row's {@value AgentToolNames#DESCRIPTION_KEY}, or a query row's {@value Bean#BIZ_KEY}. */
+	private static final List<String> DESCRIBED_BY = List.of(AgentToolNames.DESCRIPTION_KEY, Bean.BIZ_KEY);
 
 	/** Prevents instances: the reads are static. */
 	private Observations() {
@@ -120,7 +62,7 @@ final class Observations {
 	 * @return the length of its zoom path: 0 at the root
 	 */
 	static int depth(@Nonnull Map<String, Object> observation) {
-		return list(observation, ZOOM).size();
+		return list(observation, AgentToolNames.ZOOM_KEY).size();
 	}
 
 	/**
@@ -132,7 +74,7 @@ final class Observations {
 	 * @throws IllegalStateException if the observation shows no grid with the binding
 	 */
 	static @Nonnull Map<String, Object> dataGrid(@Nonnull Map<String, Object> observation, @Nonnull String binding) {
-		Map<String, Object> result = entry(observation, GRIDS, BINDING, binding);
+		Map<String, Object> result = entry(observation, AgentToolNames.GRIDS_KEY, AgentToolNames.BINDING_KEY, binding);
 		if (result == null) {
 			throw new IllegalStateException("The view shows no data grid [" + binding + "]: it shows " + gridNames(observation));
 		}
@@ -148,9 +90,9 @@ final class Observations {
 	 * @throws IllegalStateException if the observation shows no such grid
 	 */
 	static @Nonnull Map<String, Object> grid(@Nonnull Map<String, Object> observation, @Nonnull String bindingOrName) {
-		Map<String, Object> result = entry(observation, GRIDS, BINDING, bindingOrName);
+		Map<String, Object> result = entry(observation, AgentToolNames.GRIDS_KEY, AgentToolNames.BINDING_KEY, bindingOrName);
 		if (result == null) {
-			result = entry(observation, GRIDS, NAME, bindingOrName);
+			result = entry(observation, AgentToolNames.GRIDS_KEY, AgentToolNames.NAME_KEY, bindingOrName);
 		}
 		if (result == null) {
 			throw new IllegalStateException("The view shows no grid [" + bindingOrName + "]: it shows " + gridNames(observation));
@@ -159,19 +101,19 @@ final class Observations {
 	}
 
 	/**
-	 * Indicates whether there are rows after a page: a grid's {@value #TOTAL} is more than the rows read so far, or a
-	 * page of query or find rows says {@value #MORE}.
+	 * Indicates whether there are rows after a page: a grid's {@value AgentToolNames#TOTAL_KEY} is more than the rows read so far, or a
+	 * page of query or find rows says {@value AgentToolNames#MORE_KEY}.
 	 *
 	 * @param page the grid or the page; never {@code null}
 	 * @param read how many rows have been read so far, this page's included
 	 * @return {@code true} if there are more rows
 	 */
 	static boolean hasMore(@Nonnull Map<String, Object> page, int read) {
-		Object total = page.get(TOTAL);
+		Object total = page.get(AgentToolNames.TOTAL_KEY);
 		if (total instanceof Number number) {
 			return read < number.longValue();
 		}
-		return Boolean.TRUE.equals(page.get(MORE));
+		return Boolean.TRUE.equals(page.get(AgentToolNames.MORE_KEY));
 	}
 
 	/**
@@ -189,12 +131,12 @@ final class Observations {
 													@Nullable String modelName) {
 		Map<String, Object> result = null;
 		if (modelName != null) {
-			result = entry(observation, GRIDS, MODEL, modelName);
+			result = entry(observation, AgentToolNames.GRIDS_KEY, AgentToolNames.MODEL_KEY, modelName);
 		}
 		else if (queryName != null) {
-			result = entry(observation, GRIDS, QUERY, queryName);
+			result = entry(observation, AgentToolNames.GRIDS_KEY, AgentToolNames.QUERY_KEY, queryName);
 			if (result == null) {
-				result = entry(observation, GRIDS, MODEL, queryName);
+				result = entry(observation, AgentToolNames.GRIDS_KEY, AgentToolNames.MODEL_KEY, queryName);
 			}
 		}
 		if (result == null) {
@@ -212,13 +154,13 @@ final class Observations {
 	 */
 	private static @Nonnull String gridNames(@Nonnull Map<String, Object> observation) {
 		StringBuilder result = new StringBuilder(64).append('[');
-		for (Map<String, Object> grid : list(observation, GRIDS)) {
+		for (Map<String, Object> grid : list(observation, AgentToolNames.GRIDS_KEY)) {
 			if (result.length() > 1) {
 				result.append(", ");
 			}
-			Object name = grid.get(BINDING);
+			Object name = grid.get(AgentToolNames.BINDING_KEY);
 			if (name == null) {
-				name = grid.get(NAME);
+				name = grid.get(AgentToolNames.NAME_KEY);
 			}
 			result.append(name);
 		}
@@ -238,12 +180,12 @@ final class Observations {
 	static @Nullable String rowBizId(@Nonnull List<Map<String, Object>> rows, @Nullable Integer row, @Nullable String rowContaining) {
 		if (row != null) {
 			int index = row.intValue();
-			return ((index >= 0) && (index < rows.size())) ? (String) rows.get(index).get(BIZ_ID) : null;
+			return ((index >= 0) && (index < rows.size())) ? (String) rows.get(index).get(Bean.DOCUMENT_ID) : null;
 		}
 		if (rowContaining != null) {
 			for (Map<String, Object> candidate : rows) {
 				if (contains(candidate, rowContaining)) {
-					return (String) candidate.get(BIZ_ID);
+					return (String) candidate.get(Bean.DOCUMENT_ID);
 				}
 			}
 		}
@@ -285,7 +227,7 @@ final class Observations {
 				return true;
 			}
 		}
-		Object values = row.get(VALUES);
+		Object values = row.get(AgentToolNames.VALUES_KEY);
 		if (values instanceof Map<?, ?> map) {
 			for (Object value : ((Map<String, Object>) map).values()) {
 				if ((value != null) && value.toString().contains(text)) {

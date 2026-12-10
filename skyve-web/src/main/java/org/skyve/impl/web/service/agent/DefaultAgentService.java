@@ -81,7 +81,7 @@ import jakarta.annotation.Nullable;
  * are an operation held for the person's confirmation (a delete, or a call reaching an action tagged
  * {@code human}), whose pending confirmation is kept, and an operation whose application code asked a question
  * ({@link org.skyve.dialog.Dialogs#ask}), whose pending question is kept. While a question waits, a call that would
- * change the conversation is refused {@value AgentRefusal#QUESTION_PENDING}; its answer (the {@value AgentTools#ANSWER}
+ * change the conversation is refused {@value AgentRefusal#QUESTION_PENDING}; its answer (the {@value AgentToolNames#ANSWER}
  * tool, or a person's through {@link #answer}) runs the call that asked again with the answers so far set on the
  * request ({@link DialogsProtocol#setAnswers}).
  *
@@ -350,13 +350,13 @@ public class DefaultAgentService implements AgentService {
 		NOTHING,
 		/** A call carrying the person's confirmation of a hold. */
 		CONFIRMATION,
-		/** An answer to a question: the person's, or the {@value AgentTools#ANSWER} tool's. */
+		/** An answer to a question: the person's, or the {@value AgentToolNames#ANSWER} tool's. */
 		QUESTION
 	}
 
 	/**
 	 * Returns what a call replies to, for its refusal: a question, for an answer the person gave or an
-	 * {@value AgentTools#ANSWER} call (which names its question in its arguments); a hold, for a confirmation; or
+	 * {@value AgentToolNames#ANSWER} call (which names its question in its arguments); a hold, for a confirmation; or
 	 * nothing, for any other call.
 	 *
 	 * @param tool the tool called; never {@code null}
@@ -367,7 +367,7 @@ public class DefaultAgentService implements AgentService {
 		if (reply != null) {
 			return reply.question() ? Replying.QUESTION : Replying.CONFIRMATION;
 		}
-		return AgentTools.ANSWER.equals(tool) ? Replying.QUESTION : Replying.NOTHING;
+		return AgentToolNames.ANSWER.equals(tool) ? Replying.QUESTION : Replying.NOTHING;
 	}
 
 	/**
@@ -431,7 +431,7 @@ public class DefaultAgentService implements AgentService {
 	 * Runs a conversation tool on its conversation (see {@link #conversation}); when the operation opens a record in a
 	 * new conversation, as a list grid's zoom or add does unless the grid continues the conversation, then opens it
 	 * (after the first conversation's call has ended, so that the call still holds one connection at a time) and
-	 * answers the new conversation's observation, with {@value AgentTools#OPENED_FROM_KEY} naming the first.
+	 * answers the new conversation's observation, with {@value AgentToolNames#OPENED_FROM_KEY} naming the first.
 	 *
 	 * @param principal the agent; never {@code null}
 	 * @param tool the conversation tool; never {@code null}
@@ -450,8 +450,8 @@ public class DefaultAgentService implements AgentService {
 		if (opening == null) {
 			return first.result();
 		}
-		Map<String, Object> result = conversation(principal, AgentTools.OPEN, arguments, null, opening).result();
-		result.put(AgentTools.OPENED_FROM_KEY, arguments.get(AgentTools.CONVERSATION_KEY));
+		Map<String, Object> result = conversation(principal, AgentToolNames.OPEN, arguments, null, opening).result();
+		result.put(AgentToolNames.OPENED_FROM_KEY, arguments.get(AgentToolNames.CONVERSATION_KEY));
 		return result;
 	}
 
@@ -500,8 +500,8 @@ public class DefaultAgentService implements AgentService {
 													@Nullable Reply reply,
 													@Nullable Opening opening) {
 		String principalKey = principal.key();
-		boolean opens = AgentTools.OPEN.equals(tool);
-		String webId = opens ? null : AgentTools.requiredString(arguments, AgentTools.CONVERSATION_KEY);
+		boolean opens = AgentToolNames.OPEN.equals(tool);
+		String webId = opens ? null : AgentTools.requiredString(arguments, AgentToolNames.CONVERSATION_KEY);
 		String key = (webId == null) ? UUID.randomUUID().toString() : AgentConversations.key(webId);
 		AbstractPersistence caller = AbstractPersistence.get();
 		// the caller's work is done once the agent is authenticated: end its transaction, and with it its connection,
@@ -711,7 +711,7 @@ public class DefaultAgentService implements AgentService {
 								@Nonnull AgentWebContext context,
 								@Nonnull AbstractPersistence conversation) {
 		if (engine.isEnded()) {
-			if (AgentTools.CANCEL.equals(tool)) {
+			if (AgentToolNames.CANCEL.equals(tool)) {
 				conversation.rollback();
 			}
 			conversation.commit(false);
@@ -811,10 +811,10 @@ public class DefaultAgentService implements AgentService {
 	 *
 	 * <ul>
 	 * <li>A confirmation ({@link #confirm}) is used up as {@link #useConfirmation} says; the call runs what it holds.</li>
-	 * <li>An answer ({@link #answer}, or the {@value AgentTools#ANSWER} tool) is used up as {@link #useQuestion} says; the
+	 * <li>An answer ({@link #answer}, or the {@value AgentToolNames#ANSWER} tool) is used up as {@link #useQuestion} says; the
 	 * call that asked runs again with every answer so far, or, if the answer declines, nothing runs.</li>
 	 * <li>Any other call runs itself, unless a question waits and the tool would change the conversation
-	 * ({@link #refuseWhileAsking}). A {@value AgentTools#CANCEL} drops a waiting question with what it cancels.</li>
+	 * ({@link #refuseWhileAsking}). A {@value AgentToolNames#CANCEL} drops a waiting question with what it cancels.</li>
 	 * </ul>
 	 *
 	 * @param context the conversation, its persistence begun; never {@code null}
@@ -840,10 +840,10 @@ public class DefaultAgentService implements AgentService {
 			useQuestion(context, question, code, true);
 			return answered(context, question, code, true);
 		}
-		if ((reply == null) && AgentTools.ANSWER.equals(tool)) {
-			AgentTools.refuseOtherArguments(arguments, AgentTools.CONVERSATION_KEY, AgentTools.ID_KEY, AgentTools.CODE_KEY);
-			String code = AgentTools.requiredString(arguments, AgentTools.CODE_KEY);
-			PendingQuestion question = waitingQuestion(context, AgentTools.requiredString(arguments, AgentTools.ID_KEY));
+		if ((reply == null) && AgentToolNames.ANSWER.equals(tool)) {
+			AgentTools.refuseOtherArguments(arguments, AgentToolNames.CONVERSATION_KEY, AgentToolNames.ID_KEY, AgentToolNames.CODE_KEY);
+			String code = AgentTools.requiredString(arguments, AgentToolNames.CODE_KEY);
+			PendingQuestion question = waitingQuestion(context, AgentTools.requiredString(arguments, AgentToolNames.ID_KEY));
 			useQuestion(context, question, code, false);
 			return answered(context, question, code, false);
 		}
@@ -860,8 +860,8 @@ public class DefaultAgentService implements AgentService {
 
 	/**
 	 * Refuses a call that would change the conversation while a question waits, as the browser's dialog is modal: only
-	 * {@value AgentTools#OBSERVE}, {@value AgentTools#GET}, {@value AgentTools#FIND}, {@value AgentTools#ROWS},
-	 * {@value AgentTools#DOWNLOAD} and {@value AgentTools#CANCEL} work (and the answer). A cancel drops the question, which goes with what it cancels;
+	 * {@value AgentToolNames#OBSERVE}, {@value AgentToolNames#GET}, {@value AgentToolNames#FIND}, {@value AgentToolNames#ROWS},
+	 * {@value AgentToolNames#DOWNLOAD} and {@value AgentToolNames#CANCEL} work (and the answer). A cancel drops the question, which goes with what it cancels;
 	 * a refused cancel is rolled back, and the question with it.
 	 *
 	 * @param context the conversation; never {@code null}
@@ -874,10 +874,10 @@ public class DefaultAgentService implements AgentService {
 			return;
 		}
 		switch (tool) {
-			case AgentTools.OBSERVE, AgentTools.GET, AgentTools.FIND, AgentTools.ROWS, AgentTools.DOWNLOAD -> {
+			case AgentToolNames.OBSERVE, AgentToolNames.GET, AgentToolNames.FIND, AgentToolNames.ROWS, AgentToolNames.DOWNLOAD -> {
 				// reads work while a question waits
 			}
-			case AgentTools.CANCEL -> context.setPendingQuestion(null);
+			case AgentToolNames.CANCEL -> context.setPendingQuestion(null);
 			default -> throw questionPending(waiting, false);
 		}
 	}
@@ -886,14 +886,14 @@ public class DefaultAgentService implements AgentService {
 	 * Returns what an answer runs: the call that asked, with the answers so far and this one, and what the person
 	 * confirmed for it; or nothing, for an answer that declines (none, or a button that ends the call). Logs the answer
 	 * with the call it replays, in one line: the principal, the conversation, whether the person answered through the
-	 * transport or the agent through the {@value AgentTools#ANSWER} tool, the question (its dialogs id, never the
+	 * transport or the agent through the {@value AgentToolNames#ANSWER} tool, the question (its dialogs id, never the
 	 * pending question's id), the code chosen and the tool of the call that asked.
 	 *
 	 * @param context the conversation; never {@code null}
 	 * @param question the question answered, used up; never {@code null}
 	 * @param code the code of the button chosen, or {@code null} if the person declined
 	 * @param person {@code true} if the person answered through the transport ({@link #answer}), {@code false} if the
-	 * 			agent answered with the {@value AgentTools#ANSWER} tool
+	 * 			agent answered with the {@value AgentToolNames#ANSWER} tool
 	 * @return what to run, or {@code null} to run nothing
 	 */
 	private static @Nullable Run answered(@Nonnull AgentWebContext context,
@@ -1075,13 +1075,13 @@ public class DefaultAgentService implements AgentService {
 	 */
 	static @Nonnull Map<String, Object> observed(@Nonnull AgentQuestion question) {
 		Map<String, Object> result = new LinkedHashMap<>(8);
-		result.put(AgentTools.ID_KEY, question.id());
-		result.put(AgentTools.TITLE_KEY, question.title());
-		result.put(AgentTools.MESSAGE_KEY, question.message());
-		result.put(AgentTools.BUTTONS_KEY, question.buttons());
+		result.put(AgentToolNames.ID_KEY, question.id());
+		result.put(AgentToolNames.TITLE_KEY, question.title());
+		result.put(AgentToolNames.MESSAGE_KEY, question.message());
+		result.put(AgentToolNames.BUTTONS_KEY, question.buttons());
 		List<String> aborts = question.aborts();
 		if (! aborts.isEmpty()) {
-			result.put(AgentTools.ABORTS_KEY, aborts);
+			result.put(AgentToolNames.ABORTS_KEY, aborts);
 		}
 		return result;
 	}
@@ -1213,86 +1213,86 @@ public class DefaultAgentService implements AgentService {
 													@Nonnull Map<String, Object> arguments) {
 		try {
 			return switch (tool) {
-				case AgentTools.OPEN -> {
-					AgentTools.refuseOtherArguments(arguments, AgentTools.MODULE_KEY, AgentTools.DOCUMENT_KEY, Bean.DOCUMENT_ID);
-					yield engine.open(AgentTools.requiredString(arguments, AgentTools.MODULE_KEY),
-										AgentTools.requiredString(arguments, AgentTools.DOCUMENT_KEY),
+				case AgentToolNames.OPEN -> {
+					AgentTools.refuseOtherArguments(arguments, AgentToolNames.MODULE_KEY, AgentToolNames.DOCUMENT_KEY, Bean.DOCUMENT_ID);
+					yield engine.open(AgentTools.requiredString(arguments, AgentToolNames.MODULE_KEY),
+										AgentTools.requiredString(arguments, AgentToolNames.DOCUMENT_KEY),
 										AgentTools.optionalString(arguments, Bean.DOCUMENT_ID));
 				}
-				case AgentTools.SET -> engine.set(values(arguments));
-				case AgentTools.GET -> {
-					AgentTools.refuseOtherArguments(arguments, AgentTools.CONVERSATION_KEY, AgentTools.BINDING_KEY);
-					yield engine.get(AgentTools.requiredString(arguments, AgentTools.BINDING_KEY));
+				case AgentToolNames.SET -> engine.set(values(arguments));
+				case AgentToolNames.GET -> {
+					AgentTools.refuseOtherArguments(arguments, AgentToolNames.CONVERSATION_KEY, AgentToolNames.BINDING_KEY);
+					yield engine.get(AgentTools.requiredString(arguments, AgentToolNames.BINDING_KEY));
 				}
-				case AgentTools.ACTION -> {
-					AgentTools.refuseOtherArguments(arguments, AgentTools.CONVERSATION_KEY, AgentTools.NAME_KEY, AgentTools.CONFIRMED_KEY);
-					yield engine.action(AgentTools.requiredString(arguments, AgentTools.NAME_KEY),
-										AgentTools.optionalBoolean(arguments, AgentTools.CONFIRMED_KEY));
+				case AgentToolNames.ACTION -> {
+					AgentTools.refuseOtherArguments(arguments, AgentToolNames.CONVERSATION_KEY, AgentToolNames.NAME_KEY, AgentToolNames.CONFIRMED_KEY);
+					yield engine.action(AgentTools.requiredString(arguments, AgentToolNames.NAME_KEY),
+										AgentTools.optionalBoolean(arguments, AgentToolNames.CONFIRMED_KEY));
 				}
-				case AgentTools.FIND -> find(engine, arguments);
-				case AgentTools.SAVE -> {
-					AgentTools.refuseOtherArguments(arguments, AgentTools.CONVERSATION_KEY, AgentTools.CONFIRMED_KEY);
-					yield engine.save(AgentTools.optionalBoolean(arguments, AgentTools.CONFIRMED_KEY));
+				case AgentToolNames.FIND -> find(engine, arguments);
+				case AgentToolNames.SAVE -> {
+					AgentTools.refuseOtherArguments(arguments, AgentToolNames.CONVERSATION_KEY, AgentToolNames.CONFIRMED_KEY);
+					yield engine.save(AgentTools.optionalBoolean(arguments, AgentToolNames.CONFIRMED_KEY));
 				}
-				case AgentTools.CANCEL -> {
-					AgentTools.refuseOtherArguments(arguments, AgentTools.CONVERSATION_KEY);
+				case AgentToolNames.CANCEL -> {
+					AgentTools.refuseOtherArguments(arguments, AgentToolNames.CONVERSATION_KEY);
 					yield engine.cancel();
 				}
-				case AgentTools.DELETE -> {
-					AgentTools.refuseOtherArguments(arguments, AgentTools.CONVERSATION_KEY, AgentTools.CONFIRMED_KEY);
-					yield engine.delete(AgentTools.optionalBoolean(arguments, AgentTools.CONFIRMED_KEY));
+				case AgentToolNames.DELETE -> {
+					AgentTools.refuseOtherArguments(arguments, AgentToolNames.CONVERSATION_KEY, AgentToolNames.CONFIRMED_KEY);
+					yield engine.delete(AgentTools.optionalBoolean(arguments, AgentToolNames.CONFIRMED_KEY));
 				}
-				case AgentTools.OBSERVE -> {
-					AgentTools.refuseOtherArguments(arguments, AgentTools.CONVERSATION_KEY);
+				case AgentToolNames.OBSERVE -> {
+					AgentTools.refuseOtherArguments(arguments, AgentToolNames.CONVERSATION_KEY);
 					yield engine.observe();
 				}
-				case AgentTools.ZOOM_IN -> {
-					AgentTools.refuseOtherArguments(arguments, AgentTools.CONVERSATION_KEY, AgentTools.BINDING_KEY, AgentTools.ROW_KEY);
-					yield engine.zoomIn(AgentTools.requiredString(arguments, AgentTools.BINDING_KEY),
-										AgentTools.optionalString(arguments, AgentTools.ROW_KEY));
+				case AgentToolNames.ZOOM_IN -> {
+					AgentTools.refuseOtherArguments(arguments, AgentToolNames.CONVERSATION_KEY, AgentToolNames.BINDING_KEY, AgentToolNames.ROW_KEY);
+					yield engine.zoomIn(AgentTools.requiredString(arguments, AgentToolNames.BINDING_KEY),
+										AgentTools.optionalString(arguments, AgentToolNames.ROW_KEY));
 				}
-				case AgentTools.ZOOM_OUT -> {
-					AgentTools.refuseOtherArguments(arguments, AgentTools.CONVERSATION_KEY);
+				case AgentToolNames.ZOOM_OUT -> {
+					AgentTools.refuseOtherArguments(arguments, AgentToolNames.CONVERSATION_KEY);
 					yield engine.zoomOut();
 				}
-				case AgentTools.ADD -> {
-					AgentTools.refuseOtherArguments(arguments, AgentTools.CONVERSATION_KEY, AgentTools.BINDING_KEY);
-					yield engine.add(AgentTools.requiredString(arguments, AgentTools.BINDING_KEY));
+				case AgentToolNames.ADD -> {
+					AgentTools.refuseOtherArguments(arguments, AgentToolNames.CONVERSATION_KEY, AgentToolNames.BINDING_KEY);
+					yield engine.add(AgentTools.requiredString(arguments, AgentToolNames.BINDING_KEY));
 				}
-				case AgentTools.REMOVE -> {
-					AgentTools.refuseOtherArguments(arguments, AgentTools.CONVERSATION_KEY, AgentTools.BINDING_KEY, AgentTools.ROW_KEY);
-					yield engine.remove(AgentTools.optionalString(arguments, AgentTools.BINDING_KEY),
-										AgentTools.optionalString(arguments, AgentTools.ROW_KEY));
+				case AgentToolNames.REMOVE -> {
+					AgentTools.refuseOtherArguments(arguments, AgentToolNames.CONVERSATION_KEY, AgentToolNames.BINDING_KEY, AgentToolNames.ROW_KEY);
+					yield engine.remove(AgentTools.optionalString(arguments, AgentToolNames.BINDING_KEY),
+										AgentTools.optionalString(arguments, AgentToolNames.ROW_KEY));
 				}
-				case AgentTools.SELECT -> {
-					AgentTools.refuseOtherArguments(arguments, AgentTools.CONVERSATION_KEY, AgentTools.BINDING_KEY, AgentTools.ROW_KEY);
-					yield engine.select(AgentTools.requiredString(arguments, AgentTools.BINDING_KEY),
-										AgentTools.optionalString(arguments, AgentTools.ROW_KEY));
+				case AgentToolNames.SELECT -> {
+					AgentTools.refuseOtherArguments(arguments, AgentToolNames.CONVERSATION_KEY, AgentToolNames.BINDING_KEY, AgentToolNames.ROW_KEY);
+					yield engine.select(AgentTools.requiredString(arguments, AgentToolNames.BINDING_KEY),
+										AgentTools.optionalString(arguments, AgentToolNames.ROW_KEY));
 				}
-				case AgentTools.ROWS -> {
-					AgentTools.refuseOtherArguments(arguments, AgentTools.CONVERSATION_KEY, AgentTools.BINDING_KEY, AgentTools.FILTER_KEY,
-														AgentTools.SORT_KEY, AgentTools.OFFSET_KEY, AgentTools.LIMIT_KEY);
-					yield engine.rows(AgentTools.requiredString(arguments, AgentTools.BINDING_KEY),
-										arguments.get(AgentTools.FILTER_KEY),
-										arguments.get(AgentTools.SORT_KEY),
-										AgentTools.integer(arguments, AgentTools.OFFSET_KEY, 0, 0, Integer.MAX_VALUE),
-										AgentTools.integer(arguments, AgentTools.LIMIT_KEY, AgentTools.DEFAULT_ROWS_LIMIT, 1, AgentTools.MAX_ROWS_LIMIT));
+				case AgentToolNames.ROWS -> {
+					AgentTools.refuseOtherArguments(arguments, AgentToolNames.CONVERSATION_KEY, AgentToolNames.BINDING_KEY, AgentToolNames.FILTER_KEY,
+														AgentToolNames.SORT_KEY, AgentToolNames.OFFSET_KEY, AgentToolNames.LIMIT_KEY);
+					yield engine.rows(AgentTools.requiredString(arguments, AgentToolNames.BINDING_KEY),
+										arguments.get(AgentToolNames.FILTER_KEY),
+										arguments.get(AgentToolNames.SORT_KEY),
+										AgentTools.integer(arguments, AgentToolNames.OFFSET_KEY, 0, 0, Integer.MAX_VALUE),
+										AgentTools.integer(arguments, AgentToolNames.LIMIT_KEY, AgentToolNames.DEFAULT_ROWS_LIMIT, 1, AgentToolNames.MAX_ROWS_LIMIT));
 				}
-				case AgentTools.OK -> {
-					AgentTools.refuseOtherArguments(arguments, AgentTools.CONVERSATION_KEY, AgentTools.CONFIRMED_KEY);
-					yield engine.ok(AgentTools.optionalBoolean(arguments, AgentTools.CONFIRMED_KEY));
+				case AgentToolNames.OK -> {
+					AgentTools.refuseOtherArguments(arguments, AgentToolNames.CONVERSATION_KEY, AgentToolNames.CONFIRMED_KEY);
+					yield engine.ok(AgentTools.optionalBoolean(arguments, AgentToolNames.CONFIRMED_KEY));
 				}
-				case AgentTools.ATTACH -> {
-					AgentTools.refuseOtherArguments(arguments, AgentTools.CONVERSATION_KEY, AgentTools.BINDING_KEY, AgentContent.FILE_NAME_KEY,
-														AgentContent.CONTENT_TYPE_KEY, AgentTools.BASE64_KEY);
-					yield engine.attach(AgentTools.requiredString(arguments, AgentTools.BINDING_KEY),
+				case AgentToolNames.ATTACH -> {
+					AgentTools.refuseOtherArguments(arguments, AgentToolNames.CONVERSATION_KEY, AgentToolNames.BINDING_KEY, AgentContent.FILE_NAME_KEY,
+														AgentContent.CONTENT_TYPE_KEY, AgentToolNames.BASE64_KEY);
+					yield engine.attach(AgentTools.requiredString(arguments, AgentToolNames.BINDING_KEY),
 										AgentTools.requiredString(arguments, AgentContent.FILE_NAME_KEY),
 										AgentTools.requiredString(arguments, AgentContent.CONTENT_TYPE_KEY),
-										AgentTools.requiredString(arguments, AgentTools.BASE64_KEY));
+										AgentTools.requiredString(arguments, AgentToolNames.BASE64_KEY));
 				}
-				case AgentTools.DOWNLOAD -> {
-					AgentTools.refuseOtherArguments(arguments, AgentTools.CONVERSATION_KEY, AgentTools.BINDING_KEY);
-					yield engine.download(AgentTools.requiredString(arguments, AgentTools.BINDING_KEY));
+				case AgentToolNames.DOWNLOAD -> {
+					AgentTools.refuseOtherArguments(arguments, AgentToolNames.CONVERSATION_KEY, AgentToolNames.BINDING_KEY);
+					yield engine.download(AgentTools.requiredString(arguments, AgentToolNames.BINDING_KEY));
 				}
 				default -> throw new IllegalStateException("The conversation tool " + tool + " has no operation");
 			};
@@ -1331,9 +1331,9 @@ public class DefaultAgentService implements AgentService {
 	}
 
 	/**
-	 * Reads the bindings and values of a {@value AgentTools#SET}: one {@code binding} with its {@code value} (or a
+	 * Reads the bindings and values of a {@value AgentToolNames#SET}: one {@code binding} with its {@code value} (or a
 	 * membership's {@code members}), or an ordered list of them under {@code values}, at most
-	 * {@value AgentTools#MAX_SET_VALUES}. A binding given with a
+	 * {@value AgentToolNames#MAX_SET_VALUES}. A binding given with a
 	 * {@code grid} and a {@code row} is a data grid's cell: the column's binding in the row of that bizId, which is read
 	 * as the element binding {@code <grid>ElementById(<row>).<binding>} ({@link BindUtil#createIdBinding}).
 	 *
@@ -1343,16 +1343,16 @@ public class DefaultAgentService implements AgentService {
 	 * 			a list of them, or a cell without both its grid and its row
 	 */
 	static @Nonnull List<Map.Entry<String, Object>> values(@Nonnull Map<String, Object> arguments) {
-		Object values = arguments.get(AgentTools.VALUES_KEY);
+		Object values = arguments.get(AgentToolNames.VALUES_KEY);
 		if (values == null) {
-			AgentTools.refuseOtherArguments(arguments, AgentTools.CONVERSATION_KEY, AgentTools.BINDING_KEY, AgentTools.VALUE_KEY,
-												AgentTools.MEMBERS_KEY, AgentTools.GRID_KEY, AgentTools.ROW_KEY);
+			AgentTools.refuseOtherArguments(arguments, AgentToolNames.CONVERSATION_KEY, AgentToolNames.BINDING_KEY, AgentToolNames.VALUE_KEY,
+												AgentToolNames.MEMBERS_KEY, AgentToolNames.GRID_KEY, AgentToolNames.ROW_KEY);
 			return List.of(value(arguments));
 		}
-		AgentTools.refuseOtherArguments(arguments, AgentTools.CONVERSATION_KEY, AgentTools.VALUES_KEY);
-		if ((! (values instanceof List<?> list)) || list.isEmpty() || (list.size() > AgentTools.MAX_SET_VALUES)) {
+		AgentTools.refuseOtherArguments(arguments, AgentToolNames.CONVERSATION_KEY, AgentToolNames.VALUES_KEY);
+		if ((! (values instanceof List<?> list)) || list.isEmpty() || (list.size() > AgentToolNames.MAX_SET_VALUES)) {
 			throw new AgentRefusal(AgentRefusal.BAD_REQUEST,
-									"The argument values must be a list of 1 to " + AgentTools.MAX_SET_VALUES + " bindings and values");
+									"The argument values must be a list of 1 to " + AgentToolNames.MAX_SET_VALUES + " bindings and values");
 		}
 		List<Map.Entry<String, Object>> result = new ArrayList<>(list.size());
 		for (Object item : list) {
@@ -1363,8 +1363,8 @@ public class DefaultAgentService implements AgentService {
 			for (Map.Entry<?, ?> entry : map.entrySet()) {
 				pair.put(String.valueOf(entry.getKey()), entry.getValue());
 			}
-			AgentTools.refuseOtherArguments(pair, AgentTools.BINDING_KEY, AgentTools.VALUE_KEY, AgentTools.MEMBERS_KEY, AgentTools.GRID_KEY,
-												AgentTools.ROW_KEY);
+			AgentTools.refuseOtherArguments(pair, AgentToolNames.BINDING_KEY, AgentToolNames.VALUE_KEY, AgentToolNames.MEMBERS_KEY, AgentToolNames.GRID_KEY,
+												AgentToolNames.ROW_KEY);
 			result.add(value(pair));
 		}
 		return result;
@@ -1372,7 +1372,7 @@ public class DefaultAgentService implements AgentService {
 
 	/**
 	 * Reads one binding and its value, which must be given, {@code null} to clear, or a membership's members, a list of
-	 * at most {@value AgentTools#MAX_MEMBERS} bizIds, given instead, which is answered as the value; with a grid and a
+	 * at most {@value AgentToolNames#MAX_MEMBERS} bizIds, given instead, which is answered as the value; with a grid and a
 	 * row, a data grid's cell, as its element binding.
 	 *
 	 * @param arguments the arguments or one item of {@code values}; never {@code null}
@@ -1382,30 +1382,30 @@ public class DefaultAgentService implements AgentService {
 	 * 			without the other, or the row is not a bizId
 	 */
 	private static @Nonnull Map.Entry<String, Object> value(@Nonnull Map<String, Object> arguments) {
-		String binding = AgentTools.requiredString(arguments, AgentTools.BINDING_KEY);
-		boolean value = arguments.containsKey(AgentTools.VALUE_KEY);
-		if (arguments.containsKey(AgentTools.MEMBERS_KEY)) {
+		String binding = AgentTools.requiredString(arguments, AgentToolNames.BINDING_KEY);
+		boolean value = arguments.containsKey(AgentToolNames.VALUE_KEY);
+		if (arguments.containsKey(AgentToolNames.MEMBERS_KEY)) {
 			if (value) {
 				throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "Give a value or members, not both");
 			}
-			return new SimpleImmutableEntry<>(binding, members(arguments.get(AgentTools.MEMBERS_KEY)));
+			return new SimpleImmutableEntry<>(binding, members(arguments.get(AgentToolNames.MEMBERS_KEY)));
 		}
 		if (! value) {
 			throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "The argument value is required, null to clear");
 		}
-		String grid = AgentTools.optionalString(arguments, AgentTools.GRID_KEY);
-		String row = AgentTools.optionalString(arguments, AgentTools.ROW_KEY);
+		String grid = AgentTools.optionalString(arguments, AgentToolNames.GRID_KEY);
+		String row = AgentTools.optionalString(arguments, AgentToolNames.ROW_KEY);
 		if ((grid == null) != (row == null)) {
 			throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "A cell needs both its grid and its row");
 		}
 		if ((grid != null) && (row != null)) {
 			binding = BindUtil.createIdBinding(grid, rowId(row)) + '.' + binding;
 		}
-		return new SimpleImmutableEntry<>(binding, arguments.get(AgentTools.VALUE_KEY));
+		return new SimpleImmutableEntry<>(binding, arguments.get(AgentToolNames.VALUE_KEY));
 	}
 
 	/**
-	 * Reads a membership's members: a list of at most {@value AgentTools#MAX_MEMBERS} bizIds, by the guard's row-id
+	 * Reads a membership's members: a list of at most {@value AgentToolNames#MAX_MEMBERS} bizIds, by the guard's row-id
 	 * rule ({@link ViewGuard#isRowId}).
 	 *
 	 * @param members the argument; may be {@code null}
@@ -1413,7 +1413,7 @@ public class DefaultAgentService implements AgentService {
 	 * @throws AgentRefusal {@value AgentRefusal#BAD_REQUEST} for anything else
 	 */
 	private static @Nonnull List<String> members(@Nullable Object members) {
-		if ((members instanceof List<?> list) && (list.size() <= AgentTools.MAX_MEMBERS)) {
+		if ((members instanceof List<?> list) && (list.size() <= AgentToolNames.MAX_MEMBERS)) {
 			List<String> result = new ArrayList<>(list.size());
 			for (Object item : list) {
 				if (! ((item instanceof String bizId) && ViewGuard.isRowId(bizId))) {
@@ -1423,7 +1423,7 @@ public class DefaultAgentService implements AgentService {
 			}
 			return Collections.unmodifiableList(result);
 		}
-		throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "The argument members must be a list of at most " + AgentTools.MAX_MEMBERS + " bizIds");
+		throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "The argument members must be a list of at most " + AgentToolNames.MAX_MEMBERS + " bizIds");
 	}
 
 	/**
@@ -1442,7 +1442,7 @@ public class DefaultAgentService implements AgentService {
 	}
 
 	/**
-	 * Runs a {@value AgentTools#FIND}.
+	 * Runs a {@value AgentToolNames#FIND}.
 	 *
 	 * @param engine the engine on the conversation; never {@code null}
 	 * @param arguments the tool's arguments; never {@code null}
@@ -1451,17 +1451,17 @@ public class DefaultAgentService implements AgentService {
 	 */
 	private static @Nonnull Map<String, Object> find(@Nonnull ConversationEngine engine, @Nonnull Map<String, Object> arguments)
 	throws Exception {
-		AgentTools.refuseOtherArguments(arguments, AgentTools.CONVERSATION_KEY, AgentTools.BINDING_KEY, AgentTools.TEXT_KEY,
-											AgentTools.START_KEY, AgentTools.LIMIT_KEY);
-		String text = AgentTools.optionalString(arguments, AgentTools.TEXT_KEY);
-		if ((text != null) && ((text.length() < AgentTools.MIN_SEARCH_TEXT) || (text.length() > AgentTools.MAX_SEARCH_TEXT))) {
+		AgentTools.refuseOtherArguments(arguments, AgentToolNames.CONVERSATION_KEY, AgentToolNames.BINDING_KEY, AgentToolNames.TEXT_KEY,
+											AgentToolNames.START_KEY, AgentToolNames.LIMIT_KEY);
+		String text = AgentTools.optionalString(arguments, AgentToolNames.TEXT_KEY);
+		if ((text != null) && ((text.length() < AgentToolNames.MIN_SEARCH_TEXT) || (text.length() > AgentToolNames.MAX_SEARCH_TEXT))) {
 			throw new AgentRefusal(AgentRefusal.BAD_REQUEST,
-									"The argument text must be " + AgentTools.MIN_SEARCH_TEXT + " to " + AgentTools.MAX_SEARCH_TEXT + " characters");
+									"The argument text must be " + AgentToolNames.MIN_SEARCH_TEXT + " to " + AgentToolNames.MAX_SEARCH_TEXT + " characters");
 		}
-		return engine.find(AgentTools.requiredString(arguments, AgentTools.BINDING_KEY),
+		return engine.find(AgentTools.requiredString(arguments, AgentToolNames.BINDING_KEY),
 							text,
-							AgentTools.integer(arguments, AgentTools.START_KEY, 0, 0, Integer.MAX_VALUE),
-							AgentTools.integer(arguments, AgentTools.LIMIT_KEY, AgentTools.DEFAULT_FIND_LIMIT, 1, AgentTools.MAX_FIND_LIMIT));
+							AgentTools.integer(arguments, AgentToolNames.START_KEY, 0, 0, Integer.MAX_VALUE),
+							AgentTools.integer(arguments, AgentToolNames.LIMIT_KEY, AgentToolNames.DEFAULT_FIND_LIMIT, 1, AgentToolNames.MAX_FIND_LIMIT));
 	}
 
 	/**
@@ -1480,9 +1480,9 @@ public class DefaultAgentService implements AgentService {
 		AgentDiscovery discovery = new AgentDiscovery(principal.user());
 		try {
 			return switch (tool) {
-				case AgentTools.DESCRIBE_SYSTEM -> discovery.describeSystem(arguments);
-				case AgentTools.DESCRIBE_DOCUMENT -> discovery.describeDocument(arguments);
-				case AgentTools.SEARCH_METADATA -> discovery.searchMetadata(arguments);
+				case AgentToolNames.DESCRIBE_SYSTEM -> discovery.describeSystem(arguments);
+				case AgentToolNames.DESCRIBE_DOCUMENT -> discovery.describeDocument(arguments);
+				case AgentToolNames.SEARCH_METADATA -> discovery.searchMetadata(arguments);
 				default -> new AgentQuery(discovery).query(arguments);
 			};
 		}
@@ -1518,7 +1518,7 @@ public class DefaultAgentService implements AgentService {
 		boolean conversation = (agentTool != null) && (agentTool.scope() == AgentScope.write);
 		String target = conversation ?
 							"in " + conversationKey(arguments, result) :
-							"on " + name(arguments, AgentTools.MODULE_KEY) + '.' + name(arguments, AgentTools.QUERY_KEY) + '/' + name(arguments, AgentTools.DOCUMENT_KEY);
+							"on " + name(arguments, AgentToolNames.MODULE_KEY) + '.' + name(arguments, AgentToolNames.QUERY_KEY) + '/' + name(arguments, AgentToolNames.DOCUMENT_KEY);
 		String key = OWASP.sanitiseLog(principal.key());
 		String user = OWASP.sanitiseLog(principal.user().getName());
 		String toolName = loggable(tool);
@@ -1532,7 +1532,7 @@ public class DefaultAgentService implements AgentService {
 			LOGGER.warn("Agent call {} by {} as {} {} refused {} in {} ms", toolName, key, user, target, code, elapsed);
 			return;
 		}
-		Object rows = (result == null) ? null : result.get(AgentTools.ROWS_KEY);
+		Object rows = (result == null) ? null : result.get(AgentToolNames.ROWS_KEY);
 		if ((! conversation) && (rows instanceof List<?> rowList)) {
 			LOGGER.info("Agent call {} by {} as {} {} answered {} rows in {} ms", toolName, key, user, target, Integer.valueOf(rowList.size()), elapsed);
 		}
@@ -1543,16 +1543,16 @@ public class DefaultAgentService implements AgentService {
 
 	/**
 	 * Returns the key of the conversation a call worked on, as it can be logged: the conversation it named, else the
-	 * one its result names (an {@value AgentTools#OPEN}), never the bizId that follows the key in a web id.
+	 * one its result names (an {@value AgentToolNames#OPEN}), never the bizId that follows the key in a web id.
 	 *
 	 * @param arguments the call's arguments; never {@code null}
 	 * @param result the call's result, or {@code null} for none
 	 * @return the key, or {@code -} for none; never {@code null}
 	 */
 	static @Nonnull String conversationKey(@Nonnull Map<String, Object> arguments, @Nullable Map<String, Object> result) {
-		Object webId = arguments.get(AgentTools.CONVERSATION_KEY);
+		Object webId = arguments.get(AgentToolNames.CONVERSATION_KEY);
 		if ((! (webId instanceof String)) && (result != null)) {
-			webId = result.get(AgentTools.CONVERSATION_KEY);
+			webId = result.get(AgentToolNames.CONVERSATION_KEY);
 		}
 		if (webId instanceof String string) {
 			return loggable((string.length() > AgentConversations.KEY_LENGTH) ? string.substring(0, AgentConversations.KEY_LENGTH) : string);

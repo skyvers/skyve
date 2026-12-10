@@ -313,14 +313,17 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 															echo + "<parameter name=\"fail\" value=\"error\" /></call>",
 															"<call className=\"java.lang.String\" />",
 															"<call className=\"sail.engine.BrowserOnlyCall\" />",
+															"<call className=\"sail.engine.BrowserOnlyCall\"><parameter name=\"unknown\" value=\"x\" /></call>",
 															"<call className=\"org.skyve.sail.call.Online\" />",
 															"<call className=\"sail.engine.SailEngineStepsH2Test$CastingCall\" />",
 															"<call className=\"sail.engine.SailEngineStepsH2Test$LookAlikeCall\" />"));
-		// only an AbstractSailCall's own refusal needs the browser: a call's own bug fails, as it does in the browser
+		// an AbstractSailCall needs the browser, so it is not run, even with a parameter it does not take; any other call
+		// runs, and its own bug fails, as it does in the browser, even with the message an AbstractSailCall refuses with
 		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED,
 												Outcome.PASSED, Outcome.FAILED,
 												Outcome.PASSED, Outcome.FAILED,
 												Outcome.PASSED, Outcome.FAILED,
+												Outcome.PASSED, Outcome.NOT_SUPPORTED,
 												Outcome.PASSED, Outcome.NOT_SUPPORTED,
 												Outcome.PASSED, Outcome.NOT_SUPPORTED,
 												Outcome.PASSED, Outcome.FAILED,
@@ -329,10 +332,11 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 					reasonHas(run, 6, "EchoCall was asked to fail an assertion on echoed"),
 					reasonHas(run, 8, "EchoCall was asked to throw on echoed"),
 					reasonHas(run, 10, "java.lang.String"),
-					reasonHas(run, 12, "not yet supported: call of sail.engine.BrowserOnlyCall, which needs the browser (BrowserOnlyCall needs a browser, but runs under SailEngineExecutor)"),
-					reasonHas(run, 14, "not yet supported: call of org.skyve.sail.call.Online, which needs the browser"),
-					reasonHas(run, 16, "<call className=\"sail.engine.SailEngineStepsH2Test$CastingCall\" /> threw ClassCastException"),
-					reasonHas(run, 18, "<call className=\"sail.engine.SailEngineStepsH2Test$LookAlikeCall\" /> threw IllegalStateException"));
+					reasonHas(run, 12, "not yet supported: call of sail.engine.BrowserOnlyCall, which needs the browser"),
+					reasonHas(run, 14, "not yet supported: call of sail.engine.BrowserOnlyCall, which needs the browser"),
+					reasonHas(run, 16, "not yet supported: call of org.skyve.sail.call.Online, which needs the browser"),
+					reasonHas(run, 18, "<call className=\"sail.engine.SailEngineStepsH2Test$CastingCall\" /> threw ClassCastException"),
+					reasonHas(run, 20, "<call className=\"sail.engine.SailEngineStepsH2Test$LookAlikeCall\" /> threw IllegalStateException"));
 	}
 
 	@Test

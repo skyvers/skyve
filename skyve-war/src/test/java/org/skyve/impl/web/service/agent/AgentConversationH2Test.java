@@ -141,7 +141,7 @@ class AgentConversationH2Test extends AbstractSkyveTest {
 	void malformedArgumentsAreRefused() {
 		String conversation = client.conversation(ACTIONS_FIXTURE);
 		Map<String, Object> noModule = open(ACTIONS_FIXTURE);
-		noModule.remove(AgentTools.MODULE_KEY);
+		noModule.remove(AgentToolNames.MODULE_KEY);
 		Map<String, Object> numericBizId = open(ACTIONS_FIXTURE);
 		numericBizId.put(Bean.DOCUMENT_ID, Long.valueOf(123));
 		Map<String, Object> extra = open(ACTIONS_FIXTURE);
@@ -152,11 +152,11 @@ class AgentConversationH2Test extends AbstractSkyveTest {
 					() -> assertRefused(client.open(noModule), BAD_REQUEST),
 					() -> assertRefused(client.open(extra), BAD_REQUEST),
 					() -> assertRefused(client.call("fly", args(conversation)), AgentRefusal.NOT_FOUND),
-					() -> assertRefused(client.call(AgentTools.OBSERVE, Map.of()), BAD_REQUEST),
-					() -> assertRefused(client.call(AgentTools.SET, args(conversation, AgentTools.BINDING_KEY, "eventText")), BAD_REQUEST),
-					() -> assertRefused(client.call(AgentTools.SET, args(conversation)), BAD_REQUEST),
-					() -> assertRefused(client.call(AgentTools.GET, args(conversation)), BAD_REQUEST),
-					() -> assertRefused(client.call(AgentTools.ACTION, args(conversation)), BAD_REQUEST));
+					() -> assertRefused(client.call(AgentToolNames.OBSERVE, Map.of()), BAD_REQUEST),
+					() -> assertRefused(client.call(AgentToolNames.SET, args(conversation, AgentToolNames.BINDING_KEY, "eventText")), BAD_REQUEST),
+					() -> assertRefused(client.call(AgentToolNames.SET, args(conversation)), BAD_REQUEST),
+					() -> assertRefused(client.call(AgentToolNames.GET, args(conversation)), BAD_REQUEST),
+					() -> assertRefused(client.call(AgentToolNames.ACTION, args(conversation)), BAD_REQUEST));
 	}
 
 	/**
@@ -170,7 +170,7 @@ class AgentConversationH2Test extends AbstractSkyveTest {
 		String conversation = c(opened);
 		AgentAnswer set = changer.set(conversation, "newPassword", "Secret-Pa55word");
 		AgentAnswer get = changer.get(conversation, "oldPassword");
-		AgentAnswer find = changer.call(AgentTools.FIND, args(conversation, AgentTools.BINDING_KEY, "confirmPassword"));
+		AgentAnswer find = changer.call(AgentToolNames.FIND, args(conversation, AgentToolNames.BINDING_KEY, "confirmPassword"));
 		AgentAnswer absent = changer.get(conversation, "noSuchBinding");
 		assertAll(() -> assertNull(field(opened, "oldPassword"), "not observed"),
 					() -> assertNull(field(opened, "newPassword"), "not observed"),
@@ -260,11 +260,11 @@ class AgentConversationH2Test extends AbstractSkyveTest {
 		}
 		String bizKey = saved.getBizKey();
 		Map<String, Object> secretBizKey = field(secret, Bean.BIZ_KEY);
-		assertAll(() -> assertEquals("Lookup " + bizKey, described.get(AgentTools.TITLE_KEY)),
+		assertAll(() -> assertEquals("Lookup " + bizKey, described.get(AgentToolNames.TITLE_KEY)),
 					() -> assertEquals(bizKey, value(described, Bean.BIZ_KEY)),
-					() -> assertEquals("LookupDescription", secret.get(AgentTools.TITLE_KEY), "the singular alias"),
+					() -> assertEquals("LookupDescription", secret.get(AgentToolNames.TITLE_KEY), "the singular alias"),
 					() -> assertNotNull(secretBizKey, "the field is still observed"),
-					() -> assertFalse(secretBizKey.containsKey(AgentTools.VALUE_KEY), "with no value: " + secretBizKey));
+					() -> assertFalse(secretBizKey.containsKey(AgentToolNames.VALUE_KEY), "with no value: " + secretBizKey));
 	}
 
 	/**
@@ -405,15 +405,15 @@ class AgentConversationH2Test extends AbstractSkyveTest {
 		Map<String, Object> got = ok(client.get(conversation, "contentImage"));
 		Map<String, Object> cleared = ok(client.set(conversation, "contentImage", null));
 		AgentAnswer text = client.set(conversation, "contentImage", "a content id");
-		AgentAnswer save = client.call(AgentTools.SAVE, args(conversation));
+		AgentAnswer save = client.call(AgentToolNames.SAVE, args(conversation));
 		Map<String, Object> after = ok(client.observe(conversation));
 		Map<String, Object> image = field(observed, "contentImage");
-		assertAll(() -> assertTrue(got.containsKey(AgentTools.VALUE_KEY), "got null"),
-					() -> assertNull(got.get(AgentTools.VALUE_KEY), "got null"),
-					() -> assertNull(field(cleared, "contentImage").get(AgentTools.VALUE_KEY), "cleared"),
+		assertAll(() -> assertTrue(got.containsKey(AgentToolNames.VALUE_KEY), "got null"),
+					() -> assertNull(got.get(AgentToolNames.VALUE_KEY), "got null"),
+					() -> assertNull(field(cleared, "contentImage").get(AgentToolNames.VALUE_KEY), "cleared"),
 					() -> assertRefused(text, UNSUPPORTED),
-					() -> assertTrue(image.containsKey(AgentTools.VALUE_KEY), "shown as null"),
-					() -> assertNull(image.get(AgentTools.VALUE_KEY), "shown as null"),
+					() -> assertTrue(image.containsKey(AgentToolNames.VALUE_KEY), "shown as null"),
+					() -> assertNull(image.get(AgentToolNames.VALUE_KEY), "shown as null"),
 					() -> assertRefused(save, AgentRefusal.SECURITY),
 					() -> assertEquals(observed.get(AgentConversationClient.FIELDS), after.get(AgentConversationClient.FIELDS), "the refusals changed nothing"),
 					() -> assertEquals(Boolean.FALSE, after.get("persisted"), "nothing was saved"));
@@ -438,11 +438,11 @@ class AgentConversationH2Test extends AbstractSkyveTest {
 		String cacheName = UtilImpl.CONVERSATION_CACHE.getName();
 		String conversation = c(ok(client.open(open("admin", "ControlPanel", null))));
 		conversation = client.setOk(conversation, "selectedCache", cacheName);
-		Map<String, Object> arguments = args(conversation, AgentTools.NAME_KEY, "EvictSelectedCache", AgentTools.CONFIRMED_KEY, Boolean.TRUE);
-		AgentAnswer held = client.call(AgentTools.ACTION, arguments);
+		Map<String, Object> arguments = args(conversation, AgentToolNames.NAME_KEY, "EvictSelectedCache", AgentToolNames.CONFIRMED_KEY, Boolean.TRUE);
+		AgentAnswer held = client.call(AgentToolNames.ACTION, arguments);
 		assertRefused(held, AgentRefusal.HUMAN_CONFIRMATION_REQUIRED);
 		AgentConfirmation asked = Objects.requireNonNull(held.confirmation(), "the person is asked");
-		Map<String, Object> evicted = ok(client.confirm(asked.id(), AgentTools.ACTION, arguments));
+		Map<String, Object> evicted = ok(client.confirm(asked.id(), AgentToolNames.ACTION, arguments));
 		assertTrue(String.valueOf(evicted.get("messages")).contains(cacheName), evicted.toString());
 	}
 
@@ -477,7 +477,7 @@ class AgentConversationH2Test extends AbstractSkyveTest {
 				AbstractPersistence persistence = AbstractPersistence.get();
 				persistence.setUser(principal.user());
 				try {
-					return EXT.getAgentService().call(principal, AgentTools.SET, args(conversation, AgentTools.BINDING_KEY, TEXT, AgentTools.VALUE_KEY, TYPED));
+					return EXT.getAgentService().call(principal, AgentToolNames.SET, args(conversation, AgentToolNames.BINDING_KEY, TEXT, AgentToolNames.VALUE_KEY, TYPED));
 				}
 				finally {
 					persistence.commit(true);
@@ -633,7 +633,7 @@ class AgentConversationH2Test extends AbstractSkyveTest {
 		}
 		Map<String, Object> observed = ok(client.observe(conversation));
 		assertAll(() -> assertSame(checked, wrapped.getCause()),
-					() -> assertEquals("The tool " + AgentTools.SET + " failed", wrapped.getMessage()),
+					() -> assertEquals("The tool " + AgentToolNames.SET + " failed", wrapped.getMessage()),
 					() -> assertNull(value(observed, TEXT), "the conversation keeps its last good state"));
 	}
 
@@ -681,12 +681,12 @@ class AgentConversationH2Test extends AbstractSkyveTest {
 			AgentAnswer set = client.set(conversation, Bean.BIZ_KEY, TYPED);
 			Map<String, Object> described = ok(client.set(conversation, LookupDescription.descriptionPropertyName, "Described"));
 			String describedConversation = c(described);
-			AgentAnswer save = client.call(AgentTools.SAVE, args(describedConversation));
-			AgentAnswer delete = client.call(AgentTools.DELETE, args(describedConversation, AgentTools.CONFIRMED_KEY, Boolean.TRUE));
-			assertAll(() -> assertEquals(ConversationEngine.IMPLICIT, bizKey.get(AgentTools.TYPE_KEY)),
-						() -> assertEquals(saved.getBizKey(), bizKey.get(AgentTools.VALUE_KEY)),
+			AgentAnswer save = client.call(AgentToolNames.SAVE, args(describedConversation));
+			AgentAnswer delete = client.call(AgentToolNames.DELETE, args(describedConversation, AgentToolNames.CONFIRMED_KEY, Boolean.TRUE));
+			assertAll(() -> assertEquals(ConversationEngine.IMPLICIT, bizKey.get(AgentToolNames.TYPE_KEY)),
+						() -> assertEquals(saved.getBizKey(), bizKey.get(AgentToolNames.VALUE_KEY)),
 						() -> assertEquals(Boolean.TRUE, bizKey.get("disabled")),
-						() -> assertEquals(Boolean.FALSE, bizKey.get(AgentTools.REQUIRED_KEY)),
+						() -> assertEquals(Boolean.FALSE, bizKey.get(AgentToolNames.REQUIRED_KEY)),
 						() -> assertRefused(get, UNSUPPORTED),
 						() -> assertRefused(set, UNSUPPORTED),
 						() -> assertEquals("Described", value(described, LookupDescription.descriptionPropertyName)),

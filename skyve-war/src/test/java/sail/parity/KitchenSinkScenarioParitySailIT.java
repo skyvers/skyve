@@ -24,7 +24,8 @@ import sail.parity.AuditComparison.KnownDifference;
 class KitchenSinkScenarioParitySailIT extends AbstractParitySail {
 	/**
 	 * The differences accepted: none. The engine runs both automations, the SmartClient one's {@code <switchMode/>}
-	 * included, which is a step without effect in the engine (agent-2 {@code 06410ce738}).
+	 * included, which is a step without effect in the engine, as the scenario's layer 1 table
+	 * ({@code KitchenSinkEngineH2Test}) has it.
 	 */
 	private static final List<KnownDifference> KNOWN = List.of();
 

@@ -326,9 +326,9 @@ class AgentPolicyH2Test extends AbstractSkyveTest {
 		stored.setName("Stored");
 		String saved = c(ok(client.open(open(KITCHEN_SINK, GRID_FIXTURE, AgentFixtures.commit(stored).getBizId()))));
 		String renamed = client.setOk(saved, NAME, "Renamed");
-		Map<String, Object> actionArgs = args(renamed, AgentTools.NAME_KEY, HUMAN_ACTION);
-		AgentAnswer held = client.call(AgentTools.ACTION, actionArgs);
-		Map<String, Object> ran = ok(client.confirm(confirmation(held).id(), AgentTools.ACTION, actionArgs));
+		Map<String, Object> actionArgs = args(renamed, AgentToolNames.NAME_KEY, HUMAN_ACTION);
+		AgentAnswer held = client.call(AgentToolNames.ACTION, actionArgs);
+		Map<String, Object> ran = ok(client.confirm(confirmation(held).id(), AgentToolNames.ACTION, actionArgs));
 
 		assertAll(() -> assertEquals("Agent Grid Fixture: Renamed", confirmation(held).title()),
 					() -> assertEquals("Renamed", value(ran, NAME)),
@@ -345,14 +345,14 @@ class AgentPolicyH2Test extends AbstractSkyveTest {
 		AgentGridFixture stored = AgentGridFixture.newInstance();
 		stored.setName("Stored title");
 		String conversation = c(ok(client.open(open(KITCHEN_SINK, GRID_FIXTURE, AgentFixtures.commit(stored).getBizId()))));
-		Map<String, Object> setArgs = args(conversation, AgentTools.VALUES_KEY,
-											List.of(Map.of(AgentTools.BINDING_KEY, NAME, AgentTools.VALUE_KEY, "Renamed in the call"),
-													Map.of(AgentTools.BINDING_KEY, RUN_HUMAN, AgentTools.VALUE_KEY, Boolean.TRUE)));
-		AgentAnswer held = client.call(AgentTools.SET, setArgs);
-		Map<String, Object> ran = ok(client.confirm(confirmation(held).id(), AgentTools.SET, setArgs));
-		AgentAnswer refused = client.call(AgentTools.SET, args(c(ran), AgentTools.VALUES_KEY,
-															List.of(Map.of(AgentTools.BINDING_KEY, RUN_HUMAN, AgentTools.VALUE_KEY, Boolean.FALSE),
-																	Map.of(AgentTools.BINDING_KEY, HUMAN_COUNT, AgentTools.VALUE_KEY, Integer.valueOf(9)))));
+		Map<String, Object> setArgs = args(conversation, AgentToolNames.VALUES_KEY,
+											List.of(Map.of(AgentToolNames.BINDING_KEY, NAME, AgentToolNames.VALUE_KEY, "Renamed in the call"),
+													Map.of(AgentToolNames.BINDING_KEY, RUN_HUMAN, AgentToolNames.VALUE_KEY, Boolean.TRUE)));
+		AgentAnswer held = client.call(AgentToolNames.SET, setArgs);
+		Map<String, Object> ran = ok(client.confirm(confirmation(held).id(), AgentToolNames.SET, setArgs));
+		AgentAnswer refused = client.call(AgentToolNames.SET, args(c(ran), AgentToolNames.VALUES_KEY,
+															List.of(Map.of(AgentToolNames.BINDING_KEY, RUN_HUMAN, AgentToolNames.VALUE_KEY, Boolean.FALSE),
+																	Map.of(AgentToolNames.BINDING_KEY, HUMAN_COUNT, AgentToolNames.VALUE_KEY, Integer.valueOf(9)))));
 
 		assertAll(() -> assertEquals("Agent Grid Fixture: Renamed in the call", confirmation(held).title()),
 					() -> assertEquals("Renamed in the call", value(ran, NAME)),
@@ -372,13 +372,13 @@ class AgentPolicyH2Test extends AbstractSkyveTest {
 		int[] runs = new int[1];
 		AgentFixtures.substituteAction(GRID_FIXTURE, LOOKUP_ADDED, follower(runs, () -> new ValidationException(new Message("Lookup Added runs after Human Action"))));
 		String conversation = client.conversation(GRID_FIXTURE);
-		Map<String, Object> setArgs = args(conversation, AgentTools.BINDING_KEY, RUN_HUMAN, AgentTools.VALUE_KEY, Boolean.TRUE);
-		AgentAnswer held = client.call(AgentTools.SET, setArgs);
+		Map<String, Object> setArgs = args(conversation, AgentToolNames.BINDING_KEY, RUN_HUMAN, AgentToolNames.VALUE_KEY, Boolean.TRUE);
+		AgentAnswer held = client.call(AgentToolNames.SET, setArgs);
 		int beforeConsent = runs[0];
-		Map<String, Object> ran = ok(client.confirm(confirmation(held).id(), AgentTools.SET, setArgs));
+		Map<String, Object> ran = ok(client.confirm(confirmation(held).id(), AgentToolNames.SET, setArgs));
 		int afterConsent = runs[0];
 		AgentFixtures.substituteAction(GRID_FIXTURE, LOOKUP_ADDED, follower(runs, () -> new IllegalStateException("Lookup Added runs after Human Action")));
-		AgentAnswer failing = client.call(AgentTools.SET, args(client.conversation(GRID_FIXTURE), AgentTools.BINDING_KEY, RUN_HUMAN, AgentTools.VALUE_KEY, Boolean.TRUE));
+		AgentAnswer failing = client.call(AgentToolNames.SET, args(client.conversation(GRID_FIXTURE), AgentToolNames.BINDING_KEY, RUN_HUMAN, AgentToolNames.VALUE_KEY, Boolean.TRUE));
 
 		assertAll(() -> assertEquals(0, beforeConsent, "nothing ran before the person consented"),
 					() -> assertEquals(1, afterConsent),
@@ -394,10 +394,10 @@ class AgentPolicyH2Test extends AbstractSkyveTest {
 	@Test
 	void aHeldQuestionCountsTheRunsItsConfirmationCovers() {
 		String conversation = client.setOk(client.conversation(GRID_FIXTURE), NAME, "Thrice");
-		Map<String, Object> item = Map.of(AgentTools.BINDING_KEY, RUN_HUMAN, AgentTools.VALUE_KEY, Boolean.TRUE);
-		Map<String, Object> setArgs = args(conversation, AgentTools.VALUES_KEY, List.of(item, item, item));
-		AgentAnswer held = client.call(AgentTools.SET, setArgs);
-		Map<String, Object> ran = ok(client.confirm(confirmation(held).id(), AgentTools.SET, setArgs));
+		Map<String, Object> item = Map.of(AgentToolNames.BINDING_KEY, RUN_HUMAN, AgentToolNames.VALUE_KEY, Boolean.TRUE);
+		Map<String, Object> setArgs = args(conversation, AgentToolNames.VALUES_KEY, List.of(item, item, item));
+		AgentAnswer held = client.call(AgentToolNames.SET, setArgs);
+		Map<String, Object> ran = ok(client.confirm(confirmation(held).id(), AgentToolNames.SET, setArgs));
 
 		assertAll(() -> assertEquals("Run Human Action (3 times)?", confirmation(held).message()),
 					() -> assertEquals(Integer.valueOf(3), value(ran, HUMAN_COUNT)));
@@ -411,9 +411,9 @@ class AgentPolicyH2Test extends AbstractSkyveTest {
 	@Test
 	void aNeverActionAnywhereInACallIsRefusedBeforeAnyQuestion() {
 		String conversation = client.setOk(client.conversation(GRID_FIXTURE), NAME, "Both");
-		AgentAnswer both = client.call(AgentTools.SET, args(conversation, AgentTools.VALUES_KEY,
-															List.of(Map.of(AgentTools.BINDING_KEY, RUN_HUMAN, AgentTools.VALUE_KEY, Boolean.TRUE),
-																	Map.of(AgentTools.BINDING_KEY, RUN_NEVER, AgentTools.VALUE_KEY, Boolean.TRUE))));
+		AgentAnswer both = client.call(AgentToolNames.SET, args(conversation, AgentToolNames.VALUES_KEY,
+															List.of(Map.of(AgentToolNames.BINDING_KEY, RUN_HUMAN, AgentToolNames.VALUE_KEY, Boolean.TRUE),
+																	Map.of(AgentToolNames.BINDING_KEY, RUN_NEVER, AgentToolNames.VALUE_KEY, Boolean.TRUE))));
 		Map<String, Object> after = ok(client.observe(conversation));
 		AgentFixtures.substituteView(c, KITCHEN_SINK, GRID_FIXTURE, HANDLERS_VIEW);
 		AgentAnswer focused = client.set(client.conversation(GRID_FIXTURE), NAME, "Focused");
@@ -434,32 +434,32 @@ class AgentPolicyH2Test extends AbstractSkyveTest {
 	@Test
 	void aZoomThatCouldNotBeLeftIsRefusedUpFront() {
 		String conversation = client.setOk(client.conversation(FRAME_FIXTURE), AgentFrameFixture.namePropertyName, "Stranded");
-		String row = client.setOk(c(ok(client.call(AgentTools.ADD, args(conversation, AgentTools.BINDING_KEY, FRAME_ROWS)))),
+		String row = client.setOk(c(ok(client.call(AgentToolNames.ADD, args(conversation, AgentToolNames.BINDING_KEY, FRAME_ROWS)))),
 									AgentFrameFixtureRow.namePropertyName, "Row");
-		String rowOut = c(confirmed(AgentTools.ZOOM_OUT, args(row)));
-		String item = client.setOk(c(ok(client.call(AgentTools.ADD, args(rowOut, AgentTools.BINDING_KEY, AgentFrameFixture.itemPropertyName)))),
+		String rowOut = c(confirmed(AgentToolNames.ZOOM_OUT, args(row)));
+		String item = client.setOk(c(ok(client.call(AgentToolNames.ADD, args(rowOut, AgentToolNames.BINDING_KEY, AgentFrameFixture.itemPropertyName)))),
 									AgentFrameFixtureItem.namePropertyName, "Item");
-		String itemOut = c(confirmed(AgentTools.ZOOM_OUT, args(item)));
+		String itemOut = c(confirmed(AgentToolNames.ZOOM_OUT, args(item)));
 		AgentFixtures.substituteAction(FRAME_FIXTURE, HUMAN_HANDLER, new NeverAction());
 		Map<String, Object> observed = ok(client.observe(itemOut));
 		Map<String, Object> rows = grid(observed, FRAME_ROWS);
-		String rowId = (String) list(rows, AgentTools.ROWS_KEY).get(0).get(Bean.DOCUMENT_ID);
-		AgentAnswer rowZoom = client.call(AgentTools.ZOOM_IN, args(itemOut, AgentTools.BINDING_KEY, FRAME_ROWS, AgentTools.ROW_KEY, rowId));
-		AgentAnswer rowAdd = client.call(AgentTools.ADD, args(itemOut, AgentTools.BINDING_KEY, FRAME_ROWS));
-		AgentAnswer itemZoom = client.call(AgentTools.ZOOM_IN, args(itemOut, AgentTools.BINDING_KEY, AgentFrameFixture.itemPropertyName));
-		AgentAnswer itemAdd = client.call(AgentTools.ADD, args(itemOut, AgentTools.BINDING_KEY, AgentFrameFixture.itemPropertyName));
+		String rowId = (String) list(rows, AgentToolNames.ROWS_KEY).get(0).get(Bean.DOCUMENT_ID);
+		AgentAnswer rowZoom = client.call(AgentToolNames.ZOOM_IN, args(itemOut, AgentToolNames.BINDING_KEY, FRAME_ROWS, AgentToolNames.ROW_KEY, rowId));
+		AgentAnswer rowAdd = client.call(AgentToolNames.ADD, args(itemOut, AgentToolNames.BINDING_KEY, FRAME_ROWS));
+		AgentAnswer itemZoom = client.call(AgentToolNames.ZOOM_IN, args(itemOut, AgentToolNames.BINDING_KEY, AgentFrameFixture.itemPropertyName));
+		AgentAnswer itemAdd = client.call(AgentToolNames.ADD, args(itemOut, AgentToolNames.BINDING_KEY, AgentFrameFixture.itemPropertyName));
 
 		String categoryId = category("Unstranded " + System.nanoTime(), AgentFixtureCategory.Kind.travel, true, true).getBizId();
 		AgentFixtures.substituteAction(GRID_FIXTURE, LOOKUP_EDITED, new NeverAction());
 		AgentFixtures.substituteAction(GRID_FIXTURE, LOOKUP_ADDED, new NeverAction());
 		String kind = client.setOk(client.conversation(GRID_FIXTURE), AgentGridFixture.kindPropertyName, "Travel");
 		String categorised = client.setOk(kind, CATEGORY, categoryId);
-		Map<String, Object> categoryZoom = ok(client.call(AgentTools.ZOOM_IN, args(categorised, AgentTools.BINDING_KEY, CATEGORY)));
-		Map<String, Object> categoryOut = ok(client.call(AgentTools.ZOOM_OUT, args(c(categoryZoom))));
-		AgentAnswer categoryAdd = client.call(AgentTools.ADD, args(categorised, AgentTools.BINDING_KEY, CATEGORY));
+		Map<String, Object> categoryZoom = ok(client.call(AgentToolNames.ZOOM_IN, args(categorised, AgentToolNames.BINDING_KEY, CATEGORY)));
+		Map<String, Object> categoryOut = ok(client.call(AgentToolNames.ZOOM_OUT, args(c(categoryZoom))));
+		AgentAnswer categoryAdd = client.call(AgentToolNames.ADD, args(categorised, AgentToolNames.BINDING_KEY, CATEGORY));
 
-		assertAll(() -> assertEquals(Boolean.FALSE, rows.get(AgentTools.CAN_ADD_KEY)),
-					() -> assertEquals(Boolean.FALSE, list(rows, AgentTools.ROWS_KEY).get(0).get(AgentTools.CAN_ZOOM_KEY)),
+		assertAll(() -> assertEquals(Boolean.FALSE, rows.get(AgentToolNames.CAN_ADD_KEY)),
+					() -> assertEquals(Boolean.FALSE, list(rows, AgentToolNames.ROWS_KEY).get(0).get(AgentToolNames.CAN_ZOOM_KEY)),
 					() -> assertRefused(rowZoom, AgentRefusal.NOT_FOR_AGENTS),
 					() -> assertTrue(Objects.requireNonNull(rowZoom.message()).contains(HUMAN_HANDLER), rowZoom.message()),
 					() -> assertRefused(rowAdd, AgentRefusal.NOT_FOR_AGENTS),
@@ -479,12 +479,12 @@ class AgentPolicyH2Test extends AbstractSkyveTest {
 	@Test
 	void aHandlerWhosePolicyCannotBeReadIsRefused() {
 		String conversation = client.setOk(client.conversation(GRID_FIXTURE), NAME, "Unreadable");
-		String row = client.setOk(c(ok(client.call(AgentTools.ADD, args(conversation, AgentTools.BINDING_KEY, ROWS)))),
+		String row = client.setOk(c(ok(client.call(AgentToolNames.ADD, args(conversation, AgentToolNames.BINDING_KEY, ROWS)))),
 									AgentGridFixtureRow.namePropertyName, "Row");
-		Map<String, Object> out = ok(client.call(AgentTools.ZOOM_OUT, args(row)));
-		String rowId = (String) list(grid(out, ROWS), AgentTools.ROWS_KEY).get(0).get(Bean.DOCUMENT_ID);
+		Map<String, Object> out = ok(client.call(AgentToolNames.ZOOM_OUT, args(row)));
+		String rowId = (String) list(grid(out, ROWS), AgentToolNames.ROWS_KEY).get(0).get(Bean.DOCUMENT_ID);
 		AgentFixtures.unreadableAction(GRID_FIXTURE, NOTE_SELECTION);
-		AgentAnswer selected = client.call(AgentTools.SELECT, args(c(out), AgentTools.BINDING_KEY, ROWS, AgentTools.ROW_KEY, rowId));
+		AgentAnswer selected = client.call(AgentToolNames.SELECT, args(c(out), AgentToolNames.BINDING_KEY, ROWS, AgentToolNames.ROW_KEY, rowId));
 		Map<String, Object> after = ok(client.observe(c(out)));
 		AgentFixtures.substituteView(c, KITCHEN_SINK, GRID_FIXTURE, HANDLERS_VIEW);
 		AgentFixtures.unreadableAction(GRID_FIXTURE, LOOKUP_ADDED);
@@ -523,7 +523,7 @@ class AgentPolicyH2Test extends AbstractSkyveTest {
 		assertAll(() -> assertRefused(never, AgentRefusal.NOT_FOR_AGENTS),
 					() -> assertEquals("Run Lookup Edited?", asked.message()),
 					() -> assertEquals("Agent Frame Fixture: Swapped", asked.title()),
-					() -> assertEquals(GRID_FIXTURE, after.get(AgentTools.DOCUMENT_KEY), "nothing was kept"));
+					() -> assertEquals(GRID_FIXTURE, after.get(AgentToolNames.DOCUMENT_KEY), "nothing was kept"));
 	}
 
 	/**
@@ -535,9 +535,9 @@ class AgentPolicyH2Test extends AbstractSkyveTest {
 		AgentFixtures.substituteView(c, KITCHEN_SINK, GRID_FIXTURE, HANDLERS_VIEW);
 		AgentFixtures.substituteAction(GRID_FIXTURE, LOOKUP_ADDED, new HumanAction());
 		String conversation = client.conversation(GRID_FIXTURE);
-		Map<String, Object> setArgs = args(conversation, AgentTools.BINDING_KEY, RUN_HUMAN, AgentTools.VALUE_KEY, Boolean.TRUE);
-		AgentAnswer held = client.call(AgentTools.SET, setArgs);
-		Map<String, Object> ran = ok(client.confirm(confirmation(held).id(), AgentTools.SET, setArgs));
+		Map<String, Object> setArgs = args(conversation, AgentToolNames.BINDING_KEY, RUN_HUMAN, AgentToolNames.VALUE_KEY, Boolean.TRUE);
+		AgentAnswer held = client.call(AgentToolNames.SET, setArgs);
+		Map<String, Object> ran = ok(client.confirm(confirmation(held).id(), AgentToolNames.SET, setArgs));
 
 		assertAll(() -> assertEquals("Run Human Action, Lookup Added?", confirmation(held).message()),
 					() -> assertEquals(Integer.valueOf(2), value(ran, HUMAN_COUNT)));
@@ -563,8 +563,8 @@ class AgentPolicyH2Test extends AbstractSkyveTest {
 					<zoomOut />
 				</actions>
 				""");
-		Map<String, Object> zoomed = ok(client.call(AgentTools.ADD, args(conversation, AgentTools.BINDING_KEY, ROWS)));
-		AgentAnswer removed = client.call(AgentTools.REMOVE, args(c(zoomed)));
+		Map<String, Object> zoomed = ok(client.call(AgentToolNames.ADD, args(conversation, AgentToolNames.BINDING_KEY, ROWS)));
+		AgentAnswer removed = client.call(AgentToolNames.REMOVE, args(c(zoomed)));
 
 		assertAll(() -> assertFalse(AgentConversationClient.actions(zoomed).contains("Remove"), AgentConversationClient.actions(zoomed).toString()),
 					() -> assertRefused(removed, AgentRefusal.ACTION_NOT_OFFERED),
@@ -585,20 +585,20 @@ class AgentPolicyH2Test extends AbstractSkyveTest {
 		AgentFixtures.substituteAction(GRID_FIXTURE, LOOKUP_ADDED, counter(runs));
 		AgentFixtures.substituteAction(GRID_FIXTURE, HUMAN_ACTION, countingHuman(runs));
 		List<String> counts = new ArrayList<>();
-		String set = consented("set", AgentTools.SET, args(client.conversation(GRID_FIXTURE), AgentTools.BINDING_KEY, NAME, AgentTools.VALUE_KEY, "Named"), runs, counts);
-		String rowAdded = consented("row added", AgentTools.ZOOM_OUT, args(addRow(set, "First")), runs, counts);
+		String set = consented("set", AgentToolNames.SET, args(client.conversation(GRID_FIXTURE), AgentToolNames.BINDING_KEY, NAME, AgentToolNames.VALUE_KEY, "Named"), runs, counts);
+		String rowAdded = consented("row added", AgentToolNames.ZOOM_OUT, args(addRow(set, "First")), runs, counts);
 		String rowId = rowId(rowAdded, 0);
-		String rowEdited = consented("row edited", AgentTools.ZOOM_OUT, args(zoomInRow(rowAdded, rowId)), runs, counts);
-		String selected = consented("select", AgentTools.SELECT, args(rowEdited, AgentTools.BINDING_KEY, ROWS, AgentTools.ROW_KEY, rowId), runs, counts);
-		String zoomedRemove = consented("zoomed remove", AgentTools.REMOVE, args(zoomInRow(selected, rowId)), runs, counts);
-		String secondAdded = consented("second row added", AgentTools.ZOOM_OUT, args(addRow(zoomedRemove, "Second")), runs, counts);
-		String removed = consented("row remove", AgentTools.REMOVE, args(secondAdded, AgentTools.BINDING_KEY, ROWS, AgentTools.ROW_KEY, rowId(secondAdded, 0)), runs, counts);
-		String newCategory = client.setOk(c(ok(client.call(AgentTools.ADD, args(removed, AgentTools.BINDING_KEY, CATEGORY)))),
+		String rowEdited = consented("row edited", AgentToolNames.ZOOM_OUT, args(zoomInRow(rowAdded, rowId)), runs, counts);
+		String selected = consented("select", AgentToolNames.SELECT, args(rowEdited, AgentToolNames.BINDING_KEY, ROWS, AgentToolNames.ROW_KEY, rowId), runs, counts);
+		String zoomedRemove = consented("zoomed remove", AgentToolNames.REMOVE, args(zoomInRow(selected, rowId)), runs, counts);
+		String secondAdded = consented("second row added", AgentToolNames.ZOOM_OUT, args(addRow(zoomedRemove, "Second")), runs, counts);
+		String removed = consented("row remove", AgentToolNames.REMOVE, args(secondAdded, AgentToolNames.BINDING_KEY, ROWS, AgentToolNames.ROW_KEY, rowId(secondAdded, 0)), runs, counts);
+		String newCategory = client.setOk(c(ok(client.call(AgentToolNames.ADD, args(removed, AgentToolNames.BINDING_KEY, CATEGORY)))),
 											AgentFixtureCategory.namePropertyName, "New category");
-		String lookupAdded = consented("lookup added", AgentTools.ZOOM_OUT, args(newCategory), runs, counts);
-		String inCategory = c(ok(client.call(AgentTools.ZOOM_IN, args(lookupAdded, AgentTools.BINDING_KEY, CATEGORY))));
-		String lookupEdited = consented("lookup edited", AgentTools.ZOOM_OUT, args(inCategory), runs, counts);
-		String button = consented("button", AgentTools.ACTION, args(lookupEdited, AgentTools.NAME_KEY, HUMAN_ACTION), runs, counts);
+		String lookupAdded = consented("lookup added", AgentToolNames.ZOOM_OUT, args(newCategory), runs, counts);
+		String inCategory = c(ok(client.call(AgentToolNames.ZOOM_IN, args(lookupAdded, AgentToolNames.BINDING_KEY, CATEGORY))));
+		String lookupEdited = consented("lookup edited", AgentToolNames.ZOOM_OUT, args(inCategory), runs, counts);
+		String button = consented("button", AgentToolNames.ACTION, args(lookupEdited, AgentToolNames.NAME_KEY, HUMAN_ACTION), runs, counts);
 		int beforeNever = runs[0];
 		AgentAnswer never = client.set(button, RUN_NEVER, Boolean.TRUE);
 		int afterNever = runs[0];
@@ -631,13 +631,13 @@ class AgentPolicyH2Test extends AbstractSkyveTest {
 		AgentFixtures.substituteAction(GRID_FIXTURE, LOOKUP_EDITED, AgentPolicyH2Test::notCreated);
 		int[] followed = new int[1];
 		AgentFixtures.substituteAction(GRID_FIXTURE, LOOKUP_ADDED, counter(followed));
-		Map<String, Object> setArgs = args(client.conversation(GRID_FIXTURE), AgentTools.VALUES_KEY,
-											List.of(Map.of(AgentTools.BINDING_KEY, AgentGridFixture.lockRowsPropertyName, AgentTools.VALUE_KEY, Boolean.TRUE),
-													Map.of(AgentTools.BINDING_KEY, NAME, AgentTools.VALUE_KEY, "Recreated")));
-		AgentAnswer once = client.call(AgentTools.SET, setArgs);
-		AgentAnswer twice = client.confirm(confirmation(once).id(), AgentTools.SET, setArgs);
+		Map<String, Object> setArgs = args(client.conversation(GRID_FIXTURE), AgentToolNames.VALUES_KEY,
+											List.of(Map.of(AgentToolNames.BINDING_KEY, AgentGridFixture.lockRowsPropertyName, AgentToolNames.VALUE_KEY, Boolean.TRUE),
+													Map.of(AgentToolNames.BINDING_KEY, NAME, AgentToolNames.VALUE_KEY, "Recreated")));
+		AgentAnswer once = client.call(AgentToolNames.SET, setArgs);
+		AgentAnswer twice = client.confirm(confirmation(once).id(), AgentToolNames.SET, setArgs);
 		int followedWhenAsked = followed[0];
-		Map<String, Object> ran = ok(client.confirm(confirmation(twice).id(), AgentTools.SET, setArgs));
+		Map<String, Object> ran = ok(client.confirm(confirmation(twice).id(), AgentToolNames.SET, setArgs));
 
 		assertAll(() -> assertEquals("Run Human Action?", confirmation(once).message()),
 					() -> assertEquals("Run Human Action (2 times)?", confirmation(twice).message()),
@@ -706,7 +706,7 @@ class AgentPolicyH2Test extends AbstractSkyveTest {
 					() -> assertRefused(handler, AgentRefusal.NOT_FOR_AGENTS),
 					() -> assertEquals(Integer.valueOf(0), value(after, AgentGridFixture.neverCountPropertyName)),
 					() -> assertNull(value(after, AgentGridFixture.runMetaNeverPropertyName), "the refused set is not kept"),
-					() -> assertEquals("never", AgentConversationClient.action(after, META_NEVER).get(AgentTools.POLICY_KEY)));
+					() -> assertEquals("never", AgentConversationClient.action(after, META_NEVER).get(AgentToolNames.POLICY_KEY)));
 	}
 
 	/**
@@ -717,19 +717,19 @@ class AgentPolicyH2Test extends AbstractSkyveTest {
 	@Test
 	void aMetaDataHumanActionIsHeldAndAnUntaggedOneRunsAsAllow() {
 		String conversation = client.setOk(client.conversation(GRID_FIXTURE), NAME, "Meta human");
-		Map<String, Object> actionArgs = args(conversation, AgentTools.NAME_KEY, META_HUMAN);
-		AgentAnswer held = client.call(AgentTools.ACTION, actionArgs);
+		Map<String, Object> actionArgs = args(conversation, AgentToolNames.NAME_KEY, META_HUMAN);
+		AgentAnswer held = client.call(AgentToolNames.ACTION, actionArgs);
 		Map<String, Object> whileAsked = ok(client.observe(conversation));
 		AgentConfirmation asked = confirmation(held);
-		Map<String, Object> ran = ok(client.confirm(asked.id(), AgentTools.ACTION, actionArgs));
+		Map<String, Object> ran = ok(client.confirm(asked.id(), AgentToolNames.ACTION, actionArgs));
 		Map<String, Object> allowed = ok(client.action(c(ran), META_ALLOW));
 
 		assertAll(() -> assertEquals("Run Meta Human?", asked.message()),
 					() -> assertEquals(Integer.valueOf(0), value(whileAsked, HUMAN_COUNT), "nothing ran before the person consented"),
 					() -> assertEquals(Integer.valueOf(1), value(ran, HUMAN_COUNT)),
 					() -> assertEquals(Integer.valueOf(1), value(allowed, AgentGridFixture.allowCountPropertyName)),
-					() -> assertEquals("human", AgentConversationClient.action(allowed, META_HUMAN).get(AgentTools.POLICY_KEY)),
-					() -> assertFalse(AgentConversationClient.action(allowed, META_ALLOW).containsKey(AgentTools.POLICY_KEY), "allow"));
+					() -> assertEquals("human", AgentConversationClient.action(allowed, META_HUMAN).get(AgentToolNames.POLICY_KEY)),
+					() -> assertFalse(AgentConversationClient.action(allowed, META_ALLOW).containsKey(AgentToolNames.POLICY_KEY), "allow"));
 	}
 
 	// harness
@@ -800,17 +800,17 @@ class AgentPolicyH2Test extends AbstractSkyveTest {
 
 	/** Adds a row to Rows and names it, returning the conversation, zoomed into the row. */
 	private String addRow(String conversation, String name) {
-		return client.setOk(c(ok(client.call(AgentTools.ADD, args(conversation, AgentTools.BINDING_KEY, ROWS)))), AgentGridFixtureRow.namePropertyName, name);
+		return client.setOk(c(ok(client.call(AgentToolNames.ADD, args(conversation, AgentToolNames.BINDING_KEY, ROWS)))), AgentGridFixtureRow.namePropertyName, name);
 	}
 
 	/** Zooms into a row of Rows, returning the conversation. */
 	private String zoomInRow(String conversation, String rowId) {
-		return c(ok(client.call(AgentTools.ZOOM_IN, args(conversation, AgentTools.BINDING_KEY, ROWS, AgentTools.ROW_KEY, rowId))));
+		return c(ok(client.call(AgentToolNames.ZOOM_IN, args(conversation, AgentToolNames.BINDING_KEY, ROWS, AgentToolNames.ROW_KEY, rowId))));
 	}
 
 	/** Returns the bizId of a row of Rows as the conversation is observed. */
 	private String rowId(String conversation, int index) {
-		return (String) list(grid(ok(client.observe(conversation)), ROWS), AgentTools.ROWS_KEY).get(index).get(Bean.DOCUMENT_ID);
+		return (String) list(grid(ok(client.observe(conversation)), ROWS), AgentToolNames.ROWS_KEY).get(index).get(Bean.DOCUMENT_ID);
 	}
 
 	/** Calls a tool that a human handler holds, and confirms it as the person, returning the replay's observation. */
@@ -826,8 +826,8 @@ class AgentPolicyH2Test extends AbstractSkyveTest {
 
 	/** Returns an observation's grid by name, which it must show. */
 	private static Map<String, Object> grid(Map<String, Object> observation, String name) {
-		for (Map<String, Object> grid : list(observation, AgentTools.GRIDS_KEY)) {
-			if (name.equals(grid.get(AgentTools.NAME_KEY))) {
+		for (Map<String, Object> grid : list(observation, AgentToolNames.GRIDS_KEY)) {
+			if (name.equals(grid.get(AgentToolNames.NAME_KEY))) {
 				return grid;
 			}
 		}

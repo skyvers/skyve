@@ -61,8 +61,8 @@ import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 
 /**
- * The discover tools ({@value AgentTools#DESCRIBE_SYSTEM}, {@value AgentTools#DESCRIBE_DOCUMENT} and
- * {@value AgentTools#SEARCH_METADATA}) and the one rule of what a user can see, which {@link AgentQuery} applies too.
+ * The discover tools ({@value AgentToolNames#DESCRIBE_SYSTEM}, {@value AgentToolNames#DESCRIBE_DOCUMENT} and
+ * {@value AgentToolNames#SEARCH_METADATA}) and the one rule of what a user can see, which {@link AgentQuery} applies too.
  *
  * <p>What the user can see, in the agent UX/UI ({@value UxUi#AGENT_NAME}: a menu item or role access with a
  * {@code <uxui>} list reaches agents only when it names {@code agent}):
@@ -73,7 +73,7 @@ import jakarta.annotation.Nullable;
  * <li>a document's default list, which the user can list, over a document the user can read;</li>
  * <li>a document's list model, which the user can list ({@link UserAccess#modelAggregate}), over a driving document
  * the user can read;</li>
- * <li>a menu's edit item, whose document the user can open as {@value AgentTools#OPEN} opens it: its view in the
+ * <li>a menu's edit item, whose document the user can open as {@value AgentToolNames#OPEN} opens it: its view in the
  * agent UX/UI and the document's access, without needing to read it;</li>
  * <li>a module whose menu has an item for the user, and in which the user can see one of the first three: a module
  * whose items are all for other UX/UIs is left out.</li>
@@ -418,15 +418,18 @@ final class AgentDiscovery {
 	}
 
 	/**
-	 * Answers {@value AgentTools#DESCRIBE_SYSTEM}: the modules the user can see, in the customer's order, each with
+	 * Answers {@value AgentToolNames#DESCRIBE_SYSTEM}: the modules the user can see, in the customer's order, each with
 	 * the lists and the edit items its menu offers the user and the documents of its own the user can see.
 	 *
 	 * <p>Complexity: O(m + d) time, where m is the number of menu items and d the number of documents of the modules
-	 * the user can see.
+	 * the user can see, and it builds each list model on the user's menu (running its application code) to find the
+	 * document it lists, where the browsers build one only when its menu item is clicked.
 	 *
 	 * @param arguments the call's arguments, which must be empty; never {@code null}
 	 * @return the result; never {@code null}
 	 * @throws AgentRefusal {@value AgentRefusal#BAD_REQUEST} for any argument
+	 * @throws RuntimeException what a list model on the user's menu throws when it is built: the whole tool fails, loudly
+	 * 			and on purpose, as bad metadata does, rather than leave the item out
 	 */
 	@Nonnull Map<String, Object> describeSystem(@Nonnull Map<String, Object> arguments) {
 		AgentTools.refuseOtherArguments(arguments);
@@ -436,36 +439,36 @@ final class AgentDiscovery {
 			String moduleName = module.getName();
 			if (visible.contains(moduleName)) {
 				Map<String, Object> entry = new LinkedHashMap<>(8);
-				entry.put(AgentTools.NAME_KEY, moduleName);
-				entry.put(AgentTools.TITLE_KEY, module.getLocalisedTitle());
+				entry.put(AgentToolNames.NAME_KEY, moduleName);
+				entry.put(AgentToolNames.TITLE_KEY, module.getLocalisedTitle());
 				List<Map<String, Object>> lists = new ArrayList<>();
 				List<Map<String, Object>> edits = new ArrayList<>();
 				Menu menu = ((UserImpl) user).getModuleMenu(moduleName);
 				if (menu != null) {
 					addItems(module, menu, null, lists, edits);
 				}
-				entry.put(AgentTools.LISTS_KEY, lists);
-				entry.put(AgentTools.EDITS_KEY, edits);
+				entry.put(AgentToolNames.LISTS_KEY, lists);
+				entry.put(AgentToolNames.EDITS_KEY, edits);
 				List<Map<String, Object>> documents = new ArrayList<>();
 				for (Document document : ownDocuments(module)) {
 					if (isVisible(document)) {
 						documents.add(describe(document));
 					}
 				}
-				entry.put(AgentTools.DOCUMENTS_KEY, documents);
+				entry.put(AgentToolNames.DOCUMENTS_KEY, documents);
 				modules.add(entry);
 			}
 		}
 
 		Map<String, Object> result = new LinkedHashMap<>(8);
-		putIfNotNull(result, AgentTools.APPLICATION_KEY, UtilImpl.ARCHIVE_NAME);
-		result.put(AgentTools.CUSTOMER_KEY, customer.getName());
+		putIfNotNull(result, AgentToolNames.APPLICATION_KEY, UtilImpl.ARCHIVE_NAME);
+		result.put(AgentToolNames.CUSTOMER_KEY, customer.getName());
 		Map<String, Object> person = new LinkedHashMap<>(4);
-		person.put(AgentTools.NAME_KEY, user.getName());
-		putIfNotNull(person, AgentTools.CONTACT_NAME_KEY, user.getContactName());
-		result.put(AgentTools.USER_KEY, person);
-		result.put(AgentTools.MODULES_KEY, modules);
-		result.put(AgentTools.INSTRUCTIONS_KEY, AgentTools.INSTRUCTIONS);
+		person.put(AgentToolNames.NAME_KEY, user.getName());
+		putIfNotNull(person, AgentToolNames.CONTACT_NAME_KEY, user.getContactName());
+		result.put(AgentToolNames.USER_KEY, person);
+		result.put(AgentToolNames.MODULES_KEY, modules);
+		result.put(AgentToolNames.INSTRUCTIONS_KEY, AgentTools.INSTRUCTIONS);
 		return result;
 	}
 
@@ -499,19 +502,17 @@ final class AgentDiscovery {
 				entries = edits;
 			}
 			if (entry != null) {
-				entry.put(AgentTools.TITLE_KEY, item.getLocalisedName());
-				entry.put(AgentTools.MODULE_KEY, moduleName);
-				putIfNotNull(entry, AgentTools.PATH_KEY, path);
+				entry.put(AgentToolNames.TITLE_KEY, item.getLocalisedName());
+				entry.put(AgentToolNames.MODULE_KEY, moduleName);
+				putIfNotNull(entry, AgentToolNames.PATH_KEY, path);
 				entries.add(entry);
 			}
 		}
 	}
 
 	/**
-	 * Describes a menu's edit item if the user can open its document, as {@value AgentTools#OPEN} checks
-	 * ({@code ConversationEngine.checkAccess}): the user can access the document's view in the agent UX/UI
-	 * ({@link UserAccess#singular}) and can access the document, and it is not {@code admin.AgentToken}. The user need
-	 * not read the document, as the edit servlet does not ask.
+	 * Describes a menu's edit item if the user can open its document ({@link #canOpen}). The user need not read the
+	 * document, as the edit servlet does not ask.
 	 *
 	 * @param module the menu's module; never {@code null}
 	 * @param item the edit item; never {@code null}
@@ -521,16 +522,40 @@ final class AgentDiscovery {
 	private @Nullable Map<String, Object> edit(@Nonnull Module module, @Nonnull EditItem item) {
 		String documentName = Objects.requireNonNull(item.getDocumentName(), "An edit menu item names no document");
 		Document document = Objects.requireNonNull(document(module, documentName), () -> "Module " + module.getName() + " has no document " + documentName);
-		String owningModuleName = document.getOwningModuleName();
-		String name = document.getName();
-		if ((AppConstants.ADMIN_MODULE_NAME.equals(owningModuleName) && AgentTokens.AGENT_TOKEN_DOCUMENT_NAME.equals(name)) ||
-				(! user.canAccess(UserAccess.singular(owningModuleName, name), UxUi.AGENT_NAME)) ||
-				(! user.canAccessDocument(document))) {
+		if (! canOpen(user, document)) {
 			return null;
 		}
 		Map<String, Object> result = new LinkedHashMap<>(8);
-		result.put(AgentTools.DOCUMENT_KEY, documentName);
+		result.put(AgentToolNames.DOCUMENT_KEY, documentName);
 		return result;
+	}
+
+	/**
+	 * Indicates whether a user may open a document in the agent UX/UI, the one rule both {@value AgentToolNames#OPEN}
+	 * ({@code ConversationEngine.checkAccess}) and {@value AgentToolNames#DESCRIBE_SYSTEM}'s edit items apply: it is
+	 * not {@code admin.AgentToken} ({@link #isAgentToken}), the user can access the document's view in the agent UX/UI
+	 * ({@link UserAccess#singular}), and can access the document.
+	 *
+	 * @param user the user; never {@code null}
+	 * @param document the document; never {@code null}
+	 * @return {@code true} if the user may open it
+	 */
+	static boolean canOpen(@Nonnull User user, @Nonnull Document document) {
+		return (! isAgentToken(document)) &&
+				user.canAccess(UserAccess.singular(document.getOwningModuleName(), document.getName()), UxUi.AGENT_NAME) &&
+				user.canAccessDocument(document);
+	}
+
+	/**
+	 * Indicates whether a document is {@code admin.AgentToken}, which no agent may open or be shown, so that an agent
+	 * can neither issue a token nor read one.
+	 *
+	 * @param document the document; never {@code null}
+	 * @return {@code true} for {@code admin.AgentToken}
+	 */
+	static boolean isAgentToken(@Nonnull Document document) {
+		return AppConstants.ADMIN_MODULE_NAME.equals(document.getOwningModuleName()) &&
+				AgentTokens.AGENT_TOKEN_DOCUMENT_NAME.equals(document.getName());
 	}
 
 	/**
@@ -576,23 +601,23 @@ final class AgentDiscovery {
 			String modelDocumentName = Objects.requireNonNull(documentName, "A model's menu item names no document");
 			if (listModel(module, modelDocumentName, modelName) != null) {
 				result = new LinkedHashMap<>(8);
-				result.put(AgentTools.DOCUMENT_KEY, modelDocumentName);
-				result.put(AgentTools.MODEL_KEY, modelName);
+				result.put(AgentToolNames.DOCUMENT_KEY, modelDocumentName);
+				result.put(AgentToolNames.MODEL_KEY, modelName);
 			}
 		}
 		else if (queryName != null) {
 			MetaDataQueryDefinition query = module.getMetaDataQuery(queryName);
 			if ((query != null) && isVisible(moduleName, query, drivingDocument(query))) {
 				result = new LinkedHashMap<>(8);
-				result.put(AgentTools.QUERY_KEY, queryName);
-				result.put(AgentTools.DOCUMENT_KEY, query.getDocumentName());
+				result.put(AgentToolNames.QUERY_KEY, queryName);
+				result.put(AgentToolNames.DOCUMENT_KEY, query.getDocumentName());
 			}
 		}
 		else if (documentName != null) {
 			Document document = document(module, documentName);
 			if ((document != null) && isDefaultListVisible(moduleName, document)) {
 				result = new LinkedHashMap<>(8);
-				result.put(AgentTools.DOCUMENT_KEY, documentName);
+				result.put(AgentToolNames.DOCUMENT_KEY, documentName);
 			}
 		}
 		return result;
@@ -619,23 +644,23 @@ final class AgentDiscovery {
 	}
 
 	/**
-	 * Describes a document briefly, as {@value AgentTools#DESCRIBE_SYSTEM} lists it.
+	 * Describes a document briefly, as {@value AgentToolNames#DESCRIBE_SYSTEM} lists it.
 	 *
 	 * @param document the document; never {@code null}
 	 * @return a new entry; never {@code null}
 	 */
 	private static @Nonnull Map<String, Object> describe(@Nonnull Document document) {
 		Map<String, Object> result = new LinkedHashMap<>(8);
-		result.put(AgentTools.MODULE_KEY, document.getOwningModuleName());
-		result.put(AgentTools.NAME_KEY, document.getName());
-		result.put(AgentTools.SINGULAR_ALIAS_KEY, document.getLocalisedSingularAlias());
-		result.put(AgentTools.PLURAL_ALIAS_KEY, document.getLocalisedPluralAlias());
-		putIfNotNull(result, AgentTools.DESCRIPTION_KEY, document.getLocalisedDescription());
+		result.put(AgentToolNames.MODULE_KEY, document.getOwningModuleName());
+		result.put(AgentToolNames.NAME_KEY, document.getName());
+		result.put(AgentToolNames.SINGULAR_ALIAS_KEY, document.getLocalisedSingularAlias());
+		result.put(AgentToolNames.PLURAL_ALIAS_KEY, document.getLocalisedPluralAlias());
+		putIfNotNull(result, AgentToolNames.DESCRIPTION_KEY, document.getLocalisedDescription());
 		return result;
 	}
 
 	/**
-	 * Answers {@value AgentTools#DESCRIBE_DOCUMENT}: a document of a module the user can see, its attributes, and the
+	 * Answers {@value AgentToolNames#DESCRIBE_DOCUMENT}: a document of a module the user can see, its attributes, and the
 	 * lists over it the user can query (its default list and the module queries over it), with their columns.
 	 *
 	 * <p>Complexity: O(a + q) time, where a is the number of the document's attributes and q the number of module
@@ -647,9 +672,9 @@ final class AgentDiscovery {
 	 * 			{@value AgentRefusal#BAD_REQUEST} for missing or other arguments
 	 */
 	@Nonnull Map<String, Object> describeDocument(@Nonnull Map<String, Object> arguments) {
-		AgentTools.refuseOtherArguments(arguments, AgentTools.MODULE_KEY, AgentTools.DOCUMENT_KEY);
-		String moduleName = AgentTools.requiredString(arguments, AgentTools.MODULE_KEY);
-		String documentName = AgentTools.requiredString(arguments, AgentTools.DOCUMENT_KEY);
+		AgentTools.refuseOtherArguments(arguments, AgentToolNames.MODULE_KEY, AgentToolNames.DOCUMENT_KEY);
+		String moduleName = AgentTools.requiredString(arguments, AgentToolNames.MODULE_KEY);
+		String documentName = AgentTools.requiredString(arguments, AgentToolNames.DOCUMENT_KEY);
 		Module module = module(moduleName);
 		Document document = document(module, documentName);
 		if ((document == null) || (! moduleName.equals(document.getOwningModuleName())) || (! isVisible(document))) {
@@ -657,11 +682,11 @@ final class AgentDiscovery {
 		}
 
 		Map<String, Object> result = new LinkedHashMap<>(16);
-		result.put(AgentTools.MODULE_KEY, moduleName);
-		result.put(AgentTools.DOCUMENT_KEY, documentName);
-		result.put(AgentTools.SINGULAR_ALIAS_KEY, document.getLocalisedSingularAlias());
-		result.put(AgentTools.PLURAL_ALIAS_KEY, document.getLocalisedPluralAlias());
-		putIfNotNull(result, AgentTools.DESCRIPTION_KEY, document.getLocalisedDescription());
+		result.put(AgentToolNames.MODULE_KEY, moduleName);
+		result.put(AgentToolNames.DOCUMENT_KEY, documentName);
+		result.put(AgentToolNames.SINGULAR_ALIAS_KEY, document.getLocalisedSingularAlias());
+		result.put(AgentToolNames.PLURAL_ALIAS_KEY, document.getLocalisedPluralAlias());
+		putIfNotNull(result, AgentToolNames.DESCRIPTION_KEY, document.getLocalisedDescription());
 		if (isBizKeyDescribed(customer, document)) {
 			putIfNotNull(result, Bean.BIZ_KEY, document.getBizKeyExpression());
 		}
@@ -671,13 +696,13 @@ final class AgentDiscovery {
 				attributes.add(describe(module, document, attribute));
 			}
 		}
-		result.put(AgentTools.ATTRIBUTES_KEY, attributes);
-		result.put(AgentTools.QUERIES_KEY, queries(module, document));
+		result.put(AgentToolNames.ATTRIBUTES_KEY, attributes);
+		result.put(AgentToolNames.QUERIES_KEY, queries(module, document));
 		return result;
 	}
 
 	/**
-	 * Describes an attribute, as {@value AgentTools#DESCRIBE_DOCUMENT} lists it: a relation names its related document
+	 * Describes an attribute, as {@value AgentToolNames#DESCRIBE_DOCUMENT} lists it: a relation names its related document
 	 * and module only if the user can see that document.
 	 *
 	 * @param module the document's module; never {@code null}
@@ -688,16 +713,16 @@ final class AgentDiscovery {
 	private @Nonnull Map<String, Object> describe(@Nonnull Module module, @Nonnull Document document, @Nonnull Attribute attribute) {
 		AttributeType type = attribute.getAttributeType();
 		Map<String, Object> result = new LinkedHashMap<>(16);
-		result.put(AgentTools.NAME_KEY, attribute.getName());
-		result.put(AgentTools.DISPLAY_NAME_KEY, attribute.getLocalisedDisplayName());
-		putIfNotNull(result, AgentTools.DESCRIPTION_KEY, attribute.getLocalisedDescription());
-		result.put(AgentTools.TYPE_KEY, type.name());
-		result.put(AgentTools.REQUIRED_KEY, Boolean.valueOf(attribute.isRequired()));
+		result.put(AgentToolNames.NAME_KEY, attribute.getName());
+		result.put(AgentToolNames.DISPLAY_NAME_KEY, attribute.getLocalisedDisplayName());
+		putIfNotNull(result, AgentToolNames.DESCRIPTION_KEY, attribute.getLocalisedDescription());
+		result.put(AgentToolNames.TYPE_KEY, type.name());
+		result.put(AgentToolNames.REQUIRED_KEY, Boolean.valueOf(attribute.isRequired()));
 		if (attribute instanceof LengthField field) {
-			result.put(AgentTools.LENGTH_KEY, Integer.valueOf(field.getLength()));
+			result.put(AgentToolNames.LENGTH_KEY, Integer.valueOf(field.getLength()));
 		}
 		if ((type == AttributeType.decimal2) || (type == AttributeType.decimal5) || (type == AttributeType.decimal10)) {
-			result.put(AgentTools.SCALE_KEY, Integer.valueOf(AgentValues.scale(type)));
+			result.put(AgentToolNames.SCALE_KEY, Integer.valueOf(AgentValues.scale(type)));
 		}
 		if ((type == AttributeType.enumeration) || (attribute.getDomainType() == DomainType.constant)) {
 			List<DomainValue> domainValues = ((DocumentImpl) document).getDomainValues((CustomerImpl) customer,
@@ -708,17 +733,17 @@ final class AgentDiscovery {
 			List<Map<String, Object>> values = new ArrayList<>(domainValues.size());
 			for (DomainValue domainValue : domainValues) {
 				Map<String, Object> value = new LinkedHashMap<>(4);
-				value.put(AgentTools.CODE_KEY, domainValue.getCode());
-				value.put(AgentTools.DESCRIPTION_KEY, domainValue.getLocalisedDescription());
+				value.put(AgentToolNames.CODE_KEY, domainValue.getCode());
+				value.put(AgentToolNames.DESCRIPTION_KEY, domainValue.getLocalisedDescription());
 				values.add(value);
 			}
-			result.put(AgentTools.VALUES_KEY, values);
+			result.put(AgentToolNames.VALUES_KEY, values);
 		}
 		if (attribute instanceof Relation relation) {
 			Document related = module.getDocument(customer, relation.getDocumentName());
 			if (isVisible(related)) {
-				result.put(AgentTools.DOCUMENT_KEY, related.getName());
-				result.put(AgentTools.MODULE_KEY, related.getOwningModuleName());
+				result.put(AgentToolNames.DOCUMENT_KEY, related.getName());
+				result.put(AgentToolNames.MODULE_KEY, related.getOwningModuleName());
 			}
 		}
 		return result;
@@ -738,8 +763,8 @@ final class AgentDiscovery {
 		List<Map<String, Object>> result = new ArrayList<>();
 		if (isDefaultListVisible(moduleName, document)) {
 			Map<String, Object> entry = new LinkedHashMap<>(8);
-			entry.put(AgentTools.MODULE_KEY, moduleName);
-			entry.put(AgentTools.DOCUMENT_KEY, documentName);
+			entry.put(AgentToolNames.MODULE_KEY, moduleName);
+			entry.put(AgentToolNames.DOCUMENT_KEY, documentName);
 			result.add(describe(entry, module.getDocumentDefaultQuery(customer, documentName)));
 		}
 		for (Module queryModule : customer.getModules()) {
@@ -749,8 +774,8 @@ final class AgentDiscovery {
 						documentName.equals(query.getDocumentName()) &&
 						isVisible(queryModuleName, query, document)) {
 					Map<String, Object> entry = new LinkedHashMap<>(8);
-					entry.put(AgentTools.MODULE_KEY, queryModuleName);
-					entry.put(AgentTools.QUERY_KEY, query.getName());
+					entry.put(AgentToolNames.MODULE_KEY, queryModuleName);
+					entry.put(AgentToolNames.QUERY_KEY, query.getName());
 					result.add(describe(entry, query));
 				}
 			}
@@ -767,14 +792,14 @@ final class AgentDiscovery {
 	 * @return the entry; never {@code null}
 	 */
 	private @Nonnull Map<String, Object> describe(@Nonnull Map<String, Object> entry, @Nonnull MetaDataQueryDefinition query) {
-		putIfNotNull(entry, AgentTools.DESCRIPTION_KEY, query.getLocalisedDescription());
+		putIfNotNull(entry, AgentToolNames.DESCRIPTION_KEY, query.getLocalisedDescription());
 		String unsupported = AgentQuery.unsupported(query);
 		List<AgentQuery.Column> columns = AgentQuery.columns(this, query);
 		if (unsupported != null) {
-			entry.put(AgentTools.UNSUPPORTED_KEY, unsupported);
+			entry.put(AgentToolNames.UNSUPPORTED_KEY, unsupported);
 			columns.replaceAll(AgentQuery.Column::unqueryable);
 		}
-		entry.put(AgentTools.COLUMNS_KEY, AgentQuery.describe(columns));
+		entry.put(AgentToolNames.COLUMNS_KEY, AgentQuery.describe(columns));
 		return entry;
 	}
 
@@ -796,7 +821,7 @@ final class AgentDiscovery {
 	}
 
 	/**
-	 * Answers {@value AgentTools#SEARCH_METADATA}: what the user can see whose names, titles, aliases, display names
+	 * Answers {@value AgentToolNames#SEARCH_METADATA}: what the user can see whose names, titles, aliases, display names
 	 * or descriptions contain a text, ignoring case; modules, then documents, then queries, then attributes, each in
 	 * name order, up to a limit.
 	 *
@@ -809,14 +834,14 @@ final class AgentDiscovery {
 	 * 			range, or other arguments
 	 */
 	@Nonnull Map<String, Object> searchMetadata(@Nonnull Map<String, Object> arguments) {
-		AgentTools.refuseOtherArguments(arguments, AgentTools.TEXT_KEY, AgentTools.LIMIT_KEY);
-		String text = AgentTools.requiredString(arguments, AgentTools.TEXT_KEY);
+		AgentTools.refuseOtherArguments(arguments, AgentToolNames.TEXT_KEY, AgentToolNames.LIMIT_KEY);
+		String text = AgentTools.requiredString(arguments, AgentToolNames.TEXT_KEY);
 		int length = text.length();
-		if ((length < AgentTools.MIN_SEARCH_TEXT) || (length > AgentTools.MAX_SEARCH_TEXT)) {
+		if ((length < AgentToolNames.MIN_SEARCH_TEXT) || (length > AgentToolNames.MAX_SEARCH_TEXT)) {
 			throw new AgentRefusal(AgentRefusal.BAD_REQUEST,
-									"The text must be from " + AgentTools.MIN_SEARCH_TEXT + " to " + AgentTools.MAX_SEARCH_TEXT + " characters");
+									"The text must be from " + AgentToolNames.MIN_SEARCH_TEXT + " to " + AgentToolNames.MAX_SEARCH_TEXT + " characters");
 		}
-		int limit = AgentTools.integer(arguments, AgentTools.LIMIT_KEY, AgentTools.DEFAULT_SEARCH_LIMIT, 1, AgentTools.MAX_SEARCH_LIMIT);
+		int limit = AgentTools.integer(arguments, AgentToolNames.LIMIT_KEY, AgentToolNames.DEFAULT_SEARCH_LIMIT, 1, AgentToolNames.MAX_SEARCH_LIMIT);
 		String lowerText = text.toLowerCase(Locale.ROOT);
 
 		List<Map<String, Object>> modules = new ArrayList<>();
@@ -831,15 +856,15 @@ final class AgentDiscovery {
 			searchQueries(lowerText, module, queries);
 		}
 
-		Comparator<Map<String, Object>> byName = Comparator.comparing((Map<String, Object> hit) -> (String) hit.get(AgentTools.NAME_KEY))
-																.thenComparing(hit -> (String) hit.get(AgentTools.MODULE_KEY));
+		Comparator<Map<String, Object>> byName = Comparator.comparing((Map<String, Object> hit) -> (String) hit.get(AgentToolNames.NAME_KEY))
+																.thenComparing(hit -> (String) hit.get(AgentToolNames.MODULE_KEY));
 		List<Map<String, Object>> hits = new ArrayList<>(limit);
 		for (List<Map<String, Object>> kind : List.of(modules, documents, queries, attributes)) {
 			kind.sort(byName);
 			hits.addAll(kind.subList(0, Math.min(kind.size(), limit - hits.size())));
 		}
 		Map<String, Object> result = new LinkedHashMap<>(2);
-		result.put(AgentTools.HITS_KEY, hits);
+		result.put(AgentToolNames.HITS_KEY, hits);
 		return result;
 	}
 
@@ -860,7 +885,7 @@ final class AgentDiscovery {
 		String moduleName = module.getName();
 		String title = module.getLocalisedTitle();
 		if (matches(lowerText, moduleName, title)) {
-			modules.add(hit(AgentTools.MODULE_KEY, moduleName, null, moduleName, title));
+			modules.add(hit(AgentToolNames.MODULE_KEY, moduleName, null, moduleName, title));
 		}
 		for (Document document : ownDocuments(module)) {
 			if (isVisible(document)) {
@@ -884,7 +909,7 @@ final class AgentDiscovery {
 			if (matches(lowerText, queryName, description)) {
 				Document drivingDocument = drivingDocument(query);
 				if (isVisible(moduleName, query, drivingDocument)) {
-					queries.add(hit(AgentTools.QUERY_KEY, moduleName, drivingDocument.getName(), queryName, description));
+					queries.add(hit(AgentToolNames.QUERY_KEY, moduleName, drivingDocument.getName(), queryName, description));
 				}
 			}
 		}
@@ -906,14 +931,14 @@ final class AgentDiscovery {
 		String documentName = document.getName();
 		String singularAlias = document.getLocalisedSingularAlias();
 		if (matches(lowerText, documentName, singularAlias, document.getLocalisedPluralAlias(), document.getLocalisedDescription())) {
-			documents.add(hit(AgentTools.DOCUMENT_KEY, moduleName, null, documentName, singularAlias));
+			documents.add(hit(AgentToolNames.DOCUMENT_KEY, moduleName, null, documentName, singularAlias));
 		}
 		for (Attribute attribute : document.getAllAttributes(customer)) {
 			if (isDescribed(attribute)) {
 				String attributeName = attribute.getName();
 				String displayName = attribute.getLocalisedDisplayName();
 				if (matches(lowerText, attributeName, displayName, attribute.getLocalisedDescription())) {
-					attributes.add(hit(AgentTools.ATTRIBUTE_KIND, moduleName, documentName, attributeName, displayName));
+					attributes.add(hit(AgentToolNames.ATTRIBUTE_KIND, moduleName, documentName, attributeName, displayName));
 				}
 			}
 		}
@@ -951,11 +976,11 @@ final class AgentDiscovery {
 														@Nonnull String name,
 														@Nullable String title) {
 		Map<String, Object> result = new LinkedHashMap<>(8);
-		result.put(AgentTools.KIND_KEY, kind);
-		result.put(AgentTools.MODULE_KEY, moduleName);
-		putIfNotNull(result, AgentTools.DOCUMENT_KEY, documentName);
-		result.put(AgentTools.NAME_KEY, name);
-		result.put(AgentTools.TITLE_KEY, (title == null) ? name : title);
+		result.put(AgentToolNames.KIND_KEY, kind);
+		result.put(AgentToolNames.MODULE_KEY, moduleName);
+		putIfNotNull(result, AgentToolNames.DOCUMENT_KEY, documentName);
+		result.put(AgentToolNames.NAME_KEY, name);
+		result.put(AgentToolNames.TITLE_KEY, (title == null) ? name : title);
 		return result;
 	}
 

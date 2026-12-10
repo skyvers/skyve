@@ -102,9 +102,9 @@ class AgentConfirmH2Test extends AbstractSkyveTest {
 	void anActionWithAConfirmationIsRefusedUntilConfirmed() {
 		String conversation = c(ok(client.open(open(KITCHEN_SINK, AGENT_FIXTURE, claim(fares).getBizId()))));
 		AgentAnswer unconfirmed = client.action(conversation, APPROVE);
-		AgentAnswer refused = client.call(AgentTools.ACTION, args(conversation, AgentTools.NAME_KEY, APPROVE, AgentTools.CONFIRMED_KEY, Boolean.FALSE));
+		AgentAnswer refused = client.call(AgentToolNames.ACTION, args(conversation, AgentToolNames.NAME_KEY, APPROVE, AgentToolNames.CONFIRMED_KEY, Boolean.FALSE));
 		Map<String, Object> notRun = ok(client.observe(conversation));
-		Map<String, Object> approved = ok(client.call(AgentTools.ACTION, args(conversation, AgentTools.NAME_KEY, APPROVE, AgentTools.CONFIRMED_KEY, Boolean.TRUE)));
+		Map<String, Object> approved = ok(client.call(AgentToolNames.ACTION, args(conversation, AgentToolNames.NAME_KEY, APPROVE, AgentToolNames.CONFIRMED_KEY, Boolean.TRUE)));
 		Map<String, Object> detail = assertRefused(unconfirmed, AgentRefusal.CONFIRMATION_REQUIRED);
 		assertAll(() -> assertEquals(Map.of(AgentRefusal.ACTION_KEY, APPROVE, AgentRefusal.CONFIRM_KEY, "Approve this claim?"), detail),
 					() -> assertTrue(Objects.requireNonNull(unconfirmed.message()).contains("Approve this claim?"), unconfirmed.message()),
@@ -123,9 +123,9 @@ class AgentConfirmH2Test extends AbstractSkyveTest {
 		AgentFixture saved = claim(fares);
 		String bizId = saved.getBizId();
 		String conversation = c(ok(client.open(open(KITCHEN_SINK, AGENT_FIXTURE, bizId))));
-		AgentAnswer unconfirmed = client.call(AgentTools.DELETE, args(conversation));
-		Map<String, Object> arguments = args(conversation, AgentTools.CONFIRMED_KEY, Boolean.TRUE);
-		AgentAnswer held = client.call(AgentTools.DELETE, arguments);
+		AgentAnswer unconfirmed = client.call(AgentToolNames.DELETE, args(conversation));
+		Map<String, Object> arguments = args(conversation, AgentToolNames.CONFIRMED_KEY, Boolean.TRUE);
+		AgentAnswer held = client.call(AgentToolNames.DELETE, arguments);
 		AgentFixture notDeleted = AgentFixtures.retrieve(u, bizId);
 		Map<String, Object> carriesOn = ok(client.observe(conversation));
 		AgentConfirmation confirmation = Objects.requireNonNull(held.confirmation(), "the person is asked");
@@ -140,7 +140,7 @@ class AgentConfirmH2Test extends AbstractSkyveTest {
 					() -> assertFalse(confirmation.id().isBlank()),
 					() -> assertNotNull(notDeleted, "held, not deleted"),
 					() -> assertEquals(conversation, c(carriesOn), "the conversation carries on"),
-					() -> assertEquals(Boolean.TRUE, deleted.get(AgentTools.DELETED_KEY)),
+					() -> assertEquals(Boolean.TRUE, deleted.get(AgentToolNames.DELETED_KEY)),
 					() -> assertNull(gone, "deleted once the person confirmed"));
 	}
 
@@ -152,13 +152,13 @@ class AgentConfirmH2Test extends AbstractSkyveTest {
 	void aHeldDeleteIsTitledByTheStoredRecord() {
 		String conversation = c(ok(client.open(open(MODEL_LOOKUP_FIXTURE))));
 		conversation = client.setOk(conversation, ModelLookupFixture.namePropertyName, "Invoice 1001");
-		conversation = c(ok(client.call(AgentTools.SAVE, args(conversation))));
+		conversation = c(ok(client.call(AgentToolNames.SAVE, args(conversation))));
 		conversation = client.setOk(conversation, ModelLookupFixture.namePropertyName, "scratch draft");
-		Map<String, Object> arguments = args(conversation, AgentTools.CONFIRMED_KEY, Boolean.TRUE);
+		Map<String, Object> arguments = args(conversation, AgentToolNames.CONFIRMED_KEY, Boolean.TRUE);
 		AgentConfirmation confirmation = held(arguments);
 		Map<String, Object> deleted = ok(client.confirm(confirmation.id(), arguments));
 		assertAll(() -> assertEquals("Model Lookup Fixture: Invoice 1001", confirmation.title()),
-					() -> assertEquals(Boolean.TRUE, deleted.get(AgentTools.DELETED_KEY)));
+					() -> assertEquals(Boolean.TRUE, deleted.get(AgentToolNames.DELETED_KEY)));
 	}
 
 	/**
@@ -175,7 +175,7 @@ class AgentConfirmH2Test extends AbstractSkyveTest {
 		AgentConfirmation confirmation;
 		try {
 			String conversation = c(ok(client.open(open(KITCHEN_SINK, MODEL_LOOKUP_FIXTURE, bizId))));
-			confirmation = held(args(conversation, AgentTools.CONFIRMED_KEY, Boolean.TRUE));
+			confirmation = held(args(conversation, AgentToolNames.CONFIRMED_KEY, Boolean.TRUE));
 		}
 		finally {
 			name.setSensitivity(sensitivity);
@@ -192,9 +192,9 @@ class AgentConfirmH2Test extends AbstractSkyveTest {
 	void aHeldDeleteLeavesTheConversationUsable() {
 		String bizId = modelLookupFixture("Invoice 2002").getBizId();
 		String conversation = c(ok(client.open(open(KITCHEN_SINK, MODEL_LOOKUP_FIXTURE, bizId))));
-		held(args(conversation, AgentTools.CONFIRMED_KEY, Boolean.TRUE));
+		held(args(conversation, AgentToolNames.CONFIRMED_KEY, Boolean.TRUE));
 		String renamed = client.setOk(conversation, ModelLookupFixture.namePropertyName, "Invoice 2003");
-		AgentAnswer saved = client.call(AgentTools.SAVE, args(renamed));
+		AgentAnswer saved = client.call(AgentToolNames.SAVE, args(renamed));
 		assertEquals("Invoice 2003", value(ok(saved), ModelLookupFixture.namePropertyName));
 	}
 
@@ -207,8 +207,8 @@ class AgentConfirmH2Test extends AbstractSkyveTest {
 	void aSaveWithAConfirmationIsRefusedUntilConfirmed() {
 		Map<String, Object> opened = ok(client.open(open(ESCAPING_FIXTURE)));
 		String conversation = c(opened);
-		AgentAnswer unconfirmed = client.call(AgentTools.SAVE, args(conversation));
-		AgentAnswer confirmed = client.call(AgentTools.SAVE, args(conversation, AgentTools.CONFIRMED_KEY, Boolean.TRUE));
+		AgentAnswer unconfirmed = client.call(AgentToolNames.SAVE, args(conversation));
+		AgentAnswer confirmed = client.call(AgentToolNames.SAVE, args(conversation, AgentToolNames.CONFIRMED_KEY, Boolean.TRUE));
 		Map<String, Object> detail = assertRefused(unconfirmed, AgentRefusal.CONFIRMATION_REQUIRED);
 		assertAll(() -> assertEquals(Map.of(AgentRefusal.ACTION_KEY, ConversationEngine.SAVE_ACTION, AgentRefusal.CONFIRM_KEY, SAVE_CONFIRM), detail),
 					() -> assertEquals(SAVE_CONFIRM, Objects.requireNonNull(AgentConversationClient.action(opened, ConversationEngine.SAVE_ACTION)).get(AgentRefusal.CONFIRM_KEY)),
@@ -221,8 +221,8 @@ class AgentConfirmH2Test extends AbstractSkyveTest {
 	@Test
 	void aDeleteWithNoTextOfItsOwnAsksTheBrowsersQuestion() {
 		String conversation = c(ok(client.open(open("ActionsFixture"))));
-		conversation = c(ok(client.call(AgentTools.SAVE, args(conversation))));
-		AgentAnswer unconfirmed = client.call(AgentTools.DELETE, args(conversation));
+		conversation = c(ok(client.call(AgentToolNames.SAVE, args(conversation))));
+		AgentAnswer unconfirmed = client.call(AgentToolNames.DELETE, args(conversation));
 		assertEquals(Map.of(AgentRefusal.ACTION_KEY, ConversationEngine.DELETE_ACTION,
 							AgentRefusal.CONFIRM_KEY, "Do you want to delete this Actions Fixture?"),
 						assertRefused(unconfirmed, AgentRefusal.CONFIRMATION_REQUIRED));
@@ -236,7 +236,7 @@ class AgentConfirmH2Test extends AbstractSkyveTest {
 	void aConfirmationIsUsedOnce() {
 		String bizId = claim(fares).getBizId();
 		String conversation = c(ok(client.open(open(KITCHEN_SINK, AGENT_FIXTURE, bizId))));
-		Map<String, Object> arguments = args(conversation, AgentTools.CONFIRMED_KEY, Boolean.TRUE);
+		Map<String, Object> arguments = args(conversation, AgentToolNames.CONFIRMED_KEY, Boolean.TRUE);
 		String confirmationId = held(arguments).id();
 		AgentFixtures.elsewhere(u, bizId, false);
 		AgentAnswer failed = client.confirm(confirmationId, arguments);
@@ -255,14 +255,14 @@ class AgentConfirmH2Test extends AbstractSkyveTest {
 		AgentConversationClient sameUser = new AgentConversationClient(u, agentUser);
 		String bizId = claim(fares).getBizId();
 		String conversation = c(ok(client.open(open(KITCHEN_SINK, AGENT_FIXTURE, bizId))));
-		Map<String, Object> arguments = args(conversation, AgentTools.CONFIRMED_KEY, Boolean.TRUE);
+		Map<String, Object> arguments = args(conversation, AgentToolNames.CONFIRMED_KEY, Boolean.TRUE);
 		String confirmationId = held(arguments).id();
 		AgentAnswer other = sameUser.confirm(confirmationId, arguments);
 		AgentFixture kept = AgentFixtures.retrieve(u, bizId);
 		AgentAnswer own = client.confirm(confirmationId, arguments);
 		assertAll(() -> assertRefused(other, EXPIRED),
 					() -> assertNotNull(kept, "not deleted by the other agent"),
-					() -> assertEquals(Boolean.TRUE, ok(own).get(AgentTools.DELETED_KEY)));
+					() -> assertEquals(Boolean.TRUE, ok(own).get(AgentToolNames.DELETED_KEY)));
 	}
 
 	/**
@@ -272,7 +272,7 @@ class AgentConfirmH2Test extends AbstractSkyveTest {
 	void aConfirmationIsBoundToItsRecord() {
 		String bizId = claim(fares).getBizId();
 		String conversation = c(ok(client.open(open(KITCHEN_SINK, AGENT_FIXTURE, bizId))));
-		Map<String, Object> arguments = args(conversation, AgentTools.CONFIRMED_KEY, Boolean.TRUE);
+		Map<String, Object> arguments = args(conversation, AgentToolNames.CONFIRMED_KEY, Boolean.TRUE);
 		String confirmationId = held(arguments).id();
 		String otherBizId = UUID.randomUUID().toString();
 		rewrite(conversation, pending -> new PendingConfirmation(pending.id(),
@@ -297,7 +297,7 @@ class AgentConfirmH2Test extends AbstractSkyveTest {
 	void aConfirmationExpires() {
 		String bizId = claim(fares).getBizId();
 		String conversation = c(ok(client.open(open(KITCHEN_SINK, AGENT_FIXTURE, bizId))));
-		Map<String, Object> arguments = args(conversation, AgentTools.CONFIRMED_KEY, Boolean.TRUE);
+		Map<String, Object> arguments = args(conversation, AgentToolNames.CONFIRMED_KEY, Boolean.TRUE);
 		AgentConfirmation confirmation = held(arguments);
 		PendingConfirmation pending = expire(conversation);
 		AgentAnswer expired = client.confirm(confirmation.id(), arguments);
@@ -316,13 +316,13 @@ class AgentConfirmH2Test extends AbstractSkyveTest {
 	void aConfirmationMustMatchItsDelete() {
 		String bizId = claim(fares).getBizId();
 		String conversation = c(ok(client.open(open(KITCHEN_SINK, AGENT_FIXTURE, bizId))));
-		Map<String, Object> arguments = args(conversation, AgentTools.CONFIRMED_KEY, Boolean.TRUE);
+		Map<String, Object> arguments = args(conversation, AgentToolNames.CONFIRMED_KEY, Boolean.TRUE);
 		String confirmationId = held(arguments).id();
 		AgentAnswer wrong = client.confirm(confirmationId.replace('-', '0'), arguments);
-		AgentAnswer save = confirm(confirmationId, AgentTools.SAVE, args(conversation));
+		AgentAnswer save = confirm(confirmationId, AgentToolNames.SAVE, args(conversation));
 		String changed = client.setOk(conversation, AgentFixture.referencePropertyName, "R-2");
-		String saved = c(ok(client.call(AgentTools.SAVE, args(changed))));
-		AgentAnswer stale = client.confirm(confirmationId, args(saved, AgentTools.CONFIRMED_KEY, Boolean.TRUE));
+		String saved = c(ok(client.call(AgentToolNames.SAVE, args(changed))));
+		AgentAnswer stale = client.confirm(confirmationId, args(saved, AgentToolNames.CONFIRMED_KEY, Boolean.TRUE));
 		assertAll(() -> assertRefused(wrong, EXPIRED),
 					() -> assertRefused(save, EXPIRED),
 					() -> assertRefused(stale, EXPIRED),
@@ -336,11 +336,11 @@ class AgentConfirmH2Test extends AbstractSkyveTest {
 	void aConfirmationOfAnEndedConversationHasExpired() {
 		String bizId = claim(fares).getBizId();
 		String conversation = c(ok(client.open(open(KITCHEN_SINK, AGENT_FIXTURE, bizId))));
-		Map<String, Object> arguments = args(conversation, AgentTools.CONFIRMED_KEY, Boolean.TRUE);
+		Map<String, Object> arguments = args(conversation, AgentToolNames.CONFIRMED_KEY, Boolean.TRUE);
 		String confirmationId = held(arguments).id();
-		Map<String, Object> cancelled = ok(client.call(AgentTools.CANCEL, args(conversation)));
+		Map<String, Object> cancelled = ok(client.call(AgentToolNames.CANCEL, args(conversation)));
 		AgentAnswer ended = client.confirm(confirmationId, arguments);
-		assertAll(() -> assertEquals(Boolean.TRUE, cancelled.get(AgentTools.CANCELLED_KEY)),
+		assertAll(() -> assertEquals(Boolean.TRUE, cancelled.get(AgentToolNames.CANCELLED_KEY)),
 					() -> assertRefused(ended, EXPIRED),
 					() -> assertNotNull(AgentFixtures.retrieve(u, bizId), "kept"));
 	}
@@ -357,7 +357,7 @@ class AgentConfirmH2Test extends AbstractSkyveTest {
 
 	/** Asks for a confirmed delete, which is held for the person, and returns the confirmation. */
 	private AgentConfirmation held(Map<String, Object> arguments) {
-		AgentAnswer held = client.call(AgentTools.DELETE, arguments);
+		AgentAnswer held = client.call(AgentToolNames.DELETE, arguments);
 		assertRefused(held, AgentRefusal.HUMAN_CONFIRMATION_REQUIRED);
 		return Objects.requireNonNull(held.confirmation(), "the person is asked");
 	}

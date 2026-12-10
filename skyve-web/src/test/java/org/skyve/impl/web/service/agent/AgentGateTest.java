@@ -73,7 +73,7 @@ class AgentGateTest {
 
 	/**
 	 * A principal with the write scope, as a write token's holds read too, has the read tools then the nineteen
-	 * conversation tools, {@value AgentTools#ATTACH} and {@value AgentTools#DOWNLOAD} after {@value AgentTools#ANSWER}.
+	 * conversation tools, {@value AgentToolNames#ATTACH} and {@value AgentToolNames#DOWNLOAD} after {@value AgentToolNames#ANSWER}.
 	 */
 	@Test
 	void aPrincipalWithTheWriteScopeHasTheTwentyThreeToolsInOrder() {
@@ -93,10 +93,10 @@ class AgentGateTest {
 	@Test
 	void aPrincipalWithoutTheWriteScopeCannotConverse() {
 		AgentPrincipal reader = principal("a", AgentScope.read);
-		Map<String, Object> arguments = Map.of(AgentTools.CONVERSATION_KEY, "c");
-		assertAll(() -> assertRefused(AgentRefusal.NOT_FOUND, service.call(reader, AgentTools.OPEN, Map.of())),
-					() -> assertRefused(AgentRefusal.NOT_FOUND, service.call(reader, AgentTools.SET, arguments)),
-					() -> assertRefused(AgentRefusal.NOT_FOUND, service.confirm(reader, "id", AgentTools.DELETE, arguments)));
+		Map<String, Object> arguments = Map.of(AgentToolNames.CONVERSATION_KEY, "c");
+		assertAll(() -> assertRefused(AgentRefusal.NOT_FOUND, service.call(reader, AgentToolNames.OPEN, Map.of())),
+					() -> assertRefused(AgentRefusal.NOT_FOUND, service.call(reader, AgentToolNames.SET, arguments)),
+					() -> assertRefused(AgentRefusal.NOT_FOUND, service.confirm(reader, "id", AgentToolNames.DELETE, arguments)));
 	}
 
 	/**
@@ -106,10 +106,10 @@ class AgentGateTest {
 	@Test
 	void aConfirmationOfAnotherToolHasExpired() {
 		AgentPrincipal writer = principal("a", AgentScope.read, AgentScope.write);
-		Map<String, Object> arguments = Map.of(AgentTools.CONVERSATION_KEY, "c");
-		assertAll(() -> assertRefused(AgentRefusal.CONFIRMATION_EXPIRED, service.confirm(writer, "id", AgentTools.SAVE, arguments)),
-					() -> assertRefused(AgentRefusal.CONFIRMATION_EXPIRED, service.confirm(writer, "id", AgentTools.ACTION, arguments)),
-					() -> assertRefused(AgentRefusal.CONFIRMATION_EXPIRED, service.confirm(writer, "id", AgentTools.DESCRIBE_SYSTEM, Map.of())));
+		Map<String, Object> arguments = Map.of(AgentToolNames.CONVERSATION_KEY, "c");
+		assertAll(() -> assertRefused(AgentRefusal.CONFIRMATION_EXPIRED, service.confirm(writer, "id", AgentToolNames.SAVE, arguments)),
+					() -> assertRefused(AgentRefusal.CONFIRMATION_EXPIRED, service.confirm(writer, "id", AgentToolNames.ACTION, arguments)),
+					() -> assertRefused(AgentRefusal.CONFIRMATION_EXPIRED, service.confirm(writer, "id", AgentToolNames.DESCRIBE_SYSTEM, Map.of())));
 	}
 
 	/**
@@ -158,15 +158,15 @@ class AgentGateTest {
 	}
 
 	/**
-	 * A boolean argument such as {@value AgentTools#CONFIRMED_KEY} is false when absent and refused
+	 * A boolean argument such as {@value AgentToolNames#CONFIRMED_KEY} is false when absent and refused
 	 * {@value AgentRefusal#BAD_REQUEST} when it is not a boolean.
 	 */
 	@Test
 	void aBooleanArgumentMustBeABoolean() {
-		Map<String, Object> yes = Map.of(AgentTools.CONFIRMED_KEY, "yes");
-		AgentRefusal text = assertThrows(AgentRefusal.class, () -> AgentTools.optionalBoolean(yes, AgentTools.CONFIRMED_KEY));
-		assertAll(() -> assertFalse(AgentTools.optionalBoolean(Map.of(), AgentTools.CONFIRMED_KEY)),
-					() -> assertTrue(AgentTools.optionalBoolean(Map.of(AgentTools.CONFIRMED_KEY, Boolean.TRUE), AgentTools.CONFIRMED_KEY)),
+		Map<String, Object> yes = Map.of(AgentToolNames.CONFIRMED_KEY, "yes");
+		AgentRefusal text = assertThrows(AgentRefusal.class, () -> AgentTools.optionalBoolean(yes, AgentToolNames.CONFIRMED_KEY));
+		assertAll(() -> assertFalse(AgentTools.optionalBoolean(Map.of(), AgentToolNames.CONFIRMED_KEY)),
+					() -> assertTrue(AgentTools.optionalBoolean(Map.of(AgentToolNames.CONFIRMED_KEY, Boolean.TRUE), AgentToolNames.CONFIRMED_KEY)),
 					() -> assertEquals(AgentRefusal.BAD_REQUEST, text.getCode()));
 	}
 
@@ -178,9 +178,9 @@ class AgentGateTest {
 	void aConversationIsLoggedByItsKeyAlone() {
 		String key = "0123456789abcdef0123456789abcdef0123";
 		String webId = key + "bizId-of-the-record";
-		assertAll(() -> assertEquals(key, DefaultAgentService.conversationKey(Map.of(AgentTools.CONVERSATION_KEY, webId), null)),
-					() -> assertEquals(key, DefaultAgentService.conversationKey(Map.of(), Map.of(AgentTools.CONVERSATION_KEY, webId))),
-					() -> assertEquals("short", DefaultAgentService.conversationKey(Map.of(AgentTools.CONVERSATION_KEY, "short"), null)),
+		assertAll(() -> assertEquals(key, DefaultAgentService.conversationKey(Map.of(AgentToolNames.CONVERSATION_KEY, webId), null)),
+					() -> assertEquals(key, DefaultAgentService.conversationKey(Map.of(), Map.of(AgentToolNames.CONVERSATION_KEY, webId))),
+					() -> assertEquals("short", DefaultAgentService.conversationKey(Map.of(AgentToolNames.CONVERSATION_KEY, "short"), null)),
 					() -> assertEquals("-", DefaultAgentService.conversationKey(Map.of(), null)));
 	}
 
@@ -191,7 +191,7 @@ class AgentGateTest {
 	void aPrincipalWithoutTheReadScopeIsRefused() {
 		AgentPrincipal principal = principal("a");
 
-		AgentAnswer answer = service.call(principal, AgentTools.DESCRIBE_SYSTEM, Map.of());
+		AgentAnswer answer = service.call(principal, AgentToolNames.DESCRIBE_SYSTEM, Map.of());
 
 		assertAll(() -> assertTrue(service.tools(principal).isEmpty()),
 					() -> assertRefused(AgentRefusal.NOT_FOUND, answer));
@@ -212,7 +212,7 @@ class AgentGateTest {
 		AgentPrincipal principal = new AgentPrincipal(other, "other", "agent test", Set.of(AgentScope.read));
 
 		IllegalStateException e = assertThrows(IllegalStateException.class,
-												() -> service.call(principal, AgentTools.DESCRIBE_SYSTEM, Map.of()));
+												() -> service.call(principal, AgentToolNames.DESCRIBE_SYSTEM, Map.of()));
 		assertEquals("The thread's persistence user is not the agent's user", e.getMessage());
 	}
 
@@ -223,7 +223,7 @@ class AgentGateTest {
 	void anExceptionThatIsNotARefusalPropagates() {
 		// the mock user has no customer, so describing the system fails
 		AgentPrincipal principal = principal("a", AgentScope.read);
-		assertThrows(NullPointerException.class, () -> service.call(principal, AgentTools.DESCRIBE_SYSTEM, Map.of()));
+		assertThrows(NullPointerException.class, () -> service.call(principal, AgentToolNames.DESCRIBE_SYSTEM, Map.of()));
 	}
 
 	/**

@@ -55,8 +55,8 @@ import modules.kitchensink.domain.ListAttributes;
 import util.AbstractH2TestTruncate;
 
 /**
- * Tests the discover tools through the agent service: {@value AgentTools#DESCRIBE_SYSTEM},
- * {@value AgentTools#DESCRIBE_DOCUMENT} and {@value AgentTools#SEARCH_METADATA}, as users with real roles resolved by
+ * Tests the discover tools through the agent service: {@value AgentToolNames#DESCRIBE_SYSTEM},
+ * {@value AgentToolNames#DESCRIBE_DOCUMENT} and {@value AgentToolNames#SEARCH_METADATA}, as users with real roles resolved by
  * the repository. What a user cannot see answers {@code notFound} exactly as what does not exist; no {@code secret}
  * attribute is described or found; the arguments are checked.
  */
@@ -72,8 +72,8 @@ class AgentDiscoveryH2Test extends AbstractH2TestTruncate {
 		AgentPrincipal basic = principal(commit(user("basicUser", BASIC_USER)));
 		AgentPrincipal administrator = principal(commit(user("securityUser", SECURITY_ADMINISTRATOR)));
 
-		Map<String, Object> system = result(basic, AgentTools.DESCRIBE_SYSTEM, Map.of());
-		List<Map<String, Object>> administratorLists = list(module(list(result(administrator, AgentTools.DESCRIBE_SYSTEM, Map.of()), "modules"), "admin"), "lists");
+		Map<String, Object> system = result(basic, AgentToolNames.DESCRIBE_SYSTEM, Map.of());
+		List<Map<String, Object>> administratorLists = list(module(list(result(administrator, AgentToolNames.DESCRIBE_SYSTEM, Map.of()), "modules"), "admin"), "lists");
 
 		List<Map<String, Object>> modules = list(system, "modules");
 		Map<String, Object> admin = module(modules, "admin");
@@ -100,18 +100,23 @@ class AgentDiscoveryH2Test extends AbstractH2TestTruncate {
 	@Test
 	void describeSystemListsTheEditItemsOpenOpens() {
 		AgentPrincipal dev = principal(commit(user("devUser", DEV)));
-		AgentPrincipal writer = new AgentPrincipal(dev.user(), dev.key(), dev.actedBy(), Set.of(AgentScope.read, AgentScope.write));
+		Set<AgentScope> writeScopes = Set.of(AgentScope.read, AgentScope.write);
+		AgentPrincipal writer = new AgentPrincipal(dev.user(), dev.key(), dev.actedBy(), writeScopes);
 		UserImpl noView = spy((UserImpl) dev.user());
 		doReturn(Boolean.FALSE).when(noView).canAccess(UserAccess.singular(KITCHENSINK, KITCHEN_SINK), UxUi.AGENT_NAME);
 		UserImpl noAccess = spy((UserImpl) dev.user());
 		doReturn(Boolean.FALSE).when(noAccess).canAccessDocument(argThat(document -> (document != null) && KITCHEN_SINK.equals(document.getName())));
 
-		Map<String, Object> kitchensink = module(list(result(dev, AgentTools.DESCRIBE_SYSTEM, Map.of()), "modules"), KITCHENSINK);
+		Map<String, Object> kitchensink = module(list(result(dev, AgentToolNames.DESCRIBE_SYSTEM, Map.of()), "modules"), KITCHENSINK);
 		List<Map<String, Object>> edits = list(kitchensink, "edits");
 		Map<String, Object> sink = entry(edits, "document", KITCHEN_SINK);
 		List<Map<String, Object>> noViewEdits = edits(new AgentPrincipal(noView, dev.key(), dev.actedBy(), dev.scopes()));
 		List<Map<String, Object>> noAccessEdits = edits(new AgentPrincipal(noAccess, dev.key(), dev.actedBy(), dev.scopes()));
-		AgentAnswer opened = call(writer, AgentTools.OPEN, Map.of("module", KITCHENSINK, "document", KITCHEN_SINK));
+		Map<String, Object> openSink = Map.of("module", KITCHENSINK, "document", KITCHEN_SINK);
+		AgentAnswer opened = call(writer, AgentToolNames.OPEN, openSink);
+		// the users the item is not listed for are the users open refuses: one rule decides both
+		AgentAnswer noViewOpened = call(new AgentPrincipal(noView, dev.key(), dev.actedBy(), writeScopes), AgentToolNames.OPEN, openSink);
+		AgentAnswer noAccessOpened = call(new AgentPrincipal(noAccess, dev.key(), dev.actedBy(), writeScopes), AgentToolNames.OPEN, openSink);
 
 		assertNotNull(sink, edits.toString());
 		assertAll(() -> assertEquals("Kitchen Sink", sink.get("title")),
@@ -123,7 +128,9 @@ class AgentDiscoveryH2Test extends AbstractH2TestTruncate {
 					() -> assertNull(entry(noViewEdits, "document", KITCHEN_SINK), "no view of it in the agent UX/UI"),
 					() -> assertNotNull(entry(noViewEdits, "document", "AgentFixture"), "only the refused item is left out"),
 					() -> assertNull(entry(noAccessEdits, "document", KITCHEN_SINK), "no access to the document"),
-					() -> assertNotNull(entry(noAccessEdits, "document", "AgentFixture"), "only the refused item is left out"));
+					() -> assertNotNull(entry(noAccessEdits, "document", "AgentFixture"), "only the refused item is left out"),
+					() -> assertRefused(AgentRefusal.SECURITY, noViewOpened),
+					() -> assertRefused(AgentRefusal.SECURITY, noAccessOpened));
 	}
 
 	/**
@@ -160,13 +167,13 @@ class AgentDiscoveryH2Test extends AbstractH2TestTruncate {
 		UserImpl noRead = spy((UserImpl) dev.user());
 		doReturn(Boolean.FALSE).when(noRead).canReadDocument(argThat(document -> (document != null) && CONVERTERS_FIXTURE.equals(document.getName())));
 
-		List<Map<String, Object>> lists = list(module(list(result(dev, AgentTools.DESCRIBE_SYSTEM, Map.of()), "modules"), KITCHENSINK), "lists");
+		List<Map<String, Object>> lists = list(module(list(result(dev, AgentToolNames.DESCRIBE_SYSTEM, Map.of()), "modules"), KITCHENSINK), "lists");
 		Map<String, Object> model = entry(lists, "model", NUMBERS_MODEL);
 		Map<String, Object> fixtures = entry(lists, "title", "Converters Fixtures");
 		AgentPrincipal noModelPrincipal = new AgentPrincipal(noModel, dev.key(), dev.actedBy(), dev.scopes());
 		AgentPrincipal noReadPrincipal = new AgentPrincipal(noRead, dev.key(), dev.actedBy(), dev.scopes());
-		List<Map<String, Object>> noModelLists = list(module(list(result(noModelPrincipal, AgentTools.DESCRIBE_SYSTEM, Map.of()), "modules"), KITCHENSINK), "lists");
-		List<Map<String, Object>> noReadLists = list(module(list(result(noReadPrincipal, AgentTools.DESCRIBE_SYSTEM, Map.of()), "modules"), KITCHENSINK), "lists");
+		List<Map<String, Object>> noModelLists = list(module(list(result(noModelPrincipal, AgentToolNames.DESCRIBE_SYSTEM, Map.of()), "modules"), KITCHENSINK), "lists");
+		List<Map<String, Object>> noReadLists = list(module(list(result(noReadPrincipal, AgentToolNames.DESCRIBE_SYSTEM, Map.of()), "modules"), KITCHENSINK), "lists");
 
 		assertNotNull(model, lists.toString());
 		assertNotNull(fixtures, lists.toString());
@@ -182,7 +189,7 @@ class AgentDiscoveryH2Test extends AbstractH2TestTruncate {
 	void anAppUserSeesAdminWithNoLists() {
 		AgentPrincipal app = principal(commit(user("appUser", APP_USER)));
 
-		Map<String, Object> system = result(app, AgentTools.DESCRIBE_SYSTEM, Map.of());
+		Map<String, Object> system = result(app, AgentToolNames.DESCRIBE_SYSTEM, Map.of());
 
 		Map<String, Object> admin = module(list(system, "modules"), "admin");
 		assertEquals(List.of(), list(admin, "lists"));
@@ -191,7 +198,7 @@ class AgentDiscoveryH2Test extends AbstractH2TestTruncate {
 	@Test
 	void describeSystemTakesNoArguments() {
 		AgentPrincipal basic = principal(commit(user("basicUser", BASIC_USER)));
-		assertRefused(AgentRefusal.BAD_REQUEST, call(basic, AgentTools.DESCRIBE_SYSTEM, Map.of("module", "admin")));
+		assertRefused(AgentRefusal.BAD_REQUEST, call(basic, AgentToolNames.DESCRIBE_SYSTEM, Map.of("module", "admin")));
 	}
 
 	/**
@@ -202,7 +209,7 @@ class AgentDiscoveryH2Test extends AbstractH2TestTruncate {
 	void describeDocumentGivesTypesScalesValuesAndQueries() {
 		AgentPrincipal dev = principal(commit(user("devUser", DEV)));
 
-		Map<String, Object> document = result(dev, AgentTools.DESCRIBE_DOCUMENT, Map.of("module", "kitchensink", "document", "ListAttributes"));
+		Map<String, Object> document = result(dev, AgentToolNames.DESCRIBE_DOCUMENT, Map.of("module", "kitchensink", "document", "ListAttributes"));
 
 		List<Map<String, Object>> attributes = list(document, "attributes");
 		Map<String, Object> decimal2 = entry(attributes, "name", ListAttributes.decimal2PropertyName);
@@ -235,7 +242,7 @@ class AgentDiscoveryH2Test extends AbstractH2TestTruncate {
 	void aHiddenColumnIsDescribedAndMarkedHidden() {
 		AgentPrincipal admin = principal(commit(user("adminUser", SECURITY_ADMINISTRATOR)));
 
-		Map<String, Object> document = result(admin, AgentTools.DESCRIBE_DOCUMENT, Map.of("module", "admin", "document", "User"));
+		Map<String, Object> document = result(admin, AgentToolNames.DESCRIBE_DOCUMENT, Map.of("module", "admin", "document", "User"));
 
 		Map<String, Object> users = entry(list(document, "queries"), "query", "qUsers");
 		assertNotNull(users, "qUsers");
@@ -261,9 +268,9 @@ class AgentDiscoveryH2Test extends AbstractH2TestTruncate {
 		doReturn(Boolean.TRUE).when(granted).canAccess(UserAccess.queryAggregate("admin", "qContactsByContactType"), UxUi.AGENT_NAME);
 		AgentPrincipal aggregator = new AgentPrincipal(granted, admin.key(), admin.actedBy(), admin.scopes());
 
-		Map<String, Object> users = entry(list(result(admin, AgentTools.DESCRIBE_DOCUMENT, Map.of("module", "admin", "document", "User")), "queries"),
+		Map<String, Object> users = entry(list(result(admin, AgentToolNames.DESCRIBE_DOCUMENT, Map.of("module", "admin", "document", "User")), "queries"),
 											"query", "qUsersInGroup");
-		Map<String, Object> contacts = entry(list(result(aggregator, AgentTools.DESCRIBE_DOCUMENT, Map.of("module", "admin", "document", "Contact")), "queries"),
+		Map<String, Object> contacts = entry(list(result(aggregator, AgentToolNames.DESCRIBE_DOCUMENT, Map.of("module", "admin", "document", "Contact")), "queries"),
 												"query", "qContactsByContactType");
 
 		assertNotNull(users, "qUsersInGroup");
@@ -281,7 +288,7 @@ class AgentDiscoveryH2Test extends AbstractH2TestTruncate {
 	void describeDocumentLeavesOutViewOnlyAttributes() {
 		AgentPrincipal dev = principal(commit(user("devUser", DEV)));
 
-		Map<String, Object> document = result(dev, AgentTools.DESCRIBE_DOCUMENT, Map.of("module", "kitchensink", "document", "EscapingFixture"));
+		Map<String, Object> document = result(dev, AgentToolNames.DESCRIBE_DOCUMENT, Map.of("module", "kitchensink", "document", "EscapingFixture"));
 
 		List<String> names = names(list(document, "attributes"));
 		assertAll(() -> assertTrue(names.contains("text1"), names.toString()),
@@ -299,7 +306,7 @@ class AgentDiscoveryH2Test extends AbstractH2TestTruncate {
 		Set<String> secret = secretAttributeNames();
 		assertTrue(secret.contains(User.passwordExpiredPropertyName), "qUsers projects this secret attribute");
 
-		Map<String, Object> document = result(administrator, AgentTools.DESCRIBE_DOCUMENT, Map.of("module", "admin", "document", "User"));
+		Map<String, Object> document = result(administrator, AgentToolNames.DESCRIBE_DOCUMENT, Map.of("module", "admin", "document", "User"));
 
 		String json = JSON.marshall(document);
 		Set<String> names = new HashSet<>(names(list(document, "attributes")));
@@ -320,10 +327,10 @@ class AgentDiscoveryH2Test extends AbstractH2TestTruncate {
 	void whatTheUserCannotSeeIsNotFoundAsWhatDoesNotExist() {
 		AgentPrincipal basic = principal(commit(user("basicUser", BASIC_USER)));
 
-		AgentAnswer hidden = call(basic, AgentTools.DESCRIBE_DOCUMENT, Map.of("module", "admin", "document", "DataGroup"));
-		AgentAnswer missing = call(basic, AgentTools.DESCRIBE_DOCUMENT, Map.of("module", "admin", "document", "NoSuchDocument"));
-		AgentAnswer hiddenModule = call(basic, AgentTools.DESCRIBE_DOCUMENT, Map.of("module", "kitchensink", "document", "ListAttributes"));
-		AgentAnswer missingModule = call(basic, AgentTools.DESCRIBE_DOCUMENT, Map.of("module", "nosuchmodule", "document", "ListAttributes"));
+		AgentAnswer hidden = call(basic, AgentToolNames.DESCRIBE_DOCUMENT, Map.of("module", "admin", "document", "DataGroup"));
+		AgentAnswer missing = call(basic, AgentToolNames.DESCRIBE_DOCUMENT, Map.of("module", "admin", "document", "NoSuchDocument"));
+		AgentAnswer hiddenModule = call(basic, AgentToolNames.DESCRIBE_DOCUMENT, Map.of("module", "kitchensink", "document", "ListAttributes"));
+		AgentAnswer missingModule = call(basic, AgentToolNames.DESCRIBE_DOCUMENT, Map.of("module", "nosuchmodule", "document", "ListAttributes"));
 
 		assertAll(() -> assertRefused(AgentRefusal.NOT_FOUND, hidden),
 					() -> assertEquals("There is no document DataGroup in module admin", hidden.message()),
@@ -346,8 +353,8 @@ class AgentDiscoveryH2Test extends AbstractH2TestTruncate {
 		Customer customer = user.getCustomer();
 		Document configuration = customer.getModule("admin").getDocument(customer, "Configuration");
 
-		AgentAnswer answer = call(basic, AgentTools.DESCRIBE_DOCUMENT, Map.of("module", "admin", "document", "Configuration"));
-		Map<String, Object> admin = module(list(result(basic, AgentTools.DESCRIBE_SYSTEM, Map.of()), "modules"), "admin");
+		AgentAnswer answer = call(basic, AgentToolNames.DESCRIBE_DOCUMENT, Map.of("module", "admin", "document", "Configuration"));
+		Map<String, Object> admin = module(list(result(basic, AgentToolNames.DESCRIBE_SYSTEM, Map.of()), "modules"), "admin");
 
 		assertAll(() -> assertTrue(user.canReadDocument(configuration), "the role reads it"),
 					() -> assertRefused(AgentRefusal.NOT_FOUND, answer),
@@ -358,9 +365,9 @@ class AgentDiscoveryH2Test extends AbstractH2TestTruncate {
 	@Test
 	void describeDocumentChecksItsArguments() {
 		AgentPrincipal dev = principal(commit(user("devUser", DEV)));
-		assertAll(() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentTools.DESCRIBE_DOCUMENT, Map.of("module", "kitchensink"))),
-					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentTools.DESCRIBE_DOCUMENT, Map.of("module", "kitchensink", "document", Long.valueOf(1)))),
-					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentTools.DESCRIBE_DOCUMENT, Map.of("module", "kitchensink", "document", "ListAttributes", "other", "x"))));
+		assertAll(() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentToolNames.DESCRIBE_DOCUMENT, Map.of("module", "kitchensink"))),
+					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentToolNames.DESCRIBE_DOCUMENT, Map.of("module", "kitchensink", "document", Long.valueOf(1)))),
+					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentToolNames.DESCRIBE_DOCUMENT, Map.of("module", "kitchensink", "document", "ListAttributes", "other", "x"))));
 	}
 
 	/**
@@ -370,11 +377,11 @@ class AgentDiscoveryH2Test extends AbstractH2TestTruncate {
 	void searchFindsEachKindInOrder() {
 		AgentPrincipal dev = principal(commit(user("devUser", DEV)));
 
-		List<Map<String, Object>> hits = list(result(dev, AgentTools.SEARCH_METADATA, Map.of("text", "LIST", "limit", Long.valueOf(50))), "hits");
-		List<Map<String, Object>> two = list(result(dev, AgentTools.SEARCH_METADATA, Map.of("text", "list", "limit", Long.valueOf(2))), "hits");
-		Map<String, Object> decimal2 = entry(list(result(dev, AgentTools.SEARCH_METADATA, Map.of("text", "Decimal2")), "hits"),
+		List<Map<String, Object>> hits = list(result(dev, AgentToolNames.SEARCH_METADATA, Map.of("text", "LIST", "limit", Long.valueOf(50))), "hits");
+		List<Map<String, Object>> two = list(result(dev, AgentToolNames.SEARCH_METADATA, Map.of("text", "list", "limit", Long.valueOf(2))), "hits");
+		Map<String, Object> decimal2 = entry(list(result(dev, AgentToolNames.SEARCH_METADATA, Map.of("text", "Decimal2")), "hits"),
 												"name", ListAttributes.decimal2PropertyName);
-		Map<String, Object> module = list(result(dev, AgentTools.SEARCH_METADATA, Map.of("text", "Kitchen")), "hits").get(0);
+		Map<String, Object> module = list(result(dev, AgentToolNames.SEARCH_METADATA, Map.of("text", "Kitchen")), "hits").get(0);
 
 		List<String> order = List.of("module", "document", "query", "attribute");
 		List<String> sorted = new ArrayList<>();
@@ -402,9 +409,9 @@ class AgentDiscoveryH2Test extends AbstractH2TestTruncate {
 		AgentPrincipal basic = principal(commit(user("basicUser", BASIC_USER)));
 		AgentPrincipal administrator = principal(commit(user("adminUser", SECURITY_ADMINISTRATOR)));
 
-		List<Map<String, Object>> groups = list(result(basic, AgentTools.SEARCH_METADATA, Map.of("text", "DataGroup")), "hits");
-		List<Map<String, Object>> kitchen = list(result(basic, AgentTools.SEARCH_METADATA, Map.of("text", "Kitchen")), "hits");
-		List<Map<String, Object>> passwords = list(result(administrator, AgentTools.SEARCH_METADATA,
+		List<Map<String, Object>> groups = list(result(basic, AgentToolNames.SEARCH_METADATA, Map.of("text", "DataGroup")), "hits");
+		List<Map<String, Object>> kitchen = list(result(basic, AgentToolNames.SEARCH_METADATA, Map.of("text", "Kitchen")), "hits");
+		List<Map<String, Object>> passwords = list(result(administrator, AgentToolNames.SEARCH_METADATA,
 																	Map.of("text", "password", "limit", Long.valueOf(50))),
 														"hits");
 
@@ -423,12 +430,12 @@ class AgentDiscoveryH2Test extends AbstractH2TestTruncate {
 	@Test
 	void searchChecksItsArguments() {
 		AgentPrincipal basic = principal(commit(user("basicUser", BASIC_USER)));
-		assertAll(() -> assertRefused(AgentRefusal.BAD_REQUEST, call(basic, AgentTools.SEARCH_METADATA, Map.of("text", "a"))),
-					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(basic, AgentTools.SEARCH_METADATA, Map.of("text", "a".repeat(101)))),
-					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(basic, AgentTools.SEARCH_METADATA, Map.of("text", "tag", "limit", Long.valueOf(51)))),
-					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(basic, AgentTools.SEARCH_METADATA, Map.of("text", "tag", "limit", Long.valueOf(0)))),
-					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(basic, AgentTools.SEARCH_METADATA, Map.of("text", "tag", "limit", "5"))),
-					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(basic, AgentTools.SEARCH_METADATA, Map.of())));
+		assertAll(() -> assertRefused(AgentRefusal.BAD_REQUEST, call(basic, AgentToolNames.SEARCH_METADATA, Map.of("text", "a"))),
+					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(basic, AgentToolNames.SEARCH_METADATA, Map.of("text", "a".repeat(101)))),
+					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(basic, AgentToolNames.SEARCH_METADATA, Map.of("text", "tag", "limit", Long.valueOf(51)))),
+					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(basic, AgentToolNames.SEARCH_METADATA, Map.of("text", "tag", "limit", Long.valueOf(0)))),
+					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(basic, AgentToolNames.SEARCH_METADATA, Map.of("text", "tag", "limit", "5"))),
+					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(basic, AgentToolNames.SEARCH_METADATA, Map.of())));
 	}
 
 	/**
@@ -441,7 +448,7 @@ class AgentDiscoveryH2Test extends AbstractH2TestTruncate {
 		doThrow(new SecurityException("this data", "devUser")).when(refused).canReadDocument(any());
 		AgentPrincipal principal = new AgentPrincipal(refused, dev.key(), dev.actedBy(), dev.scopes());
 
-		AgentAnswer answer = call(principal, AgentTools.DESCRIBE_DOCUMENT, Map.of("module", "kitchensink", "document", "ListAttributes"));
+		AgentAnswer answer = call(principal, AgentToolNames.DESCRIBE_DOCUMENT, Map.of("module", "kitchensink", "document", "ListAttributes"));
 
 		assertRefused(AgentRefusal.SECURITY, answer);
 	}
@@ -479,7 +486,7 @@ class AgentDiscoveryH2Test extends AbstractH2TestTruncate {
 	 * Returns a module's edit items, as describeSystem describes them to a principal.
 	 */
 	private static List<Map<String, Object>> edits(AgentPrincipal principal, String moduleName) {
-		return list(module(list(result(principal, AgentTools.DESCRIBE_SYSTEM, Map.of()), "modules"), moduleName), "edits");
+		return list(module(list(result(principal, AgentToolNames.DESCRIBE_SYSTEM, Map.of()), "modules"), moduleName), "edits");
 	}
 
 	/**

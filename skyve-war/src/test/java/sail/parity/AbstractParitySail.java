@@ -93,7 +93,7 @@ import util.AbstractInterpretedSailScenario;
  * deployed server's JDBC URL, which the audit reader reads directly (see {@link AuditReader} for why), such as the
  * run-skyve server's {@code jdbc:h2:file:<run>/content/skyve;IFEXISTS=TRUE;AUTO_SERVER=TRUE}: without it the IT is
  * skipped, saying so; {@value #JDBC_USER} and {@value #JDBC_PASSWORD} (default {@code sa} and {@code sa});
- * {@value #CUSTOMER} (default {@code demo}, which has the audit interceptor). The scripts sign in as admin, password
+ * {@value #CUSTOMER_NAME} (default {@code demo}, which has the audit interceptor). The scripts sign in as admin, password
  * admin, as the members do.
  *
  * <p>Threading: one run at a time, on the test's thread, under the SAIL server lock.
@@ -234,7 +234,7 @@ public abstract class AbstractParitySail extends AbstractInterpretedSailScenario
 		List<EngineStepResult> engineSteps = engine.steps();
 		List<String> transport = transportProblems(engineSteps);
 		assertAll(() -> assertEquals(List.of(), unexpected, text),
-					() -> assertEquals(List.of(), engineNotByItsToken, "Engine leg rows not written by " + engine.actedBy() + "...)"),
+					() -> assertEquals(List.of(), engineNotByItsToken, "Engine leg rows whose actor does not start \"" + engine.actedBy() + "\""),
 					() -> assertEquals(List.of(), browserByAnAgent, "Browser leg rows written by an agent"),
 					() -> assertEquals(List.of(), transport, "Engine leg steps that failed for the transport (see " + member + "'s report)"),
 					() -> layerOne.accept(engineSteps));

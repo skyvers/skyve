@@ -38,10 +38,10 @@ import jakarta.annotation.Nullable;
 public final class AgentContent {
 	/**
 	 * The name of the tool that downloads a file, whose result the MCP transport makes into a content block. It is
-	 * {@code AgentTools.DOWNLOAD} for the transport in the {@code mcp} package, which cannot reach the package-private
+	 * {@code AgentToolNames.DOWNLOAD} for the transport in the {@code mcp} package, which cannot reach the package-private
 	 * tool catalogue.
 	 */
-	public static final String DOWNLOAD_TOOL = AgentTools.DOWNLOAD;
+	public static final String DOWNLOAD_TOOL = AgentToolNames.DOWNLOAD;
 	/** The key of a file's name. */
 	public static final String FILE_NAME_KEY = "fileName";
 	/** The key of a file's media type. */
@@ -168,7 +168,7 @@ public final class AgentContent {
 	 * @return the path; never {@code null}
 	 */
 	public static @Nonnull String resourcePath(@Nonnull Map<String, Object> structured) {
-		return uriSegment(String.valueOf(structured.get(AgentTools.BINDING_KEY))) + '/' +
+		return uriSegment(String.valueOf(structured.get(AgentToolNames.BINDING_KEY))) + '/' +
 				uriSegment(String.valueOf(structured.get(FILE_NAME_KEY)));
 	}
 

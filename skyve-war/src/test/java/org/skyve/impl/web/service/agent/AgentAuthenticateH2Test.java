@@ -98,7 +98,7 @@ class AgentAuthenticateH2Test extends AbstractH2TestTruncate {
 					() -> assertEquals(Set.of(AgentScope.read), principal.scopes()),
 					() -> assertSame(user, AbstractPersistence.get().getUser(), "the thread's persistence user"),
 					() -> assertNotNull(lastUsed(), "the token's last use is recorded"),
-					() -> assertEquals("aliceAgent", ((Map<?, ?>) result(principal, AgentTools.DESCRIBE_SYSTEM, Map.of()).get("user")).get("name")));
+					() -> assertEquals("aliceAgent", ((Map<?, ?>) result(principal, AgentToolNames.DESCRIBE_SYSTEM, Map.of()).get("user")).get("name")));
 	}
 
 	/**
@@ -113,7 +113,7 @@ class AgentAuthenticateH2Test extends AbstractH2TestTruncate {
 
 		assertNotNull(principal);
 		assertAll(() -> assertEquals(Set.of(AgentScope.read, AgentScope.write), principal.scopes()),
-					() -> assertEquals("aliceAgent", ((Map<?, ?>) result(principal, AgentTools.DESCRIBE_SYSTEM, Map.of()).get("user")).get("name")));
+					() -> assertEquals("aliceAgent", ((Map<?, ?>) result(principal, AgentToolNames.DESCRIBE_SYSTEM, Map.of()).get("user")).get("name")));
 	}
 
 	/**
@@ -223,7 +223,7 @@ class AgentAuthenticateH2Test extends AbstractH2TestTruncate {
 
 		AgentPrincipal last = authenticate(token);
 		assertNotNull(last);
-		Map<String, Object> called = result(last, AgentTools.DESCRIBE_SYSTEM, Map.of());
+		Map<String, Object> called = result(last, AgentToolNames.DESCRIBE_SYSTEM, Map.of());
 		AgentRateLimitException e = assertThrows(AgentRateLimitException.class, () -> authenticate(otherToken));
 		AgentPrincipal bobs = authenticate(bobsToken);
 

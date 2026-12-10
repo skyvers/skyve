@@ -108,9 +108,9 @@ class AgentDataMaintenanceH2Test extends AbstractSkyveTest {
 		String kept = category("Kept " + System.nanoTime(), AgentFixtureCategory.Kind.travel, true, true).getBizId();
 		Map<String, Object> observed = ok(client.open(open(ADMIN, DataMaintenance.DOCUMENT_NAME, null)));
 		String conversation = c(observed);
-		AgentAnswer truncate = client.call(AgentTools.ACTION, args(conversation, AgentTools.NAME_KEY, "Truncate", AgentTools.CONFIRMED_KEY, Boolean.TRUE));
-		AgentAnswer truncateAuditLog = client.call(AgentTools.ACTION,
-													args(conversation, AgentTools.NAME_KEY, "TruncateAuditLog", AgentTools.CONFIRMED_KEY, Boolean.TRUE));
+		AgentAnswer truncate = client.call(AgentToolNames.ACTION, args(conversation, AgentToolNames.NAME_KEY, "Truncate", AgentToolNames.CONFIRMED_KEY, Boolean.TRUE));
+		AgentAnswer truncateAuditLog = client.call(AgentToolNames.ACTION,
+													args(conversation, AgentToolNames.NAME_KEY, "TruncateAuditLog", AgentToolNames.CONFIRMED_KEY, Boolean.TRUE));
 
 		Persistence persistence = CORE.getPersistence();
 		persistence.evictAllCached();
@@ -139,21 +139,21 @@ class AgentDataMaintenanceH2Test extends AbstractSkyveTest {
 			AgentFixtures.substituteAction(DataMaintenance.DOCUMENT_NAME, RESTORE, restore);
 			Map<String, Object> opened = ok(client.open(open(ADMIN, DataMaintenance.DOCUMENT_NAME, null)));
 			String conversation = c(opened);
-			Map<String, Object> restoreArgs = args(conversation, AgentTools.NAME_KEY, RESTORE, AgentTools.CONFIRMED_KEY, Boolean.TRUE);
-			AgentAnswer unselected = client.call(AgentTools.ACTION, restoreArgs);
-			AgentAnswer unlisted = client.call(AgentTools.SELECT, args(conversation, AgentTools.BINDING_KEY, BACKUPS,
-																		AgentTools.ROW_KEY, "unlisted" + System.nanoTime() + ".zip"));
-			Map<String, Object> selected = ok(client.call(AgentTools.SELECT, args(conversation, AgentTools.BINDING_KEY, BACKUPS, AgentTools.ROW_KEY, backupName)));
-			AgentAnswer held = client.call(AgentTools.ACTION, restoreArgs);
+			Map<String, Object> restoreArgs = args(conversation, AgentToolNames.NAME_KEY, RESTORE, AgentToolNames.CONFIRMED_KEY, Boolean.TRUE);
+			AgentAnswer unselected = client.call(AgentToolNames.ACTION, restoreArgs);
+			AgentAnswer unlisted = client.call(AgentToolNames.SELECT, args(conversation, AgentToolNames.BINDING_KEY, BACKUPS,
+																		AgentToolNames.ROW_KEY, "unlisted" + System.nanoTime() + ".zip"));
+			Map<String, Object> selected = ok(client.call(AgentToolNames.SELECT, args(conversation, AgentToolNames.BINDING_KEY, BACKUPS, AgentToolNames.ROW_KEY, backupName)));
+			AgentAnswer held = client.call(AgentToolNames.ACTION, restoreArgs);
 
-			List<Map<String, Object>> rows = list(grid(opened, BACKUPS), AgentTools.ROWS_KEY);
+			List<Map<String, Object>> rows = list(grid(opened, BACKUPS), AgentToolNames.ROWS_KEY);
 			AgentConfirmation asked = Objects.requireNonNull(held.confirmation(), "the person is asked");
 			assertAll(() -> assertTrue(rows.stream().anyMatch(row -> backupName.equals(row.get(Bean.DOCUMENT_ID))), rows.toString()),
 						() -> assertRefused(unselected, Refusal.DISABLED.getCode()),
 						() -> assertRefused(unlisted, AgentRefusal.NOT_FOUND),
-						() -> assertEquals(Boolean.TRUE, action(opened, RESTORE).get(AgentTools.DISABLED_KEY), actions(opened).toString()),
-						() -> assertEquals("human", action(selected, RESTORE).get(AgentTools.POLICY_KEY)),
-						() -> assertFalse(action(selected, RESTORE).containsKey(AgentTools.DISABLED_KEY), "enabled once selected"),
+						() -> assertEquals(Boolean.TRUE, action(opened, RESTORE).get(AgentToolNames.DISABLED_KEY), actions(opened).toString()),
+						() -> assertEquals("human", action(selected, RESTORE).get(AgentToolNames.POLICY_KEY)),
+						() -> assertFalse(action(selected, RESTORE).containsKey(AgentToolNames.DISABLED_KEY), "enabled once selected"),
 						() -> assertRefused(held, AgentRefusal.HUMAN_CONFIRMATION_REQUIRED),
 						() -> assertTrue(asked.message().startsWith("Run Restore? Are you sure you want to restore"), asked.message()),
 						() -> verify(restore, never()).execute(any(), any()));
@@ -170,10 +170,10 @@ class AgentDataMaintenanceH2Test extends AbstractSkyveTest {
 	void aListWithNoFilterRefusesAFilteredPage() {
 		String conversation = c(ok(client.open(open(ADMIN, DataMaintenance.DOCUMENT_NAME, null))));
 		Map<String, Object> term = new LinkedHashMap<>();
-		term.put(AgentTools.BINDING_KEY, "name");
-		term.put(AgentTools.OP_KEY, "equals");
-		term.put(AgentTools.VALUE_KEY, backup.getName());
-		AgentAnswer filtered = client.call(AgentTools.ROWS, args(conversation, AgentTools.BINDING_KEY, BACKUPS, AgentTools.FILTER_KEY, List.of(term)));
+		term.put(AgentToolNames.BINDING_KEY, "name");
+		term.put(AgentToolNames.OP_KEY, "equals");
+		term.put(AgentToolNames.VALUE_KEY, backup.getName());
+		AgentAnswer filtered = client.call(AgentToolNames.ROWS, args(conversation, AgentToolNames.BINDING_KEY, BACKUPS, AgentToolNames.FILTER_KEY, List.of(term)));
 
 		assertAll(() -> assertRefused(filtered, AgentRefusal.BAD_REQUEST),
 					() -> assertEquals("This list lists what it has and cannot be filtered", filtered.message()));
@@ -198,8 +198,8 @@ class AgentDataMaintenanceH2Test extends AbstractSkyveTest {
 				many.add(file);
 			}
 			String conversation = c(ok(client.open(open(ADMIN, DataMaintenance.DOCUMENT_NAME, null))));
-			Map<String, Object> newest = ok(client.call(AgentTools.SELECT, args(conversation, AgentTools.BINDING_KEY, BACKUPS, AgentTools.ROW_KEY, backup.getName())));
-			AgentAnswer oldest = client.call(AgentTools.SELECT, args(c(newest), AgentTools.BINDING_KEY, BACKUPS, AgentTools.ROW_KEY, many.get(0).getName()));
+			Map<String, Object> newest = ok(client.call(AgentToolNames.SELECT, args(conversation, AgentToolNames.BINDING_KEY, BACKUPS, AgentToolNames.ROW_KEY, backup.getName())));
+			AgentAnswer oldest = client.call(AgentToolNames.SELECT, args(c(newest), AgentToolNames.BINDING_KEY, BACKUPS, AgentToolNames.ROW_KEY, many.get(0).getName()));
 
 			assertAll(() -> assertRefused(oldest, AgentRefusal.NOT_FOUND),
 						() -> assertTrue(Objects.requireNonNull(oldest.message()).contains("too long to search further"), oldest.message()));
@@ -213,8 +213,8 @@ class AgentDataMaintenanceH2Test extends AbstractSkyveTest {
 
 	/** Returns an observation's grid by name, which it must show. */
 	private static Map<String, Object> grid(Map<String, Object> observation, String name) {
-		for (Map<String, Object> grid : list(observation, AgentTools.GRIDS_KEY)) {
-			if (name.equals(grid.get(AgentTools.NAME_KEY))) {
+		for (Map<String, Object> grid : list(observation, AgentToolNames.GRIDS_KEY)) {
+			if (name.equals(grid.get(AgentToolNames.NAME_KEY))) {
 				return grid;
 			}
 		}

@@ -383,8 +383,8 @@ final class AgentWebContext extends AbstractWebContext {
 	 */
 	private static @Nonnull Map<String, String> item(@Nonnull MessageSeverity severity, @Nonnull String message) {
 		Map<String, String> result = new TreeMap<>();
-		result.put(AgentTools.SEVERITY_KEY, severity.toString());
-		result.put(AgentTools.SUMMARY_KEY, OWASP.sanitiseMessage(Util.nullSafeI18n(message)));
+		result.put(AgentToolNames.SEVERITY_KEY, severity.toString());
+		result.put(AgentToolNames.SUMMARY_KEY, OWASP.sanitiseMessage(Util.nullSafeI18n(message)));
 		return result;
 	}
 

@@ -28,266 +28,18 @@ import jakarta.annotation.Nullable;
  * <p>Threading: thread-safe; the tools are built once, and their schemas are unmodifiable all the way down.
  */
 final class AgentTools {
-	/** The tool that maps what the user can reach. */
-	static final String DESCRIBE_SYSTEM = "describeSystem";
-	/** The tool that describes one document. */
-	static final String DESCRIBE_DOCUMENT = "describeDocument";
-	/** The tool that searches the names, titles and descriptions of what the user can see. */
-	static final String SEARCH_METADATA = "searchMetadata";
-	/** The tool that reads rows of a list. */
-	static final String QUERY = "query";
-	/** The conversation tool that opens a new or existing record in its view. */
-	static final String OPEN = "open";
-	/** The conversation tool that observes the record in its view. */
-	static final String OBSERVE = "observe";
-	/** The conversation tool that sets one or more fields. */
-	static final String SET = "set";
-	/** The conversation tool that reads one field. */
-	static final String GET = "get";
-	/** The conversation tool that runs one of the view's actions. */
-	static final String ACTION = "action";
-	/** The conversation tool that finds the records a lookup offers. */
-	static final String FIND = "find";
-	/** The conversation tool that saves the record. */
-	static final String SAVE = "save";
-	/** The conversation tool that ends the conversation, discarding what was not saved. */
-	static final String CANCEL = "cancel";
-	/** The conversation tool that deletes the record. */
-	static final String DELETE = "delete";
-	/** The conversation tool that zooms into a grid's row or an association. */
-	static final String ZOOM_IN = "zoomIn";
-	/** The conversation tool that zooms out of the current frame, back to the one it was zoomed into from. */
-	static final String ZOOM_OUT = "zoomOut";
-	/** The conversation tool that adds a row to a grid, or a new record to a lookup. */
-	static final String ADD = "add";
-	/** The conversation tool that removes a grid's row, or the data grid row zoomed into. */
-	static final String REMOVE = "remove";
-	/** The conversation tool that selects a grid's row. */
-	static final String SELECT = "select";
-	/** The conversation tool that reads more rows of a grid than the observation shows. */
-	static final String ROWS = "rows";
-	/** The conversation tool that saves the record as the view's OK does, and ends the conversation. */
-	static final String OK = "ok";
-	/** The conversation tool that stores a file and sets a content field to it. */
-	static final String ATTACH = "attach";
-	/** The conversation tool that answers a content field's file. */
-	static final String DOWNLOAD = "download";
-	/** The conversation tool that answers the question a call asked, and runs that call again. */
-	static final String ANSWER = "answer";
-
-	// the names of arguments and of the fields of results, which the tools share
-	/** The argument or result field {@value}. */
-	static final String MODULE_KEY = "module";
-	/** The argument or result field {@value}. */
-	static final String DOCUMENT_KEY = "document";
-	/** The argument or result field {@value}. */
-	static final String QUERY_KEY = "query";
-	/** The argument or result field {@value}. */
-	static final String TITLE_KEY = "title";
-	/** The argument or result field {@value}. */
-	static final String DESCRIPTION_KEY = "description";
-	/** The argument or result field {@value}. */
-	static final String BINDING_KEY = "binding";
-	/** The argument or result field {@value}. */
-	static final String START_KEY = "start";
-	/** The argument or result field {@value}. */
-	static final String LIMIT_KEY = "limit";
-	/** The argument or result field {@value}. */
-	static final String FILTER_KEY = "filter";
-	/** The argument or result field {@value}. */
-	static final String SORT_KEY = "sort";
-	/** The argument or result field {@value}. */
-	static final String VALUES_KEY = "values";
-	/** The argument or result field {@value}. */
-	static final String COLUMNS_KEY = "columns";
-	/** The argument or result field {@value}. */
-	static final String REQUIRED_KEY = "required";
-	/** The argument or result field {@value}. */
-	static final String SINGULAR_ALIAS_KEY = "singularAlias";
-	/** The argument or result field {@value}. */
-	static final String PLURAL_ALIAS_KEY = "pluralAlias";
-	/** The argument or result field {@value}. */
-	static final String NAME_KEY = "name";
-	/** The field {@value} of an observation's field or action: what the view labels it. */
-	static final String LABEL_KEY = "label";
-	/** The argument or result field {@value}. */
-	static final String ROWS_KEY = "rows";
-	/** The argument or result field {@value}. */
-	static final String KIND_KEY = "kind";
-	/** The result field {@value}, which says why a list cannot be queried. */
-	static final String UNSUPPORTED_KEY = "unsupported";
-	/** The result field {@value}. */
-	static final String APPLICATION_KEY = "application";
-	/** The result field {@value}. */
-	static final String CUSTOMER_KEY = "customer";
-	/** The result field {@value}. */
-	static final String USER_KEY = "user";
-	/** The result field {@value}. */
-	static final String CONTACT_NAME_KEY = "contactName";
-	/** The result field {@value}. */
-	static final String MODULES_KEY = "modules";
-	/** The result field {@value}. */
-	static final String INSTRUCTIONS_KEY = "instructions";
-	/** The result field {@value}. */
-	static final String LISTS_KEY = "lists";
-	/** The result field {@value}, the titles of the menu groups a list or an edit item is in. */
-	static final String PATH_KEY = "path";
-	/** The result field {@value}, a module's menu items that open a document. */
-	static final String EDITS_KEY = "edits";
-	/** The result field {@value}. */
-	static final String DOCUMENTS_KEY = "documents";
-	/** The result field {@value}. */
-	static final String ATTRIBUTES_KEY = "attributes";
-	/** The result field {@value}. */
-	static final String QUERIES_KEY = "queries";
-	/** The result field {@value}, an attribute's display name. */
-	static final String DISPLAY_NAME_KEY = "displayName";
-	/** The result field {@value}, a Skyve attribute type. */
-	static final String TYPE_KEY = "type";
-	/** The result field {@value}. */
-	static final String LENGTH_KEY = "length";
-	/** The result field {@value}. */
-	static final String SCALE_KEY = "scale";
-	/** The result field {@value}, an enumeration value's code; and the argument of {@value #ANSWER}, a button's code. */
-	static final String CODE_KEY = "code";
-	/** The result field {@value}. */
-	static final String HIDDEN_KEY = "hidden";
-	/** The result field {@value}. */
-	static final String SORTABLE_KEY = "sortable";
-	/** The result field {@value}. */
-	static final String FILTERABLE_KEY = "filterable";
-	/** The result field {@value}. */
-	static final String TOTAL_ROWS_KEY = "totalRows";
-	/** The result field {@value}, whether there are rows after the page. */
-	static final String MORE_KEY = "more";
-	/** The result field {@value}. */
-	static final String HITS_KEY = "hits";
-	/** The argument {@value} of {@value #SEARCH_METADATA}. */
-	static final String TEXT_KEY = "text";
-	/** The kind of a search hit that is an attribute, beside {@value #MODULE_KEY}, {@value #DOCUMENT_KEY} and {@value #QUERY_KEY}. */
-	static final String ATTRIBUTE_KIND = "attribute";
-	/** The field {@value} of a filter term. */
-	static final String OP_KEY = "op";
-	/** The field {@value} of a filter term. */
-	static final String VALUE_KEY = "value";
-	/** The field {@value} of a sort term. */
-	static final String DIRECTION_KEY = "direction";
-	/** The argument or result field {@value}: a conversation's web id. */
-	static final String CONVERSATION_KEY = "c";
-	/** The argument {@value} of {@value #ACTION} and {@value #DELETE}. */
-	static final String CONFIRMED_KEY = "confirmed";
-	/** The result field {@value} of {@value #DELETE}. */
-	static final String DELETED_KEY = "deleted";
-	/** The result field {@value} of {@value #CANCEL}. */
-	static final String CANCELLED_KEY = "cancelled";
-	/** The observation field {@value}: whether the bean is new in this conversation. */
-	static final String CREATED_KEY = "created";
-	/** The observation field {@value}: whether the bean is in the database. */
-	static final String PERSISTED_KEY = "persisted";
-	/** The observation field {@value}: the view's fields. */
-	static final String FIELDS_KEY = "fields";
-	/** The observation field {@value}: the actions the view offers. */
-	static final String ACTIONS_KEY = "actions";
-	/**
-	 * The field {@value} of an observed action: its agent policy, {@code human} (the person is asked before it
-	 * runs) or {@code never} (no agent may run it); absent when it is {@code allow}.
-	 */
-	static final String POLICY_KEY = "policy";
-	/** The observation field {@value}: the messages and growls since the last observation. */
-	static final String MESSAGES_KEY = "messages";
-	/** The field {@value} of an observed field: its help text. */
-	static final String HELP_KEY = "help";
-	/** The field {@value} of an observed field: the titles of the borders and tabs it sits in. */
-	static final String GROUP_KEY = "group";
-	/** The field {@value} of an observed field or action: whether it is disabled. */
-	static final String DISABLED_KEY = "disabled";
-	/** The field {@value} of an observed field: the values a combo or radio group offers. */
-	static final String OPTIONS_KEY = "options";
-	/** The field {@value} of an observed field: whether there were more options than it lists. */
-	static final String OPTIONS_TRUNCATED_KEY = "optionsTruncated";
-	/** The field {@value} of an observed field: the query or model {@value #FIND} searches for it. */
-	static final String LOOKUP_KEY = "lookup";
-	/** The field {@value} of a message: its severity. */
-	static final String SEVERITY_KEY = "severity";
-	/** The field {@value} of a message: its text. */
-	static final String SUMMARY_KEY = "summary";
-	/** The argument or field {@value}: a grid row's bizId. */
-	static final String ROW_KEY = "row";
-	/** The argument {@value} of {@value #SET}: the grid an inline cell is in. */
-	static final String GRID_KEY = "grid";
-	/** The argument or grid field {@value} of {@value #ROWS}: the first row, from 0. */
-	static final String OFFSET_KEY = "offset";
-	/** The observation field {@value}: the path from the record to the current frame, outermost first. */
-	static final String ZOOM_KEY = "zoom";
-	/** The observation field {@value}: the grids of the current frame's view. */
-	static final String GRIDS_KEY = "grids";
-	/**
-	 * The observation field {@value}: what SmartClient's client-only event actions ({@code setDisabled},
-	 * {@code setInvisible}, {@code toggleDisabled}, {@code toggleVisibility}) changed on the view since its last server
-	 * answer, by binding; absent when they changed nothing. The fields already show the result.
-	 */
-	static final String CLIENT_OVERRIDES_KEY = "clientOverrides";
-	/**
-	 * The observation field {@value}: the view's visible display widgets (blurbs, labels, links and progress bars), in
-	 * view order, each with its kind, its binding when it shows a binding's value, its text and its group; read only.
-	 */
-	static final String DISPLAY_KEY = "display";
-	/**
-	 * The argument, or field of an observed membership ({@code listMembership} or {@code checkMembership}), {@value}:
-	 * its members' bizIds, in order; the field's options are its candidates.
-	 */
-	static final String MEMBERS_KEY = "members";
-	/** The field {@value} of a client override: whether its field is forced hidden ({@code true}) or shown. */
-	static final String INVISIBLE_KEY = "invisible";
-	/** The observation field {@value}: the conversation the agent opened this one from, by a list grid's zoom or add. */
-	static final String OPENED_FROM_KEY = "openedFrom";
-	/** The argument {@value} of {@value #ATTACH}: the file's bytes in base64. */
-	static final String BASE64_KEY = "base64";
-	/** The result field {@value} of {@value #OK}. */
-	static final String SAVED_KEY = "saved";
-	/** The field {@value} of a grid: a list grid's model. */
-	static final String MODEL_KEY = "model";
-	/** The field {@value} of a grid: whether its cells are edited in the grid. */
-	static final String INLINE_KEY = "inline";
-	/** The field {@value} of a grid: whether it offers add. */
-	static final String CAN_ADD_KEY = "canAdd";
-	/** The field {@value} of a grid: whether it offers select. */
-	static final String CAN_SELECT_KEY = "canSelect";
-	/** The field {@value} of a grid's row: whether it offers zoom. */
-	static final String CAN_ZOOM_KEY = "canZoom";
-	/** The field {@value} of a grid's row: whether it offers remove. */
-	static final String CAN_REMOVE_KEY = "canRemove";
-	/** The field {@value} of a grid's column: whether its cells can be set inline. */
-	static final String EDITABLE_KEY = "editable";
-	/** The field {@value} of a grid: how many rows it has. */
-	static final String TOTAL_KEY = "total";
-	/** The field {@value} of a grid: whether it has rows after those shown. */
-	static final String TRUNCATED_KEY = "truncated";
-	/** The field {@value} of a tree grid's row: its parent's bizId. */
-	static final String PARENT_ID_KEY = "parentId";
-	/** The kind of a grid that is a data grid. */
-	static final String DATA_GRID_KIND = "dataGrid";
-	/** The kind of a grid that is a data repeater, which offers nothing. */
-	static final String DATA_REPEATER_KIND = "dataRepeater";
-	/** The kind of a grid that is a list grid. */
-	static final String LIST_GRID_KIND = "listGrid";
-	/** The kind of a grid that is a list repeater, which offers nothing. */
-	static final String LIST_REPEATER_KIND = "listRepeater";
-	/** The kind of a grid that is a tree grid, a list grid whose rows have parents. */
-	static final String TREE_GRID_KIND = "treeGrid";
-	/** The argument of {@value #ANSWER}, and the result field {@value} of a pending question: the question's id. */
-	static final String ID_KEY = "id";
-	/** The result field {@value} of a pending question: what it asks, as plain text. */
-	static final String MESSAGE_KEY = "message";
-	/** The result field {@value} of a pending question: its buttons' codes, in order. */
-	static final String BUTTONS_KEY = "buttons";
-	/** The result field {@value} of a pending question: the codes of its buttons that end the call with nothing run. */
-	static final String ABORTS_KEY = "aborts";
-
 	/** The JSON Schema keyword that names a value's types. */
 	private static final String SCHEMA_TYPE = "type";
 	/** The JSON Schema keyword that bounds an array's length. */
 	private static final String MAX_ITEMS = "maxItems";
+	/** The JSON Schema keyword that says what a value means. */
+	private static final String SCHEMA_DESCRIPTION = "description";
+	/**
+	 * What a filter's {@code notEquals} lists, which an agent would not assume: the {@value AgentToolNames#QUERY} and
+	 * {@value AgentToolNames#ROWS} descriptions and the filter's operator say it.
+	 */
+	private static final String NOT_EQUALS_NOTE = "notEquals also lists the rows with no value, as the list grids do; add " +
+													"a notNull term to leave them out.";
 	/** The JSON Schema type {@value}. */
 	private static final String OBJECT_TYPE = "object";
 	/** The JSON Schema type {@value}. */
@@ -302,49 +54,10 @@ final class AgentTools {
 	private static final String BOOLEAN_TYPE = "boolean";
 	/** The JSON Schema type {@value}. */
 	private static final String NULL_TYPE = "null";
-
-	/** The most rows a page of {@value #QUERY} answers. */
-	static final int MAX_QUERY_LIMIT = 100;
-	/** The rows a page of {@value #QUERY} answers when the call does not say. */
-	static final int DEFAULT_QUERY_LIMIT = 25;
-	/** The most values an {@code in} filter of {@value #QUERY} takes. */
-	static final int MAX_IN_VALUES = 100;
-	/**
-	 * The most terms a filter of {@value #QUERY} takes: more than a list has filterable columns in practice, and at most
-	 * 2,000 bind parameters with {@value #MAX_IN_VALUES}-value {@code in} terms, under SQL Server's 2,100.
-	 */
-	static final int MAX_FILTER_TERMS = 20;
-	/**
-	 * The most terms a sort of {@value #QUERY} takes: a further key seldom changes the order, and each adds an
-	 * ordering, and perhaps a join, to the statement.
-	 */
-	static final int MAX_SORT_TERMS = 5;
-	/** The most hits {@value #SEARCH_METADATA} answers. */
-	static final int MAX_SEARCH_LIMIT = 50;
-	/** The hits {@value #SEARCH_METADATA} answers when the call does not say. */
-	static final int DEFAULT_SEARCH_LIMIT = 20;
-	/** The shortest text {@value #SEARCH_METADATA} searches for. */
-	static final int MIN_SEARCH_TEXT = 2;
-	/** The longest text {@value #SEARCH_METADATA} searches for. */
-	static final int MAX_SEARCH_TEXT = 100;
-	/** The most bindings one {@value #SET} sets. */
-	static final int MAX_SET_VALUES = 50;
 	/** The kinds of display widget an observation lists, as the view's XML names them. */
 	private static final List<String> DISPLAY_KINDS = Arrays.stream(Display.Kind.values()).map(Display.Kind::getName).toList();
 	/** The codes of every button a question can have. */
 	private static final List<String> BUTTON_CODES = Arrays.stream(Button.values()).map(Button::name).toList();
-	/** The most members one membership is set to by one {@value #SET}. */
-	static final int MAX_MEMBERS = 500;
-	/** The most rows a page of {@value #FIND} answers. */
-	static final int MAX_FIND_LIMIT = 50;
-	/** The rows a page of {@value #FIND} answers when the call does not say. */
-	static final int DEFAULT_FIND_LIMIT = 20;
-	/** The most rows of each grid an observation shows. */
-	static final int MAX_GRID_ROWS = 50;
-	/** The most rows a page of {@value #ROWS} answers. */
-	static final int MAX_ROWS_LIMIT = 200;
-	/** The rows a page of {@value #ROWS} answers when the call does not say. */
-	static final int DEFAULT_ROWS_LIMIT = MAX_GRID_ROWS;
 
 	/**
 	 * What a transport tells an agent about this server, in {@code initialize} and {@code server/discover}.
@@ -538,27 +251,27 @@ final class AgentTools {
 	}
 
 	/**
-	 * Builds the {@value #DESCRIBE_SYSTEM} tool.
+	 * Builds the {@value AgentToolNames#DESCRIBE_SYSTEM} tool.
 	 *
 	 * @return the tool; never {@code null}
 	 */
 	private static @Nonnull AgentTool describeSystem() {
-		Map<String, Object> list = object(map(QUERY_KEY, string(), DOCUMENT_KEY, string(), MODEL_KEY, string(), TITLE_KEY, string(),
-												MODULE_KEY, string(), PATH_KEY, string()),
-											TITLE_KEY, MODULE_KEY);
-		Map<String, Object> edit = object(map(DOCUMENT_KEY, string(), TITLE_KEY, string(), MODULE_KEY, string(), PATH_KEY, string()),
-											DOCUMENT_KEY, TITLE_KEY, MODULE_KEY);
-		Map<String, Object> document = object(map(MODULE_KEY, string(), NAME_KEY, string(), SINGULAR_ALIAS_KEY, string(),
-													PLURAL_ALIAS_KEY, string(), DESCRIPTION_KEY, string()),
-												MODULE_KEY, NAME_KEY, SINGULAR_ALIAS_KEY, PLURAL_ALIAS_KEY);
-		Map<String, Object> module = object(map(NAME_KEY, string(), TITLE_KEY, string(),
-												LISTS_KEY, array(list), EDITS_KEY, array(edit), DOCUMENTS_KEY, array(document)),
-											NAME_KEY, TITLE_KEY, LISTS_KEY, EDITS_KEY, DOCUMENTS_KEY);
-		Map<String, Object> output = object(map(APPLICATION_KEY, string(), CUSTOMER_KEY, string(),
-												USER_KEY, object(map(NAME_KEY, string(), CONTACT_NAME_KEY, string()), NAME_KEY),
-												MODULES_KEY, array(module), INSTRUCTIONS_KEY, string()),
-											CUSTOMER_KEY, USER_KEY, MODULES_KEY, INSTRUCTIONS_KEY);
-		return new AgentTool(DESCRIBE_SYSTEM,
+		Map<String, Object> list = object(map(AgentToolNames.QUERY_KEY, string(), AgentToolNames.DOCUMENT_KEY, string(), AgentToolNames.MODEL_KEY, string(), AgentToolNames.TITLE_KEY, string(),
+												AgentToolNames.MODULE_KEY, string(), AgentToolNames.PATH_KEY, string()),
+											AgentToolNames.TITLE_KEY, AgentToolNames.MODULE_KEY);
+		Map<String, Object> edit = object(map(AgentToolNames.DOCUMENT_KEY, string(), AgentToolNames.TITLE_KEY, string(), AgentToolNames.MODULE_KEY, string(), AgentToolNames.PATH_KEY, string()),
+											AgentToolNames.DOCUMENT_KEY, AgentToolNames.TITLE_KEY, AgentToolNames.MODULE_KEY);
+		Map<String, Object> document = object(map(AgentToolNames.MODULE_KEY, string(), AgentToolNames.NAME_KEY, string(), AgentToolNames.SINGULAR_ALIAS_KEY, string(),
+													AgentToolNames.PLURAL_ALIAS_KEY, string(), AgentToolNames.DESCRIPTION_KEY, string()),
+												AgentToolNames.MODULE_KEY, AgentToolNames.NAME_KEY, AgentToolNames.SINGULAR_ALIAS_KEY, AgentToolNames.PLURAL_ALIAS_KEY);
+		Map<String, Object> module = object(map(AgentToolNames.NAME_KEY, string(), AgentToolNames.TITLE_KEY, string(),
+												AgentToolNames.LISTS_KEY, array(list), AgentToolNames.EDITS_KEY, array(edit), AgentToolNames.DOCUMENTS_KEY, array(document)),
+											AgentToolNames.NAME_KEY, AgentToolNames.TITLE_KEY, AgentToolNames.LISTS_KEY, AgentToolNames.EDITS_KEY, AgentToolNames.DOCUMENTS_KEY);
+		Map<String, Object> output = object(map(AgentToolNames.APPLICATION_KEY, string(), AgentToolNames.CUSTOMER_KEY, string(),
+												AgentToolNames.USER_KEY, object(map(AgentToolNames.NAME_KEY, string(), AgentToolNames.CONTACT_NAME_KEY, string()), AgentToolNames.NAME_KEY),
+												AgentToolNames.MODULES_KEY, array(module), AgentToolNames.INSTRUCTIONS_KEY, string()),
+											AgentToolNames.CUSTOMER_KEY, AgentToolNames.USER_KEY, AgentToolNames.MODULES_KEY, AgentToolNames.INSTRUCTIONS_KEY);
+		return new AgentTool(AgentToolNames.DESCRIBE_SYSTEM,
 								"Describe the system",
 								"Lists the modules you can reach, in menu order, each with the lists (queries, " +
 									"document lists and list models, which query reads) and the edit items (a document " +
@@ -569,84 +282,84 @@ final class AgentTools {
 	}
 
 	/**
-	 * Builds the {@value #DESCRIBE_DOCUMENT} tool.
+	 * Builds the {@value AgentToolNames#DESCRIBE_DOCUMENT} tool.
 	 *
 	 * @return the tool; never {@code null}
 	 */
 	private static @Nonnull AgentTool describeDocument() {
-		Map<String, Object> value = object(map(CODE_KEY, string(), DESCRIPTION_KEY, string()), CODE_KEY, DESCRIPTION_KEY);
-		Map<String, Object> attribute = object(map(NAME_KEY, string(), DISPLAY_NAME_KEY, string(), DESCRIPTION_KEY, string(),
-													TYPE_KEY, string(), REQUIRED_KEY, bool(), LENGTH_KEY, integer(),
-													SCALE_KEY, integer(), VALUES_KEY, array(value),
-													DOCUMENT_KEY, string(), MODULE_KEY, string()),
-												NAME_KEY, DISPLAY_NAME_KEY, TYPE_KEY, REQUIRED_KEY);
-		Map<String, Object> query = object(map(MODULE_KEY, string(), QUERY_KEY, string(), DOCUMENT_KEY, string(),
-												DESCRIPTION_KEY, string(), UNSUPPORTED_KEY, string(),
-												COLUMNS_KEY, array(column())),
-											MODULE_KEY, COLUMNS_KEY);
-		Map<String, Object> output = object(map(MODULE_KEY, string(), DOCUMENT_KEY, string(), SINGULAR_ALIAS_KEY, string(),
-												PLURAL_ALIAS_KEY, string(), DESCRIPTION_KEY, string(), Bean.BIZ_KEY, string(),
-												ATTRIBUTES_KEY, array(attribute), QUERIES_KEY, array(query)),
-											MODULE_KEY, DOCUMENT_KEY, SINGULAR_ALIAS_KEY, PLURAL_ALIAS_KEY, ATTRIBUTES_KEY, QUERIES_KEY);
-		return new AgentTool(DESCRIBE_DOCUMENT,
+		Map<String, Object> value = object(map(AgentToolNames.CODE_KEY, string(), AgentToolNames.DESCRIPTION_KEY, string()), AgentToolNames.CODE_KEY, AgentToolNames.DESCRIPTION_KEY);
+		Map<String, Object> attribute = object(map(AgentToolNames.NAME_KEY, string(), AgentToolNames.DISPLAY_NAME_KEY, string(), AgentToolNames.DESCRIPTION_KEY, string(),
+													AgentToolNames.TYPE_KEY, string(), AgentToolNames.REQUIRED_KEY, bool(), AgentToolNames.LENGTH_KEY, integer(),
+													AgentToolNames.SCALE_KEY, integer(), AgentToolNames.VALUES_KEY, array(value),
+													AgentToolNames.DOCUMENT_KEY, string(), AgentToolNames.MODULE_KEY, string()),
+												AgentToolNames.NAME_KEY, AgentToolNames.DISPLAY_NAME_KEY, AgentToolNames.TYPE_KEY, AgentToolNames.REQUIRED_KEY);
+		Map<String, Object> query = object(map(AgentToolNames.MODULE_KEY, string(), AgentToolNames.QUERY_KEY, string(), AgentToolNames.DOCUMENT_KEY, string(),
+												AgentToolNames.DESCRIPTION_KEY, string(), AgentToolNames.UNSUPPORTED_KEY, string(),
+												AgentToolNames.COLUMNS_KEY, array(column())),
+											AgentToolNames.MODULE_KEY, AgentToolNames.COLUMNS_KEY);
+		Map<String, Object> output = object(map(AgentToolNames.MODULE_KEY, string(), AgentToolNames.DOCUMENT_KEY, string(), AgentToolNames.SINGULAR_ALIAS_KEY, string(),
+												AgentToolNames.PLURAL_ALIAS_KEY, string(), AgentToolNames.DESCRIPTION_KEY, string(), Bean.BIZ_KEY, string(),
+												AgentToolNames.ATTRIBUTES_KEY, array(attribute), AgentToolNames.QUERIES_KEY, array(query)),
+											AgentToolNames.MODULE_KEY, AgentToolNames.DOCUMENT_KEY, AgentToolNames.SINGULAR_ALIAS_KEY, AgentToolNames.PLURAL_ALIAS_KEY, AgentToolNames.ATTRIBUTES_KEY, AgentToolNames.QUERIES_KEY);
+		return new AgentTool(AgentToolNames.DESCRIBE_DOCUMENT,
 								"Describe a document",
 								"Describes a document you can read: its attributes with their Skyve types, required " +
 									"flags, lengths, enumeration values and related documents, and the lists over it " +
 									"you can reach, with their columns; a list that cannot be queried says why.",
-								freeze(object(map(MODULE_KEY, string(), DOCUMENT_KEY, string()), MODULE_KEY, DOCUMENT_KEY)),
+								freeze(object(map(AgentToolNames.MODULE_KEY, string(), AgentToolNames.DOCUMENT_KEY, string()), AgentToolNames.MODULE_KEY, AgentToolNames.DOCUMENT_KEY)),
 								freeze(output),
 								AgentScope.read);
 	}
 
 	/**
-	 * Builds the {@value #SEARCH_METADATA} tool.
+	 * Builds the {@value AgentToolNames#SEARCH_METADATA} tool.
 	 *
 	 * @return the tool; never {@code null}
 	 */
 	private static @Nonnull AgentTool searchMetadata() {
-		Map<String, Object> hit = object(map(KIND_KEY, enumeration(List.of(MODULE_KEY, DOCUMENT_KEY, QUERY_KEY, ATTRIBUTE_KIND)),
-												MODULE_KEY, string(), DOCUMENT_KEY, string(), NAME_KEY, string(),
-												TITLE_KEY, string()),
-											KIND_KEY, MODULE_KEY, NAME_KEY, TITLE_KEY);
+		Map<String, Object> hit = object(map(AgentToolNames.KIND_KEY, enumeration(List.of(AgentToolNames.MODULE_KEY, AgentToolNames.DOCUMENT_KEY, AgentToolNames.QUERY_KEY, AgentToolNames.ATTRIBUTE_KIND)),
+												AgentToolNames.MODULE_KEY, string(), AgentToolNames.DOCUMENT_KEY, string(), AgentToolNames.NAME_KEY, string(),
+												AgentToolNames.TITLE_KEY, string()),
+											AgentToolNames.KIND_KEY, AgentToolNames.MODULE_KEY, AgentToolNames.NAME_KEY, AgentToolNames.TITLE_KEY);
 		Map<String, Object> text = string();
-		text.put("minLength", Integer.valueOf(MIN_SEARCH_TEXT));
-		text.put("maxLength", Integer.valueOf(MAX_SEARCH_TEXT));
-		return new AgentTool(SEARCH_METADATA,
+		text.put("minLength", Integer.valueOf(AgentToolNames.MIN_SEARCH_TEXT));
+		text.put("maxLength", Integer.valueOf(AgentToolNames.MAX_SEARCH_TEXT));
+		return new AgentTool(AgentToolNames.SEARCH_METADATA,
 								"Search the metadata",
 								"Finds the modules, documents, lists and attributes you can see whose names, titles, " +
 									"aliases or descriptions contain some text, ignoring case: modules first, then " +
 									"documents, lists and attributes.",
-								freeze(object(map(TEXT_KEY, text, LIMIT_KEY, integer(1, MAX_SEARCH_LIMIT)), TEXT_KEY)),
-								freeze(object(map(HITS_KEY, array(hit)), HITS_KEY)),
+								freeze(object(map(AgentToolNames.TEXT_KEY, text, AgentToolNames.LIMIT_KEY, integer(1, AgentToolNames.MAX_SEARCH_LIMIT)), AgentToolNames.TEXT_KEY)),
+								freeze(object(map(AgentToolNames.HITS_KEY, array(hit)), AgentToolNames.HITS_KEY)),
 								AgentScope.read);
 	}
 
 	/**
-	 * Builds the {@value #QUERY} tool.
+	 * Builds the {@value AgentToolNames#QUERY} tool.
 	 *
 	 * @return the tool; never {@code null}
 	 */
 	private static @Nonnull AgentTool query() {
-		Map<String, Object> input = object(map(MODULE_KEY, string(), QUERY_KEY, string(), DOCUMENT_KEY, string(), MODEL_KEY, string(),
-												FILTER_KEY, filters(), SORT_KEY, sorts(),
-												START_KEY, integer(0, Integer.MAX_VALUE),
-												LIMIT_KEY, integer(1, MAX_QUERY_LIMIT)),
-											MODULE_KEY);
-		Map<String, Object> row = object(map(Bean.DOCUMENT_ID, string(), Bean.BIZ_KEY, string(), VALUES_KEY, map(SCHEMA_TYPE, OBJECT_TYPE)),
-											Bean.DOCUMENT_ID, VALUES_KEY);
-		Map<String, Object> output = object(map(MODULE_KEY, string(), QUERY_KEY, string(), MODEL_KEY, string(), DOCUMENT_KEY, string(),
-												COLUMNS_KEY, array(column()), ROWS_KEY, array(row),
-												START_KEY, integer(), LIMIT_KEY, integer(), TOTAL_ROWS_KEY, integer(),
-												MORE_KEY, bool()),
-											MODULE_KEY, DOCUMENT_KEY, COLUMNS_KEY, ROWS_KEY, START_KEY, LIMIT_KEY, TOTAL_ROWS_KEY, MORE_KEY);
-		return new AgentTool(QUERY,
+		Map<String, Object> input = object(map(AgentToolNames.MODULE_KEY, string(), AgentToolNames.QUERY_KEY, string(), AgentToolNames.DOCUMENT_KEY, string(), AgentToolNames.MODEL_KEY, string(),
+												AgentToolNames.FILTER_KEY, filters(), AgentToolNames.SORT_KEY, sorts(),
+												AgentToolNames.START_KEY, integer(0, Integer.MAX_VALUE),
+												AgentToolNames.LIMIT_KEY, integer(1, AgentToolNames.MAX_QUERY_LIMIT)),
+											AgentToolNames.MODULE_KEY);
+		Map<String, Object> row = object(map(Bean.DOCUMENT_ID, string(), Bean.BIZ_KEY, string(), AgentToolNames.VALUES_KEY, map(SCHEMA_TYPE, OBJECT_TYPE)),
+											Bean.DOCUMENT_ID, AgentToolNames.VALUES_KEY);
+		Map<String, Object> output = object(map(AgentToolNames.MODULE_KEY, string(), AgentToolNames.QUERY_KEY, string(), AgentToolNames.MODEL_KEY, string(), AgentToolNames.DOCUMENT_KEY, string(),
+												AgentToolNames.COLUMNS_KEY, array(column()), AgentToolNames.ROWS_KEY, array(row),
+												AgentToolNames.START_KEY, integer(), AgentToolNames.LIMIT_KEY, integer(), AgentToolNames.TOTAL_ROWS_KEY, integer(),
+												AgentToolNames.MORE_KEY, bool()),
+											AgentToolNames.MODULE_KEY, AgentToolNames.DOCUMENT_KEY, AgentToolNames.COLUMNS_KEY, AgentToolNames.ROWS_KEY, AgentToolNames.START_KEY, AgentToolNames.LIMIT_KEY, AgentToolNames.TOTAL_ROWS_KEY, AgentToolNames.MORE_KEY);
+		return new AgentTool(AgentToolNames.QUERY,
 								"Query a list",
 								"Reads a page of rows of a list you can reach: a query by its name, a document's " +
 									"default list by the document's name, or a document's list model by the document's " +
 									"and the model's names, as a menu names it (give one of query and document; model " +
 									"only with document). Filters (all must match) and sorts may name only the list's " +
 									"filterable and sortable columns; a date (yyyy-MM-dd) on a dateTime or timestamp " +
-									"column compares with that whole day. Rows come as the list shows them, with your " +
+									"column compares with that whole day; " + NOT_EQUALS_NOTE + " Rows come as the list shows them, with your " +
 									"data permissions applied, in a total order: the list's sort, then bizId; a model's " +
 									"in its own order, which may not be stable.",
 								freeze(input),
@@ -655,25 +368,27 @@ final class AgentTools {
 	}
 
 	/**
-	 * Returns the schema of a list's filter, as {@value #QUERY} and {@value #ROWS} take it: terms that must all match,
-	 * each a binding, an operator and a value.
+	 * Returns the schema of a list's filter, as {@value AgentToolNames#QUERY} and {@value AgentToolNames#ROWS} take it: terms that must all match,
+	 * each a binding, an operator (whose description says what {@code notEquals} lists) and a value.
 	 *
 	 * @return a new schema; never {@code null}
 	 */
 	private static @Nonnull Map<String, Object> filters() {
 		Map<String, Object> filterValue = map(SCHEMA_TYPE, List.of(STRING_TYPE, NUMBER_TYPE, BOOLEAN_TYPE, NULL_TYPE, ARRAY_TYPE),
 												"items", map(SCHEMA_TYPE, List.of(STRING_TYPE, NUMBER_TYPE, BOOLEAN_TYPE)),
-												MAX_ITEMS, Integer.valueOf(MAX_IN_VALUES));
-		Map<String, Object> filter = object(map(BINDING_KEY, string(), OP_KEY, enumeration(FilterOp.codes()),
-												VALUE_KEY, filterValue),
-											BINDING_KEY, OP_KEY);
+												MAX_ITEMS, Integer.valueOf(AgentToolNames.MAX_IN_VALUES));
+		Map<String, Object> op = enumeration(FilterOp.codes());
+		op.put(SCHEMA_DESCRIPTION, NOT_EQUALS_NOTE);
+		Map<String, Object> filter = object(map(AgentToolNames.BINDING_KEY, string(), AgentToolNames.OP_KEY, op,
+												AgentToolNames.VALUE_KEY, filterValue),
+											AgentToolNames.BINDING_KEY, AgentToolNames.OP_KEY);
 		Map<String, Object> result = array(filter);
-		result.put(MAX_ITEMS, Integer.valueOf(MAX_FILTER_TERMS));
+		result.put(MAX_ITEMS, Integer.valueOf(AgentToolNames.MAX_FILTER_TERMS));
 		return result;
 	}
 
 	/**
-	 * Returns the schema of a list's sort, as {@value #QUERY} and {@value #ROWS} take it: terms in order, each a
+	 * Returns the schema of a list's sort, as {@value AgentToolNames#QUERY} and {@value AgentToolNames#ROWS} take it: terms in order, each a
 	 * binding and a direction.
 	 *
 	 * @return a new schema; never {@code null}
@@ -683,10 +398,10 @@ final class AgentTools {
 		for (SortDirection direction : SortDirection.values()) {
 			directions.add(direction.name());
 		}
-		Map<String, Object> sort = object(map(BINDING_KEY, string(), DIRECTION_KEY, enumeration(directions)),
-											BINDING_KEY);
+		Map<String, Object> sort = object(map(AgentToolNames.BINDING_KEY, string(), AgentToolNames.DIRECTION_KEY, enumeration(directions)),
+											AgentToolNames.BINDING_KEY);
 		Map<String, Object> result = array(sort);
-		result.put(MAX_ITEMS, Integer.valueOf(MAX_SORT_TERMS));
+		result.put(MAX_ITEMS, Integer.valueOf(AgentToolNames.MAX_SORT_TERMS));
 		return result;
 	}
 
@@ -698,104 +413,105 @@ final class AgentTools {
 	 */
 	private static @Nonnull List<AgentTool> conversationTools(@Nonnull List<AgentTool> readTools) {
 		Map<String, Object> observation = observation(false);
-		Map<String, Object> c = map(CONVERSATION_KEY, string());
+		Map<String, Object> c = map(AgentToolNames.CONVERSATION_KEY, string());
 		Map<String, Object> members = array(string());
-		members.put(MAX_ITEMS, Integer.valueOf(MAX_MEMBERS));
-		Map<String, Object> pair = object(map(BINDING_KEY, string(), VALUE_KEY, value(), MEMBERS_KEY, members, GRID_KEY, string(),
-												ROW_KEY, string()),
-											BINDING_KEY);
+		members.put(MAX_ITEMS, Integer.valueOf(AgentToolNames.MAX_MEMBERS));
+		Map<String, Object> pair = object(map(AgentToolNames.BINDING_KEY, string(), AgentToolNames.VALUE_KEY, value(), AgentToolNames.MEMBERS_KEY, members, AgentToolNames.GRID_KEY, string(),
+												AgentToolNames.ROW_KEY, string()),
+											AgentToolNames.BINDING_KEY);
 		Map<String, Object> pairs = array(pair);
-		pairs.put(MAX_ITEMS, Integer.valueOf(MAX_SET_VALUES));
+		pairs.put(MAX_ITEMS, Integer.valueOf(AgentToolNames.MAX_SET_VALUES));
 		Map<String, Object> text = string();
-		text.put("minLength", Integer.valueOf(MIN_SEARCH_TEXT));
-		text.put("maxLength", Integer.valueOf(MAX_SEARCH_TEXT));
-		Map<String, Object> findColumn = object(map(NAME_KEY, string(), TITLE_KEY, string(), TYPE_KEY, string()), NAME_KEY, TITLE_KEY);
-		Map<String, Object> findRow = object(map(Bean.DOCUMENT_ID, string(), DESCRIPTION_KEY, string(), VALUES_KEY, map(SCHEMA_TYPE, OBJECT_TYPE)),
-												Bean.DOCUMENT_ID, VALUES_KEY);
-		Map<String, Object> found = object(map(BINDING_KEY, string(), COLUMNS_KEY, array(findColumn), ROWS_KEY, array(findRow),
-												START_KEY, integer(), LIMIT_KEY, integer(), TOTAL_ROWS_KEY, integer(), MORE_KEY, bool()),
-											BINDING_KEY, COLUMNS_KEY, ROWS_KEY, START_KEY, LIMIT_KEY, TOTAL_ROWS_KEY, MORE_KEY);
+		text.put("minLength", Integer.valueOf(AgentToolNames.MIN_SEARCH_TEXT));
+		text.put("maxLength", Integer.valueOf(AgentToolNames.MAX_SEARCH_TEXT));
+		Map<String, Object> findColumn = object(map(AgentToolNames.NAME_KEY, string(), AgentToolNames.TITLE_KEY, string(), AgentToolNames.TYPE_KEY, string()), AgentToolNames.NAME_KEY, AgentToolNames.TITLE_KEY);
+		Map<String, Object> findRow = object(map(Bean.DOCUMENT_ID, string(), AgentToolNames.DESCRIPTION_KEY, string(), AgentToolNames.VALUES_KEY, map(SCHEMA_TYPE, OBJECT_TYPE)),
+												Bean.DOCUMENT_ID, AgentToolNames.VALUES_KEY);
+		Map<String, Object> found = object(map(AgentToolNames.BINDING_KEY, string(), AgentToolNames.COLUMNS_KEY, array(findColumn), AgentToolNames.ROWS_KEY, array(findRow),
+												AgentToolNames.START_KEY, integer(), AgentToolNames.LIMIT_KEY, integer(), AgentToolNames.TOTAL_ROWS_KEY, integer(), AgentToolNames.MORE_KEY, bool()),
+											AgentToolNames.BINDING_KEY, AgentToolNames.COLUMNS_KEY, AgentToolNames.ROWS_KEY, AgentToolNames.START_KEY, AgentToolNames.LIMIT_KEY, AgentToolNames.TOTAL_ROWS_KEY, AgentToolNames.MORE_KEY);
 		List<AgentTool> result = new ArrayList<>(readTools);
-		result.add(write(OPEN,
+		result.add(write(AgentToolNames.OPEN,
 							"Open a record",
 							"Opens a new record of a document, or an existing one by its bizId, in the view the user " +
 								"would see, and answers its observation; its c starts the conversation.",
-							object(map(MODULE_KEY, string(), DOCUMENT_KEY, string(), Bean.DOCUMENT_ID, string()), MODULE_KEY, DOCUMENT_KEY),
+							object(map(AgentToolNames.MODULE_KEY, string(), AgentToolNames.DOCUMENT_KEY, string(), Bean.DOCUMENT_ID, string()), AgentToolNames.MODULE_KEY, AgentToolNames.DOCUMENT_KEY),
 							observation));
-		result.add(write(OBSERVE,
+		result.add(write(AgentToolNames.OBSERVE,
 							"Observe a record",
 							"Answers what the view shows now: its visible fields with their labels, help, groups, " +
 								"values and options, its actions (disabled: true on one shown that cannot run now), and " +
 								"the messages of the last call.",
-							object(c, CONVERSATION_KEY),
+							object(c, AgentToolNames.CONVERSATION_KEY),
 							observation));
-		result.add(write(SET,
+		result.add(write(AgentToolNames.SET,
 							"Set fields",
 							"Sets one field (binding and value) or several in order (values), each as the user would " +
 								"type it and leave the field, running the view's handlers; all or nothing. Clear with " +
 								"null; set a lookup to the bizId of a row that find answers; set a membership with members, " +
 								"the bizIds of its members, from its options. For a cell of an inline " +
 								"grid, give the grid's binding as grid, the row's bizId as row, and the column's binding.",
-							object(map(CONVERSATION_KEY, string(), BINDING_KEY, string(), VALUE_KEY, value(), MEMBERS_KEY, members,
-											GRID_KEY, string(), ROW_KEY, string(), VALUES_KEY, pairs),
-									CONVERSATION_KEY),
+							object(map(AgentToolNames.CONVERSATION_KEY, string(), AgentToolNames.BINDING_KEY, string(), AgentToolNames.VALUE_KEY, value(), AgentToolNames.MEMBERS_KEY, members,
+											AgentToolNames.GRID_KEY, string(), AgentToolNames.ROW_KEY, string(), AgentToolNames.VALUES_KEY, pairs),
+									AgentToolNames.CONVERSATION_KEY),
 							observation));
-		result.add(write(GET,
+		result.add(write(AgentToolNames.GET,
 							"Get a field",
 							"Answers the observation with the typed value of one field the view shows, enabled or not.",
-							object(map(CONVERSATION_KEY, string(), BINDING_KEY, string()), CONVERSATION_KEY, BINDING_KEY),
+							object(map(AgentToolNames.CONVERSATION_KEY, string(), AgentToolNames.BINDING_KEY, string()), AgentToolNames.CONVERSATION_KEY, AgentToolNames.BINDING_KEY),
 							observation(true)));
-		result.add(write(ACTION,
+		result.add(write(AgentToolNames.ACTION,
 							"Run an action",
 							"Runs one of the custom actions the observation lists, by its name; custom actions only: " +
 								"the save and delete tools run Save and Delete. One with confirm text needs confirmed: true; " +
 								"one listed disabled is refused disabled.",
-							object(map(CONVERSATION_KEY, string(), NAME_KEY, string(), CONFIRMED_KEY, bool()), CONVERSATION_KEY, NAME_KEY),
+							object(map(AgentToolNames.CONVERSATION_KEY, string(), AgentToolNames.NAME_KEY, string(), AgentToolNames.CONFIRMED_KEY, bool()), AgentToolNames.CONVERSATION_KEY, AgentToolNames.NAME_KEY),
 							observation));
-		result.add(write(FIND,
+		result.add(write(AgentToolNames.FIND,
 							"Find lookup records",
 							"Answers a page of the records a lookup field offers, as its drop-down lists them, " +
 								"optionally those containing some text; set the lookup to a row's bizId. Changes nothing.",
-							object(map(CONVERSATION_KEY, string(), BINDING_KEY, string(), TEXT_KEY, text,
-										START_KEY, integer(0, Integer.MAX_VALUE), LIMIT_KEY, integer(1, MAX_FIND_LIMIT)),
-									CONVERSATION_KEY, BINDING_KEY),
+							object(map(AgentToolNames.CONVERSATION_KEY, string(), AgentToolNames.BINDING_KEY, string(), AgentToolNames.TEXT_KEY, text,
+										AgentToolNames.START_KEY, integer(0, Integer.MAX_VALUE), AgentToolNames.LIMIT_KEY, integer(1, AgentToolNames.MAX_FIND_LIMIT)),
+									AgentToolNames.CONVERSATION_KEY, AgentToolNames.BINDING_KEY),
 							found));
-		result.add(write(SAVE,
+		result.add(write(AgentToolNames.SAVE,
 							"Save the record",
 							"Saves the record as the view's Save does, with its validation, and answers the saved " +
 								"record's observation; a Save with confirm text needs confirmed: true. Not while zoomed " +
 								"in below the record (zoomedIn): zoom out first.",
-							object(map(CONVERSATION_KEY, string(), CONFIRMED_KEY, bool()), CONVERSATION_KEY),
+							object(map(AgentToolNames.CONVERSATION_KEY, string(), AgentToolNames.CONFIRMED_KEY, bool()), AgentToolNames.CONVERSATION_KEY),
 							observation));
-		result.add(write(CANCEL,
+		result.add(write(AgentToolNames.CANCEL,
 							"End the conversation",
 							"Ends the conversation, discarding what was not saved. In a list grid's record opened in " +
 								"this conversation, closes that record unsaved, goes back to the record below and " +
-								"answers c. Always runs, whatever the view's Cancel shows.",
-							object(c, CONVERSATION_KEY),
-							object(map(CANCELLED_KEY, bool(), CONVERSATION_KEY, string()), CANCELLED_KEY)));
-		result.add(write(DELETE,
+								"answers c, as the conversation goes on there. Always runs, whatever the view's Cancel " +
+								"shows.",
+							object(c, AgentToolNames.CONVERSATION_KEY),
+							object(map(AgentToolNames.CANCELLED_KEY, bool(), AgentToolNames.CONVERSATION_KEY, string()), AgentToolNames.CANCELLED_KEY)));
+		result.add(write(AgentToolNames.DELETE,
 							"Delete the record",
 							"Deletes the record as the view's Delete does, which ends the conversation; it needs " +
 								"confirmed: true, and then the person's own confirmation. Not while zoomed in below the " +
 								"record (zoomedIn). In a list grid's record opened in this conversation, it goes back to " +
-								"the record below and answers c.",
-							object(map(CONVERSATION_KEY, string(), CONFIRMED_KEY, bool()), CONVERSATION_KEY),
-							object(map(DELETED_KEY, bool(), CONVERSATION_KEY, string()), DELETED_KEY)));
+								"the record below and answers c, as the conversation goes on there.",
+							object(map(AgentToolNames.CONVERSATION_KEY, string(), AgentToolNames.CONFIRMED_KEY, bool()), AgentToolNames.CONVERSATION_KEY),
+							object(map(AgentToolNames.DELETED_KEY, bool(), AgentToolNames.CONVERSATION_KEY, string()), AgentToolNames.DELETED_KEY)));
 		rowTools(result, observation);
 		contentTools(result, observation);
 		return List.copyOf(result);
 	}
 
 	/**
-	 * Adds the seven tools of grids and zoom: {@value #ZOOM_IN}, {@value #ZOOM_OUT}, {@value #ADD}, {@value #REMOVE},
-	 * {@value #SELECT}, {@value #ROWS} and {@value #OK}.
+	 * Adds the seven tools of grids and zoom: {@value AgentToolNames#ZOOM_IN}, {@value AgentToolNames#ZOOM_OUT}, {@value AgentToolNames#ADD}, {@value AgentToolNames#REMOVE},
+	 * {@value AgentToolNames#SELECT}, {@value AgentToolNames#ROWS} and {@value AgentToolNames#OK}.
 	 *
 	 * @param result the tools so far, to add to; never {@code null}
 	 * @param observation the schema of an observation; never {@code null}
 	 */
 	private static void rowTools(@Nonnull List<AgentTool> result, @Nonnull Map<String, Object> observation) {
-		result.add(write(ZOOM_IN,
+		result.add(write(AgentToolNames.ZOOM_IN,
 							"Zoom in",
 							"Zooms into a row of a grid (binding and row, the row's bizId), or into an association " +
 								"(the binding of a zoomIn widget, or of a lookup to edit its record), and answers its " +
@@ -804,17 +520,17 @@ final class AgentTools {
 								"openedFrom, unless the grid continues this conversation, which needs the record's " +
 								"changes saved first (disabled). Refused notForAgents where leaving the zoom would run " +
 								"an action whose policy is never.",
-							object(map(CONVERSATION_KEY, string(), BINDING_KEY, string(), ROW_KEY, string()), CONVERSATION_KEY, BINDING_KEY),
+							object(map(AgentToolNames.CONVERSATION_KEY, string(), AgentToolNames.BINDING_KEY, string(), AgentToolNames.ROW_KEY, string()), AgentToolNames.CONVERSATION_KEY, AgentToolNames.BINDING_KEY),
 							observation));
-		result.add(write(ZOOM_OUT,
+		result.add(write(AgentToolNames.ZOOM_OUT,
 							"Zoom out",
 							"Leaves the zoomed-in row or record as the view's ZoomOut does: checks it (refused invalid " +
 								"with its messages, still zoomed in), keeps it in the record below, runs that view's " +
 								"handlers, and answers its observation. Refused notZoomedIn at the record itself, and " +
 								"disabled when the observation lists ZoomOut disabled.",
-							object(map(CONVERSATION_KEY, string()), CONVERSATION_KEY),
+							object(map(AgentToolNames.CONVERSATION_KEY, string()), AgentToolNames.CONVERSATION_KEY),
 							observation));
-		result.add(write(ADD,
+		result.add(write(AgentToolNames.ADD,
 							"Add a row",
 							"Adds a new row to a grid (by its binding, or a list grid's name) and zooms into it, unless " +
 								"the grid is inline; or a new record for a lookup (by its binding), attached to it and " +
@@ -822,47 +538,48 @@ final class AgentTools {
 								"changes saved first when it continues this conversation. A data grid's added " +
 								"handlers are not run, as neither browser runs them. Refused notForAgents where " +
 								"leaving the zoom would run an action whose policy is never.",
-							object(map(CONVERSATION_KEY, string(), BINDING_KEY, string()), CONVERSATION_KEY, BINDING_KEY),
+							object(map(AgentToolNames.CONVERSATION_KEY, string(), AgentToolNames.BINDING_KEY, string()), AgentToolNames.CONVERSATION_KEY, AgentToolNames.BINDING_KEY),
 							observation));
-		result.add(write(REMOVE,
+		result.add(write(AgentToolNames.REMOVE,
 							"Remove a row",
 							"Removes a row of a grid (binding and row), or, with neither, the data grid row " +
 								"zoomed into when its observation lists Remove, which zooms out; runs the bizlet's " +
 								"Remove and the grid's removed handlers. An association is cleared by setting its " +
 								"field to null, not removed. Nothing is deleted from the database until the " +
 								"record is saved.",
-							object(map(CONVERSATION_KEY, string(), BINDING_KEY, string(), ROW_KEY, string()), CONVERSATION_KEY),
+							object(map(AgentToolNames.CONVERSATION_KEY, string(), AgentToolNames.BINDING_KEY, string(), AgentToolNames.ROW_KEY, string()), AgentToolNames.CONVERSATION_KEY),
 							observation));
-		result.add(write(SELECT,
+		result.add(write(AgentToolNames.SELECT,
 							"Select a row",
 							"Selects a row of a grid (binding, or a list grid's name, and row), as clicking it does: " +
 								"runs the grid's selected handlers. Without row, clears the grid's selection as its " +
 								"Deselect does: runs its selected handlers, except that a grid that keeps the selected " +
 								"row's id and has none selected runs nothing.",
-							object(map(CONVERSATION_KEY, string(), BINDING_KEY, string(), ROW_KEY, string()),
-									CONVERSATION_KEY, BINDING_KEY),
+							object(map(AgentToolNames.CONVERSATION_KEY, string(), AgentToolNames.BINDING_KEY, string(), AgentToolNames.ROW_KEY, string()),
+									AgentToolNames.CONVERSATION_KEY, AgentToolNames.BINDING_KEY),
 							observation));
-		result.add(write(ROWS,
+		result.add(write(AgentToolNames.ROWS,
 							"Read a grid's rows",
 							"Answers the observation with a page of a grid's rows (binding, or a list grid's name), " +
-								"from offset, at most " + MAX_ROWS_LIMIT + "; a list grid's rows may be filtered and " +
+								"from offset, at most " + AgentToolNames.MAX_ROWS_LIMIT + "; a list grid's rows may be filtered and " +
 								"sorted on its filterable and sortable columns as query takes them, unless its list " +
-								"cannot be filtered (badRequest). A list grid over a query pages in a " +
+								"cannot be filtered (badRequest); " + NOT_EQUALS_NOTE + " A list grid over a query pages in a " +
 								"stable order (bizId breaks ties); one over a model pages in the model's own order, " +
 								"which may not be stable. Changes nothing.",
-							object(map(CONVERSATION_KEY, string(), BINDING_KEY, string(), FILTER_KEY, filters(), SORT_KEY, sorts(),
-											OFFSET_KEY, integer(0, Integer.MAX_VALUE), LIMIT_KEY, integer(1, MAX_ROWS_LIMIT)),
-									CONVERSATION_KEY, BINDING_KEY),
+							object(map(AgentToolNames.CONVERSATION_KEY, string(), AgentToolNames.BINDING_KEY, string(), AgentToolNames.FILTER_KEY, filters(), AgentToolNames.SORT_KEY, sorts(),
+											AgentToolNames.OFFSET_KEY, integer(0, Integer.MAX_VALUE), AgentToolNames.LIMIT_KEY, integer(1, AgentToolNames.MAX_ROWS_LIMIT)),
+									AgentToolNames.CONVERSATION_KEY, AgentToolNames.BINDING_KEY),
 							observation));
-		result.add(write(OK,
+		result.add(write(AgentToolNames.OK,
 							"Save and close",
 							"Saves the record as the view's OK does, with its validation, and ends the conversation; " +
 								"answers saved and the record's bizId. One with confirm text needs confirmed: true. Not " +
 								"while zoomed in below the record (zoomedIn). In a list grid's record opened in this " +
-								"conversation, it goes back to the record below and answers c.",
-							object(map(CONVERSATION_KEY, string(), CONFIRMED_KEY, bool()), CONVERSATION_KEY),
-							object(map(SAVED_KEY, bool(), Bean.DOCUMENT_ID, string(), CONVERSATION_KEY, string()), SAVED_KEY, Bean.DOCUMENT_ID)));
-		result.add(write(ANSWER,
+								"conversation, it goes back to the record below and answers c, as the conversation goes on " +
+								"there.",
+							object(map(AgentToolNames.CONVERSATION_KEY, string(), AgentToolNames.CONFIRMED_KEY, bool()), AgentToolNames.CONVERSATION_KEY),
+							object(map(AgentToolNames.SAVED_KEY, bool(), Bean.DOCUMENT_ID, string(), AgentToolNames.CONVERSATION_KEY, string()), AgentToolNames.SAVED_KEY, Bean.DOCUMENT_ID)));
+		result.add(write(AgentToolNames.ANSWER,
 							"Answer a question",
 							"Answers the question a call asked (refused questionPending, its pendingQuestion shown by " +
 								"observe too) with the code of one of its buttons, which runs that call again as it was " +
@@ -872,14 +589,14 @@ final class AgentTools {
 								"question is theirs. A button in aborts ends the call with nothing run, and answers " +
 								"the observation. An answer for another or an expired question is refused " +
 								"confirmationExpired.",
-							object(map(CONVERSATION_KEY, string(), ID_KEY, string(), CODE_KEY, enumeration(BUTTON_CODES)),
-									CONVERSATION_KEY, ID_KEY, CODE_KEY),
+							object(map(AgentToolNames.CONVERSATION_KEY, string(), AgentToolNames.ID_KEY, string(), AgentToolNames.CODE_KEY, enumeration(BUTTON_CODES)),
+									AgentToolNames.CONVERSATION_KEY, AgentToolNames.ID_KEY, AgentToolNames.CODE_KEY),
 							answered(observation)));
 	}
 
 	/**
-	 * Returns the schema of what {@value #ANSWER} answers: what the call it runs again answers, an observation, or
-	 * {@value #OK}'s or {@value #DELETE}'s result; so any of their fields, none required.
+	 * Returns the schema of what {@value AgentToolNames#ANSWER} answers: what the call it runs again answers, an observation, or
+	 * {@value AgentToolNames#OK}'s or {@value AgentToolNames#DELETE}'s result; so any of their fields, none required.
 	 *
 	 * @param observation the observation's schema; never {@code null}
 	 * @return the schema; never {@code null}
@@ -887,13 +604,13 @@ final class AgentTools {
 	@SuppressWarnings("unchecked") // a schema is a map of strings to schema values
 	private static @Nonnull Map<String, Object> answered(@Nonnull Map<String, Object> observation) {
 		Map<String, Object> properties = new LinkedHashMap<>((Map<String, Object>) observation.get("properties"));
-		properties.put(SAVED_KEY, bool());
-		properties.put(DELETED_KEY, bool());
+		properties.put(AgentToolNames.SAVED_KEY, bool());
+		properties.put(AgentToolNames.DELETED_KEY, bool());
 		return object(properties);
 	}
 
 	/**
-	 * Adds the two tools of content fields: {@value #ATTACH} and {@value #DOWNLOAD}. The base64 an {@value #ATTACH}
+	 * Adds the two tools of content fields: {@value AgentToolNames#ATTACH} and {@value AgentToolNames#DOWNLOAD}. The base64 an {@value AgentToolNames#ATTACH}
 	 * takes is at most that of a file at the content upload limit, as the tools are first built, so that a client can
 	 * refuse a larger file before sending it.
 	 *
@@ -904,7 +621,7 @@ final class AgentTools {
 		// the base64 of a file at the content upload limit, the most a write token's body carries
 		Map<String, Object> base64 = string();
 		base64.put("maxLength", Integer.valueOf((int) Math.min(AgentContent.maximumAttachBase64Length(), Integer.MAX_VALUE)));
-		result.add(write(ATTACH,
+		result.add(write(AgentToolNames.ATTACH,
 							"Attach a file",
 							"Stores a file (fileName, contentType, and its bytes as base64) and sets a content or " +
 								"image field to it, as the user would upload it in a browser: the same limits on its " +
@@ -913,21 +630,21 @@ final class AgentTools {
 								"after that, or repeated when the person confirms or answers it, the stored copy no " +
 								"record points to is removed by Skyve later. Clear a field by setting it to null. Not " +
 								"for a signature (notForAgents).",
-							object(map(CONVERSATION_KEY, string(), BINDING_KEY, string(), AgentContent.FILE_NAME_KEY, string(),
-											AgentContent.CONTENT_TYPE_KEY, string(), BASE64_KEY, base64),
-									CONVERSATION_KEY, BINDING_KEY, AgentContent.FILE_NAME_KEY, AgentContent.CONTENT_TYPE_KEY, BASE64_KEY),
+							object(map(AgentToolNames.CONVERSATION_KEY, string(), AgentToolNames.BINDING_KEY, string(), AgentContent.FILE_NAME_KEY, string(),
+											AgentContent.CONTENT_TYPE_KEY, string(), AgentToolNames.BASE64_KEY, base64),
+									AgentToolNames.CONVERSATION_KEY, AgentToolNames.BINDING_KEY, AgentContent.FILE_NAME_KEY, AgentContent.CONTENT_TYPE_KEY, AgentToolNames.BASE64_KEY),
 							observation));
-		result.add(write(DOWNLOAD,
+		result.add(write(AgentToolNames.DOWNLOAD,
 							"Download a file",
 							"Answers the file of a content or image field the view shows: a PNG, JPEG, GIF or " +
 								"WebP image as an image, a text, JSON, XML or CSV file in UTF-8 as an embedded resource " +
 								"with its text, any other file as an embedded resource with its bytes; with its binding, " +
 								"fileName, contentType and size. At most " + AgentContent.DOWNLOAD_MAXIMUM_BYTES +
 								" bytes (tooLarge). Changes nothing.",
-							object(map(CONVERSATION_KEY, string(), BINDING_KEY, string()), CONVERSATION_KEY, BINDING_KEY),
-							object(map(BINDING_KEY, string(), AgentContent.FILE_NAME_KEY, string(), AgentContent.CONTENT_TYPE_KEY, string(),
+							object(map(AgentToolNames.CONVERSATION_KEY, string(), AgentToolNames.BINDING_KEY, string()), AgentToolNames.CONVERSATION_KEY, AgentToolNames.BINDING_KEY),
+							object(map(AgentToolNames.BINDING_KEY, string(), AgentContent.FILE_NAME_KEY, string(), AgentContent.CONTENT_TYPE_KEY, string(),
 											AgentContent.SIZE_KEY, integer()),
-									BINDING_KEY, AgentContent.FILE_NAME_KEY, AgentContent.CONTENT_TYPE_KEY, AgentContent.SIZE_KEY)));
+									AgentToolNames.BINDING_KEY, AgentContent.FILE_NAME_KEY, AgentContent.CONTENT_TYPE_KEY, AgentContent.SIZE_KEY)));
 	}
 
 	/**
@@ -951,40 +668,40 @@ final class AgentTools {
 	/**
 	 * Returns the schema of an observation, as the conversation tools answer it.
 	 *
-	 * @param value whether the observation holds a field's {@code value}, as {@value #GET} answers it
+	 * @param value whether the observation holds a field's {@code value}, as {@value AgentToolNames#GET} answers it
 	 * @return a new schema; never {@code null}
 	 */
 	private static @Nonnull Map<String, Object> observation(boolean value) {
-		Map<String, Object> field = object(map(BINDING_KEY, string(), LABEL_KEY, string(), HELP_KEY, string(), GROUP_KEY, array(string()),
-												TYPE_KEY, string(), VALUE_KEY, observedValue(), REQUIRED_KEY, bool(), DISABLED_KEY, bool(),
-												OPTIONS_KEY, array(option()), OPTIONS_TRUNCATED_KEY, bool(), LOOKUP_KEY, string(),
-												DESCRIPTION_KEY, string(), MEMBERS_KEY, array(string())),
-											BINDING_KEY, LABEL_KEY, TYPE_KEY, REQUIRED_KEY, DISABLED_KEY);
-		Map<String, Object> display = object(map(KIND_KEY, enumeration(DISPLAY_KINDS), BINDING_KEY, string(),
-												TEXT_KEY, string(), GROUP_KEY, array(string())),
-											KIND_KEY, TEXT_KEY);
-		Map<String, Object> action = object(map(NAME_KEY, string(), LABEL_KEY, string(), AgentRefusal.CONFIRM_KEY, string(),
-												POLICY_KEY, enumeration(List.of(AgentPolicy.human.name(), AgentPolicy.never.name())),
-												DISABLED_KEY, bool()),
-											NAME_KEY, LABEL_KEY);
-		Map<String, Object> message = object(map(SEVERITY_KEY, string(), SUMMARY_KEY, string()), SEVERITY_KEY);
-		Map<String, Object> frame = object(map(BINDING_KEY, string(), ROW_KEY, string(), DOCUMENT_KEY, string(), TITLE_KEY, string()),
-											BINDING_KEY, DOCUMENT_KEY, TITLE_KEY);
-		Map<String, Object> override = object(map(BINDING_KEY, string(), DISABLED_KEY, bool(), INVISIBLE_KEY, bool()), BINDING_KEY);
-		Map<String, Object> question = object(map(ID_KEY, string(), TITLE_KEY, string(), MESSAGE_KEY, string(),
-													BUTTONS_KEY, array(enumeration(BUTTON_CODES)), ABORTS_KEY, array(enumeration(BUTTON_CODES))),
-												ID_KEY, TITLE_KEY, MESSAGE_KEY, BUTTONS_KEY);
-		Map<String, Object> properties = map(CONVERSATION_KEY, string(), TITLE_KEY, string(), MODULE_KEY, string(),
-												DOCUMENT_KEY, string(), Bean.DOCUMENT_ID, string(), CREATED_KEY, bool(),
-												PERSISTED_KEY, bool(), ZOOM_KEY, array(frame), FIELDS_KEY, array(field),
-												ACTIONS_KEY, array(action), MESSAGES_KEY, array(message), GRIDS_KEY, array(grid()),
-												DISPLAY_KEY, array(display), CLIENT_OVERRIDES_KEY, array(override), OPENED_FROM_KEY, string(),
+		Map<String, Object> field = object(map(AgentToolNames.BINDING_KEY, string(), AgentToolNames.LABEL_KEY, string(), AgentToolNames.HELP_KEY, string(), AgentToolNames.GROUP_KEY, array(string()),
+												AgentToolNames.TYPE_KEY, string(), AgentToolNames.VALUE_KEY, observedValue(), AgentToolNames.REQUIRED_KEY, bool(), AgentToolNames.DISABLED_KEY, bool(),
+												AgentToolNames.OPTIONS_KEY, array(option()), AgentToolNames.OPTIONS_TRUNCATED_KEY, bool(), AgentToolNames.LOOKUP_KEY, string(),
+												AgentToolNames.DESCRIPTION_KEY, string(), AgentToolNames.MEMBERS_KEY, array(string())),
+											AgentToolNames.BINDING_KEY, AgentToolNames.LABEL_KEY, AgentToolNames.TYPE_KEY, AgentToolNames.REQUIRED_KEY, AgentToolNames.DISABLED_KEY);
+		Map<String, Object> display = object(map(AgentToolNames.KIND_KEY, enumeration(DISPLAY_KINDS), AgentToolNames.BINDING_KEY, string(),
+												AgentToolNames.TEXT_KEY, string(), AgentToolNames.GROUP_KEY, array(string())),
+											AgentToolNames.KIND_KEY, AgentToolNames.TEXT_KEY);
+		Map<String, Object> action = object(map(AgentToolNames.NAME_KEY, string(), AgentToolNames.LABEL_KEY, string(), AgentRefusal.CONFIRM_KEY, string(),
+												AgentToolNames.POLICY_KEY, enumeration(List.of(AgentPolicy.human.name(), AgentPolicy.never.name())),
+												AgentToolNames.DISABLED_KEY, bool()),
+											AgentToolNames.NAME_KEY, AgentToolNames.LABEL_KEY);
+		Map<String, Object> message = object(map(AgentToolNames.SEVERITY_KEY, string(), AgentToolNames.SUMMARY_KEY, string()), AgentToolNames.SEVERITY_KEY);
+		Map<String, Object> frame = object(map(AgentToolNames.BINDING_KEY, string(), AgentToolNames.ROW_KEY, string(), AgentToolNames.DOCUMENT_KEY, string(), AgentToolNames.TITLE_KEY, string()),
+											AgentToolNames.BINDING_KEY, AgentToolNames.DOCUMENT_KEY, AgentToolNames.TITLE_KEY);
+		Map<String, Object> override = object(map(AgentToolNames.BINDING_KEY, string(), AgentToolNames.DISABLED_KEY, bool(), AgentToolNames.INVISIBLE_KEY, bool()), AgentToolNames.BINDING_KEY);
+		Map<String, Object> question = object(map(AgentToolNames.ID_KEY, string(), AgentToolNames.TITLE_KEY, string(), AgentToolNames.MESSAGE_KEY, string(),
+													AgentToolNames.BUTTONS_KEY, array(enumeration(BUTTON_CODES)), AgentToolNames.ABORTS_KEY, array(enumeration(BUTTON_CODES))),
+												AgentToolNames.ID_KEY, AgentToolNames.TITLE_KEY, AgentToolNames.MESSAGE_KEY, AgentToolNames.BUTTONS_KEY);
+		Map<String, Object> properties = map(AgentToolNames.CONVERSATION_KEY, string(), AgentToolNames.TITLE_KEY, string(), AgentToolNames.MODULE_KEY, string(),
+												AgentToolNames.DOCUMENT_KEY, string(), Bean.DOCUMENT_ID, string(), AgentToolNames.CREATED_KEY, bool(),
+												AgentToolNames.PERSISTED_KEY, bool(), AgentToolNames.ZOOM_KEY, array(frame), AgentToolNames.FIELDS_KEY, array(field),
+												AgentToolNames.ACTIONS_KEY, array(action), AgentToolNames.MESSAGES_KEY, array(message), AgentToolNames.GRIDS_KEY, array(grid()),
+												AgentToolNames.DISPLAY_KEY, array(display), AgentToolNames.CLIENT_OVERRIDES_KEY, array(override), AgentToolNames.OPENED_FROM_KEY, string(),
 												AgentRefusal.PENDING_QUESTION_KEY, question);
-		List<String> required = new ArrayList<>(List.of(CONVERSATION_KEY, TITLE_KEY, MODULE_KEY, DOCUMENT_KEY, Bean.DOCUMENT_ID,
-														CREATED_KEY, PERSISTED_KEY, FIELDS_KEY, ACTIONS_KEY, MESSAGES_KEY));
+		List<String> required = new ArrayList<>(List.of(AgentToolNames.CONVERSATION_KEY, AgentToolNames.TITLE_KEY, AgentToolNames.MODULE_KEY, AgentToolNames.DOCUMENT_KEY, Bean.DOCUMENT_ID,
+														AgentToolNames.CREATED_KEY, AgentToolNames.PERSISTED_KEY, AgentToolNames.FIELDS_KEY, AgentToolNames.ACTIONS_KEY, AgentToolNames.MESSAGES_KEY));
 		if (value) {
-			properties.put(VALUE_KEY, observedValue());
-			required.add(VALUE_KEY);
+			properties.put(AgentToolNames.VALUE_KEY, observedValue());
+			required.add(AgentToolNames.VALUE_KEY);
 		}
 		return object(properties, required.toArray(new String[required.size()]));
 	}
@@ -999,20 +716,20 @@ final class AgentTools {
 	 * @return a new schema; never {@code null}
 	 */
 	private static @Nonnull Map<String, Object> grid() {
-		Map<String, Object> column = object(map(BINDING_KEY, string(), LABEL_KEY, string(), TYPE_KEY, string(), EDITABLE_KEY, bool(),
-													SORTABLE_KEY, bool(), FILTERABLE_KEY, bool(), OPTIONS_KEY, array(option()),
-													OPTIONS_TRUNCATED_KEY, bool()),
-												BINDING_KEY, LABEL_KEY, EDITABLE_KEY);
-		Map<String, Object> row = object(map(Bean.DOCUMENT_ID, string(), MODULE_KEY, string(), DOCUMENT_KEY, string(),
-												PARENT_ID_KEY, string(), VALUES_KEY, map(SCHEMA_TYPE, OBJECT_TYPE),
-												CAN_ZOOM_KEY, bool(), CAN_REMOVE_KEY, bool()),
-											Bean.DOCUMENT_ID, VALUES_KEY, CAN_ZOOM_KEY, CAN_REMOVE_KEY);
-		List<String> kinds = List.of(DATA_GRID_KIND, DATA_REPEATER_KIND, LIST_GRID_KIND, LIST_REPEATER_KIND, TREE_GRID_KIND);
-		return object(map(BINDING_KEY, string(), NAME_KEY, string(), KIND_KEY, enumeration(kinds), LABEL_KEY, string(),
-							QUERY_KEY, string(), MODEL_KEY, string(), INLINE_KEY, bool(), CAN_ADD_KEY, bool(),
-							CAN_SELECT_KEY, bool(), COLUMNS_KEY, array(column), ROWS_KEY, array(row), OFFSET_KEY, integer(),
-							TOTAL_KEY, integer(), TRUNCATED_KEY, bool()),
-						KIND_KEY, INLINE_KEY, CAN_ADD_KEY, CAN_SELECT_KEY, COLUMNS_KEY, ROWS_KEY, TOTAL_KEY, TRUNCATED_KEY);
+		Map<String, Object> column = object(map(AgentToolNames.BINDING_KEY, string(), AgentToolNames.LABEL_KEY, string(), AgentToolNames.TYPE_KEY, string(), AgentToolNames.EDITABLE_KEY, bool(),
+													AgentToolNames.SORTABLE_KEY, bool(), AgentToolNames.FILTERABLE_KEY, bool(), AgentToolNames.OPTIONS_KEY, array(option()),
+													AgentToolNames.OPTIONS_TRUNCATED_KEY, bool()),
+												AgentToolNames.BINDING_KEY, AgentToolNames.LABEL_KEY, AgentToolNames.EDITABLE_KEY);
+		Map<String, Object> row = object(map(Bean.DOCUMENT_ID, string(), AgentToolNames.MODULE_KEY, string(), AgentToolNames.DOCUMENT_KEY, string(),
+												AgentToolNames.PARENT_ID_KEY, string(), AgentToolNames.VALUES_KEY, map(SCHEMA_TYPE, OBJECT_TYPE),
+												AgentToolNames.CAN_ZOOM_KEY, bool(), AgentToolNames.CAN_REMOVE_KEY, bool()),
+											Bean.DOCUMENT_ID, AgentToolNames.VALUES_KEY, AgentToolNames.CAN_ZOOM_KEY, AgentToolNames.CAN_REMOVE_KEY);
+		List<String> kinds = List.of(AgentToolNames.DATA_GRID_KIND, AgentToolNames.DATA_REPEATER_KIND, AgentToolNames.LIST_GRID_KIND, AgentToolNames.LIST_REPEATER_KIND, AgentToolNames.TREE_GRID_KIND);
+		return object(map(AgentToolNames.BINDING_KEY, string(), AgentToolNames.NAME_KEY, string(), AgentToolNames.KIND_KEY, enumeration(kinds), AgentToolNames.LABEL_KEY, string(),
+							AgentToolNames.QUERY_KEY, string(), AgentToolNames.MODEL_KEY, string(), AgentToolNames.INLINE_KEY, bool(), AgentToolNames.CAN_ADD_KEY, bool(),
+							AgentToolNames.CAN_SELECT_KEY, bool(), AgentToolNames.COLUMNS_KEY, array(column), AgentToolNames.ROWS_KEY, array(row), AgentToolNames.OFFSET_KEY, integer(),
+							AgentToolNames.TOTAL_KEY, integer(), AgentToolNames.TRUNCATED_KEY, bool()),
+						AgentToolNames.KIND_KEY, AgentToolNames.INLINE_KEY, AgentToolNames.CAN_ADD_KEY, AgentToolNames.CAN_SELECT_KEY, AgentToolNames.COLUMNS_KEY, AgentToolNames.ROWS_KEY, AgentToolNames.TOTAL_KEY, AgentToolNames.TRUNCATED_KEY);
 	}
 
 	/**
@@ -1021,18 +738,18 @@ final class AgentTools {
 	 * @return a new schema; never {@code null}
 	 */
 	private static @Nonnull Map<String, Object> option() {
-		return object(map(CODE_KEY, string(), DESCRIPTION_KEY, string()), CODE_KEY, DESCRIPTION_KEY);
+		return object(map(AgentToolNames.CODE_KEY, string(), AgentToolNames.DESCRIPTION_KEY, string()), AgentToolNames.CODE_KEY, AgentToolNames.DESCRIPTION_KEY);
 	}
 
 	/**
-	 * Returns the schema of a list's column, as {@value #DESCRIBE_DOCUMENT} and {@value #QUERY} answer it.
+	 * Returns the schema of a list's column, as {@value AgentToolNames#DESCRIBE_DOCUMENT} and {@value AgentToolNames#QUERY} answer it.
 	 *
 	 * @return the schema; never {@code null}
 	 */
 	private static @Nonnull Map<String, Object> column() {
-		return object(map(NAME_KEY, string(), BINDING_KEY, string(), TITLE_KEY, string(), TYPE_KEY, string(),
-							HIDDEN_KEY, bool(), SORTABLE_KEY, bool(), FILTERABLE_KEY, bool()),
-						NAME_KEY, TITLE_KEY, SORTABLE_KEY, FILTERABLE_KEY);
+		return object(map(AgentToolNames.NAME_KEY, string(), AgentToolNames.BINDING_KEY, string(), AgentToolNames.TITLE_KEY, string(), AgentToolNames.TYPE_KEY, string(),
+							AgentToolNames.HIDDEN_KEY, bool(), AgentToolNames.SORTABLE_KEY, bool(), AgentToolNames.FILTERABLE_KEY, bool()),
+						AgentToolNames.NAME_KEY, AgentToolNames.TITLE_KEY, AgentToolNames.SORTABLE_KEY, AgentToolNames.FILTERABLE_KEY);
 	}
 
 	/**
@@ -1081,7 +798,7 @@ final class AgentTools {
 	private static @Nonnull Map<String, Object> object(@Nonnull Map<String, Object> properties, @Nonnull String... required) {
 		Map<String, Object> result = map(SCHEMA_TYPE, OBJECT_TYPE, "properties", properties);
 		if (required.length > 0) {
-			result.put(REQUIRED_KEY, List.of(required));
+			result.put(AgentToolNames.REQUIRED_KEY, List.of(required));
 		}
 		result.put("additionalProperties", Boolean.FALSE);
 		return result;
@@ -1098,7 +815,7 @@ final class AgentTools {
 	}
 
 	/**
-	 * Returns the schema of a field's value as the observation and {@value #GET} give it: a value as {@link #value()}
+	 * Returns the schema of a field's value as the observation and {@value AgentToolNames#GET} give it: a value as {@link #value()}
 	 * gives it, or for a content or image field, an object of its file's {@code fileName}, {@code contentType} and
 	 * {@code size}.
 	 *

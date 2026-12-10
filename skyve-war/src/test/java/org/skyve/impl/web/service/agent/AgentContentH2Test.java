@@ -239,7 +239,7 @@ class AgentContentH2Test extends AbstractSkyveTest {
 
 		Map<String, Object> attached = ok(client.attach(conversation, LINK, "receipt.pdf", PDF, bytes));
 		Object observed = value(ok(client.observe(c(attached))), LINK);
-		Object got = ok(client.get(c(attached), LINK)).get(AgentTools.VALUE_KEY);
+		Object got = ok(client.get(c(attached), LINK)).get(AgentToolNames.VALUE_KEY);
 		Map<String, Object> downloaded = ok(client.download(c(attached), LINK));
 
 		Map<String, Object> file = Map.of(AgentContent.FILE_NAME_KEY, "receipt.pdf", AgentContent.CONTENT_TYPE_KEY, PDF,
@@ -248,7 +248,7 @@ class AgentContentH2Test extends AbstractSkyveTest {
 					() -> assertEquals(file, observed, "only the name, type and size"),
 					() -> assertEquals(file, got),
 					() -> assertTrue(storedFiles() > before, "stored"),
-					() -> assertEquals(LINK, downloaded.get(AgentTools.BINDING_KEY)),
+					() -> assertEquals(LINK, downloaded.get(AgentToolNames.BINDING_KEY)),
 					() -> assertEquals("receipt.pdf", downloaded.get(AgentContent.FILE_NAME_KEY)),
 					() -> assertEquals(PDF, downloaded.get(AgentContent.CONTENT_TYPE_KEY)),
 					() -> assertEquals(Long.valueOf(bytes.length), downloaded.get(AgentContent.SIZE_KEY)),
@@ -315,8 +315,8 @@ class AgentContentH2Test extends AbstractSkyveTest {
 		AgentAnswer nul = client.attach(conversation, LINK, "a\u0000b.pdf", PDF, bytes);
 		AgentAnswer bell = client.attach(conversation, LINK, "a\u0007b.pdf", PDF, bytes);
 		AgentAnswer controlledType = client.attach(conversation, LINK, "receipt.pdf", "application/pdf; x=\u0001", bytes);
-		AgentAnswer notBase64 = client.call(AgentTools.ATTACH, args(conversation, AgentTools.BINDING_KEY, LINK, AgentContent.FILE_NAME_KEY, "a.pdf",
-																		AgentContent.CONTENT_TYPE_KEY, PDF, AgentTools.BASE64_KEY, "not*base64"));
+		AgentAnswer notBase64 = client.call(AgentToolNames.ATTACH, args(conversation, AgentToolNames.BINDING_KEY, LINK, AgentContent.FILE_NAME_KEY, "a.pdf",
+																		AgentContent.CONTENT_TYPE_KEY, PDF, AgentToolNames.BASE64_KEY, "not*base64"));
 
 		assertAll(() -> assertRefused(blocked, AgentRefusal.BAD_REQUEST),
 					() -> assertEquals("Filename run.exe is not allowed for contentLinkNone", blocked.message()),
@@ -358,7 +358,7 @@ class AgentContentH2Test extends AbstractSkyveTest {
 
 		assertAll(() -> assertRefused(disabled, Refusal.DISABLED.getCode()),
 					() -> assertRefused(readOnly, Refusal.DISABLED.getCode()),
-					() -> assertEquals(Boolean.TRUE, Objects.requireNonNull(field(observed, UploadFixture.contentReadOnlyLinkPropertyName)).get(AgentTools.DISABLED_KEY)),
+					() -> assertEquals(Boolean.TRUE, Objects.requireNonNull(field(observed, UploadFixture.contentReadOnlyLinkPropertyName)).get(AgentToolNames.DISABLED_KEY)),
 					() -> assertRefused(notOnView, Refusal.NOT_ON_VIEW.getCode()),
 					() -> assertRefused(downloadNotOnView, Refusal.NOT_ON_VIEW.getCode()),
 					() -> assertRefused(empty, AgentRefusal.NOT_FOUND),
@@ -395,8 +395,8 @@ class AgentContentH2Test extends AbstractSkyveTest {
 		Map<String, Object> observed = Objects.requireNonNull(field(ok(client.observe(conversation)), LINK));
 		AgentAnswer downloaded = client.download(conversation, LINK);
 
-		assertAll(() -> assertTrue(observed.containsKey(AgentTools.VALUE_KEY), observed.toString()),
-					() -> assertNull(observed.get(AgentTools.VALUE_KEY)),
+		assertAll(() -> assertTrue(observed.containsKey(AgentToolNames.VALUE_KEY), observed.toString()),
+					() -> assertNull(observed.get(AgentToolNames.VALUE_KEY)),
 					() -> assertRefused(downloaded, AgentRefusal.NOT_FOUND),
 					() -> assertEquals("The file of " + LINK + " is not in the content store", downloaded.message()));
 	}
@@ -447,8 +447,8 @@ class AgentContentH2Test extends AbstractSkyveTest {
 		int before = storedFiles();
 
 		AgentAnswer attached = client.attach(conversation, LINK, "other.pdf", PDF, bytes(10));
-		AgentAnswer notBase64 = client.call(AgentTools.ATTACH, args(conversation, AgentTools.BINDING_KEY, LINK, AgentContent.FILE_NAME_KEY, "a.pdf",
-																		AgentContent.CONTENT_TYPE_KEY, PDF, AgentTools.BASE64_KEY, "not*base64"));
+		AgentAnswer notBase64 = client.call(AgentToolNames.ATTACH, args(conversation, AgentToolNames.BINDING_KEY, LINK, AgentContent.FILE_NAME_KEY, "a.pdf",
+																		AgentContent.CONTENT_TYPE_KEY, PDF, AgentToolNames.BASE64_KEY, "not*base64"));
 		AgentAnswer downloaded = client.download(conversation, LINK);
 		AgentAnswer got = client.get(conversation, LINK);
 		Map<String, Object> observed = Objects.requireNonNull(field(ok(client.observe(conversation)), LINK));
@@ -458,7 +458,7 @@ class AgentContentH2Test extends AbstractSkyveTest {
 					() -> assertEquals(before, storedFiles(), "nothing stored"),
 					() -> assertRefused(downloaded, AgentRefusal.SECURITY),
 					() -> assertRefused(got, AgentRefusal.SECURITY),
-					() -> assertFalse(observed.containsKey(AgentTools.VALUE_KEY), observed.toString()));
+					() -> assertFalse(observed.containsKey(AgentToolNames.VALUE_KEY), observed.toString()));
 	}
 
 	/**
@@ -515,16 +515,16 @@ class AgentContentH2Test extends AbstractSkyveTest {
 		substituteHandler(counter(runs, AgentPolicy.human));
 		String conversation = client.conversation(CONDITIONS);
 		byte[] bytes = bytes(10);
-		Map<String, Object> arguments = args(conversation, AgentTools.BINDING_KEY, CONTENT, AgentContent.FILE_NAME_KEY, "receipt.pdf",
-												AgentContent.CONTENT_TYPE_KEY, PDF, AgentTools.BASE64_KEY, Base64.getEncoder().encodeToString(bytes));
+		Map<String, Object> arguments = args(conversation, AgentToolNames.BINDING_KEY, CONTENT, AgentContent.FILE_NAME_KEY, "receipt.pdf",
+												AgentContent.CONTENT_TYPE_KEY, PDF, AgentToolNames.BASE64_KEY, Base64.getEncoder().encodeToString(bytes));
 		int before = storedFiles();
 
-		AgentAnswer held = client.call(AgentTools.ATTACH, arguments);
+		AgentAnswer held = client.call(AgentToolNames.ATTACH, arguments);
 		int storedWhileHeld = storedFiles();
 		int runsWhileHeld = runs[0];
 		assertRefused(held, AgentRefusal.HUMAN_CONFIRMATION_REQUIRED);
 		AgentConfirmation confirmation = Objects.requireNonNull(held.confirmation(), "the person is asked");
-		Map<String, Object> confirmed = ok(client.confirm(confirmation.id(), AgentTools.ATTACH, arguments));
+		Map<String, Object> confirmed = ok(client.confirm(confirmation.id(), AgentToolNames.ATTACH, arguments));
 
 		assertAll(() -> assertEquals(before, storedWhileHeld, "nothing stored while held"),
 					() -> assertEquals(0, runsWhileHeld, "no handler ran while held"),
@@ -566,7 +566,7 @@ class AgentContentH2Test extends AbstractSkyveTest {
 	void aUserWhoMayNotSaveTheRecordStillAttaches() {
 		AgentConversationClient contacts = new AgentConversationClient(u, agentUser(AGENT_USER, CONTACT_MANAGER));
 		String created = c(ok(contacts.open(open(ADMIN, Contact.DOCUMENT_NAME, null))));
-		String saved = c(ok(contacts.call(AgentTools.SAVE, args(contacts.setOk(created, Contact.namePropertyName, "Saved Holder")))));
+		String saved = c(ok(contacts.call(AgentToolNames.SAVE, args(contacts.setOk(created, Contact.namePropertyName, "Saved Holder")))));
 		String unsaved = contacts.setOk(c(ok(contacts.open(open(ADMIN, Contact.DOCUMENT_NAME, null)))), Contact.namePropertyName, "New Holder");
 		User user = contacts.principal().user();
 		User readOnly = spy(user);
@@ -581,7 +581,7 @@ class AgentContentH2Test extends AbstractSkyveTest {
 		Map<String, Object> onSaved = ok(contacts.attach(saved, image, "b.png", "image/png", bytes(10)));
 		int after = storedFiles();
 		contacts.actAs(user);
-		Map<String, Object> savedNew = ok(contacts.call(AgentTools.SAVE, args(unsaved)));
+		Map<String, Object> savedNew = ok(contacts.call(AgentToolNames.SAVE, args(unsaved)));
 
 		assertAll(() -> assertEquals("a.png", fileName(value(onNew, image)), "set on the new record"),
 					() -> assertEquals("b.png", fileName(value(onSaved, image)), "set on the saved record"),
@@ -637,7 +637,7 @@ class AgentContentH2Test extends AbstractSkyveTest {
 			int storedByTheAsk = storedFiles() - before;
 			Map<String, Object> waitingDownload = ok(client.download(conversation, CONTENT));
 			Map<?, ?> question = (Map<?, ?>) Objects.requireNonNull(assertRefused(asked, AgentRefusal.QUESTION_PENDING).get(AgentRefusal.PENDING_QUESTION_KEY));
-			Map<String, Object> answered = ok(client.answer(conversation, (String) question.get(AgentTools.ID_KEY), "OK"));
+			Map<String, Object> answered = ok(client.answer(conversation, (String) question.get(AgentToolNames.ID_KEY), "OK"));
 
 			assertAll(() -> assertTrue(storedByTheAsk > 0, "the asking call stored its file"),
 						() -> assertEquals("first.pdf", waitingDownload.get(AgentContent.FILE_NAME_KEY), "download works while the question waits"),
@@ -723,7 +723,7 @@ class AgentContentH2Test extends AbstractSkyveTest {
 		planted[0] = inScope;
 		Map<String, Object> inScopeDownload = ok(client.download(c(ok(client.action(conversation, HANDLER))), CONTENT));
 
-		assertAll(() -> assertFalse(observed.containsKey(AgentTools.VALUE_KEY), observed.toString()),
+		assertAll(() -> assertFalse(observed.containsKey(AgentToolNames.VALUE_KEY), observed.toString()),
 					() -> assertRefused(got, AgentRefusal.SECURITY),
 					() -> assertRefused(downloaded, AgentRefusal.SECURITY),
 					() -> assertArrayEquals(bytes, Base64.getDecoder().decode((String) inScopeDownload.get(AgentContent.DATA_KEY))));

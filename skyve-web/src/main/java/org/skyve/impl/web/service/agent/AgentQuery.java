@@ -38,7 +38,7 @@ import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 
 /**
- * The {@value AgentTools#QUERY} tool: a page of rows of a list the user can reach, as the user's list would show
+ * The {@value AgentToolNames#QUERY} tool: a page of rows of a list the user can reach, as the user's list would show
  * them, with the user's document permissions and data scope.
  *
  * <p>Stricter than SmartClient's list servlet, which takes a filter on any binding of the document and a sort on any
@@ -63,8 +63,6 @@ final class AgentQuery {
 	private static final Pattern PARAMETER = Pattern.compile(":[A-Za-z_]");
 	/** The refusal of a call that names both or neither of a query and a document, or a model without its document. */
 	private static final String GIVE_ONE_LIST = "Give one of query and document, and a model only with its document";
-	/** Says a list that has a filter answered no new filter, which never happens. */
-	private static final String NO_NEW_FILTER = "A list with a filter made no new filter";
 	/** A day on the wire, strictly, as {@link AgentValues} reads a date. */
 	private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("uuuu-MM-dd").withResolverStyle(ResolverStyle.STRICT);
 
@@ -239,7 +237,7 @@ final class AgentQuery {
 	}
 
 	/**
-	 * Describes columns as {@value AgentTools#DESCRIBE_DOCUMENT} and {@value AgentTools#QUERY} answer them.
+	 * Describes columns as {@value AgentToolNames#DESCRIBE_DOCUMENT} and {@value AgentToolNames#QUERY} answer them.
 	 *
 	 * <p>A hidden column is marked {@code "hidden": true}.
 	 *
@@ -249,15 +247,15 @@ final class AgentQuery {
 	static @Nonnull List<Map<String, Object>> describe(@Nonnull List<Column> columns) {
 		List<Map<String, Object>> result = new ArrayList<>(columns.size());
 		for (Column column : columns) {
-			Map<String, Object> entry = entry(column, AgentTools.NAME_KEY, AgentTools.TITLE_KEY);
+			Map<String, Object> entry = entry(column, AgentToolNames.NAME_KEY, AgentToolNames.TITLE_KEY);
 			MetaDataQueryProjectedColumn queryColumn = column.column();
-			AgentDiscovery.putIfNotNull(entry, AgentTools.BINDING_KEY, queryColumn.getBinding());
+			AgentDiscovery.putIfNotNull(entry, AgentToolNames.BINDING_KEY, queryColumn.getBinding());
 			// a hidden column is in the list's data, which a SmartClient user can show, but not in its grid
 			if (queryColumn.isHidden()) {
-				entry.put(AgentTools.HIDDEN_KEY, Boolean.TRUE);
+				entry.put(AgentToolNames.HIDDEN_KEY, Boolean.TRUE);
 			}
-			entry.put(AgentTools.SORTABLE_KEY, Boolean.valueOf(column.sortable()));
-			entry.put(AgentTools.FILTERABLE_KEY, Boolean.valueOf(column.filterable()));
+			entry.put(AgentToolNames.SORTABLE_KEY, Boolean.valueOf(column.sortable()));
+			entry.put(AgentToolNames.FILTERABLE_KEY, Boolean.valueOf(column.filterable()));
 			result.add(entry);
 		}
 		return result;
@@ -278,7 +276,7 @@ final class AgentQuery {
 		result.put(titleName, column.title());
 		Attribute attribute = column.attribute();
 		if (attribute != null) {
-			result.put(AgentTools.TYPE_KEY, attribute.getAttributeType().name());
+			result.put(AgentToolNames.TYPE_KEY, attribute.getAttributeType().name());
 		}
 		return result;
 	}
@@ -338,7 +336,7 @@ final class AgentQuery {
 	}
 
 	/**
-	 * Answers {@value AgentTools#QUERY}.
+	 * Answers {@value AgentToolNames#QUERY}.
 	 *
 	 * <p>Side effects: reads through the thread's persistence, which applies the user's data scope; the rows read are
 	 * sanitised in place as SmartClient's list servlet sanitises them, so the caller should roll back.
@@ -350,22 +348,22 @@ final class AgentQuery {
 	 * @throws AgentRefusal {@value AgentRefusal#NOT_FOUND} for a list the user cannot reach (or that does not exist),
 	 * 			{@value AgentRefusal#UNSUPPORTED} for an aggregate query or one that takes parameters,
 	 * 			{@value AgentRefusal#BAD_REQUEST} for arguments the tool does not take, more than
-	 * 			{@value AgentTools#MAX_FILTER_TERMS} filter or {@value AgentTools#MAX_SORT_TERMS} sort terms, and
+	 * 			{@value AgentToolNames#MAX_FILTER_TERMS} filter or {@value AgentToolNames#MAX_SORT_TERMS} sort terms, and
 	 * 			{@value AgentRefusal#TYPE_MISMATCH} for a filter value of the wrong type
 	 * @throws Exception if the list cannot be read
 	 */
 	@Nonnull Map<String, Object> query(@Nonnull Map<String, Object> arguments) throws Exception {
-		AgentTools.refuseOtherArguments(arguments, AgentTools.MODULE_KEY, AgentTools.QUERY_KEY, AgentTools.DOCUMENT_KEY, AgentTools.MODEL_KEY,
-											AgentTools.FILTER_KEY, AgentTools.SORT_KEY, AgentTools.START_KEY, AgentTools.LIMIT_KEY);
-		String moduleName = AgentTools.requiredString(arguments, AgentTools.MODULE_KEY);
-		String queryName = AgentTools.optionalString(arguments, AgentTools.QUERY_KEY);
-		String documentName = AgentTools.optionalString(arguments, AgentTools.DOCUMENT_KEY);
-		String modelName = AgentTools.optionalString(arguments, AgentTools.MODEL_KEY);
+		AgentTools.refuseOtherArguments(arguments, AgentToolNames.MODULE_KEY, AgentToolNames.QUERY_KEY, AgentToolNames.DOCUMENT_KEY, AgentToolNames.MODEL_KEY,
+											AgentToolNames.FILTER_KEY, AgentToolNames.SORT_KEY, AgentToolNames.START_KEY, AgentToolNames.LIMIT_KEY);
+		String moduleName = AgentTools.requiredString(arguments, AgentToolNames.MODULE_KEY);
+		String queryName = AgentTools.optionalString(arguments, AgentToolNames.QUERY_KEY);
+		String documentName = AgentTools.optionalString(arguments, AgentToolNames.DOCUMENT_KEY);
+		String modelName = AgentTools.optionalString(arguments, AgentToolNames.MODEL_KEY);
 		if (((queryName != null) && (documentName != null)) || ((modelName != null) && (documentName == null))) {
 			throw new AgentRefusal(AgentRefusal.BAD_REQUEST, GIVE_ONE_LIST);
 		}
-		int start = AgentTools.integer(arguments, AgentTools.START_KEY, 0, 0, Integer.MAX_VALUE);
-		int limit = AgentTools.integer(arguments, AgentTools.LIMIT_KEY, AgentTools.DEFAULT_QUERY_LIMIT, 1, AgentTools.MAX_QUERY_LIMIT);
+		int start = AgentTools.integer(arguments, AgentToolNames.START_KEY, 0, 0, Integer.MAX_VALUE);
+		int limit = AgentTools.integer(arguments, AgentToolNames.LIMIT_KEY, AgentToolNames.DEFAULT_QUERY_LIMIT, 1, AgentToolNames.MAX_QUERY_LIMIT);
 
 		Customer customer = discovery.getCustomer();
 		Listed listed = (modelName == null) ?
@@ -375,8 +373,8 @@ final class AgentQuery {
 		ListModel<Bean> model = listed.model();
 		List<Column> columns = columns(customer, document, model);
 		boolean bizKey = AgentDiscovery.isBizKeyDescribed(customer, document);
-		addFilter(model, columns, arguments.get(AgentTools.FILTER_KEY));
-		model.setSortParameters(sorts(columns, arguments.get(AgentTools.SORT_KEY)));
+		addFilter(model, columns, arguments.get(AgentToolNames.FILTER_KEY));
+		model.setSortParameters(sorts(columns, arguments.get(AgentToolNames.SORT_KEY)));
 		Fetched page = fetch(model, start, limit);
 		List<Bean> beans = page.rows();
 
@@ -386,16 +384,16 @@ final class AgentQuery {
 		}
 		long totalRows = page.totalRows();
 		Map<String, Object> result = new LinkedHashMap<>(16);
-		result.put(AgentTools.MODULE_KEY, moduleName);
-		AgentDiscovery.putIfNotNull(result, AgentTools.QUERY_KEY, queryName);
-		AgentDiscovery.putIfNotNull(result, AgentTools.MODEL_KEY, modelName);
-		result.put(AgentTools.DOCUMENT_KEY, document.getName());
-		result.put(AgentTools.COLUMNS_KEY, describe(columns));
-		result.put(AgentTools.ROWS_KEY, rows);
-		result.put(AgentTools.START_KEY, Integer.valueOf(start));
-		result.put(AgentTools.LIMIT_KEY, Integer.valueOf(limit));
-		result.put(AgentTools.TOTAL_ROWS_KEY, Long.valueOf(totalRows));
-		result.put(AgentTools.MORE_KEY, Boolean.valueOf(start + (long) rows.size() < totalRows));
+		result.put(AgentToolNames.MODULE_KEY, moduleName);
+		AgentDiscovery.putIfNotNull(result, AgentToolNames.QUERY_KEY, queryName);
+		AgentDiscovery.putIfNotNull(result, AgentToolNames.MODEL_KEY, modelName);
+		result.put(AgentToolNames.DOCUMENT_KEY, document.getName());
+		result.put(AgentToolNames.COLUMNS_KEY, describe(columns));
+		result.put(AgentToolNames.ROWS_KEY, rows);
+		result.put(AgentToolNames.START_KEY, Integer.valueOf(start));
+		result.put(AgentToolNames.LIMIT_KEY, Integer.valueOf(limit));
+		result.put(AgentToolNames.TOTAL_ROWS_KEY, Long.valueOf(totalRows));
+		result.put(AgentToolNames.MORE_KEY, Boolean.valueOf(start + (long) rows.size() < totalRows));
 		return result;
 	}
 
@@ -546,10 +544,11 @@ final class AgentQuery {
 	 * @param model the list; never {@code null}
 	 * @param columns the list's columns as the agent sees them; never {@code null}
 	 * @param filter the {@code filter} argument: a JSON array of terms, or {@code null} for none
-	 * @throws AgentRefusal {@value AgentRefusal#BAD_REQUEST} for more than {@value AgentTools#MAX_FILTER_TERMS} terms, a
+	 * @throws AgentRefusal {@value AgentRefusal#BAD_REQUEST} for more than {@value AgentToolNames#MAX_FILTER_TERMS} terms, a
 	 * 			list whose model has no filter (one that lists what it has, as admin's backups), a term that is malformed
-	 * 			or does not name a filterable column, or an operator the column's type does not take;
-	 * 			{@value AgentRefusal#TYPE_MISMATCH} for a value of the wrong type
+	 * 			or does not name a filterable column, an operator the column's type does not take, or a {@code notEquals}
+	 * 			on a list whose model makes no new filter; {@value AgentRefusal#TYPE_MISMATCH} for a value of the wrong
+	 * 			type
 	 */
 	static void addFilter(@Nonnull ListModel<Bean> model, @Nonnull List<Column> columns, @Nullable Object filter) {
 		if (filter == null) {
@@ -561,27 +560,29 @@ final class AgentQuery {
 		if (terms.isEmpty()) {
 			return;
 		}
-		if (terms.size() > AgentTools.MAX_FILTER_TERMS) {
-			throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "A filter takes at most " + AgentTools.MAX_FILTER_TERMS + " terms");
+		if (terms.size() > AgentToolNames.MAX_FILTER_TERMS) {
+			throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "A filter takes at most " + AgentToolNames.MAX_FILTER_TERMS + " terms");
 		}
 		Filter modelFilter = model.getFilter();
 		if (modelFilter == null) {
 			throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "This list lists what it has and cannot be filtered");
 		}
 		for (Object term : terms) {
-			Map<String, Object> map = term(term, AgentTools.FILTER_KEY);
-			AgentTools.refuseOtherArguments(map, AgentTools.BINDING_KEY, AgentTools.OP_KEY, AgentTools.VALUE_KEY);
-			String binding = AgentTools.requiredString(map, AgentTools.BINDING_KEY);
-			String code = AgentTools.requiredString(map, AgentTools.OP_KEY);
+			Map<String, Object> map = term(term, AgentToolNames.FILTER_KEY);
+			AgentTools.refuseOtherArguments(map, AgentToolNames.BINDING_KEY, AgentToolNames.OP_KEY, AgentToolNames.VALUE_KEY);
+			String binding = AgentTools.requiredString(map, AgentToolNames.BINDING_KEY);
+			String code = AgentTools.requiredString(map, AgentToolNames.OP_KEY);
 			FilterOp op = FilterOp.of(code);
 			if (op == null) {
 				throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "There is no filter operator " + code);
 			}
 			Column column = column(columns, binding, true);
-			Object value = map.get(AgentTools.VALUE_KEY);
-			LocalDate day = day(column, op, value);
+			Object value = map.get(AgentToolNames.VALUE_KEY);
+			Attribute attribute = column.attribute();
+			AttributeType type = (attribute == null) ? null : attribute.getAttributeType();
+			LocalDate day = day(type, op, value);
 			if (day != null) {
-				addDay(model, modelFilter, column, op, day);
+				addDay(model, modelFilter, column.key(), type == AttributeType.timestamp, op, day);
 			}
 			else if (op == FilterOp.NOT_EQUALS) {
 				addNullOrNotEquals(model, modelFilter, column, binding, value);
@@ -596,14 +597,12 @@ final class AgentQuery {
 	 * Returns the day a term compares a date-time or timestamp column with: its value when that is a date
 	 * ({@code yyyy-MM-dd}) and its operator a comparison the browsers make by the day (BizUtil.dayCriteria).
 	 *
-	 * @param column the filterable column the term names; never {@code null}
+	 * @param type the type of the column's attribute, or {@code null} for a column with none
 	 * @param op the term's operator; never {@code null}
 	 * @param json the term's value, as the agent sent it, or {@code null}
 	 * @return the day, or {@code null} if the term does not compare with a day
 	 */
-	private static @Nullable LocalDate day(@Nonnull Column column, @Nonnull FilterOp op, @Nullable Object json) {
-		Attribute attribute = column.attribute();
-		AttributeType type = (attribute == null) ? null : attribute.getAttributeType();
+	private static @Nullable LocalDate day(@Nullable AttributeType type, @Nonnull FilterOp op, @Nullable Object json) {
 		if (((type != AttributeType.dateTime) && (type != AttributeType.timestamp)) || (! (json instanceof String text))) {
 			return null;
 		}
@@ -628,17 +627,18 @@ final class AgentQuery {
 	 *
 	 * @param model the list, for the OR's own filters; never {@code null}
 	 * @param filter the list's filter; never {@code null}
-	 * @param column the filterable date-time or timestamp column the term names; never {@code null}
+	 * @param binding the binding of the filterable date-time or timestamp column the term names; never {@code null}
+	 * @param timestamp whether the column is a timestamp rather than a date-time
 	 * @param op a comparison {@link #day} answers a day for; never {@code null}
 	 * @param day the day; never {@code null}
+	 * @throws AgentRefusal {@value AgentRefusal#BAD_REQUEST} for {@code notEquals} on a list that makes no new filter
 	 */
 	private static void addDay(@Nonnull ListModel<Bean> model,
 								@Nonnull Filter filter,
-								@Nonnull Column column,
+								@Nonnull String binding,
+								boolean timestamp,
 								@Nonnull FilterOp op,
 								@Nonnull LocalDate day) {
-		String binding = column.key();
-		boolean timestamp = (Objects.requireNonNull(column.attribute()).getAttributeType() == AttributeType.timestamp);
 		LocalDateTime start = day.atStartOfDay();
 		LocalDateTime next = day.plusDays(1).atStartOfDay();
 		switch (op) {
@@ -647,11 +647,11 @@ final class AgentQuery {
 				addBefore(filter, binding, timestamp, next);
 			}
 			case NOT_EQUALS -> {
-				Filter before = Objects.requireNonNull(model.newFilter(), NO_NEW_FILTER);
+				Filter before = newFilter(model);
 				addBefore(before, binding, timestamp, start);
-				Filter after = Objects.requireNonNull(model.newFilter(), NO_NEW_FILTER);
+				Filter after = newFilter(model);
 				addAtOrAfter(after, binding, timestamp, next);
-				Filter outside = Objects.requireNonNull(model.newFilter(), NO_NEW_FILTER);
+				Filter outside = newFilter(model);
 				outside.addNull(binding);
 				outside.addOr(before);
 				outside.addOr(after);
@@ -676,12 +676,7 @@ final class AgentQuery {
 									@Nonnull String binding,
 									boolean timestamp,
 									@Nonnull LocalDateTime moment) {
-		if (timestamp) {
-			filter.addLessThan(binding, new Timestamp(moment));
-		}
-		else {
-			filter.addLessThan(binding, new DateTime(moment));
-		}
+		filter.addLessThan(binding, timestamp ? new Timestamp(moment) : new DateTime(moment));
 	}
 
 	/**
@@ -696,12 +691,7 @@ final class AgentQuery {
 										@Nonnull String binding,
 										boolean timestamp,
 										@Nonnull LocalDateTime moment) {
-		if (timestamp) {
-			filter.addGreaterThanOrEqualTo(binding, new Timestamp(moment));
-		}
-		else {
-			filter.addGreaterThanOrEqualTo(binding, new DateTime(moment));
-		}
+		filter.addGreaterThanOrEqualTo(binding, timestamp ? new Timestamp(moment) : new DateTime(moment));
 	}
 
 	/**
@@ -714,19 +704,36 @@ final class AgentQuery {
 	 * @param column the filterable column the term names; never {@code null}
 	 * @param binding the column's binding; never {@code null}
 	 * @param json the term's value, as the agent sent it, or {@code null}
-	 * @throws AgentRefusal as {@link #addTerm} does
+	 * @throws AgentRefusal as {@link #addTerm} does, and {@value AgentRefusal#BAD_REQUEST} for a list that makes no new
+	 * 			filter
 	 */
 	private static void addNullOrNotEquals(@Nonnull ListModel<Bean> model,
 											@Nonnull Filter filter,
 											@Nonnull Column column,
 											@Nonnull String binding,
 											@Nullable Object json) {
-		Filter notEquals = Objects.requireNonNull(model.newFilter(), NO_NEW_FILTER);
+		Filter notEquals = newFilter(model);
 		addTerm(notEquals, column, binding, FilterOp.NOT_EQUALS, json);
-		Filter nullOr = Objects.requireNonNull(model.newFilter(), NO_NEW_FILTER);
+		Filter nullOr = newFilter(model);
 		nullOr.addNull(filterBinding(column.attribute(), binding));
 		nullOr.addOr(notEquals);
 		filter.addAnd(nullOr);
+	}
+
+	/**
+	 * Makes a new filter of a list, for the terms a {@code notEquals} ORs: a list whose model gives none cannot be
+	 * filtered so.
+	 *
+	 * @param model the list; never {@code null}
+	 * @return the new filter; never {@code null}
+	 * @throws AgentRefusal {@value AgentRefusal#BAD_REQUEST} if the model makes no new filter
+	 */
+	private static @Nonnull Filter newFilter(@Nonnull ListModel<Bean> model) {
+		Filter result = model.newFilter();
+		if (result == null) {
+			throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "This list cannot be filtered by notEquals");
+		}
+		return result;
 	}
 
 	/**
@@ -793,7 +800,7 @@ final class AgentQuery {
 	}
 
 	/**
-	 * Decodes the values of an {@code in} condition: a JSON array of 1 to {@value AgentTools#MAX_IN_VALUES} values.
+	 * Decodes the values of an {@code in} condition: a JSON array of 1 to {@value AgentToolNames#MAX_IN_VALUES} values.
 	 *
 	 * @param attribute the column's attribute, or {@code null} for an implicit attribute, which holds text
 	 * @param binding the column's binding, for a refusal's message; never {@code null}
@@ -803,8 +810,8 @@ final class AgentQuery {
 	 * 			{@value AgentRefusal#TYPE_MISMATCH} for a value of the wrong type
 	 */
 	private static @Nonnull Object[] values(@Nullable Attribute attribute, @Nonnull String binding, @Nullable Object json) {
-		if (! ((json instanceof List<?> list) && (! list.isEmpty()) && (list.size() <= AgentTools.MAX_IN_VALUES))) {
-			throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "The operator in takes an array of 1 to " + AgentTools.MAX_IN_VALUES + " values");
+		if (! ((json instanceof List<?> list) && (! list.isEmpty()) && (list.size() <= AgentToolNames.MAX_IN_VALUES))) {
+			throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "The operator in takes an array of 1 to " + AgentToolNames.MAX_IN_VALUES + " values");
 		}
 		Object[] result = new Object[list.size()];
 		for (int i = 0; i < result.length; i++) {
@@ -911,7 +918,7 @@ final class AgentQuery {
 	 * @param columns the list's columns as the agent sees them; never {@code null}
 	 * @param sort the {@code sort} argument: a JSON array of terms, or {@code null} for the list's own order
 	 * @return the sort parameters, or {@code null} for none
-	 * @throws AgentRefusal {@value AgentRefusal#BAD_REQUEST} for more than {@value AgentTools#MAX_SORT_TERMS} terms, or
+	 * @throws AgentRefusal {@value AgentRefusal#BAD_REQUEST} for more than {@value AgentToolNames#MAX_SORT_TERMS} terms, or
 	 * 			a term that is malformed or does not name a sortable column
 	 */
 	static @Nullable SortParameter[] sorts(@Nonnull List<Column> columns, @Nullable Object sort) {
@@ -924,15 +931,15 @@ final class AgentQuery {
 		if (terms.isEmpty()) {
 			return null;
 		}
-		if (terms.size() > AgentTools.MAX_SORT_TERMS) {
-			throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "A sort takes at most " + AgentTools.MAX_SORT_TERMS + " terms");
+		if (terms.size() > AgentToolNames.MAX_SORT_TERMS) {
+			throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "A sort takes at most " + AgentToolNames.MAX_SORT_TERMS + " terms");
 		}
 		SortParameter[] result = new SortParameter[terms.size()];
 		for (int i = 0; i < result.length; i++) {
-			Map<String, Object> map = term(terms.get(i), AgentTools.SORT_KEY);
-			AgentTools.refuseOtherArguments(map, AgentTools.BINDING_KEY, AgentTools.DIRECTION_KEY);
-			String binding = AgentTools.requiredString(map, AgentTools.BINDING_KEY);
-			String direction = AgentTools.optionalString(map, AgentTools.DIRECTION_KEY);
+			Map<String, Object> map = term(terms.get(i), AgentToolNames.SORT_KEY);
+			AgentTools.refuseOtherArguments(map, AgentToolNames.BINDING_KEY, AgentToolNames.DIRECTION_KEY);
+			String binding = AgentTools.requiredString(map, AgentToolNames.BINDING_KEY);
+			String direction = AgentTools.optionalString(map, AgentToolNames.DIRECTION_KEY);
 			Column column = column(columns, binding, false);
 			SortParameter parameter = new SortParameterImpl();
 			parameter.setBy(column.key());
@@ -1009,7 +1016,7 @@ final class AgentQuery {
 		if (bizKey) {
 			AgentDiscovery.putIfNotNull(result, Bean.BIZ_KEY, Binder.get(bean, Bean.BIZ_KEY));
 		}
-		result.put(AgentTools.VALUES_KEY, values(bean, columns));
+		result.put(AgentToolNames.VALUES_KEY, values(bean, columns));
 		return result;
 	}
 

@@ -18,14 +18,14 @@ import java.util.Set;
  * answers against it: {@code type} (object, array, string, integer, number, boolean or null, or a list of them for a
  * value of any of those types), {@code properties},
  * {@code required}, {@code additionalProperties}, {@code items}, {@code enum}, {@code minimum}, {@code maximum},
- * {@code minLength}, {@code maxLength} and {@code maxItems}. An empty schema allows anything. Any other keyword fails
+ * {@code minLength}, {@code maxLength}, {@code maxItems} and {@code description} (text). An empty schema allows anything. Any other keyword fails
  * the check, so that a schema cannot use more than this checks.
  */
 public final class AgentSchemas {
 	/** The keywords a tool's schema may use. */
 	private static final Set<String> KEYWORDS = Set.of("type", "properties", "required", "additionalProperties", "items",
 														"enum", "minimum", "maximum", "minLength", "maxLength",
-														"maxItems");
+														"maxItems", "description");
 	/** The types a tool's schema may name. */
 	private static final Set<String> TYPES = Set.of("object", "array", "string", "integer", "number", "boolean", "null");
 
@@ -73,6 +73,10 @@ public final class AgentSchemas {
 		Object values = schema.get("enum");
 		if (values != null) {
 			assertFalse(assertInstanceOf(List.class, values, path).isEmpty(), path + ": an empty enum");
+		}
+		Object description = schema.get("description");
+		if (description != null) {
+			assertInstanceOf(String.class, description, path + ".description");
 		}
 		for (String bound : List.of("minimum", "maximum", "minLength", "maxLength", "maxItems")) {
 			Object value = schema.get(bound);
