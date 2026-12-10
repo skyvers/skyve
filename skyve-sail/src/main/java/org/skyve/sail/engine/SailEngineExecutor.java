@@ -304,6 +304,8 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	private static final String DISPLAY = "display";
 	/** A field's disabled state. */
 	private static final String DISABLED = "disabled";
+	/** The word a check's reason uses for a widget or an action that is not disabled. */
+	private static final String ENABLED = "enabled";
 	/** Whether the record an observation shows has been created, as against new. */
 	private static final String CREATED = "created";
 	/** The argument that says the user confirmed. */
@@ -3872,7 +3874,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		if ((entry != null) && (enabled != null)) {
 			check(disabled != enabled.booleanValue(),
 					() -> String.format("expected the action %s to be %s but it is %s",
-											actionName, enabled.booleanValue() ? "enabled" : DISABLED, disabled ? DISABLED : "enabled"));
+											actionName, enabled.booleanValue() ? ENABLED : DISABLED, disabled ? DISABLED : ENABLED));
 		}
 	}
 
@@ -4123,7 +4125,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 			boolean disabled = Boolean.TRUE.equals(field.get(DISABLED));
 			boolean enabledExpected = enabled.booleanValue();
 			check(disabled != enabledExpected,
-					() -> String.format("expected [%s] to be %s but it is %s", binding, enabledExpected ? "enabled" : DISABLED, disabled ? DISABLED : "enabled"));
+					() -> String.format("expected [%s] to be %s but it is %s", binding, enabledExpected ? ENABLED : DISABLED, disabled ? DISABLED : ENABLED));
 		}
 	}
 
