@@ -681,7 +681,8 @@ class ActionAvailabilityTest {
 	 * A trigger the view shows but disables offers its action disabled: a toolbar action in the action panel that is
 	 * visible but disabled, and a button whose container and action are visible but either is disabled. An enabled
 	 * trigger of the action's class anywhere offers it enabled, a link never offers it disabled, a hidden trigger or an
-	 * action out of the action panel with no button offers nothing, and a frame action follows its frame. Whether
+	 * action out of the action panel with no button offers nothing, and a frame action (OK, Cancel, ZoomOut, Remove)
+	 * follows its frame. Whether
 	 * {@code check} passes is unchanged: only an enabled trigger counts.
 	 */
 	@Test
@@ -720,6 +721,13 @@ class ActionAvailabilityTest {
 		ok.setXmlDisabledCondition("toolDisabled");
 		ok.setXmlInvisibleCondition("toolHidden");
 		view.putAction(ok);
+		for (ImplicitActionName frameAction : new ImplicitActionName[] {ImplicitActionName.Cancel, ImplicitActionName.ZoomOut, ImplicitActionName.Remove}) {
+			ActionImpl action = new ActionImpl();
+			action.setImplicitName(frameAction);
+			action.setXmlDisabledCondition("toolDisabled");
+			action.setXmlInvisibleCondition("toolHidden");
+			view.putAction(action);
+		}
 		Form form = new Form();
 		form.setXmlDisabledCondition("formDisabled");
 		form.setXmlInvisibleCondition("formHidden");
@@ -744,6 +752,10 @@ class ActionAvailabilityTest {
 								offerCases("Save", toolbarOffer, t -> offer(view, t, ImplicitActionName.Save), conditions),
 								offerCases("OK at the root", toolbarOffer, t -> frameOffer(view, t, ImplicitActionName.OK, false), conditions),
 								offerCases("OK zoomed in", t -> Offer.NONE, t -> frameOffer(view, t, ImplicitActionName.OK, true), conditions),
+								offerCases("Cancel at the root", toolbarOffer, t -> frameOffer(view, t, ImplicitActionName.Cancel, false), conditions),
+								offerCases("ZoomOut zoomed in", toolbarOffer, t -> frameOffer(view, t, ImplicitActionName.ZoomOut, true), conditions),
+								offerCases("ZoomOut at the root", t -> Offer.NONE, t -> frameOffer(view, t, ImplicitActionName.ZoomOut, false), conditions),
+								offerCases("Remove zoomed in", toolbarOffer, t -> frameOffer(view, t, ImplicitActionName.Remove, true), conditions),
 								cases("check of a disabled button",
 										t -> (! is(t, "formHidden")) && (! is(t, "btnHidden")) && (! is(t, "formDisabled")) && (! is(t, "btnDisabled")),
 										t -> passes(view, t, "BtnClass"),

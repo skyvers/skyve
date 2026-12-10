@@ -30,9 +30,15 @@ import org.skyve.impl.metadata.view.ViewGuard.Refusal;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.metadata.repository.ProvidedRepository;
+import org.skyve.metadata.user.DocumentPermission;
+import org.skyve.metadata.user.User;
 
 import modules.kitchensink.ActionsFixture.actions.RunFromToolbar;
 import modules.kitchensink.domain.ActionsFixture;
+import modules.kitchensink.domain.ActionsFixtureRow;
+import modules.kitchensink.domain.AgentFrameFixture;
+import modules.kitchensink.domain.AgentFrameFixtureRow;
+import modules.kitchensink.domain.AgentGridFixture;
 import modules.test.AbstractSkyveTest;
 
 /**
@@ -52,6 +58,52 @@ class AgentDisabledActionsH2Test extends AbstractSkyveTest {
 	private static final String RUN_SHARED = "RunShared";
 	private static final String DISABLED = Refusal.DISABLED.getCode();
 	private static final String DISABLED_KEY = AgentTools.DISABLED_KEY;
+
+	private static final String NEVER_ACTION = "NeverAction";
+	/** A frame fixture row's view whose ZoomOut is disabled. */
+	private static final String FRAME_ROW_VIEW = """
+			<form>
+				<column />
+				<row>
+					<item>
+						<textField binding="name" />
+					</item>
+				</row>
+			</form>
+			<actions>
+				<zoomOut disabled="true" />
+				<remove />
+			</actions>
+			""";
+	/** An actions fixture view whose Cancel is disabled. */
+	private static final String CANCEL_DISABLED_VIEW = """
+			<form>
+				<column />
+				<row>
+					<item>
+						<textField binding="outcome" />
+					</item>
+				</row>
+			</form>
+			<actions>
+				<ok />
+				<cancel disabled="true" />
+			</actions>
+			""";
+	/** An agent grid fixture view whose Never Action, tagged never, is disabled. */
+	private static final String NEVER_DISABLED_VIEW = """
+			<form>
+				<column />
+				<row>
+					<item>
+						<textField binding="name" />
+					</item>
+				</row>
+			</form>
+			<actions>
+				<action className="NeverAction" displayName="Never Action" disabled="true" />
+			</actions>
+			""";
 
 	private boolean originalAccessControl;
 	private boolean addedAgentRole;
@@ -186,6 +238,87 @@ class AgentDisabledActionsH2Test extends AbstractSkyveTest {
 					() -> assertFalse(actions(disabled).contains("RunFromEvent"), actions(disabled).toString()),
 					() -> assertRefused(hidden, AgentRefusal.ACTION_NOT_OFFERED),
 					() -> assertRefused(evented, AgentRefusal.ACTION_NOT_OFFERED));
+	}
+
+	/**
+	 * As the browsers show no trigger for an action the user's role may not run, the observation leaves it out, enabled
+	 * or disabled: a user who may create and read the fixture but not update or delete it, or run its actions, is
+	 * offered Save, OK and Cancel only. Running a custom action or Delete is refused {@code security}, not
+	 * {@code disabled}, even while the view disables it, as no condition would ever let the user run it.
+	 */
+	@Test
+	void anActionTheUserMayNotRunIsNotListedAndIsRefusedForSecurity() {
+		AgentConversationClient limited = new AgentConversationClient(u, AgentFixtures.agentUser(AGENT_USER));
+		User user = limited.principal().user();
+		AgentFixtures.permit(user, ACTIONS_FIXTURE, DocumentPermission.CR__D);
+		AgentFixtures.permit(user, ActionsFixtureRow.DOCUMENT_NAME, DocumentPermission.CR__D);
+		String conversation = limited.conversation(ACTIONS_FIXTURE);
+		Map<String, Object> opened = ok(limited.observe(conversation));
+		limited.setOk(conversation, ActionsFixture.disableToolbarActionPropertyName, Boolean.TRUE);
+		Map<String, Object> disabled = ok(limited.set(conversation, ActionsFixture.disableDeletePropertyName, Boolean.TRUE));
+		AgentAnswer toolbar = limited.action(conversation, RUN_FROM_TOOLBAR);
+		AgentAnswer delete = limited.call(AgentTools.DELETE, args(conversation, AgentTools.CONFIRMED_KEY, Boolean.TRUE));
+
+		assertAll(() -> assertEquals(List.of("Save", "OK", "Cancel"), actions(opened)),
+					() -> assertEquals(List.of("Save", "OK", "Cancel"), actions(disabled)),
+					() -> assertRefused(toolbar, AgentRefusal.SECURITY),
+					() -> assertRefused(delete, AgentRefusal.SECURITY));
+	}
+
+	/**
+	 * A ZoomOut the zoomed-in view disables is listed disabled and refused {@code disabled}, before the person is asked
+	 * about the row's edited handler, and the row stays zoomed into. Cancel is never listed disabled, as it always runs:
+	 * a view whose Cancel is disabled still lists it enabled, and cancelling ends the conversation.
+	 */
+	@Test
+	void aDisabledZoomOutIsRefusedAndCancelIsNeverListedDisabled() {
+		ProvidedRepository repository = AgentFixtures.spyRepository();
+		try {
+			AgentFixtures.substituteView(c, AgentConversationClient.KITCHEN_SINK, AgentFrameFixtureRow.DOCUMENT_NAME, FRAME_ROW_VIEW);
+			AgentFixtures.substituteView(c, AgentConversationClient.KITCHEN_SINK, ACTIONS_FIXTURE, CANCEL_DISABLED_VIEW);
+			String fixture = client.conversation(AgentFrameFixture.DOCUMENT_NAME);
+			String zoomed = AgentConversationClient.c(ok(client.call(AgentTools.ADD, args(fixture, AgentTools.BINDING_KEY, AgentFrameFixture.rowsPropertyName))));
+			Map<String, Object> inRow = ok(client.observe(zoomed));
+			AgentAnswer zoomOut = client.call(AgentTools.ZOOM_OUT, args(zoomed));
+			Map<String, Object> stillInRow = ok(client.observe(zoomed));
+			String actionsFixture = client.conversation(ACTIONS_FIXTURE);
+			Map<String, Object> cancelShown = ok(client.observe(actionsFixture));
+			Map<String, Object> cancelled = ok(client.call(AgentTools.CANCEL, args(actionsFixture)));
+
+			assertAll(() -> assertEquals(Boolean.TRUE, entry(inRow, "ZoomOut").get(DISABLED_KEY)),
+						() -> assertRefused(zoomOut, DISABLED),
+						() -> assertEquals("ZoomOut is disabled", zoomOut.message()),
+						() -> assertNull(zoomOut.confirmation(), "the person is not asked"),
+						() -> assertNotNull(action(stillInRow, "ZoomOut"), "still zoomed in: " + actions(stillInRow)),
+						() -> assertNull(entry(cancelShown, "Cancel").get(DISABLED_KEY)),
+						() -> assertEquals(Boolean.TRUE, cancelled.get(AgentTools.CANCELLED_KEY)));
+		}
+		finally {
+			ProvidedRepositoryFactory.set(repository);
+		}
+	}
+
+	/**
+	 * A {@code never} action the view also disables is listed with both, and refused {@code notForAgents}, which comes
+	 * before {@code disabled}.
+	 */
+	@Test
+	void aNeverActionThatIsAlsoDisabledIsRefusedAsNeverFirst() {
+		ProvidedRepository repository = AgentFixtures.spyRepository();
+		try {
+			AgentFixtures.substituteView(c, AgentConversationClient.KITCHEN_SINK, AgentGridFixture.DOCUMENT_NAME, NEVER_DISABLED_VIEW);
+			String conversation = client.conversation(AgentGridFixture.DOCUMENT_NAME);
+			Map<String, Object> opened = ok(client.observe(conversation));
+			AgentAnswer refused = client.action(conversation, NEVER_ACTION);
+
+			assertAll(() -> assertEquals(Map.of(AgentTools.NAME_KEY, NEVER_ACTION, AgentTools.LABEL_KEY, "Never Action",
+												AgentTools.POLICY_KEY, "never", DISABLED_KEY, Boolean.TRUE),
+												entry(opened, NEVER_ACTION)),
+						() -> assertRefused(refused, AgentRefusal.NOT_FOR_AGENTS));
+		}
+		finally {
+			ProvidedRepositoryFactory.set(repository);
+		}
 	}
 
 	/**

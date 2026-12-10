@@ -172,6 +172,25 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 		assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED), run.outcomes(), run.table());
 	}
 
+	/**
+	 * A disabled action shows no confirmation, as a browser cannot press it: a step on the disabled Delete (which always
+	 * has confirmation text) is called and refused {@code disabled}, whether it confirms or declines, and records no
+	 * view confirmation.
+	 */
+	@Test
+	void aDisabledActionsConfirmationIsNotShown() {
+		String disabled = ACTIONS + "<dataEnter binding=\"disableDelete\" value=\"true\" />";
+		EngineRun run = engineString("disabled confirmation", signedInteractions("desktop", disabled + "<delete confirm=\"false\" />",
+																					disabled + "<delete />"));
+		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.FAILED,
+												Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.FAILED),
+										run.outcomes(), run.table()),
+					reasonHas(run, 3, "Delete is disabled"),
+					reasonHas(run, 7, "Delete is disabled"),
+					() -> assertEquals(List.of(), run.steps().get(3).holds(), run.table()),
+					() -> assertEquals(List.of(), run.steps().get(7).holds(), run.table()));
+	}
+
 	@Test
 	void testMessageChecksTheMessagesOfTheStepBefore() {
 		String refusedSave = LOOKUP_VALUE + "<save testSuccess=\"false\" />";

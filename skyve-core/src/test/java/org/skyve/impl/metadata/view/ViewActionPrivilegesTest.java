@@ -133,6 +133,43 @@ class ViewActionPrivilegesTest {
 	}
 
 	/**
+	 * The built-in overload, which takes no action, decides every built-in action that names no class as the
+	 * four-argument rule does, for a user with each single privilege and one with none; a class-based one is refused,
+	 * as only its class decides it.
+	 */
+	@Test
+	void theBuiltInRuleMatchesTheActionRuleAndRefusesAClassBasedAction() {
+		ActionImpl action = new ActionImpl();
+		action.setName(CLASS_NAME);
+		action.setResourceName(CLASS_NAME);
+		Set<ImplicitActionName> classBased = EnumSet.of(ImplicitActionName.BizExport,
+															ImplicitActionName.BizImport,
+															ImplicitActionName.Download,
+															ImplicitActionName.Upload);
+		List<User> users = new ArrayList<>();
+		for (Privilege privilege : Privilege.values()) {
+			users.add(userWith(privilege));
+		}
+		users.add(mock(User.class));
+		List<Executable> checks = new ArrayList<>();
+		for (ImplicitActionName name : ImplicitActionName.values()) {
+			if (classBased.contains(name)) {
+				checks.add(() -> assertEquals(name + " is decided by its class: pass the action",
+												assertThrows(IllegalArgumentException.class,
+																() -> ViewActionPrivileges.permitted(users.get(0), document, name)).getMessage()));
+			}
+			else {
+				for (User user : users) {
+					checks.add(() -> assertEquals(Boolean.valueOf(ViewActionPrivileges.permitted(user, document, name, action)),
+													Boolean.valueOf(ViewActionPrivileges.permitted(user, document, name)),
+													name.toString()));
+				}
+			}
+		}
+		assertAll(checks);
+	}
+
+	/**
 	 * Returns a user with one privilege on the test document only.
 	 *
 	 * @param privilege the privilege
