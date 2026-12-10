@@ -1,5 +1,6 @@
 package org.skyve.impl.dialog;
 
+import java.io.Serializable;
 import java.util.List;
 
 import org.skyve.dialog.Question;
@@ -26,6 +27,8 @@ import jakarta.servlet.http.HttpServletRequest;
  * a response with status {@value #QUESTION_RESPONSE_STATUS}.</li>
  * <li>The client resends the request with the answers given so far in the {@value #ANSWERS_PARAMETER_NAME}
  * parameter, as a JSON array of {@code {"id": "...", "code": "OK"}} objects.</li>
+ * <li>A caller that keeps the answers itself, rather than a client resending them, sets them on the request before
+ * the rerun ({@link #setAnswers(List)}), as the agent engine does; the parameter is then not read.</li>
  * </ul>
  *
  * <p>Threading: <em>thread-safe</em>. This class holds no state; it reads and marks the request bound to the
@@ -43,6 +46,12 @@ public final class DialogsProtocol {
 	public static final String ASKABLE_ATTRIBUTE_NAME = "skyve.dialogs.askable";
 
 	/**
+	 * The request attribute holding the request's answers as an {@link Answer} array: parsed from the
+	 * {@value #ANSWERS_PARAMETER_NAME} parameter on the first question, or set by {@link #setAnswers(List)}.
+	 */
+	public static final String ANSWERS_ATTRIBUTE_NAME = "skyve.dialogs.answers";
+
+	/**
 	 * The status of a SmartClient response that asks a question. Clients treat it as a failure because it is
 	 * negative, and it is outside SmartClient's own error codes.
 	 */
@@ -50,6 +59,39 @@ public final class DialogsProtocol {
 
 	private DialogsProtocol() {
 		// no instances
+	}
+
+	/**
+	 * One answer: the id of the question and the code of the chosen button, as a client sends it in the
+	 * {@value #ANSWERS_PARAMETER_NAME} parameter.
+	 *
+	 * <p>Threading: immutable.
+	 *
+	 * @param id	The question id; {@code null} only in malformed input.
+	 * @param code	The button code; {@code null} only in malformed input.
+	 */
+	public record Answer(@Nullable String id, @Nullable String code) implements Serializable {
+		// nothing to see here
+	}
+
+	/**
+	 * Sets the answers given so far on the current HTTP request, if there is one, in place of any the
+	 * {@value #ANSWERS_PARAMETER_NAME} parameter holds, for a caller that reruns a request with answers it keeps
+	 * itself. An empty list asks every question afresh.
+	 *
+	 * @param answers	The answers, in the order they were given; each with its id and code.
+	 * @throws IllegalArgumentException	if an answer has no id or no code.
+	 */
+	public static void setAnswers(@Nonnull List<Answer> answers) {
+		for (Answer answer : answers) {
+			if ((answer.id() == null) || (answer.code() == null)) {
+				throw new IllegalArgumentException("An answer needs its id and code");
+			}
+		}
+		HttpServletRequestResponse requestResponse = WebContainer.getHttpServletRequestResponse();
+		if (requestResponse != null) {
+			requestResponse.getRequest().setAttribute(ANSWERS_ATTRIBUTE_NAME, answers.toArray(new Answer[answers.size()]));
+		}
 	}
 
 	/**

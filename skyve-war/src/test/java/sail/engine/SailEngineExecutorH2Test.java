@@ -51,6 +51,8 @@ class SailEngineExecutorH2Test extends AbstractEngineSail {
 	private static final String LOGIN = "<login user=\"admin\" password=\"admin\" />";
 	/** The step that opens a new grid fixture, whose HumanAction is held for a person. */
 	private static final String NEW_GRID_FIXTURE = "<navigateEdit module=\"kitchensink\" document=\"AgentGridFixture\" />";
+	/** The step that opens a new dialogs fixture, whose actions ask. */
+	private static final String NEW_DIALOGS_FIXTURE = "<navigateEdit module=\"kitchensink\" document=\"DialogsFixture\" />";
 	/** The step that opens a new claim. */
 	private static final String NEW_CLAIM = "<navigateEdit module=\"kitchensink\" document=\"AgentFixture\" />";
 
@@ -266,15 +268,39 @@ class SailEngineExecutorH2Test extends AbstractEngineSail {
 					() -> assertTrue(holds(run, 5).get(0).endsWith(": confirmed"), run.table()));
 	}
 
+	/**
+	 * A question is answered OK or Yes as the person would answer it, and declined with Cancel or No: Ask Once's Cancel
+	 * ends the call with nothing run (sent as the form's decline), and Ask Yes or No's No goes on; each is recorded.
+	 */
+	@Test
+	void aQuestionIsAnsweredOkAndItsCancelRunsNothingWhileItsNoGoesOn() {
+		EngineRun run = engineString("questions", automation(TestStrategy.Assert,
+																LOGIN,
+																NEW_DIALOGS_FIXTURE,
+																"<action name=\"AskOnce\" confirm=\"false\" />",
+																"<action name=\"AskYesNo\" confirm=\"false\" />",
+																"<testValue binding=\"outcome\" value=\"Yes or No answered No\" />",
+																"<action name=\"AskOnce\" />",
+																"<testValue binding=\"outcome\" value=\"Ask once answered OK\" />"));
+		assertAll(() -> assertNull(run.failure(), run.table()),
+					() -> assertEquals(List.of(), run.steps(Outcome.FAILED), run.table()),
+					() -> assertEquals(1, holds(run, 2).size(), run.table()),
+					() -> assertTrue(holds(run, 2).get(0).startsWith("question held by action on "), run.table()),
+					() -> assertTrue(holds(run, 2).get(0).endsWith(": declined"), run.table()),
+					() -> assertTrue(holds(run, 3).get(0).endsWith(": declined"), run.table()),
+					() -> assertEquals(1, holds(run, 5).size(), run.table()),
+					() -> assertTrue(holds(run, 5).get(0).endsWith(": confirmed"), run.table()));
+	}
+
 	@Test
 	void aStepThatDeclinesButMeetsNoConfirmationFails() {
 		EngineRun action = engineString("not held", automation(TestStrategy.Assert, LOGIN, NEW_GRID_FIXTURE, "<action name=\"NoteSelection\" confirm=\"false\" />"));
 		EngineRun save = engineString("not held", automation(TestStrategy.Assert, LOGIN, NEW_GRID_FIXTURE, "<save confirm=\"false\" />"));
 		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.FAILED), outcomes(action), action.table()),
-					() -> assertTrue(reason(action, 2).startsWith("IllegalStateException: Nothing was held for <action/> to decline: "), reason(action, 2)),
+					() -> assertTrue(reason(action, 2).startsWith("IllegalStateException: Nothing was held or asked for <action/> to decline: "), reason(action, 2)),
 					() -> assertEquals(List.of(), holds(action, 2), action.table()),
 					() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.FAILED), outcomes(save), save.table()),
-					() -> assertTrue(reason(save, 2).startsWith("IllegalStateException: Nothing was held for <save/> to decline: "), reason(save, 2)));
+					() -> assertTrue(reason(save, 2).startsWith("IllegalStateException: Nothing was held or asked for <save/> to decline: "), reason(save, 2)));
 	}
 
 	@Test

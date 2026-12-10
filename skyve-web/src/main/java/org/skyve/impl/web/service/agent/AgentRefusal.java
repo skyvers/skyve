@@ -59,7 +59,8 @@ public final class AgentRefusal extends RuntimeException {
 	public static final String HUMAN_CONFIRMATION_REQUIRED = AgentAnswer.HUMAN_CONFIRMATION_REQUIRED;
 	/**
 	 * The code of a confirmation that is unknown, used, expired, not the principal's, or for another operation: another
-	 * tool, other arguments, or a conversation changed since the person was asked.
+	 * tool, other arguments, or a conversation changed since the person was asked; and of an answer to a question that
+	 * is not the conversation's pending one, in the same ways.
 	 */
 	public static final String CONFIRMATION_EXPIRED = "confirmationExpired";
 	/** The code of a save, ok or delete called while zoomed in below the record: zoom out first. */
@@ -68,6 +69,11 @@ public final class AgentRefusal extends RuntimeException {
 	public static final String NOT_ZOOMED_IN = "notZoomedIn";
 	/** The code of an action whose agent policy is {@code never}: no agent may run it, confirmed or not. */
 	public static final String NOT_FOR_AGENTS = "notForAgents";
+	/**
+	 * The code of a call that asked a question, which waits for its answer, and of a call that would change the
+	 * conversation while a question waits: {@value #PENDING_QUESTION_KEY} and {@value #ASKED_KEY} in the detail.
+	 */
+	public static final String QUESTION_PENDING = "questionPending";
 
 	/** The detail key of {@value #INVALID}'s messages, as plain text. */
 	public static final String MESSAGES_KEY = "messages";
@@ -75,6 +81,13 @@ public final class AgentRefusal extends RuntimeException {
 	public static final String ACTION_KEY = "action";
 	/** The detail key of {@value #CONFIRMATION_REQUIRED}'s confirmation text, as plain text. */
 	public static final String CONFIRM_KEY = "confirm";
+	/** The detail key of {@value #QUESTION_PENDING}'s question, as the observation shows it. */
+	public static final String PENDING_QUESTION_KEY = "pendingQuestion";
+	/**
+	 * The detail key of whether the call refused {@value #QUESTION_PENDING} asked the question itself ({@code true}),
+	 * or was refused because an earlier call's question waits ({@code false}).
+	 */
+	public static final String ASKED_KEY = "asked";
 
 	/** The reason code, one of the constants of this class. */
 	private final @Nonnull String code;

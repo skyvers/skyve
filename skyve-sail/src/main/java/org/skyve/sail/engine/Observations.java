@@ -70,6 +70,16 @@ final class Observations {
 	static final String DOCUMENT = "document";
 	/** The key of the module of an observation. */
 	static final String MODULE = "module";
+	/** The key of a pending question's id. */
+	static final String ID = "id";
+	/** The key of a pending question's title: the record it is about. */
+	static final String TITLE = "title";
+	/** The key of a pending question's message. */
+	static final String MESSAGE = "message";
+	/** The key of a pending question's buttons' codes. */
+	static final String BUTTONS = "buttons";
+	/** The key of a pending question's codes of the buttons that end the call. */
+	static final String ABORTS = "aborts";
 	/** The keys of a row's description: a grid row's {@value #DESCRIPTION}, or a query row's {@value #BIZ_KEY}. */
 	private static final List<String> DESCRIBED_BY = List.of(DESCRIPTION, BIZ_KEY);
 

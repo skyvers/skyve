@@ -28,6 +28,7 @@ import org.skyve.domain.types.Decimal;
 import org.skyve.domain.types.OptimisticLock;
 import org.skyve.impl.agent.AgentTokens;
 import org.skyve.impl.bind.BindUtil;
+import org.skyve.impl.dialog.DialogsProtocol;
 import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.model.document.DocumentImpl;
 import org.skyve.impl.metadata.view.ActionAvailability;
@@ -55,6 +56,7 @@ import org.skyve.impl.web.WebUtil;
 import org.skyve.impl.web.service.agent.AgentQuery.Column;
 import org.skyve.impl.web.service.agent.AgentWebContext.Frame;
 import org.skyve.impl.web.service.agent.AgentWebContext.FrameKind;
+import org.skyve.impl.web.service.agent.AgentWebContext.PendingQuestion;
 import org.skyve.impl.web.service.agent.PolicyGate.Held;
 import org.skyve.impl.web.service.agent.PolicyGate.Hold;
 import org.skyve.impl.web.service.smartclient.SmartClientEditServlet;
@@ -115,6 +117,14 @@ import jakarta.annotation.Nullable;
  * confirmation. A refusal is thrown as an {@link AgentRefusal}; other failures propagate, and the
  * caller rolls back and does not keep the conversation. The frames are walked, pushed and popped by the call's
  * {@link FrameStack}, and the policy is checked and the call held by its {@link PolicyGate}.
+ *
+ * <p>Questions: {@code set}, {@code action}, {@code save}, {@code ok}, {@code delete}, {@code add}, {@code remove},
+ * {@code select} and {@code zoomOut} mark the request askable ({@link DialogsProtocol#markAskable()}), as the browsers
+ * mark the requests they can resend, so that application code they run may ask a question, which throws out of the
+ * operation for the caller to keep as a pending question. The request is unmarked once the operation's work is done,
+ * before its observation is built and before {@code postRender}, and before a list grid's record is opened (a form
+ * load), so that a question from there, or from {@code open}, fails loudly, as in the browser. The answers so far are
+ * the caller's to set on the request ({@link DialogsProtocol#setAnswers}).
  *
  * <p>Side effects: the operations that change the conversation (all but {@code observe}, {@code get},
  * {@code find} and {@code rows}) run the bizlet, interceptor and action code the browser's request would, with the audit context
@@ -253,6 +263,18 @@ final class ConversationEngine {
 	}
 
 	/**
+	 * Returns a short plain-text title of the record the call is on now (the frame's bean), as a hold names it
+	 * ({@link PolicyGate#title}): for a question the call asked, which names the record as the call had it when it
+	 * asked.
+	 *
+	 * @return the title; never {@code null}
+	 */
+	@Nonnull String title() {
+		Bean bean = frames.currentBean();
+		return gate.title(document(bean), bean);
+	}
+
+	/**
 	 * Opens a new instance of a document, or an existing one by bizId, as the conversation's bean, running the
 	 * bizlet's {@code preExecute} for New or Edit as the browser's form load does.
 	 *
@@ -352,6 +374,7 @@ final class ConversationEngine {
 	 * @throws Exception if application code fails
 	 */
 	@Nonnull Map<String, Object> set(@Nonnull List<Map.Entry<String, Object>> values) throws Exception {
+		DialogsProtocol.markAskable();
 		checkSetHandlers(values);
 		for (Map.Entry<String, Object> value : values) {
 			assign(value.getKey(), value.getValue(), true);
@@ -570,6 +593,7 @@ final class ConversationEngine {
 	 * @throws Exception if the user may not run the action or the action fails
 	 */
 	@Nonnull Map<String, Object> action(@Nonnull String className, boolean confirmed) throws Exception {
+		DialogsProtocol.markAskable();
 		Bean bean = frames.currentBean();
 		Document document = accessibleDocument(bean);
 		View view = view(document, bean);
@@ -1031,6 +1055,7 @@ final class ConversationEngine {
 	 * @throws Exception if application code fails
 	 */
 	@Nonnull Map<String, Object> add(@Nonnull String binding) throws Exception {
+		DialogsProtocol.markAskable();
 		audit(null);
 		Here here = here();
 		Bean bean = here.bean();
@@ -1109,6 +1134,8 @@ final class ConversationEngine {
 	 * @throws Exception as {@link #open(Opening)} does
 	 */
 	private @Nonnull Map<String, Object> openListed(@Nonnull Here here, @Nonnull Grid grid, @Nonnull Opening listed) throws Exception {
+		// opening a record is a form load, which cannot ask a question in either browser
+		DialogsProtocol.unmarkAskable();
 		if (! grid.isContinueConversation()) {
 			opening = listed;
 			return Map.of();
@@ -1209,6 +1236,7 @@ final class ConversationEngine {
 	 * @throws Exception if application code fails
 	 */
 	@Nonnull Map<String, Object> remove(@Nullable String binding, @Nullable String row) throws Exception {
+		DialogsProtocol.markAskable();
 		if ((binding == null) != (row == null)) {
 			throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "Give both binding and row, or neither for what is zoomed into");
 		}
@@ -1319,6 +1347,7 @@ final class ConversationEngine {
 	 * @throws Exception if application code or the list fails
 	 */
 	@Nonnull Map<String, Object> select(@Nonnull String binding, @Nonnull String row) throws Exception {
+		DialogsProtocol.markAskable();
 		audit(null);
 		Here here = here();
 		Bean bean = here.bean();
@@ -1387,6 +1416,7 @@ final class ConversationEngine {
 	 * @throws Exception if application code fails
 	 */
 	@Nonnull Map<String, Object> zoomOut() throws Exception {
+		DialogsProtocol.markAskable();
 		if (! frames.isZoomed()) {
 			throw new AgentRefusal(AgentRefusal.NOT_ZOOMED_IN, "Nothing is zoomed into: save, ok, cancel or delete the record");
 		}
@@ -2024,6 +2054,7 @@ final class ConversationEngine {
 	 * @throws Exception if the user may not save the bean, validation fails or application code fails
 	 */
 	@Nonnull Map<String, Object> save(boolean confirmed) throws Exception {
+		DialogsProtocol.markAskable();
 		return changed(persist(ImplicitActionName.Save, confirmed));
 	}
 
@@ -2039,6 +2070,7 @@ final class ConversationEngine {
 	 * @throws Exception if the user may not save the bean, validation fails or application code fails
 	 */
 	@Nonnull Map<String, Object> ok(boolean confirmed) throws Exception {
+		DialogsProtocol.markAskable();
 		Bean saved = persist(ImplicitActionName.OK, confirmed);
 		Map<String, Object> result = new LinkedHashMap<>(4);
 		result.put(AgentTools.SAVED_KEY, Boolean.TRUE);
@@ -2143,6 +2175,7 @@ final class ConversationEngine {
 	 * @throws Exception if the user may not delete the bean, it changed since it was read, or application code fails
 	 */
 	@Nonnull Map<String, Object> delete(boolean confirmed) throws Exception {
+		DialogsProtocol.markAskable();
 		frames.refuseZoomedIn(DELETE_ACTION);
 		boolean listed = ! frames.isEmpty();
 		if (listed) {
@@ -2804,12 +2837,14 @@ final class ConversationEngine {
 	}
 
 	/**
-	 * Runs the interceptors and the bizlet's {@code postRender}, as the edit servlet does once its response is written.
+	 * Runs the interceptors and the bizlet's {@code postRender}, as the edit servlet does once its response is written:
+	 * the request can no longer ask a question ({@link DialogsProtocol#unmarkAskable()}), as the call's work is done.
 	 *
 	 * @param document the bean's document; must not be {@code null}
 	 * @param bean the rendered bean; must not be {@code null}
 	 */
 	private void postRender(@Nonnull Document document, @Nonnull Bean bean) {
+		DialogsProtocol.unmarkAskable();
 		if (! customer.interceptBeforePostRender(bean, webContext)) {
 			Bizlet<Bean> bizlet = ((DocumentImpl) document).getBizlet(customer);
 			if (bizlet != null) {
@@ -2821,7 +2856,8 @@ final class ConversationEngine {
 
 	/**
 	 * Observes the bean and runs {@code postRender}, as the edit servlet does after a change, and marks the
-	 * conversation to be kept.
+	 * conversation to be kept. The request can no longer ask a question ({@link DialogsProtocol#unmarkAskable()}), before
+	 * the observation is built, as the edit servlet unmarks it before rendering.
 	 *
 	 * @param bean the conversation's bean; must not be {@code null}
 	 * @return the observation; never {@code null}
@@ -2829,6 +2865,8 @@ final class ConversationEngine {
 	 * @throws SecurityException if the user may not open the bean's document
 	 */
 	private @Nonnull Map<String, Object> changed(@Nonnull Bean bean) {
+		// the call's work is done: a question from here on fails loudly, as in the browser
+		DialogsProtocol.unmarkAskable();
 		// application code may have swapped the bean for another document's, which the user must be able to open
 		Document document = accessibleDocument(bean);
 		Map<String, Object> result = observation(bean, document, view(document, bean));
@@ -2945,6 +2983,10 @@ final class ConversationEngine {
 		addTexts(messages, webContext.getMessages());
 		result.put(AgentTools.MESSAGES_KEY, messages);
 		result.put(AgentTools.GRIDS_KEY, grids(here, pagedName, page));
+		PendingQuestion waiting = webContext.getWaitingQuestion();
+		if (waiting != null) {
+			result.put(AgentRefusal.PENDING_QUESTION_KEY, DefaultAgentService.observed(waiting));
+		}
 		return result;
 	}
 
