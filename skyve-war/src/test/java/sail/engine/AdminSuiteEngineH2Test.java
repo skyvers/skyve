@@ -19,6 +19,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.skyve.metadata.sail.language.Automation.TestStrategy;
 
+import jakarta.annotation.Nonnull;
 import sail.engine.KnownDifferences.Table;
 import util.AbstractEngineSail;
 
@@ -194,14 +195,34 @@ class AdminSuiteEngineH2Test extends AbstractEngineSail {
 		testStrategy(TestStrategy.Verify);
 	}
 
+	/**
+	 * Asserts that a run of the PrimeFaces 02 member meets its known differences and counts: here, and through a
+	 * deployed server's {@code /mcp} in parity layer 2 ({@link LayerOne}).
+	 *
+	 * @param run the run
+	 */
+	static void assertPrimeFacesContactsAndCommunications(@Nonnull EngineRun run) {
+		assertKnown(run, PF_02, 75, 0, 5, 0, 2);
+	}
+
+	/**
+	 * Asserts that a run of the SmartClient 02 member meets its known differences and counts: here, and through a
+	 * deployed server's {@code /mcp} in parity layer 2 ({@link LayerOne}).
+	 *
+	 * @param run the run
+	 */
+	static void assertSmartClientContactsAndCommunications(@Nonnull EngineRun run) {
+		assertKnown(run, SC_02, 77, 0, 3, 0, 0);
+	}
+
 	@Test
 	void thePrimeFacesContactsAndCommunicationsMemberMeetsItsKnownDifferences() {
-		assertKnown(engineMember(SUITE, "pf/02-contacts-communications.xml", VARIABLES), PF_02, 75, 0, 5, 0, 2);
+		assertPrimeFacesContactsAndCommunications(engineMember(SUITE, "pf/02-contacts-communications.xml", VARIABLES));
 	}
 
 	@Test
 	void theSmartClientContactsAndCommunicationsMemberMeetsItsKnownDifferences() {
-		assertKnown(engineMember(SUITE, "sc/02-contacts-communications.xml", VARIABLES), SC_02, 77, 0, 3, 0, 0);
+		assertSmartClientContactsAndCommunications(engineMember(SUITE, "sc/02-contacts-communications.xml", VARIABLES));
 	}
 
 	@Test

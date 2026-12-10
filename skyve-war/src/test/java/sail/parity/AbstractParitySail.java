@@ -12,10 +12,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
@@ -36,7 +36,6 @@ import org.skyve.sail.SailSettings;
 import org.skyve.sail.SailViewRoles;
 import org.skyve.sail.engine.AgentEndpoint;
 import org.skyve.sail.engine.EngineStepResult;
-import org.skyve.sail.engine.EngineStepResult.Outcome;
 import org.skyve.sail.engine.McpAgentEndpoint;
 import org.skyve.sail.engine.SailEngineExecutor;
 import org.skyve.web.UserAgentType;
@@ -45,6 +44,7 @@ import org.slf4j.LoggerFactory;
 
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
+import sail.engine.LayerOne;
 import sail.parity.AuditComparison.Difference;
 import sail.parity.AuditComparison.KnownDifference;
 import sail.parity.AuditComparison.Report;
@@ -79,8 +79,10 @@ import util.AbstractInterpretedSailScenario;
  * <li>Normalises both legs' rows ({@link AuditNormaliser}) and compares them ({@link AuditComparison}) with the IT's
  * table of known differences; writes the report to {@code target/sail/parity/<script path>.txt} with the normalisations and
  * the engine's step table; fails on any unexpected difference, on any engine row not written
- * by this run's token, on any browser row written by an agent, on engine outcome counts other than the IT's (those of
- * the member's layer 1 run), and on any engine step that failed for the transport ({@link #engineStepProblems}).</li>
+ * by this run's token, on any browser row written by an agent, on an engine leg that does not meet the member's layer 1
+ * table of known differences and outcome counts (shared through {@link LayerOne}, so a step that does not pass must be
+ * the one layer 1 names, for its cause), and on any engine step that failed for the transport
+ * ({@link #transportProblems}).</li>
  * </ol>
  *
  * <p><b>What it cannot see</b>: the audit detail ({@code AuditJSONGenerator}) leaves out relations, so an association's
@@ -180,17 +182,17 @@ public abstract class AbstractParitySail extends AbstractInterpretedSailScenario
 	 * @param member the script's test classpath resource, such as {@code sail/kitchenSink/pf/pf-converters-dates.xml};
 	 * 			never {@code null}
 	 * @param known the IT's table of known differences, each with its kind and reason; never {@code null}
-	 * @param engineOutcomes how many of the engine leg's steps have each outcome, as the member's layer 1 run has them
-	 * 			(an outcome not given is expected 0 times); never {@code null}
+	 * @param layerOne asserts that the engine leg's steps meet the member's layer 1 table and counts, a method of
+	 * 			{@link LayerOne}; never {@code null}
 	 * @return the comparison; never {@code null}
 	 * @throws AssertionError if the browser leg fails, the token does not answer 401 once revoked, the comparison finds
 	 * 			an unexpected difference, an engine row was not written by this run's token, a browser row by an agent,
-	 * 			the engine leg's outcomes are not those expected, or an engine step failed for the transport (a 429)
+	 * 			the engine leg does not meet the member's layer 1 table, or an engine step failed for the transport (a 429)
 	 * @throws IllegalStateException if a leg wrote no audit rows, or the browser leg's run token was not noted
 	 */
 	protected final @Nonnull Report parity(@Nonnull String member,
 											@Nonnull List<KnownDifference> known,
-											@Nonnull Map<Outcome, Integer> engineOutcomes) {
+											@Nonnull Consumer<List<EngineStepResult>> layerOne) {
 		String url = System.getProperty(JDBC_URL);
 		Assumptions.assumeTrue((url != null) && (! url.isBlank()),
 								"Parity layer 2 reads the deployed server's audit rows from its database: set -D" + JDBC_URL);
@@ -229,11 +231,13 @@ public abstract class AbstractParitySail extends AbstractInterpretedSailScenario
 		List<Difference> unexpected = result.unexpected();
 		List<String> engineNotByItsToken = engine.notActedByTheLeg();
 		List<String> browserByAnAgent = browser.notActedByTheLeg();
-		List<String> engineSteps = engineStepProblems(engine.steps(), engineOutcomes);
+		List<EngineStepResult> engineSteps = engine.steps();
+		List<String> transport = transportProblems(engineSteps);
 		assertAll(() -> assertEquals(List.of(), unexpected, text),
 					() -> assertEquals(List.of(), engineNotByItsToken, "Engine leg rows not written by " + engine.actedBy() + "...)"),
 					() -> assertEquals(List.of(), browserByAnAgent, "Browser leg rows written by an agent"),
-					() -> assertEquals(List.of(), engineSteps, "The engine leg did not run as the member's layer 1 run does (see " + member + "'s report)"));
+					() -> assertEquals(List.of(), transport, "Engine leg steps that failed for the transport (see " + member + "'s report)"),
+					() -> layerOne.accept(engineSteps));
 		return result;
 	}
 
@@ -417,39 +421,20 @@ public abstract class AbstractParitySail extends AbstractInterpretedSailScenario
 	}
 
 	/**
-	 * Returns what is wrong with the engine leg's steps: any step that failed for the transport (a request over the
-	 * rate limit, or one that could not be sent), whatever the IT expects; and outcome counts other than those the IT
-	 * expects, with each step that did not pass. So a leg cut short (a step that failed and those not run after it) is
-	 * never green, even when what it saved matches.
+	 * Returns the engine leg's steps that failed for the transport: a request over the user's rate limit (429), or one
+	 * that could not be sent. They fail the IT whatever layer 1's table names, as the deployed server's run must not
+	 * meet the rate limit (the parity server's {@code agent.requestsPerMinute} is set high).
 	 *
 	 * @param steps the engine leg's step results; never {@code null}
-	 * @param expected how many steps the IT expects with each outcome, an outcome not given 0 times; never {@code null}
-	 * @return the problems, or empty if none; never {@code null}
+	 * @return each such step, as its outcome, name and reason, or empty if none; never {@code null}
 	 */
-	static @Nonnull List<String> engineStepProblems(@Nonnull List<EngineStepResult> steps, @Nonnull Map<Outcome, Integer> expected) {
+	static @Nonnull List<String> transportProblems(@Nonnull List<EngineStepResult> steps) {
 		List<String> result = new ArrayList<>();
-		Map<Outcome, Integer> counts = new EnumMap<>(Outcome.class);
-		Map<Outcome, Integer> expectedCounts = new EnumMap<>(Outcome.class);
-		for (Outcome outcome : Outcome.values()) {
-			counts.put(outcome, Integer.valueOf(0));
-			expectedCounts.put(outcome, expected.getOrDefault(outcome, Integer.valueOf(0)));
-		}
-		List<String> notPassed = new ArrayList<>();
 		for (EngineStepResult step : steps) {
-			Outcome outcome = step.outcome();
-			counts.merge(outcome, Integer.valueOf(1), Integer::sum);
 			String reason = step.reason();
-			String line = outcome + " " + step.procedure() + " #" + step.number() + ' ' + step.step() + ((reason == null) ? "" : (" -- " + reason));
 			if ((reason != null) && TRANSPORT.matcher(reason).find()) {
-				result.add("failed for the transport: " + line);
+				result.add(step.outcome() + " " + step.procedure() + " #" + step.number() + ' ' + step.step() + " -- " + reason);
 			}
-			if (outcome != Outcome.PASSED) {
-				notPassed.add(line);
-			}
-		}
-		if (! counts.equals(expectedCounts)) {
-			result.add("outcomes " + counts + ", where the IT expects " + expectedCounts + "; the steps that did not pass:");
-			result.addAll(notPassed);
 		}
 		return result;
 	}
