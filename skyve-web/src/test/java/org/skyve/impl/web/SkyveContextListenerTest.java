@@ -699,6 +699,91 @@ class SkyveContextListenerTest {
 		}
 	}
 
+	/**
+	 * Startup reads {@code agent.requestsPerMinute} into the agent service's rate limit.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void testPopulateUtilImplReadsTheAgentRequestsPerMinute() throws Exception {
+		int originalRequestsPerMinute = UtilImpl.AGENT_REQUESTS_PER_MINUTE;
+		String savedPropertiesFilePath = System.getProperty("PROPERTIES_FILE_PATH");
+		Class<? extends AbstractPersistence> originalPersistenceImplementation = AbstractPersistence.IMPLEMENTATION_CLASS;
+		Class<? extends DynamicPersistence> originalDynamicPersistenceImplementation = AbstractPersistence.DYNAMIC_IMPLEMENTATION_CLASS;
+		Path tempDir = Files.createTempDirectory("skyve-context-listener-agent");
+		try {
+			Path configFile = writeConfigurationWithExtra(tempDir, "\"agent\":{\"requestsPerMinute\":500}");
+			System.setProperty("PROPERTIES_FILE_PATH", configFile.toString());
+			ProvidedRepository originalRepository = ProvidedRepositoryFactory.get();
+			ProvidedRepositoryFactory.set(mock(ProvidedRepository.class));
+			try {
+				invokePopulateUtilImpl(configFile, tempDir);
+			}
+			finally {
+				ProvidedRepositoryFactory.set(originalRepository);
+			}
+			assertEquals(500, UtilImpl.AGENT_REQUESTS_PER_MINUTE);
+		}
+		finally {
+			restoreProperty("PROPERTIES_FILE_PATH", savedPropertiesFilePath);
+			AbstractPersistence.IMPLEMENTATION_CLASS = originalPersistenceImplementation;
+			AbstractPersistence.DYNAMIC_IMPLEMENTATION_CLASS = originalDynamicPersistenceImplementation;
+			UtilImpl.AGENT_REQUESTS_PER_MINUTE = originalRequestsPerMinute;
+			deleteTree(tempDir);
+		}
+	}
+
+	/**
+	 * With no {@code agent} section, or no {@code requestsPerMinute} in it, the rate limit stays 120 a minute.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void testConfigureAgentSettingsKeeps120WhenTheSettingIsMissing() throws Exception {
+		int originalRequestsPerMinute = UtilImpl.AGENT_REQUESTS_PER_MINUTE;
+		try {
+			UtilImpl.AGENT_REQUESTS_PER_MINUTE = 120;
+			invokePrivateStatic("configureAgentSettings", new Class<?>[] {Map.class}, new HashMap<>());
+			int noSection = UtilImpl.AGENT_REQUESTS_PER_MINUTE;
+
+			Map<String, Object> properties = new HashMap<>();
+			properties.put("agent", new HashMap<>());
+			invokePrivateStatic("configureAgentSettings", new Class<?>[] {Map.class}, properties);
+			int noSetting = UtilImpl.AGENT_REQUESTS_PER_MINUTE;
+
+			assertAll(() -> assertEquals(120, noSection, "no agent section"),
+						() -> assertEquals(120, noSetting, "no requestsPerMinute"));
+		}
+		finally {
+			UtilImpl.AGENT_REQUESTS_PER_MINUTE = originalRequestsPerMinute;
+		}
+	}
+
+	/**
+	 * A rate limit of less than one request a minute fails startup, naming the setting, and leaves the limit as it was.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void testConfigureAgentSettingsRejectsLessThanOneRequestAMinute() {
+		int originalRequestsPerMinute = UtilImpl.AGENT_REQUESTS_PER_MINUTE;
+		try {
+			UtilImpl.AGENT_REQUESTS_PER_MINUTE = 120;
+			InvocationTargetException zero = assertThrows(InvocationTargetException.class,
+					() -> invokePrivateStatic("configureAgentSettings", new Class<?>[] {Map.class}, Map.of("agent", Map.of("requestsPerMinute", Integer.valueOf(0)))));
+			InvocationTargetException negative = assertThrows(InvocationTargetException.class,
+					() -> invokePrivateStatic("configureAgentSettings", new Class<?>[] {Map.class}, Map.of("agent", Map.of("requestsPerMinute", Integer.valueOf(-1)))));
+			Throwable zeroCause = zero.getCause();
+			Throwable negativeCause = negative.getCause();
+
+			assertAll(() -> assertThat(zeroCause, instanceOf(IllegalStateException.class)),
+						() -> assertEquals("agent.requestsPerMinute must be greater than 0", zeroCause.getMessage()),
+						() -> assertThat(negativeCause, instanceOf(IllegalStateException.class)),
+						() -> assertEquals("agent.requestsPerMinute must be greater than 0", negativeCause.getMessage()),
+						() -> assertEquals(120, UtilImpl.AGENT_REQUESTS_PER_MINUTE));
+		}
+		finally {
+			UtilImpl.AGENT_REQUESTS_PER_MINUTE = originalRequestsPerMinute;
+		}
+	}
+
 	@Test
 	@SuppressWarnings("static-method")
 	void testConfigureCockpitSettingsKeeps30DaysWhenTheSettingIsMissing() throws Exception {

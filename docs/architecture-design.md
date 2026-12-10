@@ -1261,9 +1261,10 @@ flowchart LR
   fresh copy of its user (`retrieveUser`, so an inactive user or one with no roles is refused) and refuses the public
   user, a user with no agent role and one who must change their password. A `write` token's principal holds both
   scopes. It marks the user with who is acting (`User.getActedBy()`), which `RDBMSAuditInterceptor` writes to
-  `ADM_Audit.actedBy`, and `SuperUser(User)` keeps. Each authenticated request counts once against a limit of 120
-  requests a minute per user, all of the user's tokens together (in memory, per node; over it, `authenticate` throws
-  `AgentRateLimitException`). Each call is checked against the token's scope, run with the user as the persistence's
+  `ADM_Audit.actedBy`, and `SuperUser(User)` keeps. Each authenticated request counts once against a limit of
+  requests a minute per user, all of the user's tokens together (`skyve.json`'s `agent.requestsPerMinute`, 120 by
+  default, in `UtilImpl.AGENT_REQUESTS_PER_MINUTE`; in memory, per node; over it, `authenticate` throws
+  `AgentRateLimitException`, which `/mcp` answers 429 with `Retry-After`). Each call is checked against the token's scope, run with the user as the persistence's
   user, and logged once; Skyve's `SecurityException`, `ConversationEndedException` and validation messages are
   answered as refusals (`security`, `conversationEnded`, `invalid` with the messages as text).
 - **The read tools** — `describeSystem`, `describeDocument`, `searchMetadata` and `query`. They see what the user's

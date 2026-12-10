@@ -133,6 +133,8 @@ public class SkyveContextListener implements ServletContextListener {
 	private static final String ENVIRONMENT_KEY = "environment";
 	private static final String HEALTH_KEY = "health";
 	private static final String SAIL_KEY = "sail";
+	/** The optional section of the agent service's settings. */
+	private static final String AGENT_KEY = "agent";
 	private static final String BOOTSTRAP_KEY = "bootstrap";
 	private static final String API_KEY = "api";
 	private static final String DOES_NOT_EXIST = " does not exist.";
@@ -278,6 +280,7 @@ public class SkyveContextListener implements ServletContextListener {
 		configureEnvironmentSettings(properties);
 		configureHealthSettings(properties);
 		configureSailSettings(properties);
+		configureAgentSettings(properties);
 		configureApiSettings(properties);
 		configureBootstrapSettings(properties);
 		configurePrimeFlex(ctx);
@@ -972,6 +975,28 @@ public class SkyveContextListener implements ServletContextListener {
 			LOGGER.warn(WARNING_BANNER);
 			LOGGER.warn("SAIL recording (sail.recording) is enabled in production - users with the admin.SAILRecorder role can record what they see and type");
 			LOGGER.warn(WARNING_BANNER);
+		}
+	}
+
+	/**
+	 * Reads the optional {@code agent} section: {@code agent.requestsPerMinute} is how many requests one user's agents
+	 * may make in a minute through the agent endpoint, all of the user's agent tokens together, on each server; a
+	 * request over it is answered 429 with {@code Retry-After}. A missing section or setting leaves the default of 120.
+	 *
+	 * <p>Side effects: sets {@link UtilImpl#AGENT_REQUESTS_PER_MINUTE}.
+	 *
+	 * @param properties	the configuration
+	 * @throws IllegalStateException	when the requests a minute are less than 1
+	 */
+	private static void configureAgentSettings(@Nonnull Map<String, Object> properties) {
+		Map<String, Object> agent = getOptionalObject(AGENT_KEY, properties);
+		if (agent != null) {
+			applyOptionalInt(agent, AGENT_KEY, "requestsPerMinute", value -> {
+				if (value < 1) {
+					throw new IllegalStateException(AGENT_KEY + ".requestsPerMinute must be greater than 0");
+				}
+				UtilImpl.AGENT_REQUESTS_PER_MINUTE = value;
+			});
 		}
 	}
 

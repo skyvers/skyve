@@ -1862,7 +1862,17 @@ its last use, at most every 5 minutes, briefly on a second connection. Size the 
 you expect at once, on top of the browser's.
 
 **Limits.** A user's agents may make 120 requests a minute, all of the user's tokens together, of any kind (a tool call,
-a tool list, a ping), on each server; more are refused with status 429 and `Retry-After`. A remote address that fails
+a tool list, a ping), on each server; more are refused with status 429 and `Retry-After`, the seconds until the minute
+is over (a JSON-RPC error with the code `rateLimited` and `retryAfterSeconds`). Set the number in `skyve.json`'s
+optional `agent` block (Skyve's sample has it):
+
+```json
+"agent": {
+	"requestsPerMinute": 120
+},
+```
+
+It must be at least 1, or startup fails; a missing block or setting keeps 120. A remote address that fails
 authentication 20 times in a minute (no bearer token, a token that is unknown, expired or revoked, or a user who may not
 use agents or must change their password) is refused with status 429 and `Retry-After` until the minute is over, before
 its token is looked up, whatever token it sends. It keeps at most 50,000 addresses at once (while it is full, a new
@@ -1880,7 +1890,7 @@ body being read; such refusals (401, 403, 429) carry no JSON-RPC id. A request w
 64 KiB (14,920,365 bytes with the default 10 MB); a larger request is answered status 400 "The request is larger than
 N bytes", unread when its `Content-Length` says so. A file larger than the content limit, such as a video within a
 larger `UPLOADS_VIDEO_MAXIMUM_SIZE_IN_MB`, cannot be attached by an agent. A malformed request with a good token counts
-toward its user's 120 a minute.
+toward its user's requests a minute.
 
 The application server's own limit on a request comes first. WildFly's HTTP listener refuses a body over its
 `max-post-size`, 10,485,760 bytes by default, with an HTML status 413 before Skyve reads it, so with the defaults an
