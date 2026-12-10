@@ -143,9 +143,8 @@ class AgentGateTest {
 		ConversationEndedException browserEnded = new ConversationEndedException(Locale.ENGLISH);
 		AgentAnswer conversationEnded = DefaultAgentService.refusal(browserEnded, null);
 		IllegalStateException other = new IllegalStateException("bug");
-		DefaultAgentService.Reply confirmation = new DefaultAgentService.Reply("id", false, null);
-		DefaultAgentService.Reply answer = new DefaultAgentService.Reply("id", true, "OK");
-		AgentAnswer expiredAnswer = DefaultAgentService.refusal(ended, answer);
+		Boolean confirmation = Boolean.FALSE;
+		AgentAnswer expiredAnswer = DefaultAgentService.refusal(ended, Boolean.TRUE);
 		assertAll(() -> assertRefused(AgentRefusal.CONVERSATION_ENDED, DefaultAgentService.refusal(ended, null)),
 					() -> assertRefused(AgentRefusal.CONFIRMATION_EXPIRED, DefaultAgentService.refusal(ended, confirmation)),
 					() -> assertRefused(AgentRefusal.CONFIRMATION_EXPIRED, expiredAnswer),

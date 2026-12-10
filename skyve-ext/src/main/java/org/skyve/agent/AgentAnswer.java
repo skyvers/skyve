@@ -20,8 +20,10 @@ import jakarta.annotation.Nullable;
  * {@code clientOnlyHandler}, {@code notOffered}, {@code outOfRange}, {@code actionNotOffered}, {@code invalid}
  * (Skyve's validation, with the messages under {@code detail.messages}), {@code busy}, {@code conversationEnded},
  * {@code confirmationRequired} (with {@code detail.action} and {@code detail.confirm}),
- * {@value #HUMAN_CONFIRMATION_REQUIRED}, {@code confirmationExpired}, {@code notForAgents} (an action no agent may
- * run), {@code zoomedIn} (a save, ok or delete below the record) and {@code notZoomedIn} (a zoom out at the record).
+ * {@value #HUMAN_CONFIRMATION_REQUIRED}, {@code confirmationExpired}, {@code questionPending} (a question application
+ * code asked, or one that waits, with {@code detail.pendingQuestion} and {@code detail.asked}), {@code notForAgents} (an
+ * action no agent may run), {@code zoomedIn} (a save, ok or delete below the record), {@code notZoomedIn} (a zoom out
+ * at the record) and {@code tooLarge} (a file over the upload limit, or a download over its limit).
  * A message is plain text, never markup. A
  * principal over its rate limit is refused before any call, by {@link AgentService#authenticate(String)} throwing
  * {@link AgentRateLimitException}.
