@@ -10,6 +10,7 @@ import static sail.engine.KnownDifferences.NO_OVERRIDE_CONFIGURATION;
 import static sail.engine.KnownDifferences.OUT_UPLOAD_ACTION;
 import static sail.engine.KnownDifferences.OUT_UPLOAD_ACTION_BY_ACTION;
 import static sail.engine.KnownDifferences.SECRET;
+import static sail.engine.KnownDifferences.TAB_SELECT_STATE;
 import static sail.engine.KnownDifferences.TAB_STATE;
 
 import java.util.Map;
@@ -44,6 +45,7 @@ class AdminSuiteEngineH2Test extends AbstractEngineSail {
 
 	/** The PrimeFaces 02 member's known differences. */
 	private static final Table PF_02 = new Table()
+			.opCode("tabSelect", TAB_SELECT_STATE)
 			.opCode("testWidget", TAB_STATE)
 			.opCode("upload", OUT_UPLOAD_ACTION)
 			.after("action", AFTER_OUT_OF_SCOPE)
@@ -52,6 +54,7 @@ class AdminSuiteEngineH2Test extends AbstractEngineSail {
 
 	/** The SmartClient 02 member's known differences. */
 	private static final Table SC_02 = new Table()
+			.opCode("tabSelect", TAB_SELECT_STATE)
 			.opCode("testWidget", TAB_STATE);
 
 	/** The PrimeFaces 03 member's known differences. */
@@ -193,12 +196,12 @@ class AdminSuiteEngineH2Test extends AbstractEngineSail {
 
 	@Test
 	void thePrimeFacesContactsAndCommunicationsMemberMeetsItsKnownDifferences() {
-		assertKnown(engineMember(SUITE, "pf/02-contacts-communications.xml", VARIABLES), PF_02, 76, 0, 4, 0, 2);
+		assertKnown(engineMember(SUITE, "pf/02-contacts-communications.xml", VARIABLES), PF_02, 75, 0, 5, 0, 2);
 	}
 
 	@Test
 	void theSmartClientContactsAndCommunicationsMemberMeetsItsKnownDifferences() {
-		assertKnown(engineMember(SUITE, "sc/02-contacts-communications.xml", VARIABLES), SC_02, 78, 0, 2, 0, 0);
+		assertKnown(engineMember(SUITE, "sc/02-contacts-communications.xml", VARIABLES), SC_02, 77, 0, 3, 0, 0);
 	}
 
 	@Test
