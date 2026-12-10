@@ -186,38 +186,27 @@ class ConvertersEngineH2Test extends AbstractEngineSail {
 	/**
 	 * A check that holds after a filter that was not supported in its interaction is VACUOUS, until the column is
 	 * filtered again or the list's filters are cleared; a filter of another column does not end it, and another
-	 * interaction does not count. The filter not supported is one over the tools' 20 terms: ten days (two terms each),
+	 * interaction does not count. The filter not supported is one over the tools' 20 terms: twenty number columns ({@link TwentyTerms}),
 	 * then a name.
 	 */
 	@Test
 	void aCheckAfterAFilterThatDidNothingIsCountedVacuous() {
 		String login = "<login user=\"admin\" password=\"admin\" />";
-		StringBuilder days = new StringBuilder(login).append("<navigateList module=\"kitchensink\" query=\"qConvertersDateOnly\" />");
-		for (String format : List.of("ddMmYyyy", "mmDdYyyy")) {
-			String day = "ddMmYyyy".equals(format) ? "01/02/1990" : "02/01/1990";
-			for (String type : List.of("DateTime", "Timestamp")) {
-				days.append("<listGridFilter column=\"").append(format).append(type).append("\" operator=\"equals\" value=\"").append(day).append("\" />");
-			}
-		}
-		for (String type : List.of("DateTime", "Timestamp")) {
-			days.append("<listGridFilter column=\"ddMmmYyyy").append(type).append("\" operator=\"equals\" value=\"01-Feb-1990\" />")
-					.append("<listGridFilter column=\"mmmDdYyyy").append(type).append("\" operator=\"equals\" value=\"Feb-01-1990\" />")
-					.append("<listGridFilter column=\"yyyyMmDd").append(type).append("\" operator=\"equals\" value=\"1990/02/01\" />");
-		}
+		String numbers = login + "<navigateList " + TwentyTerms.NUMBERS + "/>" + TwentyTerms.filters();
 		String overTheLimit = "<listGridFilter column=\"name\" value=\"SAIL\" />";
 		String check = "<testGridRows minRows=\"0\" maxRows=\"1000\" />";
 		EngineRun run = engineString("vacuous",
 										"<automation uxui=\"desktop\" userAgentType=\"desktop\" testStrategy=\"Verify\" xmlns=\"http://www.skyve.org/xml/sail\">" +
-											"<interaction name=\"counted\"><method>" + days + overTheLimit + check +
-												"<listGridFilter column=\"ddMmYyyyDateTime\" operator=\"equals\" value=\"05/06/2026\" />" + check +
+											"<interaction name=\"counted\"><method>" + numbers + overTheLimit + check +
+												"<listGridFilter column=\"" + TwentyTerms.FIRST_COLUMN + "\" operator=\"equals\" value=\"12.34\" />" + check +
 												"<listGridFilter column=\"name\" />" + check +
 											"</method></interaction>" +
-											"<interaction name=\"cleared\"><method>" + days + overTheLimit + "<listGridClearFilter />" + check +
+											"<interaction name=\"cleared\"><method>" + numbers + overTheLimit + "<listGridClearFilter />" + check +
 											"</method></interaction>" +
-											"<interaction name=\"another\"><method>" + login + "<navigateList module=\"kitchensink\" query=\"qConvertersDateOnly\" />" + check +
+											"<interaction name=\"another\"><method>" + login + "<navigateList " + TwentyTerms.NUMBERS + "/>" + check +
 											"</method></interaction>" +
 										"</automation>");
-		assertEquals(List.of(Integer.valueOf(32), Integer.valueOf(0), Integer.valueOf(2), Integer.valueOf(0), Integer.valueOf(2)),
+		assertEquals(List.of(Integer.valueOf(52), Integer.valueOf(0), Integer.valueOf(2), Integer.valueOf(0), Integer.valueOf(2)),
 						List.of(Integer.valueOf(run.steps(Outcome.PASSED).size()), Integer.valueOf(run.steps(Outcome.FAILED).size()),
 								Integer.valueOf(run.steps(Outcome.NOT_SUPPORTED).size()), Integer.valueOf(run.steps(Outcome.NOT_RUN).size()),
 								Integer.valueOf(run.steps(Outcome.VACUOUS).size())),

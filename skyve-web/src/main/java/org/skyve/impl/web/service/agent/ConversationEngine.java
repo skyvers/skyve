@@ -1921,7 +1921,8 @@ final class ConversationEngine {
 	 * @return the observation; never {@code null}
 	 * @throws AgentRefusal {@code notOnView}, {@code invisible} or {@code disabled} as the guard refuses the grid's
 	 * 			select; {@value AgentRefusal#NOT_FOUND} for a row not in the grid, or a deselect whose selected id is not
-	 * @throws SecurityException if the user may not read the list
+	 * 			in the grid
+	 * @throws SecurityException if the user may not read a list grid's list, for a select or a deselect
 	 * @throws Exception if application code or the list fails
 	 */
 	@Nonnull Map<String, Object> select(@Nonnull String binding, @Nullable String row) throws Exception {
@@ -1943,13 +1944,17 @@ final class ConversationEngine {
 			}
 			selected = kept.toString();
 		}
-		if (selected != null) {
-			if (isList(grid)) {
-				listedRow(here, grid, selected);
+		if (isList(grid)) {
+			// a deselect with no row still needs the list a select reads: a browser that cannot read it selects nothing
+			if (selected == null) {
+				gridList(here, grid);
 			}
 			else {
-				element(bean, grid, selected);
+				listedRow(here, grid, selected);
 			}
+		}
+		else if (selected != null) {
+			element(bean, grid, selected);
 		}
 		Document document = here.document();
 		View view = here.view();

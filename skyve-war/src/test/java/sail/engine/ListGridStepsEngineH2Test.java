@@ -355,33 +355,22 @@ class ListGridStepsEngineH2Test extends AbstractEngineSail {
 
 	/**
 	 * A filter that would give the list more terms than the query and rows tools take (20) is not supported, and the
-	 * list keeps its filters: ten days (two terms each) are taken, an eleventh column is not, and once a day is cleared
-	 * it is.
+	 * list keeps its filters: twenty number columns ({@link TwentyTerms}) are taken, a twenty-first column is not, and
+	 * once a number column is cleared it is.
 	 */
 	@Test
 	void aFilterOverTheToolsTermLimitIsNotSupported() {
-		String dates = "module=\"kitchensink\" query=\"qConvertersDateOnly\" ";
-		StringBuilder steps = new StringBuilder(LOGIN).append("<navigateList ").append(dates).append("/>");
-		for (String format : List.of("ddMmYyyy", "ddMmmYyyy", "mmDdYyyy", "mmmDdYyyy", "yyyyMmDd")) {
-			// a day far from any record's, so the days filter out every row
-			String day = switch (format) {
-				case "ddMmYyyy" -> "01/02/1990";
-				case "ddMmmYyyy" -> "01-Feb-1990";
-				case "mmDdYyyy" -> "02/01/1990";
-				case "mmmDdYyyy" -> "Feb-01-1990";
-				default -> "1990/02/01";
-			};
-			steps.append(filter(dates, format + "DateTime", "equals", day)).append(filter(dates, format + "Timestamp", "equals", day));
-		}
-		steps.append(filter(dates, "name", null, "SAIL"))
-				.append(rows(dates, 0, null))
-				.append(filter(dates, "ddMmYyyyDateTime", null, null))
-				.append(filter(dates, "name", null, "SAIL"))
-				.append(rows(dates, 0, null));
+		String numbers = TwentyTerms.NUMBERS;
+		StringBuilder steps = new StringBuilder(LOGIN).append("<navigateList ").append(numbers).append("/>").append(TwentyTerms.filters());
+		steps.append(filter(numbers, "name", null, "SAIL"))
+				.append(rows(numbers, 0, null))
+				.append(filter(numbers, TwentyTerms.FIRST_COLUMN, null, null))
+				.append(filter(numbers, "name", null, "SAIL"))
+				.append(rows(numbers, 0, null));
 		EngineRun run = engineString("terms", automation(steps.toString()));
 		// the check after the filter that did nothing is vacuous; the filter of the same column after the clear puts it back
-		assertEquals(Map.of("Test #13", "NOT_SUPPORTED not yet supported: listGridFilter on [name] would filter the list by 21 terms, and the query and rows tools take at most 20",
-							"Test #14", "VACUOUS step 13 did nothing"),
+		assertEquals(Map.of("Test #23", "NOT_SUPPORTED not yet supported: listGridFilter on [name] would filter the list by 21 terms, and the query and rows tools take at most 20",
+							"Test #24", "VACUOUS step 23 did nothing"),
 						notPassed(run), run.table());
 	}
 }

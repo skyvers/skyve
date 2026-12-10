@@ -1,13 +1,10 @@
 package org.skyve.sail.engine;
 
-import java.time.LocalDateTime;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
 import org.skyve.domain.messages.SkyveException;
-import org.skyve.domain.types.DateTime;
 import org.skyve.domain.types.converters.Converter;
 import org.skyve.impl.bind.BindUtil;
 import org.skyve.impl.metadata.model.document.field.ConvertibleField;
@@ -217,19 +214,6 @@ final class DisplayText {
 		Converter<?> converter = converter(customer, attribute);
 		String pattern = (converter == null) ? null : converter.getFormatPattern();
 		return (pattern != null) && (pattern.indexOf('H') < 0) && (pattern.indexOf('h') < 0);
-	}
-
-	/**
-	 * Returns the start of the day a date time or timestamp is in, and the start of the next day, as the agent tools
-	 * take them, for a filter by the whole local day ({@link #showsOnlyTheDay}).
-	 *
-	 * @param json the date time or timestamp as the agent tools take it ({@code yyyy-MM-ddTHH:mm:ss}); never {@code null}
-	 * @return the day's start and the next day's start; never {@code null}
-	 */
-	static @Nonnull List<String> day(@Nonnull String json) {
-		LocalDateTime start = LocalDateTime.parse(json).truncatedTo(ChronoUnit.DAYS);
-		return List.of(String.valueOf(AgentValues.encode(AttributeType.dateTime, new DateTime(start))),
-						String.valueOf(AgentValues.encode(AttributeType.dateTime, new DateTime(start.plusDays(1)))));
 	}
 
 	/**

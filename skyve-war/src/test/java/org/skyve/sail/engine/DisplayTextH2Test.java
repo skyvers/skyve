@@ -145,8 +145,7 @@ class DisplayTextH2Test extends AbstractH2Test {
 	}
 
 	/**
-	 * A date time or timestamp is filtered by the day when its converter shows no hours, and the day runs from its
-	 * start to the next day's start.
+	 * A date time or timestamp is filtered by the day when its converter shows no hours.
 	 */
 	@Test
 	void aColumnShownAsADateIsFilteredByTheDay() {
@@ -154,9 +153,7 @@ class DisplayTextH2Test extends AbstractH2Test {
 					() -> assertTrue(DisplayText.showsOnlyTheDay(customer, attribute("ddMmYyyyTimestamp"))),
 					() -> assertFalse(DisplayText.showsOnlyTheDay(customer, attribute("ddMmYyyyHhMi"))),
 					() -> assertFalse(DisplayText.showsOnlyTheDay(customer, attribute("ddMmYyyyHh24MiSs"))),
-					() -> assertFalse(DisplayText.showsOnlyTheDay(customer, attribute("ddMmYyyy"))),
-					() -> assertEquals(List.of("2021-06-15T00:00:00", "2021-06-16T00:00:00"), DisplayText.day("2021-06-15T12:30:00")),
-					() -> assertEquals(List.of("2021-12-31T00:00:00", "2022-01-01T00:00:00"), DisplayText.day("2021-12-31T00:00:00")));
+					() -> assertFalse(DisplayText.showsOnlyTheDay(customer, attribute("ddMmYyyy"))));
 	}
 
 	/**
