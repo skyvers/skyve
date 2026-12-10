@@ -307,7 +307,9 @@ detail is in that plan, under the same P numbers.
     executor and parity.
 78. **(P2) An action class says whether an agent may run it** with `@AgentPolicy(human)` (a person confirms, as for
     `delete`) or `@AgentPolicy(never)` (`notForAgents`). Absent, 1b's rule applies. The engine checks it wherever it runs
-    an action, event handlers included.
+    an action, event handlers included. *Changed after 2a (FOR-MIKE 7 of 2a): the policy is the method
+    `ServerSideAction.getAgentPolicy()` (`allow`, `human`, `never`; default `allow`), and a metadata action declares
+    `agentPolicy` on its behaviour `<action>`.*
 79. **(P3) Admin's destructive and external-effect actions are tagged** (`never` for Truncate, Truncate Audit Log, the
     schema DDL, the test-data tools, Swap Customer, Execute Query and Execute SAIL; `human` for Restore, Delete Backup,
     Backup, the reindexes, the mail sends, user invites, job actions and the like). No admin view is hidden from agents.
@@ -333,7 +335,8 @@ detail is in that plan, under the same P numbers.
     `comparison`, and chart and map data; their refusals say what they are.
 89. **(P13) The SAIL engine executor runs in-process on H2**, signs in as a principal built for the user, confirms
     deletes through `AgentService.confirm`, and uses the `agent` UX/UI, listing the steps that differ because a desktop
-    or tablet view differs.
+    or tablet view differs. *Amended in and after 2a (FOR-MIKE 17 of 2a): it confirms any hold, a `human` action's too;
+    a step's `confirm="false"` declines it, and fails when nothing was held; the trace records each hold.*
 90. **(P14) Parity has two layers**: the scripts' own assertions through the engine in H2, in the unit build (2c's gate);
     audit rows of a browser and an engine leg on customer `demo`, in the SAIL gate.
 91. **(P15) The bugs found outside the agent code** (SmartClient `setDisabled`, SmartClient lookup `edited`/`added`
@@ -1176,7 +1179,9 @@ Phase 2a ("Rows and zoom") was built on branch `agent-2` on 9 and 10 December 20
 acceptance checklist is met; the notes there say where one is met differently. The final tree passed 26,785 tests with no failure or flake; 2,687 of 2,699 changed lines are covered (the other 12 are defensive or need a test seam), ECJ has 0 new problems and Sonar 0 on changed lines (Java and JavaScript). Every refusal check was shown red on the final tree, apart from one the shared `WebUtil.addNewElement` refuses first; four engine fix rounds after the phase-gate reviews closed two blockers of the Opus review and two that its re-checks found in the fixes.
 
 What exists now:
-- **`@AgentPolicy(human|never)`** on a server action class (skyve-core, inherited). `never` answers `notForAgents`
+- **An agent policy on every server action** (skyve-core): `ServerSideAction.getAgentPolicy()` returns `allow`, `human`
+  or `never` (default `allow`; it replaced the `@AgentPolicy` annotation after the phase gate, FOR-MIKE 7), and a
+  metadata action declares `agentPolicy` on its behaviour `<action>`. `never` answers `notForAgents`
   wherever an agent reaches the action, before anything runs; `human` holds the call for a person. 35 admin actions are
   `human` (among them Restore, Backup, Run Job Now and the password and activation actions) and 15 `never` (among them
   Truncate, Truncate Audit Log, Test Query and Bulk Document Action); a test fails when an admin server-side action is
@@ -1201,9 +1206,13 @@ What exists now:
   while the conversation has no unsaved changes; leaving it clears the session and reads the records below again.
 - **The SAIL engine executor** (`org.skyve.sail.engine.SailEngineExecutor`) runs SAIL scripts in-process on H2
   through the agent service; skyve-war's `util.AbstractEngineSail` runs a script file. On the kitchen-sink scripts
-  PrimeFaces passes 469 of 838 steps and SmartClient 275 of 436; every other step is named with its reason.
+  PrimeFaces passes 469 of 838 steps and SmartClient 275 of 436; every other step is named with its reason. (After
+  the phase gate a step's `confirm="false"` fails when nothing is held, as in a browser: 433 and 269.)
 - **SmartClient fixes (P15)** on branch `cockpit-p15-fixes` (merged into `agent-2`): four `editView.js` regressions of
-  #231 in event handlers and the lookup's New and Edit.
+  #231 in event handlers and the lookup's New and Edit. After the phase gate (FOR-MIKE 1, 2, 3, 15 of 2a): a data
+  grid row's Zoom Out sends the grid as the rerender source again; a lookup's handlers run only when that lookup's
+  own Edit or New opened the view (a zoomIn runs none); admin views' i18n keys are all in the English bundle, with a
+  test.
 
 It works with the official MCP SDK clients (2.5.0 for 2026-07-28 with form elicitation, 1.32.2 for 2025-11-25), the
 MCP Inspector 2.18.0 (`--strict`: 0 errors, 19 warnings, all of 1b's "type is an array" kind) and Claude Code 2.1.340

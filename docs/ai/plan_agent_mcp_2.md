@@ -170,6 +170,10 @@ written to those answers.
 - *Decided, as recommended: (a).* `never` exists because a form answer relayed by an MCP client is not strong enough for some
   actions (P3). Absent means today's rule (`confirmed: true` for a confirm text). Phase 3's task contract uses the same
   word, `human`, for its confirmation policy.
+- *Changed after 2a (FOR-MIKE 7): a method instead of the annotation, `ServerSideAction.getAgentPolicy()` (a default
+  returning `allow`), because app coders meet it on the interface they implement, and because a metadata-only action
+  (behaviour XML) cannot carry an annotation: it declares `agentPolicy` on its `<action>`. Same reach as (a): one place
+  per action, every view, customer override and handler; an override extending the action inherits it.*
 
 **P3. Which admin actions are tagged, and no hiding of admin views.**
 
@@ -308,7 +312,11 @@ background tasks; `comparison`; chart and map data. Their refusals name the kind
 - *Decided, as recommended: in-process, (a) for deletes, (a) for views.*
 - *Corrected in 2a (FOR-MIKE 17): a script also reaches `human` actions (a kitchen-sink button, Data Maintenance's
   Restore), so the executor confirms any held operation through `AgentService.confirm`, as a person running the script
-  would; a hold that comes back with a higher count is confirmed again, at most five times, then the step fails.*
+  would; a hold that comes back with a higher count is confirmed again, at most five times, then the step fails.
+  After 2a, Mike decided how a step's `confirm` answers a hold: absent or `true` confirms it; `confirm="false"`
+  declines it (the hold is left unconfirmed and the step checks the conversation did not change) and fails the step
+  when nothing was held, as a browser step fails when no confirmation shows; the step's trace records each hold and
+  its answer.*
 
 **P14. Parity.**
 
@@ -361,7 +369,8 @@ on its own (2a's stream S0).*
 
 Phases 1a and 1b are not released, so the agent surface can still change. For applications:
 
-- **New annotation.** `@AgentPolicy` is additive; untagged actions behave as in 1b.
+- **New method.** `ServerSideAction.getAgentPolicy()` is a default method returning `allow` (changed after 2a from an
+  annotation, FOR-MIKE 7); the behaviour XSD's `agentPolicy` attribute is optional. Untagged actions behave as in 1b.
 - **Admin's router gains an `agent` UX/UI** with one admin route. Nothing selects it for a person. An application with a
   UX/UI already named `agent` must rename it (decision 54; none found among 593 routers, R3.4).
 - **Access per UX/UI** (P10): a downstream menu item that lists UX/UIs reaches agents only if it names `agent`. The
@@ -438,6 +447,11 @@ These are settled before any stream starts, so that streams can code against the
 
 **`@AgentPolicy`** (skyve-core, `org.skyve.metadata.controller`): retention runtime, target type, one value of
 `AgentPolicy.Kind` (`human`, `never`). Javadoc says what each does and that absent means 1b's rule.
+*Changed after 2a (FOR-MIKE 7): `AgentPolicy` is a plain enum (`allow`, `human`, `never`) and `ServerSideAction` has
+`default AgentPolicy getAgentPolicy()` returning `allow` (1b's rule), which an action overrides with a constant; a
+metadata action (behaviour XML) declares `agentPolicy="allow|human|never"` on its `<action>`, held as given (null when
+absent) and returned by `ServerSideMetaDataAction` (`allow` when absent). The engine reads the policy from the action
+the customer resolves.*
 
 **The hold generalised.** 1b's `PendingConfirmation` gains the tool name and a digest of the arguments, so a person's
 confirmation of one operation cannot run another; `AgentService.confirm`'s contract is unchanged in shape. 2b's pending
@@ -676,7 +690,10 @@ phase gate; streams touch only the files they own.
 - **SAIL engine executor on the kitchen-sink scripts:** PrimeFaces 469 passed of 838 (76 failed, 152 not supported,
   141 not run after the step that ended their interaction), SmartClient 275 of 436 (11, 72, 78); every non-passing
   step is named with its reason in `KitchenSinkEngineH2Test`. Some steps pass after a step that did nothing (PF 236, SC
-  136), which 2c's parity must not count.
+  136), which 2c's parity must not count. After the phase gate, `confirm="false"` declines a hold and fails when nothing
+  is held (FOR-MIKE 17): PrimeFaces 433 passed (77, 143, 185), SmartClient 269 (11, 72, 84), because a bizlet
+  question's `confirm="false"` (a 2b question) and PrimeFaces' `remove confirm="false"` (the engine's remove asks
+  nothing) now fail and end their interaction.
 - **Not verified:** a cluster, a database other than H2, an interactive client answering a form by hand (the TS SDK
   answered for the person), Run Job Now through the engine (its bizlet schedules real jobs), and SmartClient's own
   behaviour after the P15 fixes beyond the kitchen-sink SAIL suites and S0's browser checks.
