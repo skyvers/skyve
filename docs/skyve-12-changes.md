@@ -2262,11 +2262,12 @@ and set `UtilImpl.AGENT_CONVERSATION_CACHE` before the caches start if the test 
 A SAIL script can now run through the agent engine against a deployed server: `org.skyve.sail.engine.McpAgentEndpoint`
 (in the `skyve-sail` jar) is the SAIL engine executor's endpoint over `/mcp`, with a token per user that the test
 registers. A request over the user's rate limit (429) fails at once with the server's reason; the endpoint never
-waits to send it again. Skyve's parity ITs (`sail.parity.*ParitySailIT`, tagged `sail`) use it to run a script in a
+waits to send it again, so a server that a long script runs against needs a higher `agent.requestsPerMinute`. Skyve's parity ITs (`sail.parity.*ParitySailIT`, tagged `sail`) use it to run a script in a
 browser and then through the engine, from the same backed-up data, and compare what each run saved, as the audit rows
 show it, after normalising what legitimately differs (ids, each leg's run token, times of the run, the agent's audit
 columns). The audit leaves out associations and audits content as its id, so neither an association's target nor an
-upload's bytes is compared. They issue the token through the UI and revoke it whether or not the run failed. See
+upload's bytes is compared. The engine run must also meet the script's layer 1 table of known differences, the one its
+in-process run meets. They issue the token through the UI and revoke it whether or not the run failed. See
 "Parity layer 2" in `docs/sail.md`.
 Nothing changes for an application: the ITs and their helpers are in Skyve's own test tree.
 

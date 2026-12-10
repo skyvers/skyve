@@ -29,6 +29,7 @@ import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import jakarta.annotation.Nonnull;
 import sail.engine.KnownDifferences.Table;
 import util.AbstractEngineSail;
 
@@ -170,8 +171,18 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 		assertKnown(engineMember(SUITE, "sc/sc-kitchensink-sail-find.xml", VARIABLES), FIND, 4, 1, 0, 9, 0);
 	}
 
+	/**
+	 * Asserts that a run of the scenario meets its known differences and counts: here, and through a deployed server's
+	 * {@code /mcp} in parity layer 2 ({@link LayerOne}).
+	 *
+	 * @param run the run
+	 */
+	static void assertScenario(@Nonnull EngineRun run) {
+		assertKnown(run, SCENARIO, 21, 0, 0, 0, 0);
+	}
+
 	@Test
 	void theScenarioMeetsItsKnownDifferences() {
-		assertKnown(engineMember(SUITE, "scenario/kitchensink-scenario.xml", VARIABLES), SCENARIO, 21, 0, 0, 0, 0);
+		assertScenario(engineMember(SUITE, "scenario/kitchensink-scenario.xml", VARIABLES));
 	}
 }

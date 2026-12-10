@@ -213,11 +213,32 @@ class ConvertersEngineH2Test extends AbstractEngineSail {
 						run.table());
 	}
 
+	/**
+	 * Returns a PrimeFaces converters script's resource.
+	 *
+	 * @param group the script's group of converters, such as {@code dates}
+	 * @return the resource
+	 */
+	private static String primeFacesScript(String group) {
+		return "sail/kitchenSink/pf/pf-converters-" + group + ".xml";
+	}
+
+	/**
+	 * Asserts that a run of a PrimeFaces converters script meets its known differences and counts: here, and through
+	 * a deployed server's {@code /mcp} in parity layer 2 ({@link LayerOne}).
+	 *
+	 * @param group the script's group of converters, such as {@code dates}
+	 * @param run the run
+	 */
+	static void assertPrimeFaces(String group, EngineRun run) {
+		assertAll(assertNamed(primeFacesScript(group), run, PF.get(group)));
+	}
+
 	@Test
 	void thePrimeFacesConvertersScriptsStepsPassOrAreNamed() {
 		List<Executable> assertions = new ArrayList<>();
 		for (String group : GROUPS) {
-			String script = "sail/kitchenSink/pf/pf-converters-" + group + ".xml";
+			String script = primeFacesScript(group);
 			assertions.addAll(assertNamed(script, engineResource(script), PF.get(group)));
 		}
 		assertAll(assertions);
