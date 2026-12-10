@@ -14,19 +14,14 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import java.util.UUID;
 import java.util.function.Supplier;
 
 import org.skyve.CORE;
-import org.skyve.EXT;
 import org.skyve.agent.AgentAnswer;
 import org.skyve.agent.AgentConfirmation;
-import org.skyve.agent.AgentPrincipal;
 import org.skyve.agent.AgentQuestion;
-import org.skyve.agent.AgentScope;
 import org.skyve.content.MimeType;
 import org.skyve.dialog.Question.Button;
-import org.skyve.domain.messages.SecurityException;
 import org.skyve.impl.bind.BindUtil;
 import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.model.document.DocumentImpl;
@@ -34,11 +29,9 @@ import org.skyve.impl.metadata.module.ModuleImpl;
 import org.skyve.impl.metadata.module.menu.AbstractDocumentOrQueryOrModelMenuItem;
 import org.skyve.impl.metadata.module.menu.EditItem;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
-import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.metadata.view.NoOpViewVisitor;
 import org.skyve.impl.metadata.view.ViewImpl;
 import org.skyve.impl.metadata.view.widget.bound.input.Combo;
-import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.sail.execution.ContextualExecutor;
 import org.skyve.impl.web.service.agent.AgentContent;
 import org.skyve.impl.web.service.agent.AgentRefusal;
@@ -54,7 +47,6 @@ import org.skyve.metadata.module.Module;
 import org.skyve.metadata.module.menu.MenuGroup;
 import org.skyve.metadata.module.menu.MenuItem;
 import org.skyve.metadata.module.query.MetaDataQueryDefinition;
-import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.metadata.router.UxUi;
 import org.skyve.metadata.sail.language.Automation;
 import org.skyve.metadata.sail.language.Automation.TestStrategy;
@@ -130,11 +122,8 @@ import org.skyve.metadata.sail.language.step.interaction.navigation.TestMenu;
 import org.skyve.metadata.sail.language.step.interaction.session.Login;
 import org.skyve.metadata.sail.language.step.interaction.session.Logout;
 import org.skyve.metadata.sail.language.step.interaction.session.SwitchMode;
-import org.skyve.metadata.user.Role;
-import org.skyve.metadata.user.User;
 import org.skyve.metadata.view.View.ViewType;
 import org.skyve.sail.InterpretedWebDriverExecutor;
-import org.skyve.sail.SailUsers;
 import org.skyve.sail.SailViewRoles;
 import org.skyve.sail.engine.EngineStepResult.HoldAnswer;
 import org.skyve.sail.engine.EngineStepResult.HoldKind;
@@ -146,20 +135,16 @@ import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 
 /**
- * Runs SAIL scripts through the agent engine, in this JVM, with no browser: each step becomes a call of the agent
- * service's tools ({@link EXT#getAgentService()}), as an agent with a {@code write} token would make it over MCP, and
- * each assertion is checked against what the engine answered (plan_agent_mcp_2.md, 2a scope item 8 and P13).
+ * Runs SAIL scripts through the agent engine, with no browser: each step becomes a call of the agent service's tools
+ * through an {@link AgentEndpoint}, as an agent with a {@code write} token would make it over MCP, and each assertion is
+ * checked against what the engine answered (plan_agent_mcp_2.md, 2a scope item 8 and P13). The endpoint is the engine
+ * in this JVM ({@link InProcessAgentEndpoint}) unless the executor is made with another, such as one that reaches a
+ * deployed server over MCP.
  *
- * <p><b>Sign in.</b> {@code <login/>} loads the user as a sign-in does, checks the password against the stored hash, and
- * builds an {@link AgentPrincipal} for the user in-process, acted by {@value #ACTED_BY} (the user's
- * {@link UserImpl#setActedBy(String) actedBy} too, so the audit records it), with no token; the user becomes the thread's
- * persistence user, which the engine requires. It refuses whom a token's sign-in refuses
- * ({@code DefaultAgentService.authenticate}) where that makes sense in-process: the public user and a user who must
- * change their password. A user registered with {@link #useViewRoles(SailViewRoles)} gets exactly its registered
- * roles, which must be roles the database gives it (here the executor is the server, so a role the database does not
- * give would be real authority); any other user keeps the database's roles. A wrong password, an unknown or an
- * inactive user fails the login, nobody is then signed in, and the engine is never called. The user from before the
- * first login is put back when the automation ends.
+ * <p><b>Sign in.</b> {@code <login/>} signs in through the endpoint (see {@link InProcessAgentEndpoint} for how it
+ * signs in in this JVM), with the roles registered for the user with {@link #useViewRoles(SailViewRoles)}, if any. A
+ * wrong password, an unknown or an inactive user fails the login, nobody is then signed in, and the engine is never
+ * called. The endpoint puts back what the sign ins changed when the automation ends.
  *
  * <p><b>Contexts and conversations.</b> {@code <navigateEdit/>} opens a conversation and pushes a context for its root
  * frame. A zoom (a data grid's New or row, {@code <zoomIn/>}, a lookup's New or Edit, a list grid's New or row that
@@ -297,10 +282,10 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	private @Nullable SailViewRoles viewRoles;
 	/** The test strategy that replaces the automation's own, or {@code null} for the automation's. */
 	private @Nullable TestStrategy strategyOverride;
-	/** The signed-in agent, or {@code null} when no one is signed in. */
-	private @Nullable AgentPrincipal principal;
-	/** The thread's persistence user from before the first login, put back when the automation ends. */
-	private @Nullable User userBeforeLogin;
+	/** How the executor reaches the engine. */
+	private final AgentEndpoint endpoint;
+	/** Whether a login succeeded and no logout followed it. */
+	private boolean signedIn;
 	/** Why the latest login failed, or {@code null} if it succeeded. */
 	private @Nullable String loginError;
 	/** The engine's answer to the step before a check, as an MCP client reads it, or {@code null} if it made no call. */
@@ -324,10 +309,21 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	private @Nullable Step nextStep;
 
 	/**
-	 * Creates an executor that keeps the roles the database gives each user and the automations' own test strategies.
+	 * Creates an executor that reaches the engine in this JVM ({@link InProcessAgentEndpoint}), keeping the roles the
+	 * database gives each user and the automations' own test strategies.
 	 */
 	public SailEngineExecutor() {
-		// see useViewRoles and useTestStrategy
+		this(new InProcessAgentEndpoint());
+	}
+
+	/**
+	 * Creates an executor that reaches the engine through an endpoint, keeping each user's own roles and the
+	 * automations' own test strategies.
+	 *
+	 * @param endpoint how the executor reaches the engine; never {@code null}
+	 */
+	public SailEngineExecutor(@Nonnull AgentEndpoint endpoint) {
+		this.endpoint = endpoint;
 	}
 
 	/**
@@ -710,126 +706,36 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	}
 
 	/**
-	 * Signs in: loads the user, checks the password, and builds the agent principal (see the class comment). A failed
-	 * sign in fails the step, unless the next step is a {@code <testFailure/>}, which then asserts that it failed.
+	 * Signs in through the endpoint, with the roles registered for the user, if any. A failed sign in fails the step,
+	 * unless the next step is a {@code <testFailure/>}, which then asserts that it failed.
 	 *
 	 * @param login the step; never {@code null}
 	 * @throws IllegalStateException if the sign in fails and the next step is not a {@code <testFailure/>}
 	 */
 	@Override
 	public void executeLogin(@Nonnull Login login) {
-		AbstractPersistence persistence = AbstractPersistence.get();
-		User before = userBeforeLogin;
-		if (before == null) {
-			before = Objects.requireNonNull(persistence.getUser(), "The thread's persistence has no user to run SAIL as");
-			userBeforeLogin = before;
-		}
 		String customerName = login.getCustomer();
-		customerName = (customerName == null) ?
-							Objects.requireNonNull(before.getCustomerName(), "The user to run SAIL as has no customer") :
-							substituteTokens(customerName);
+		if (customerName != null) {
+			customerName = substituteTokens(customerName);
+		}
 		String scriptUserName = login.getUser();
 		String userName = substituteTokens(scriptUserName);
 		String password = substituteTokens(login.getPassword());
+		SailViewRoles roles = viewRoles;
+		List<String> roleNames = (roles == null) ? null : roles.roleNames(scriptUserName, userName);
 
-		principal = null;
+		signedIn = false;
 		lastAnswer = null;
-		UserImpl user = signIn(customerName, userName, password);
-		String refusal = (user == null) ? "The user name or password is not correct" : refusedToAgents(user);
-		if ((user == null) || (refusal != null)) {
+		loginError = null;
+		String refusal = endpoint.signIn(customerName, userName, password, roleNames);
+		if (refusal != null) {
 			loginError = refusal;
-			persistence.setUser(before);
 			if ((! (nextStep instanceof TestFailure)) && (! isNoneStrategy())) {
 				throw new IllegalStateException(String.format("Login as %s failed: %s", userName, loginError));
 			}
 			return;
 		}
-		loginError = null;
-		SailViewRoles roles = viewRoles;
-		List<String> roleNames = (roles == null) ? null : roles.roleNames(scriptUserName, userName);
-		UserImpl agentUser = user;
-		if (roleNames != null) {
-			agentUser = SailUsers.userWithRoles(user, roleNames);
-			requireDatabaseRoles(user, agentUser, roleNames);
-			ProvidedRepositoryFactory.getNullSafe().resetMenus(agentUser);
-		}
-		agentUser.setActedBy(ACTED_BY);
-		AgentPrincipal agent = new AgentPrincipal(agentUser, "sail:" + UUID.randomUUID(), ACTED_BY, Set.of(AgentScope.read, AgentScope.write));
-		principal = agent;
-		persistence.setUser(agent.user());
-	}
-
-	/**
-	 * Says why a token's sign-in would refuse a user, where that makes sense in-process, as
-	 * {@code DefaultAgentService.authenticate} does (its checks are private to it): the public user, and a user who must
-	 * change their password. A user who cannot {@link UserImpl#canUseAgents() use agents} is not refused: the test
-	 * customer lists no agent roles, so every script would be refused, and the principal is a test principal on a test
-	 * database (decision D23).
-	 *
-	 * @param user the user; never {@code null}
-	 * @return why the user is refused, or {@code null} if not
-	 */
-	private static @Nullable String refusedToAgents(@Nonnull UserImpl user) {
-		if (ProvidedRepositoryFactory.isPublicUser(user, ProvidedRepositoryFactory.getNullSafe())) {
-			return "The public user may not use agents";
-		}
-		if (user.isPasswordChangeRequired()) {
-			return "The user must change their password first";
-		}
-		return null;
-	}
-
-	/**
-	 * Requires the roles registered for a user to be roles the database gives the user: here the executor is the
-	 * server, so a role the database does not give would become real authority, which no token could have.
-	 *
-	 * @param user the user as the database gives it; never {@code null}
-	 * @param agentUser the user with its registered roles; never {@code null}
-	 * @param roleNames the registered roles' names; never {@code null}
-	 * @throws IllegalStateException if a registered role is not one the database gives the user
-	 */
-	private static void requireDatabaseRoles(@Nonnull UserImpl user, @Nonnull UserImpl agentUser, @Nonnull List<String> roleNames) {
-		Customer customer = user.getCustomer();
-		List<String> extra = new ArrayList<>();
-		for (Module module : customer.getModules()) {
-			String moduleName = module.getName();
-			for (Role role : module.getRoles()) {
-				String roleName = role.getName();
-				if (agentUser.isInRole(moduleName, roleName) && (! user.isInRole(moduleName, roleName))) {
-					extra.add(moduleName + '.' + roleName);
-				}
-			}
-		}
-		if (! extra.isEmpty()) {
-			throw new IllegalStateException(String.format("The roles registered for %s %s include %s, which the database does not give them",
-															user.getName(), roleNames, extra));
-		}
-	}
-
-	/**
-	 * Loads a user as a sign-in does and checks the password against the stored hash.
-	 *
-	 * @param customerName the customer; never {@code null}
-	 * @param userName the user name; never {@code null}
-	 * @param password the password typed; never {@code null}
-	 * @return the user with its roles, menus and data scope, or {@code null} if the user is unknown, inactive, has no
-	 * 			roles, or the password is wrong
-	 */
-	private static @Nullable UserImpl signIn(@Nonnull String customerName, @Nonnull String userName, @Nonnull String password) {
-		ProvidedRepository repository = ProvidedRepositoryFactory.getNullSafe();
-		UserImpl result;
-		try {
-			result = repository.retrieveUser(customerName + '/' + userName);
-		}
-		catch (@SuppressWarnings("unused") SecurityException | MetaDataException e) {
-			// an inactive user, a user with no roles, or no such customer: refused as a sign in refuses them
-			return null;
-		}
-		if (result == null) {
-			return null;
-		}
-		String hash = result.getPasswordHash();
-		return ((hash != null) && EXT.checkPassword(password, hash)) ? result : null;
+		signedIn = true;
 	}
 
 	/**
@@ -839,22 +745,19 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 */
 	@Override
 	public void executeLogout(@Nonnull Logout logout) {
-		principal = null;
+		signedIn = false;
+		endpoint.signOut();
 		lastAnswer = null;
 		clear();
 	}
 
 	/**
-	 * Forgets the agent and puts the thread's persistence user from before the first login back.
+	 * Forgets the agent, and has the endpoint put back what the sign ins changed.
 	 */
 	private void signOut() {
-		principal = null;
+		signedIn = false;
 		loginError = null;
-		User before = userBeforeLogin;
-		if (before != null) {
-			AbstractPersistence.get().setUser(before);
-			userBeforeLogin = null;
-		}
+		endpoint.endAutomation();
 	}
 
 	/**
@@ -2708,7 +2611,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 			check(false, () -> "expected success but the step before did not run: " + skipped);
 			return;
 		}
-		if ((principal == null) && (! (previousStep instanceof Logout))) {
+		if ((! signedIn) && (! (previousStep instanceof Logout))) {
 			// as in the browser: signed out, there is nothing to succeed
 			check(false, () -> "expected success but no one is signed in");
 			return;
@@ -2853,8 +2756,8 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 * 			confirmations, or still asks after the most questions
 	 */
 	private @Nonnull Called call(@Nonnull String tool, @Nonnull Map<String, Object> arguments, boolean confirming) {
-		AgentPrincipal agent = signedIn();
-		AgentAnswer answer = keep(inTransaction(agent, () -> EXT.getAgentService().call(agent, tool, json(arguments))));
+		requireSignedIn();
+		AgentAnswer answer = keep(endpoint.call(tool, json(arguments)));
 		Declined declined = Declined.NONE;
 		int confirmed = 0;
 		int questions = 0;
@@ -2867,11 +2770,11 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 					LOGGER.info("Hold of {} {}", tool, HoldAnswer.DECLINED);
 					return new Called(answer, Declined.NOTHING_RAN);
 				}
-				answer = confirmHold(agent, tool, arguments, confirmation, confirmed);
+				answer = confirmHold(tool, arguments, confirmation, confirmed);
 				confirmed++;
 			}
 			else if (question != null) {
-				Called called = answerQuestion(agent, tool, arguments, question, confirming, questions);
+				Called called = answerQuestion(tool, arguments, question, confirming, questions);
 				questions++;
 				answer = called.answer();
 				Declined outcome = called.declined();
@@ -2918,7 +2821,6 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	/**
 	 * Confirms a hold for the person, as the person's Yes would through the transport.
 	 *
-	 * @param agent the signed-in agent; never {@code null}
 	 * @param tool the held call's tool; never {@code null}
 	 * @param arguments the held call's arguments; never {@code null}
 	 * @param confirmation the hold; never {@code null}
@@ -2926,8 +2828,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 * @return the answer to the call run again; never {@code null}
 	 * @throws IllegalStateException if the call was confirmed the most times already
 	 */
-	private @Nonnull AgentAnswer confirmHold(@Nonnull AgentPrincipal agent,
-												@Nonnull String tool,
+	private @Nonnull AgentAnswer confirmHold(@Nonnull String tool,
 												@Nonnull Map<String, Object> arguments,
 												@Nonnull AgentConfirmation confirmation,
 												int confirmed) {
@@ -2938,14 +2839,13 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 															tool, Integer.valueOf(confirmed), confirmation.message()));
 		}
 		String id = confirmation.id();
-		return keep(inTransaction(agent, () -> EXT.getAgentService().confirm(agent, id, tool, json(arguments))));
+		return keep(endpoint.confirm(id, tool, json(arguments)));
 	}
 
 	/**
 	 * Answers a question the call asked, as the person would answer its form through the transport: Yes or OK when
 	 * confirming, else No or Cancel; a button that ends the call is sent as the form's decline.
 	 *
-	 * @param agent the signed-in agent; never {@code null}
 	 * @param tool the tool of the call that asked; never {@code null}
 	 * @param arguments the arguments of the call that asked; never {@code null}
 	 * @param question the pending question; never {@code null}
@@ -2957,8 +2857,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 * @throws IllegalStateException if the call was asked the most questions already, or the question has no button
 	 * 			to choose
 	 */
-	private @Nonnull Called answerQuestion(@Nonnull AgentPrincipal agent,
-											@Nonnull String tool,
+	private @Nonnull Called answerQuestion(@Nonnull String tool,
 											@Nonnull Map<String, Object> arguments,
 											@Nonnull AgentQuestion question,
 											boolean confirming,
@@ -2974,7 +2873,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		LOGGER.info("Question of {} answered {}", tool, code);
 		String id = question.id();
 		String sent = ends ? null : code;
-		AgentAnswer answer = keep(inTransaction(agent, () -> EXT.getAgentService().answer(agent, id, sent, tool, json(arguments))));
+		AgentAnswer answer = keep(endpoint.answer(id, sent, tool, json(arguments)));
 		if (ends) {
 			return new Called(answer, Declined.NOTHING_RAN);
 		}
@@ -3001,26 +2900,6 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	}
 
 	/**
-	 * Calls the agent service as the agent's user, then rolls the thread's transaction back and begins another.
-	 *
-	 * @param agent the signed-in agent; never {@code null}
-	 * @param service the call; never {@code null}
-	 * @return the service's answer; never {@code null}
-	 */
-	private static @Nonnull AgentAnswer inTransaction(@Nonnull AgentPrincipal agent, @Nonnull Supplier<AgentAnswer> service) {
-		AbstractPersistence persistence = AbstractPersistence.get();
-		persistence.setUser(agent.user());
-		try {
-			return service.get();
-		}
-		finally {
-			// a write tool ended the thread's transaction; a read tool leaves it to the caller, who rolls it back
-			persistence.rollback();
-			persistence.begin();
-		}
-	}
-
-	/**
 	 * Keeps an answer, as an MCP client reads it, as the latest.
 	 *
 	 * @param answer the engine's answer; never {@code null}
@@ -3040,17 +2919,14 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	}
 
 	/**
-	 * Returns the signed-in agent.
+	 * Requires someone to be signed in.
 	 *
-	 * @return the agent; never {@code null}
 	 * @throws IllegalStateException if no one is signed in
 	 */
-	private @Nonnull AgentPrincipal signedIn() {
-		AgentPrincipal result = principal;
-		if (result == null) {
+	private void requireSignedIn() {
+		if (! signedIn) {
 			throw new IllegalStateException("No one is signed in: a <login/> must succeed first");
 		}
-		return result;
 	}
 
 	/**
