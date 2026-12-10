@@ -18,7 +18,7 @@ import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 
 /**
- * The agent service's tool registry: the four read tools and the sixteen conversation tools with their JSON Schemas, the
+ * The agent service's tool registry: the four read tools and the eighteen conversation tools with their JSON Schemas, the
  * instructions a transport gives an agent, and the reading of a call's arguments, which refuses anything a tool's
  * input schema does not allow.
  *
@@ -65,6 +65,10 @@ final class AgentTools {
 	static final String ROWS = "rows";
 	/** The conversation tool that saves the record as the view's OK does, and ends the conversation. */
 	static final String OK = "ok";
+	/** The conversation tool that stores a file and sets a content field to it. */
+	static final String ATTACH = "attach";
+	/** The conversation tool that answers a content field's file. */
+	static final String DOWNLOAD = "download";
 
 	// the names of arguments and of the fields of results, which the tools share
 	/** The argument or result field {@value}. */
@@ -212,6 +216,8 @@ final class AgentTools {
 	static final String GRIDS_KEY = "grids";
 	/** The observation field {@value}: the conversation the agent opened this one from, by a list grid's zoom or add. */
 	static final String OPENED_FROM_KEY = "openedFrom";
+	/** The argument {@value} of {@value #ATTACH}: the file's bytes in base64. */
+	static final String BASE64_KEY = "base64";
 	/** The result field {@value} of {@value #OK}. */
 	static final String SAVED_KEY = "saved";
 	/** The field {@value} of a grid: a list grid's model. */
@@ -334,7 +340,12 @@ final class AgentTools {
 										"delete, and an action whose policy is human, then need the person themselves: " +
 										"if they cannot be asked, tell them to do it in Skyve. An action whose policy is " +
 										"never cannot be run by any agent (notForAgents): tell the user it is there for " +
-										"them to run in Skyve. Save " +
+										"them to run in Skyve. A content or image field's value is its file's fileName, " +
+										"contentType and size, or null: attach a file to it (its base64, within the " +
+										"upload limits the user has in a browser), clear it by setting null, and " +
+										"download its file (at most 1 MiB). A signature is for the person to give. " +
+										"Download, upload, report, print and BizPort actions, and background tasks, are " +
+										"not available to agents yet. Save " +
 										"and ok (which also ends the conversation) work at the record, not zoomed in. " +
 										"Call cancel when you are done with a conversation, as each token keeps at most " +
 										AgentConversations.MAX_PER_PRINCIPAL + " open, forgetting the oldest. A refusal " +
@@ -626,7 +637,7 @@ final class AgentTools {
 	}
 
 	/**
-	 * Returns the read tools followed by the sixteen conversation tools, each needing {@link AgentScope#write}.
+	 * Returns the read tools followed by the eighteen conversation tools, each needing {@link AgentScope#write}.
 	 *
 	 * @param readTools the read tools, in order; never {@code null}
 	 * @return the tools, in the order they are listed; never {@code null}
@@ -712,6 +723,7 @@ final class AgentTools {
 							object(map(CONVERSATION_KEY, string(), CONFIRMED_KEY, bool()), CONVERSATION_KEY),
 							object(map(DELETED_KEY, bool(), CONVERSATION_KEY, string()), DELETED_KEY)));
 		rowTools(result, observation);
+		contentTools(result, observation);
 		return List.copyOf(result);
 	}
 
@@ -790,6 +802,38 @@ final class AgentTools {
 	}
 
 	/**
+	 * Adds the two tools of content fields: {@value #ATTACH} and {@value #DOWNLOAD}.
+	 *
+	 * @param result the tools so far, to add to; never {@code null}
+	 * @param observation the schema of an observation; never {@code null}
+	 */
+	private static void contentTools(@Nonnull List<AgentTool> result, @Nonnull Map<String, Object> observation) {
+		result.add(write(ATTACH,
+							"Attach a file",
+							"Stores a file (fileName, contentType, and its bytes as base64) and sets a content or " +
+								"image field to it, as the user would upload it in a browser: the same limits on its " +
+								"size, name and kind (tooLarge for one too big), then the field's handlers run as for " +
+								"set. The file is stored at once, outside the call: if the call is refused or held " +
+								"after that, or repeated when the person confirms or answers it, the stored copy no " +
+								"record points to is removed by Skyve later. Clear a field by setting it to null. Not " +
+								"for a signature (notForAgents).",
+							object(map(CONVERSATION_KEY, string(), BINDING_KEY, string(), AgentContent.FILE_NAME_KEY, string(),
+											AgentContent.CONTENT_TYPE_KEY, string(), BASE64_KEY, string()),
+									CONVERSATION_KEY, BINDING_KEY, AgentContent.FILE_NAME_KEY, AgentContent.CONTENT_TYPE_KEY, BASE64_KEY),
+							observation));
+		result.add(write(DOWNLOAD,
+							"Download a file",
+							"Answers the file of a content or image field the view shows: a PNG, JPEG, GIF or " +
+								"WebP image as an image, any other file as an embedded resource, with its binding, " +
+								"fileName, contentType and size. At most " + AgentContent.DOWNLOAD_MAXIMUM_BYTES +
+								" bytes (tooLarge). Changes nothing.",
+							object(map(CONVERSATION_KEY, string(), BINDING_KEY, string()), CONVERSATION_KEY, BINDING_KEY),
+							object(map(BINDING_KEY, string(), AgentContent.FILE_NAME_KEY, string(), AgentContent.CONTENT_TYPE_KEY, string(),
+											AgentContent.SIZE_KEY, integer()),
+									BINDING_KEY, AgentContent.FILE_NAME_KEY, AgentContent.CONTENT_TYPE_KEY, AgentContent.SIZE_KEY)));
+	}
+
+	/**
 	 * Builds a conversation tool, which needs {@link AgentScope#write}.
 	 *
 	 * @param name the tool's name; never {@code null}
@@ -815,7 +859,7 @@ final class AgentTools {
 	 */
 	private static @Nonnull Map<String, Object> observation(boolean value) {
 		Map<String, Object> field = object(map(BINDING_KEY, string(), LABEL_KEY, string(), HELP_KEY, string(), GROUP_KEY, array(string()),
-												TYPE_KEY, string(), VALUE_KEY, value(), REQUIRED_KEY, bool(), DISABLED_KEY, bool(),
+												TYPE_KEY, string(), VALUE_KEY, observedValue(), REQUIRED_KEY, bool(), DISABLED_KEY, bool(),
 												OPTIONS_KEY, array(option()), OPTIONS_TRUNCATED_KEY, bool(), LOOKUP_KEY, string(),
 												DESCRIPTION_KEY, string()),
 											BINDING_KEY, LABEL_KEY, TYPE_KEY, REQUIRED_KEY, DISABLED_KEY);
@@ -833,7 +877,7 @@ final class AgentTools {
 		List<String> required = new ArrayList<>(List.of(CONVERSATION_KEY, TITLE_KEY, MODULE_KEY, DOCUMENT_KEY, Bean.DOCUMENT_ID,
 														CREATED_KEY, PERSISTED_KEY, FIELDS_KEY, ACTIONS_KEY, MESSAGES_KEY));
 		if (value) {
-			properties.put(VALUE_KEY, value());
+			properties.put(VALUE_KEY, observedValue());
 			required.add(VALUE_KEY);
 		}
 		return object(properties, required.toArray(new String[required.size()]));
@@ -945,6 +989,17 @@ final class AgentTools {
 	 */
 	private static @Nonnull Map<String, Object> value() {
 		return map(SCHEMA_TYPE, List.of(STRING_TYPE, NUMBER_TYPE, BOOLEAN_TYPE, NULL_TYPE));
+	}
+
+	/**
+	 * Returns the schema of a field's value as the observation and {@value #GET} give it: a value as {@link #value()}
+	 * gives it, or for a content or image field, an object of its file's {@code fileName}, {@code contentType} and
+	 * {@code size}.
+	 *
+	 * @return a new schema; never {@code null}
+	 */
+	private static @Nonnull Map<String, Object> observedValue() {
+		return map(SCHEMA_TYPE, List.of(STRING_TYPE, NUMBER_TYPE, BOOLEAN_TYPE, OBJECT_TYPE, NULL_TYPE));
 	}
 
 	/**

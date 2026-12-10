@@ -5,11 +5,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
-import java.util.regex.Pattern;
 
 import org.primefaces.model.file.UploadedFile;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.web.AbstractWebContext;
+import org.skyve.impl.web.content.UploadChecks;
 import org.skyve.metadata.view.TextOutput.Sanitisation;
 import org.skyve.util.JSON;
 import org.skyve.util.OWASP;
@@ -161,7 +161,8 @@ public abstract class AbstractUploadView extends LocalisableView {
 	}
 	
 	/**
-	 * Validates upload size and filename safety constraints.
+	 * Validates upload size and filename safety constraints, with the checks {@link UploadChecks} shares with the
+	 * agent's {@code attach}.
 	 *
 	 * @param file the uploaded file metadata and stream wrapper
 	 * @param fc the active faces context used to enqueue validation messages
@@ -169,7 +170,7 @@ public abstract class AbstractUploadView extends LocalisableView {
 	 */
 	protected boolean validFile(@Nonnull UploadedFile file, @Nonnull FacesContext fc) {
 		long size = file.getSize();
-		if (size > maximumSizeInBytes) {
+		if (UploadChecks.isTooLarge(size, maximumSizeInBytes)) {
 			if (LOGGER.isWarnEnabled()) {
 				LOGGER.warn("FileUpload - File size of {} > maximumSizeInBytes of {}", Long.toString(size), Long.toString(maximumSizeInBytes));
 			}
@@ -180,12 +181,7 @@ public abstract class AbstractUploadView extends LocalisableView {
 
 		String name = file.getFileName();
 		// NB PatternSyntaxException is caught in SkyveContextListener at startup
-		if ((name != null) &&
-				(((whitelistRegex != null) &&
-				// Check whitelist regex if defined
-				(! Pattern.compile(whitelistRegex, Pattern.CASE_INSENSITIVE | Pattern.MULTILINE).matcher(name).matches())) ||
-				// Always disallow files starting with . or any path segment starting with .
-				name.startsWith(".") || name.contains("/.") || name.contains("\\."))) {
+		if (! UploadChecks.isFileNameAllowed(name, whitelistRegex)) {
 			LOGGER.warn("FileUpload - Filename {} does not match {}", name, whitelistRegex);
 			FacesMessage msg = new FacesMessage("Failure", "Filename " + OWASP.escapeHtml(name) + " is not allowed");
 			fc.addMessage(null, msg);

@@ -46,12 +46,32 @@ class AgentValuesTest {
 	@SuppressWarnings("static-method") // JUnit test methods are instance methods
 	void unsupportedTypesAreRefusedEvenToClear() {
 		AttributeType[] unsupported = { AttributeType.collection, AttributeType.inverseOne, AttributeType.inverseMany,
-										AttributeType.content, AttributeType.image, AttributeType.geometry };
+										AttributeType.geometry };
 		for (AttributeType type : unsupported) {
 			assertFalse(AgentValues.isSupported(type), type.toString());
 			assertRefused(type, null, AgentRefusal.UNSUPPORTED);
 		}
 		assertTrue(AgentValues.isSupported(AttributeType.text));
+	}
+
+	/**
+	 * Content and an image are not plain values: they take only {@code null} to clear, or the id of a file
+	 * {@code attach} stored, and refuse a string, so no agent can point a field at a file it named.
+	 */
+	@Test
+	@SuppressWarnings("static-method") // JUnit test methods are instance methods
+	void contentTakesOnlyNullOrAStoredFilesId() {
+		for (AttributeType type : new AttributeType[] { AttributeType.content, AttributeType.image }) {
+			assertAll(type.toString(),
+						() -> assertFalse(AgentValues.isSupported(type)),
+						() -> assertTrue(AgentValues.isContent(type)),
+						() -> assertNull(decode(type, null)),
+						() -> assertEquals("stored", decode(type, new AgentValues.ContentId("stored"))),
+						() -> assertRefused(type, "someone-elses-id", AgentRefusal.UNSUPPORTED),
+						() -> assertEquals("b is a " + type + " field: attach a file to it, or set it to null to clear it",
+											assertThrows(AgentRefusal.class, () -> decode(type, Boolean.TRUE)).getMessage()));
+		}
+		assertFalse(AgentValues.isContent(AttributeType.text));
 	}
 
 	@Test

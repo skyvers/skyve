@@ -271,7 +271,7 @@ final class AgentWebContext extends AbstractWebContext {
 	 */
 	@Override
 	public <T extends Bean> void background(@Nonnull Class<? extends BackgroundTask<T>> taskClass) {
-		throw backgroundRefusal();
+		throw backgroundRefusal(taskClass);
 	}
 
 	/**
@@ -282,15 +282,19 @@ final class AgentWebContext extends AbstractWebContext {
 	 */
 	@Override
 	public <T extends Bean> void backgroundWithoutCachingConversation(@Nonnull Class<? extends BackgroundTask<T>> taskClass) {
-		throw backgroundRefusal();
+		throw backgroundRefusal(taskClass);
 	}
 
 	/**
-	 * Builds the refusal of a background task.
+	 * Builds the refusal of a background task, naming it and saying that it did not run and that the call, which the
+	 * refusal rolls back, kept nothing.
 	 *
-	 * @return the refusal; never {@code null}
+	 * @param taskClass the task; must not be {@code null}
+	 * @return the {@value AgentRefusal#UNSUPPORTED} refusal; never {@code null}
 	 */
-	private static @Nonnull AgentRefusal backgroundRefusal() {
-		return new AgentRefusal(AgentRefusal.UNSUPPORTED, "Background tasks are not available to agents");
+	private static @Nonnull AgentRefusal backgroundRefusal(@Nonnull Class<?> taskClass) {
+		return new AgentRefusal(AgentRefusal.UNSUPPORTED,
+								taskClass.getSimpleName() + " is a background task, which agents cannot run yet: it did not " +
+									"run, and nothing of the call was kept");
 	}
 }

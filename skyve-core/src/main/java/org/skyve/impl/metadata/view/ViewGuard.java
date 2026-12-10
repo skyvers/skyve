@@ -1776,10 +1776,13 @@ public final class ViewGuard extends NoOpViewVisitor {
 		recordField(combo, parentVisible, parentEnabled, null);
 	}
 
-	/** Records the content upload's state. */
+	/**
+	 * Records the content upload's state: one marked not editable is disabled, as the renderers offer no upload or
+	 * clear for it and SmartClient does not post it back.
+	 */
 	@Override
 	public void visitContent(@Nonnull ContentUpload content, boolean parentVisible, boolean parentEnabled) {
-		recordField(content, parentVisible, parentEnabled, null);
+		recordField(content, parentVisible, parentEnabled, content.getEditable());
 	}
 
 	/** Records the content signature's state. */

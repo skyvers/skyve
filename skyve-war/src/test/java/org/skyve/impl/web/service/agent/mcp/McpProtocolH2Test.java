@@ -305,7 +305,7 @@ class McpProtocolH2Test extends AbstractH2TestTruncate {
 					() -> assertEquals(AgentRefusal.RATE_LIMITED, dataCode(error)),
 					() -> assertEquals(Long.valueOf(seconds), map(error.get("data")).get("retryAfterSeconds")),
 					() -> assertTrue((seconds >= 1) && (seconds <= 60), retryAfter),
-					() -> assertTrue(McpClient.body(over).containsKey("id")),
+					() -> assertFalse(McpClient.body(over).containsKey("id"), "refused before the body is read"),
 					() -> assertEquals(HttpServletResponse.SC_OK, otherResponse.getStatus(), "another token"));
 	}
 

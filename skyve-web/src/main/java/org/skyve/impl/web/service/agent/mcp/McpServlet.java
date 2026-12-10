@@ -3,6 +3,7 @@ package org.skyve.impl.web.service.agent.mcp;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.PrintWriter;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -16,6 +17,7 @@ import org.skyve.agent.AgentAnswer;
 import org.skyve.agent.AgentConfirmation;
 import org.skyve.agent.AgentPrincipal;
 import org.skyve.agent.AgentRateLimitException;
+import org.skyve.agent.AgentScope;
 import org.skyve.agent.AgentService;
 import org.skyve.agent.AgentTool;
 import org.skyve.content.MimeType;
@@ -23,6 +25,8 @@ import org.skyve.domain.messages.SecurityException;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.web.WebErrorUtil;
+import org.skyve.impl.web.content.UploadChecks;
+import org.skyve.impl.web.service.agent.AgentContent;
 import org.skyve.impl.web.service.agent.AgentRefusal;
 import org.skyve.impl.web.service.agent.FixedWindowCounter;
 import org.skyve.util.JSON;
@@ -48,14 +52,22 @@ import jakarta.servlet.http.HttpServletResponse;
  * {@code tools/list} and {@code tools/call}; a notification is accepted with status 202 and no body.
  *
  * <p>A {@code POST} is checked in this order, and the first refusal answers: its {@code Origin} (status 403 unless it
- * has none or it is the server's own); its body (status 400 unless it is one JSON-RPC request or notification of at
- * most {@value #MAXIMUM_BODY_BYTES} bytes); its remote address (status 429 with {@code Retry-After} once the address
+ * has none or it is the server's own); its remote address (status 429 with {@code Retry-After} once the address
  * has failed authentication {@value #FAILURES_PER_MINUTE} times in a minute, before the database is read); its
  * {@code Authorization: Bearer} token (status 401 with {@code WWW-Authenticate} if it has none or the service refuses
  * it, 403 if the token's user may not use agents, 429 with {@code Retry-After} for any request over the user's rate
- * limit); its request metadata headers (status 400); then the method (status 404 for one the server does not
- * implement). A 401 or 403 counts as a failed authentication of the remote address. A tool's refusal is a tool result
- * with {@code isError}; an unexpected failure answers status 500 with a logged reference and never its message.
+ * limit); its body (status 400 unless it is one JSON-RPC request or notification within the token's limit,
+ * {@link #bodyLimit(AgentPrincipal)}); its request metadata headers (status 400); then the method (status 404 for one
+ * the server does not implement). The body is read only once the token is good, so that a caller without one never
+ * makes the server read it, and a body over the limit is refused without being read when its length is declared, and
+ * after reading one byte more than the limit when it is not. The refusals before the body is read carry no id. A 401
+ * or 403 counts as a failed authentication of the remote address. A tool's refusal is a tool result with
+ * {@code isError}; an unexpected failure answers status 500 with a logged reference and never its message.
+ *
+ * <p>A {@code download}'s file is a content block after the text copy of its structured content: an {@code image}
+ * block for a PNG, JPEG, GIF or WebP image, otherwise an embedded {@code resource} with the file's bytes as its
+ * {@code blob} and a {@code skyve:content/} URI naming the field and the file, which is not a resource the server
+ * lists or serves (the server declares no {@code resources} capability).
  *
  * <p>A call that the service holds for the person's confirmation (a delete, or a call that reaches an action tagged
  * {@code human}) is asked of the person through form elicitation when the request is of revision
@@ -87,8 +99,13 @@ public class McpServlet extends HttpServlet {
 	/** The servlet path the endpoint is mapped to in {@code web.xml}. */
 	public static final String PATH = "/mcp";
 
-	/** The most a request's body may hold. */
+	/**
+	 * The most a request's body may hold, unless its token has the {@code write} scope
+	 * ({@link #bodyLimit(AgentPrincipal)}).
+	 */
 	static final int MAXIMUM_BODY_BYTES = 64 * 1024;
+	/** The URI scheme and path of a downloaded file's embedded resource. */
+	static final String CONTENT_URI_PREFIX = "skyve:content/";
 	/** The realm a refused token is challenged with. */
 	static final String CHALLENGE = "Bearer realm=\"Skyve\"";
 	/** The challenge for a token that was sent and refused (RFC 6750). */
@@ -268,15 +285,6 @@ public class McpServlet extends HttpServlet {
 			write(response, HttpServletResponse.SC_FORBIDDEN, refused(null, McpError.SERVER_ERROR, "The request's Origin may not use this server", FORBIDDEN_ORIGIN));
 			return;
 		}
-		Map<String, Object> message;
-		try {
-			message = message(request);
-		}
-		catch (McpError e) {
-			write(response, e.getStatus(), error(null, e));
-			return;
-		}
-		Object id = message.get(ID);
 		String address = request.getRemoteAddr();
 		int retryAfterSeconds = FAILURES.retryAfterSeconds(address, FAILURES_PER_MINUTE, System.currentTimeMillis());
 		if (retryAfterSeconds > 0) {
@@ -284,7 +292,7 @@ public class McpServlet extends HttpServlet {
 			String logged = OWASP.sanitiseLog(address);
 			LOGGER.warn("MCP request refused: {} has failed authentication too often", logged);
 			tooManyRequests(response,
-								id,
+								null,
 								"Too many failed authentications; try again in " + retryAfterSeconds + " seconds",
 								retryAfterSeconds);
 			return;
@@ -294,14 +302,23 @@ public class McpServlet extends HttpServlet {
 			AgentPrincipal principal;
 			try {
 				persistence.begin();
-				principal = principal(request, response, id, address);
+				// the token before the body, so that a caller without a good one never makes the server read it
+				principal = principal(request, response, address);
 			}
 			catch (RuntimeException e) {
 				// the database, the token's customer or its row failed: answered as any failure, never as a page
-				failed(response, id, "MCP authentication failed", e);
+				failed(response, null, "MCP authentication failed", e);
 				return;
 			}
 			if (principal != null) {
+				Map<String, Object> message;
+				try {
+					message = message(request, bodyLimit(principal));
+				}
+				catch (McpError e) {
+					write(response, e.getStatus(), error(null, e));
+					return;
+				}
 				answer(request, response, message, principal);
 			}
 		}
@@ -322,23 +339,23 @@ public class McpServlet extends HttpServlet {
 	 * status 429 with {@code Retry-After} if the token's user is over the rate limit. A 401 or 403 counts as a failed
 	 * authentication of the remote address; a 429 does not, as the token was good.
 	 *
+	 * <p>The refusals carry no id, as the body has not been read.
+	 *
 	 * @param request the request; must not be {@code null}
 	 * @param response the response; must not be {@code null}
-	 * @param id the request's id, or {@code null} for a notification
 	 * @param address the request's remote address; must not be {@code null}
 	 * @return the principal, or {@code null} if the refusal has been answered
 	 * @throws IOException if a refusal cannot be written
 	 */
 	private static @Nullable AgentPrincipal principal(@Nonnull HttpServletRequest request,
 														@Nonnull HttpServletResponse response,
-														@Nullable Object id,
 														@Nonnull String address)
 	throws IOException {
 		String authorization = request.getHeader(AUTHORIZATION_HEADER);
 		if ((authorization == null) || (! authorization.regionMatches(true, 0, BEARER, 0, BEARER.length()))) {
 			FAILURES.count(address, FAILURES_PER_MINUTE, System.currentTimeMillis());
 			response.setHeader(WWW_AUTHENTICATE_HEADER, CHALLENGE);
-			write(response, HttpServletResponse.SC_UNAUTHORIZED, refused(id, McpError.SERVER_ERROR, "The request needs an Authorization header with a bearer token", UNAUTHORIZED));
+			write(response, HttpServletResponse.SC_UNAUTHORIZED, refused(null, McpError.SERVER_ERROR, "The request needs an Authorization header with a bearer token", UNAUTHORIZED));
 			return null;
 		}
 		AgentPrincipal result;
@@ -348,18 +365,18 @@ public class McpServlet extends HttpServlet {
 		catch (@SuppressWarnings("unused") SecurityException e) {
 			// the service has logged why
 			FAILURES.count(address, FAILURES_PER_MINUTE, System.currentTimeMillis());
-			write(response, HttpServletResponse.SC_FORBIDDEN, refused(id, McpError.SERVER_ERROR, "The token's user may not use agents", FORBIDDEN));
+			write(response, HttpServletResponse.SC_FORBIDDEN, refused(null, McpError.SERVER_ERROR, "The token's user may not use agents", FORBIDDEN));
 			return null;
 		}
 		catch (AgentRateLimitException e) {
 			// the service has logged it; any request over the limit is refused, not only a tool call
-			tooManyRequests(response, id, Objects.requireNonNull(e.getMessage(), "A rate limit's message"), e.getRetryAfterSeconds());
+			tooManyRequests(response, null, Objects.requireNonNull(e.getMessage(), "A rate limit's message"), e.getRetryAfterSeconds());
 			return null;
 		}
 		if (result == null) {
 			FAILURES.count(address, FAILURES_PER_MINUTE, System.currentTimeMillis());
 			response.setHeader(WWW_AUTHENTICATE_HEADER, INVALID_TOKEN_CHALLENGE);
-			write(response, HttpServletResponse.SC_UNAUTHORIZED, refused(id, McpError.SERVER_ERROR, "The token is not valid: it is unknown, expired or revoked", UNAUTHORIZED));
+			write(response, HttpServletResponse.SC_UNAUTHORIZED, refused(null, McpError.SERVER_ERROR, "The token is not valid: it is unknown, expired or revoked", UNAUTHORIZED));
 		}
 		return result;
 	}
@@ -629,10 +646,60 @@ public class McpServlet extends HttpServlet {
 		}
 		Map<String, Object> result = new LinkedHashMap<>();
 		Map<String, Object> structured = answer.result();
-		result.put(CONTENT, List.of(text(JSON.marshall(structured))));
+		List<Map<String, Object>> content = new ArrayList<>(2);
+		if ((structured != null) && (structured.get(AgentContent.DATA_KEY) instanceof String data)) {
+			// a download: its file is a block of its own, not structured content
+			structured = new LinkedHashMap<>(structured);
+			structured.remove(AgentContent.DATA_KEY);
+			content.add(text(JSON.marshall(structured)));
+			content.add(file(structured, data));
+		}
+		else {
+			content.add(text(JSON.marshall(structured)));
+		}
+		result.put(CONTENT, content);
 		result.put("structuredContent", structured);
 		result.put(IS_ERROR, Boolean.FALSE);
 		return result;
+	}
+
+	/**
+	 * Makes the content block of a downloaded file: an {@code image} block for an image an MCP client shows as one
+	 * ({@link AgentContent#isImageBlock}), else an embedded {@code resource} with a {@code blob}, whose URI names the
+	 * field and the file under {@value #CONTENT_URI_PREFIX}.
+	 *
+	 * @param structured the download's structured content: its binding, file name and media type; must not be
+	 * 			{@code null}
+	 * @param data the file's bytes in base64; must not be {@code null}
+	 * @return a new block; never {@code null}
+	 */
+	static @Nonnull Map<String, Object> file(@Nonnull Map<String, Object> structured, @Nonnull String data) {
+		String contentType = AgentContent.mediaType((String) structured.get(AgentContent.CONTENT_TYPE_KEY));
+		Map<String, Object> result = new LinkedHashMap<>();
+		if (AgentContent.isImageBlock(contentType)) {
+			result.put(TYPE, "image");
+			result.put("data", data);
+			result.put("mimeType", contentType);
+			return result;
+		}
+		Map<String, Object> resource = new LinkedHashMap<>();
+		resource.put("uri", CONTENT_URI_PREFIX + uriSegment(String.valueOf(structured.get(AgentContent.BINDING_KEY))) + '/' +
+								uriSegment(String.valueOf(structured.get(AgentContent.FILE_NAME_KEY))));
+		resource.put("mimeType", contentType);
+		resource.put("blob", data);
+		result.put(TYPE, "resource");
+		result.put("resource", resource);
+		return result;
+	}
+
+	/**
+	 * Encodes text as one URI path segment: percent-encoded UTF-8, a space as {@code %20}.
+	 *
+	 * @param text the text; must not be {@code null}
+	 * @return the segment; never {@code null}
+	 */
+	private static @Nonnull String uriSegment(@Nonnull String text) {
+		return URLEncoder.encode(text, StandardCharsets.UTF_8).replace("+", "%20");
 	}
 
 	/**
@@ -803,22 +870,29 @@ public class McpServlet extends HttpServlet {
 	 * Reads the request's body as one JSON-RPC request or notification, without making Java objects or documents from
 	 * it.
 	 *
+	 * <p>A body that declares a length over the limit is refused without being read; one that does not declare its
+	 * length is read to one byte over the limit at most.
+	 *
 	 * @param request the request; must not be {@code null}
+	 * @param limit the most bytes the body may hold ({@link #bodyLimit(AgentPrincipal)})
 	 * @return the message: an object with {@code jsonrpc} {@code "2.0"}, a string {@code method}, an {@code id} that is
 	 * 			a string or an integer (a {@code Long}) or absent, and {@code params} that is an object or absent; never
 	 * 			{@code null}
-	 * @throws McpError status 400 with {@link McpError#INVALID_REQUEST} for a body over
-	 * 			{@value #MAXIMUM_BODY_BYTES} bytes, a batch, a number out of range, an id with a fraction or anything else
-	 * 			that is not one such message, or with {@link McpError#PARSE_ERROR} for a body that is not one JSON value
+	 * @throws McpError status 400 with {@link McpError#INVALID_REQUEST} for a body over the limit, a batch, a number
+	 * 			out of range, an id with a fraction or anything else that is not one such message, or with
+	 * 			{@link McpError#PARSE_ERROR} for a body that is not one JSON value
 	 * @throws IOException if the body cannot be read
 	 */
-	private static @Nonnull Map<String, Object> message(@Nonnull HttpServletRequest request) throws McpError, IOException {
+	private static @Nonnull Map<String, Object> message(@Nonnull HttpServletRequest request, int limit) throws McpError, IOException {
+		if (request.getContentLengthLong() > limit) {
+			throw invalid("The request is larger than " + limit + " bytes");
+		}
 		byte[] bytes;
 		try (InputStream in = request.getInputStream()) {
-			bytes = in.readNBytes(MAXIMUM_BODY_BYTES + 1);
+			bytes = in.readNBytes(limit + 1);
 		}
-		if (bytes.length > MAXIMUM_BODY_BYTES) {
-			throw invalid("The request is larger than " + MAXIMUM_BODY_BYTES + " bytes");
+		if (bytes.length > limit) {
+			throw invalid("The request is larger than " + limit + " bytes");
 		}
 		String text = new String(bytes, StandardCharsets.UTF_8);
 		Object json;
@@ -853,6 +927,27 @@ public class McpServlet extends HttpServlet {
 		@SuppressWarnings("unchecked")
 		Map<String, Object> result = (Map<String, Object>) map;
 		return result;
+	}
+
+	/**
+	 * Returns the most bytes a request's body may hold for a token: {@value #MAXIMUM_BODY_BYTES}, or for a token with
+	 * the {@code write} scope, enough more for an {@code attach} of a file at the content upload limit
+	 * ({@code UPLOADS_CONTENT_MAXIMUM_SIZE_IN_MB}): the file's base64 (4 characters for every 3 bytes, padded), a
+	 * sixteenth of that again for a JSON writer that escapes the base64's {@code /} as {@code \/} (one character in
+	 * 64 on average, so four times what a file needs), and {@value #MAXIMUM_BODY_BYTES} for the rest of the request.
+	 * At the default of 10 MB that is 14,920,365 bytes. A file of a category with a higher limit, such as a video,
+	 * can travel only up to this size.
+	 *
+	 * @param principal the token's principal; must not be {@code null}
+	 * @return the limit in bytes, at most {@link Integer#MAX_VALUE} less one
+	 */
+	static int bodyLimit(@Nonnull AgentPrincipal principal) {
+		if (! principal.scopes().contains(AgentScope.write)) {
+			return MAXIMUM_BODY_BYTES;
+		}
+		long file = UtilImpl.UPLOADS_CONTENT_MAXIMUM_SIZE_IN_MB * UploadChecks.MB_IN_BYTES;
+		long base64 = 4L * ((file + 2L) / 3L);
+		return (int) Math.min(MAXIMUM_BODY_BYTES + base64 + (base64 / 16L), Integer.MAX_VALUE - 1L);
 	}
 
 	/**

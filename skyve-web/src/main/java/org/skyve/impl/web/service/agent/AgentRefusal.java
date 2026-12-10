@@ -68,6 +68,11 @@ public final class AgentRefusal extends RuntimeException {
 	public static final String NOT_ZOOMED_IN = "notZoomedIn";
 	/** The code of an action whose agent policy is {@code never}: no agent may run it, confirmed or not. */
 	public static final String NOT_FOR_AGENTS = "notForAgents";
+	/**
+	 * The code of a file too large to take or give: an {@code attach} over its upload category's limit, or a
+	 * {@code download} over {@link AgentContent#DOWNLOAD_MAXIMUM_BYTES}.
+	 */
+	public static final String TOO_LARGE = "tooLarge";
 
 	/** The detail key of {@value #INVALID}'s messages, as plain text. */
 	public static final String MESSAGES_KEY = "messages";

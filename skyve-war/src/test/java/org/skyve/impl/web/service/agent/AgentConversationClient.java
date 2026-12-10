@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -181,6 +182,18 @@ final class AgentConversationClient {
 		return call(AgentTools.ACTION, args(c, AgentTools.NAME_KEY, name));
 	}
 
+	/** Attaches a file to a binding. */
+	AgentAnswer attach(String c, String binding, String fileName, String contentType, byte[] bytes) {
+		return call(AgentTools.ATTACH, args(c, AgentTools.BINDING_KEY, binding, AgentContent.FILE_NAME_KEY, fileName,
+												AgentContent.CONTENT_TYPE_KEY, contentType,
+												AgentTools.BASE64_KEY, Base64.getEncoder().encodeToString(bytes)));
+	}
+
+	/** Downloads a binding's file. */
+	AgentAnswer download(String c, String binding) {
+		return call(AgentTools.DOWNLOAD, args(c, AgentTools.BINDING_KEY, binding));
+	}
+
 	/** Sets a binding, which must succeed, and returns the conversation. */
 	String setOk(String c, String binding, Object value) {
 		return c(ok(set(c, binding, value)));
@@ -224,13 +237,20 @@ final class AgentConversationClient {
 
 	/**
 	 * Asserts an answer is a result, checks it against its tool's output schema, and returns it. The tool is told by
-	 * the result's keys: a delete's, a cancel's, an ok's, a find's, a get's, else an observation.
+	 * the result's keys: a download's (checked without its bytes, which the transport moves into a content block), a
+	 * delete's, a cancel's, an ok's, a find's, a get's, else an observation.
 	 */
 	static Map<String, Object> ok(AgentAnswer answer) {
 		String code = answer.code();
 		assertNull(code, () -> code + ": " + answer.message() + ' ' + answer.detail());
 		Map<String, Object> result = Objects.requireNonNull(answer.result());
 		String tool;
+		if (result.containsKey(AgentContent.DATA_KEY)) {
+			Map<String, Object> structured = new LinkedHashMap<>(result);
+			structured.remove(AgentContent.DATA_KEY);
+			AgentSchemas.assertValid(structured, Objects.requireNonNull(AgentTools.tool(AgentTools.DOWNLOAD)).outputSchema(), AgentTools.DOWNLOAD);
+			return result;
+		}
 		if (result.containsKey(AgentTools.DELETED_KEY)) {
 			tool = AgentTools.DELETE;
 		}

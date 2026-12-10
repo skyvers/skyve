@@ -35,6 +35,7 @@ import org.skyve.agent.AgentAnswer;
 import org.skyve.agent.AgentPrincipal;
 import org.skyve.agent.AgentTool;
 import org.skyve.dialog.Question;
+import org.skyve.domain.Bean;
 import org.skyve.domain.messages.MessageSeverity;
 import org.skyve.impl.agent.AgentTokens;
 import org.skyve.impl.dialog.DialogsStaticSingleton;
@@ -44,6 +45,7 @@ import org.skyve.impl.web.service.agent.AgentWebContext.PendingConfirmation;
 import org.skyve.persistence.DocumentQuery;
 import org.skyve.util.DataBuilder;
 import org.skyve.util.test.SkyveFixture.FixtureType;
+import org.skyve.web.BackgroundTask;
 
 import modules.admin.User.UserExtension;
 import modules.kitchensink.domain.AgentFixture;
@@ -249,16 +251,37 @@ class AgentConversationStoreH2Test extends AbstractSkyveTest {
 
 	/**
 	 * A background task reads its conversation from the browser's cache, which an agent's conversation is not in, so
-	 * an agent's web context refuses to start one.
+	 * an agent's web context refuses to start one, naming it and saying that it did not run.
 	 */
 	@Test
-	@SuppressWarnings({"static-method", "null"}) // JUnit test methods are instance methods; refused before the task class is read
+	@SuppressWarnings("static-method") // JUnit test methods are instance methods
 	void backgroundTasksAreRefused() {
 		AgentWebContext context = new AgentWebContext(UUID.randomUUID().toString(), "token:x");
-		AgentRefusal background = assertThrows(AgentRefusal.class, () -> context.background(null));
-		AgentRefusal uncached = assertThrows(AgentRefusal.class, () -> context.backgroundWithoutCachingConversation(null));
+		AgentRefusal background = assertThrows(AgentRefusal.class, () -> context.background(NeverRuns.class));
+		AgentRefusal uncached = assertThrows(AgentRefusal.class, () -> context.backgroundWithoutCachingConversation(NeverRuns.class));
+		String message = "NeverRuns is a background task, which agents cannot run yet: it did not run, and nothing of the call was kept";
 		assertAll(() -> assertEquals(AgentRefusal.UNSUPPORTED, background.getCode()),
-					() -> assertEquals(AgentRefusal.UNSUPPORTED, uncached.getCode()));
+					() -> assertEquals(message, background.getMessage()),
+					() -> assertEquals(AgentRefusal.UNSUPPORTED, uncached.getCode()),
+					() -> assertEquals(message, uncached.getMessage()));
+	}
+
+	/** A background task that fails the test if it runs. */
+	private static final class NeverRuns implements BackgroundTask<Bean> {
+		@Override
+		public Bean getBean() {
+			throw new IllegalStateException("a refused task read its bean");
+		}
+
+		@Override
+		public void cacheConversationAndCycleTransaction() {
+			throw new IllegalStateException("a refused task cached its conversation");
+		}
+
+		@Override
+		public void execute(Bean bean) {
+			throw new IllegalStateException("a refused task ran");
+		}
 	}
 
 	/**
