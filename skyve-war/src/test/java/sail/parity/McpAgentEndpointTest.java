@@ -394,9 +394,9 @@ class McpAgentEndpointTest {
 	 * A URL that would send the tokens in clear over a network is refused; https, and http to this machine, are taken.
 	 */
 	@Test
-	@SuppressWarnings("resource") // nothing is sent, and close only forgets the tokens
 	void aUrlThatSendsTheTokenInClearOverANetworkIsRefused() {
 		Duration timeout = Duration.ofSeconds(1);
+		int port = server.getAddress().getPort();
 		IllegalArgumentException network = assertThrows(IllegalArgumentException.class,
 															() -> new McpAgentEndpoint(URI.create("http://skyve.example/mcp"), "demo", timeout));
 		IllegalArgumentException relative = assertThrows(IllegalArgumentException.class,
@@ -406,8 +406,8 @@ class McpAgentEndpointTest {
 										network.getMessage()),
 					() -> assertTrue(relative.getMessage().startsWith("The tokens would cross a network in clear"), relative.getMessage()),
 					() -> new McpAgentEndpoint(URI.create("https://skyve.example/mcp"), "demo", timeout).close(),
-					() -> new McpAgentEndpoint(URI.create("http://localhost:8750/skyve/mcp"), "demo", timeout).close(),
-					() -> new McpAgentEndpoint(URI.create("http://[::1]:8750/skyve/mcp"), "demo", timeout).close());
+					() -> new McpAgentEndpoint(URI.create("http://localhost:" + port + "/mcp"), "demo", timeout).close(),
+					() -> new McpAgentEndpoint(URI.create("http://[::1]:" + port + "/mcp"), "demo", timeout).close());
 	}
 
 	/**

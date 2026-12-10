@@ -193,7 +193,6 @@ class AgentQueryTest {
 	 * as a bad request, by a value and by the day, and not left to fail as an internal error.
 	 */
 	@Test
-	@SuppressWarnings("unchecked") // a mock of the generic list model
 	void aNotEqualsOnAListThatMakesNoNewFilterIsRefused() {
 		ListModel<Bean> model = mock(ListModel.class);
 		when(model.getFilter()).thenReturn(mock(Filter.class));
