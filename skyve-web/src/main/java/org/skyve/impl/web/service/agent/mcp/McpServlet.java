@@ -183,6 +183,18 @@ public class McpServlet extends HttpServlet {
 	private static final String FORM = "form";
 	/** The member of a JSON Schema naming its type. */
 	private static final String TYPE = "type";
+	/** The member of a JSON Schema, and of a tool or a pending question, holding its title. */
+	private static final String TITLE = "title";
+	/** The member of a JSON Schema listing an object's properties. */
+	private static final String PROPERTIES = "properties";
+	/** The member of a JSON Schema listing an object's required properties. */
+	private static final String REQUIRED = "required";
+	/** The member of a JSON Schema listing a value's choices. */
+	private static final String ENUM = "enum";
+	/** The member of a pending question listing its buttons' codes. */
+	private static final String BUTTONS = "buttons";
+	/** The member of a pending question listing the codes of the buttons that end the call. */
+	private static final String ABORTS = "aborts";
 	/** The tool error code of a held call the person did not confirm when asked; the transport's, not the service's. */
 	static final String HUMAN_DECLINED = "humanDeclined";
 
@@ -548,7 +560,7 @@ public class McpServlet extends HttpServlet {
 		for (AgentTool tool : tools) {
 			Map<String, Object> each = new LinkedHashMap<>();
 			each.put(NAME, tool.name());
-			each.put("title", tool.title());
+			each.put(TITLE, tool.title());
 			each.put("description", tool.description());
 			each.put("inputSchema", tool.inputSchema());
 			each.put("outputSchema", tool.outputSchema());
@@ -817,11 +829,11 @@ public class McpServlet extends HttpServlet {
 	private static @Nonnull Map<String, Object> inputRequired(@Nonnull AgentConfirmation confirmation) {
 		Map<String, Object> field = new LinkedHashMap<>();
 		field.put(TYPE, "boolean");
-		field.put("title", confirmation.title());
+		field.put(TITLE, confirmation.title());
 		Map<String, Object> schema = new LinkedHashMap<>();
 		schema.put(TYPE, "object");
-		schema.put("properties", Map.of(CONFIRM, field));
-		schema.put("required", List.of(CONFIRM));
+		schema.put(PROPERTIES, Map.of(CONFIRM, field));
+		schema.put(REQUIRED, List.of(CONFIRM));
 		Map<String, Object> elicitation = new LinkedHashMap<>();
 		elicitation.put("mode", FORM);
 		elicitation.put(MESSAGE, confirmation.message());
@@ -840,27 +852,28 @@ public class McpServlet extends HttpServlet {
 	 * Answers a call that asked a question as a request for the person's answer: {@code input_required} with one
 	 * {@code elicitation/create} form, whose message is the question, of one required choice titled with the record the
 	 * call was on, among the question's buttons that go on (one that ends the call is the form's decline), and the
-	 * pending question's id as the {@code requestState} for the client to send back with the person's answer.
+	 * pending question's id as the {@code requestState} for the client to send back with the person's answer. There is
+	 * always a choice: a {@link org.skyve.dialog.Question} has a positive button, which never ends the call.
 	 *
 	 * @param question the pending question, as the refusal's detail holds it; must not be {@code null}
 	 * @return a new mutable result; never {@code null}
 	 */
 	private static @Nonnull Map<String, Object> questionRequired(@Nonnull Map<?, ?> question) {
 		List<Object> choices = new ArrayList<>();
-		if (question.get("buttons") instanceof List<?> buttons) {
+		if (question.get(BUTTONS) instanceof List<?> buttons) {
 			choices.addAll(buttons);
 		}
-		if (question.get("aborts") instanceof List<?> aborts) {
+		if (question.get(ABORTS) instanceof List<?> aborts) {
 			choices.removeAll(aborts);
 		}
 		Map<String, Object> field = new LinkedHashMap<>();
 		field.put(TYPE, "string");
-		field.put("title", question.get("title"));
-		field.put("enum", choices);
+		field.put(TITLE, question.get(TITLE));
+		field.put(ENUM, choices);
 		Map<String, Object> schema = new LinkedHashMap<>();
 		schema.put(TYPE, "object");
-		schema.put("properties", Map.of(ANSWER, field));
-		schema.put("required", List.of(ANSWER));
+		schema.put(PROPERTIES, Map.of(ANSWER, field));
+		schema.put(REQUIRED, List.of(ANSWER));
 		Map<String, Object> elicitation = new LinkedHashMap<>();
 		elicitation.put("mode", FORM);
 		elicitation.put(MESSAGE, question.get(MESSAGE));

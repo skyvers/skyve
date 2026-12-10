@@ -1775,7 +1775,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		if (declined == Declined.ANSWERED_NO) {
 			return answer;
 		}
-		if (declined == Declined.NOTHING) {
+		if (declined == Declined.NONE) {
 			refuseEngineGap(answer);
 			throw new IllegalStateException("Nothing was held or asked for <" + tool + "/> to decline: " + describeAnswer(answer));
 		}
@@ -2739,7 +2739,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 */
 	private enum Declined {
 		/** Nothing to decline: no hold and no question. */
-		NOTHING,
+		NONE,
 		/** A hold left unconfirmed, or a question's button that ends the call: nothing ran. */
 		NOTHING_RAN,
 		/** A question answered No, which goes on: the call ran. */
@@ -2775,7 +2775,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	private @Nonnull Called call(@Nonnull String tool, @Nonnull Map<String, Object> arguments, boolean confirming) {
 		AgentPrincipal agent = signedIn();
 		AgentAnswer answer = keep(inTransaction(agent, () -> EXT.getAgentService().call(agent, tool, json(arguments))));
-		Declined declined = Declined.NOTHING;
+		Declined declined = Declined.NONE;
 		int confirmed = 0;
 		int questions = 0;
 		while (true) {
@@ -2860,7 +2860,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 * @param confirming {@code true} to answer Yes or OK, {@code false} No or Cancel
 	 * @param questions how many questions the call was asked before this
 	 * @return the answer, and {@link Declined#NOTHING_RAN} for a button that ends the call,
-	 * 			{@link Declined#ANSWERED_NO} for a negative button that goes on, else {@link Declined#NOTHING}; never
+	 * 			{@link Declined#ANSWERED_NO} for a negative button that goes on, else {@link Declined#NONE}; never
 	 * 			{@code null}
 	 * @throws IllegalStateException if the call was asked the most questions already, or the question has no button
 	 * 			to choose
@@ -2890,7 +2890,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		if (ends) {
 			return new Called(answer, Declined.NOTHING_RAN);
 		}
-		return new Called(answer, confirming ? Declined.NOTHING : Declined.ANSWERED_NO);
+		return new Called(answer, confirming ? Declined.NONE : Declined.ANSWERED_NO);
 	}
 
 	/**

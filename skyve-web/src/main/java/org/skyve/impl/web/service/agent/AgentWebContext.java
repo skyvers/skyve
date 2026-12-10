@@ -96,31 +96,6 @@ final class AgentWebContext extends AbstractWebContext {
 								@Nonnull String title,
 								@Nullable Replay replay) implements Serializable {
 		/**
-		 * Creates a pending confirmation that runs the held call itself.
-		 *
-		 * @param id the confirmation's id; never {@code null}
-		 * @param tool the held call's tool; never {@code null}
-		 * @param digest the digest of the held call's arguments; never {@code null}
-		 * @param operations what the person confirms by it; never {@code null} or empty
-		 * @param bizId the bizId of the conversation's record when the person was asked; never {@code null}
-		 * @param bizLock the record's optimistic lock when the person was asked, or {@code null}
-		 * @param expires when the confirmation stops working, in milliseconds since the epoch
-		 * @param message what the person is asked, in plain text; never {@code null}
-		 * @param title a short plain-text title of the record the operation is on; never {@code null}
-		 */
-		PendingConfirmation(@Nonnull String id,
-							@Nonnull String tool,
-							@Nonnull String digest,
-							@Nonnull Map<String, Integer> operations,
-							@Nonnull String bizId,
-							@Nullable String bizLock,
-							long expires,
-							@Nonnull String message,
-							@Nonnull String title) {
-			this(id, tool, digest, operations, bizId, bizLock, expires, message, title, null);
-		}
-
-		/**
 		 * Returns the pending confirmation as text without its id, so that logging or printing it never shows the id.
 		 *
 		 * @return the tool, operations, bean, expiry and title; never {@code null}
@@ -322,15 +297,6 @@ final class AgentWebContext extends AbstractWebContext {
 	 */
 	void setPendingConfirmation(@Nullable PendingConfirmation pendingConfirmation) {
 		this.pendingConfirmation = pendingConfirmation;
-	}
-
-	/**
-	 * Returns the question awaiting its answer, expired or not.
-	 *
-	 * @return the pending question, or {@code null} for none
-	 */
-	@Nullable PendingQuestion getPendingQuestion() {
-		return pendingQuestion;
 	}
 
 	/**

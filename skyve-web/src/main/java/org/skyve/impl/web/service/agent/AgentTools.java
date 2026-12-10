@@ -376,7 +376,10 @@ final class AgentTools {
 										"of notOnView also means that the field is not yours to see, and " +
 										"conversationEnded that you must open the record again. A call whose " +
 										"application code asks a question is refused questionPending with the " +
-										"question (pendingQuestion: its message and buttons); nothing it did is kept. " +
+										"question (pendingQuestion: its message and buttons); nothing it did in the " +
+										"database is kept, but work it started outside its transaction before it asked " +
+										"(such as asynchronous work, mail or calls to other systems) is not undone and " +
+										"runs again with the answer. " +
 										"Ask your user, and do not guess: then answer with the button they chose, " +
 										"which runs the call again. Until then only observe, get, find, rows, answer " +
 										"and cancel work on the conversation.";
@@ -835,7 +838,8 @@ final class AgentTools {
 							"Answer a question",
 							"Answers the question a call asked (refused questionPending, its pendingQuestion shown by " +
 								"observe too) with the code of one of its buttons, which runs that call again as it was " +
-								"made, and answers what it answers; a call that asks again is refused questionPending " +
+								"made (what it did outside its transaction before it asked runs again too), and " +
+								"answers what it answers; a call that asks again is refused questionPending " +
 								"with its next question. Ask your user which button they choose, and do not guess: the " +
 								"question is theirs. A button in aborts ends the call with nothing run, and answers " +
 								"the observation. An answer for another or an expired question is refused " +
