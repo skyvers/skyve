@@ -720,8 +720,8 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 	@Test
 	void aCallThatSkipsTheTestSkipsItAsInTheBrowserUnlessAFailureCameFirst() {
 		String skip = "<call className=\"sail.engine.SailEngineStepsH2Test$SkippingCall\" />";
-		TestAbortedException skipped = assertThrows(TestAbortedException.class,
-														() -> engineString("skipped", signedInteractions("desktop", skip + "<comment>never</comment>", ACTIONS)));
+		String skippedScript = signedInteractions("desktop", skip + "<comment>never</comment>", ACTIONS);
+		TestAbortedException skipped = assertThrows(TestAbortedException.class, () -> engineString("skipped", skippedScript));
 		EngineRun failed = engineString("failed, then skipped", signedInteractions("desktop", ACTIONS + "<testValue binding=\"outcome\" value=\"not the outcome\" />" +
 																					skip + "<comment>never</comment>",
 																				ACTIONS));

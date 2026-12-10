@@ -32,6 +32,10 @@ final class AgentTools {
 	private static final String SCHEMA_TYPE = "type";
 	/** The JSON Schema keyword that bounds an array's length. */
 	private static final String MAX_ITEMS = "maxItems";
+	/** The JSON Schema keyword that bounds a string's length from below. */
+	private static final String MIN_LENGTH = "minLength";
+	/** The JSON Schema keyword that bounds a string's length from above. */
+	private static final String MAX_LENGTH = "maxLength";
 	/** The JSON Schema keyword that says what a value means. */
 	private static final String SCHEMA_DESCRIPTION = "description";
 	/**
@@ -322,8 +326,8 @@ final class AgentTools {
 												AgentToolNames.TITLE_KEY, string()),
 											AgentToolNames.KIND_KEY, AgentToolNames.MODULE_KEY, AgentToolNames.NAME_KEY, AgentToolNames.TITLE_KEY);
 		Map<String, Object> text = string();
-		text.put("minLength", Integer.valueOf(AgentToolNames.MIN_SEARCH_TEXT));
-		text.put("maxLength", Integer.valueOf(AgentToolNames.MAX_SEARCH_TEXT));
+		text.put(MIN_LENGTH, Integer.valueOf(AgentToolNames.MIN_SEARCH_TEXT));
+		text.put(MAX_LENGTH, Integer.valueOf(AgentToolNames.MAX_SEARCH_TEXT));
 		return new AgentTool(AgentToolNames.SEARCH_METADATA,
 								"Search the metadata",
 								"Finds the modules, documents, lists and attributes you can see whose names, titles, " +
@@ -423,8 +427,8 @@ final class AgentTools {
 		Map<String, Object> pairs = array(pair);
 		pairs.put(MAX_ITEMS, Integer.valueOf(AgentToolNames.MAX_SET_VALUES));
 		Map<String, Object> text = string();
-		text.put("minLength", Integer.valueOf(AgentToolNames.MIN_SEARCH_TEXT));
-		text.put("maxLength", Integer.valueOf(AgentToolNames.MAX_SEARCH_TEXT));
+		text.put(MIN_LENGTH, Integer.valueOf(AgentToolNames.MIN_SEARCH_TEXT));
+		text.put(MAX_LENGTH, Integer.valueOf(AgentToolNames.MAX_SEARCH_TEXT));
 		Map<String, Object> findColumn = object(map(AgentToolNames.NAME_KEY, string(), AgentToolNames.TITLE_KEY, string(), AgentToolNames.TYPE_KEY, string()), AgentToolNames.NAME_KEY, AgentToolNames.TITLE_KEY);
 		Map<String, Object> findRow = object(map(Bean.DOCUMENT_ID, string(), AgentToolNames.DESCRIPTION_KEY, string(), AgentToolNames.VALUES_KEY, map(SCHEMA_TYPE, OBJECT_TYPE)),
 												Bean.DOCUMENT_ID, AgentToolNames.VALUES_KEY);
@@ -621,7 +625,7 @@ final class AgentTools {
 	private static void contentTools(@Nonnull List<AgentTool> result, @Nonnull Map<String, Object> observation) {
 		// the base64 of a file at the content upload limit, the most a write token's body carries
 		Map<String, Object> base64 = string();
-		base64.put("maxLength", Integer.valueOf((int) Math.min(AgentContent.maximumAttachBase64Length(), Integer.MAX_VALUE)));
+		base64.put(MAX_LENGTH, Integer.valueOf((int) Math.min(AgentContent.maximumAttachBase64Length(), Integer.MAX_VALUE)));
 		result.add(write(AgentToolNames.ATTACH,
 							"Attach a file",
 							"Stores a file (fileName, contentType, and its bytes as base64) and sets a content or " +

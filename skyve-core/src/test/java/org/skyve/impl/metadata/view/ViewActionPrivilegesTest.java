@@ -154,9 +154,10 @@ class ViewActionPrivilegesTest {
 		List<Executable> checks = new ArrayList<>();
 		for (ImplicitActionName name : ImplicitActionName.values()) {
 			if (classBased.contains(name)) {
+				User first = users.get(0);
 				checks.add(() -> assertEquals(name + " is decided by its class: pass the action",
 												assertThrows(IllegalArgumentException.class,
-																() -> ViewActionPrivileges.permitted(users.get(0), document, name)).getMessage()));
+																() -> ViewActionPrivileges.permitted(first, document, name)).getMessage()));
 			}
 			else {
 				for (User user : users) {

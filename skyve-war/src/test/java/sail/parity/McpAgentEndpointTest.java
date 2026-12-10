@@ -397,12 +397,12 @@ class McpAgentEndpointTest {
 	void aUrlThatSendsTheTokenInClearOverANetworkIsRefused() {
 		Duration timeout = Duration.ofSeconds(1);
 		int port = server.getAddress().getPort();
-		IllegalArgumentException network = assertThrows(IllegalArgumentException.class,
-															() -> new McpAgentEndpoint(URI.create("http://skyve.example/mcp"), "demo", timeout));
-		IllegalArgumentException named127 = assertThrows(IllegalArgumentException.class,
-															() -> new McpAgentEndpoint(URI.create("http://127.example.com/mcp"), "demo", timeout));
-		IllegalArgumentException relative = assertThrows(IllegalArgumentException.class,
-															() -> new McpAgentEndpoint(URI.create("localhost:8750/skyve/mcp"), "demo", timeout));
+		URI overNetwork = URI.create("http://skyve.example/mcp");
+		URI named127Url = URI.create("http://127.example.com/mcp");
+		URI relativeUrl = URI.create("localhost:8750/skyve/mcp");
+		IllegalArgumentException network = assertThrows(IllegalArgumentException.class, () -> new McpAgentEndpoint(overNetwork, "demo", timeout));
+		IllegalArgumentException named127 = assertThrows(IllegalArgumentException.class, () -> new McpAgentEndpoint(named127Url, "demo", timeout));
+		IllegalArgumentException relative = assertThrows(IllegalArgumentException.class, () -> new McpAgentEndpoint(relativeUrl, "demo", timeout));
 
 		assertAll(() -> assertEquals("The tokens would cross a network in clear to http://skyve.example/mcp: give an https URL, or an http one to localhost, 127.x.x.x or [::1]",
 										network.getMessage()),

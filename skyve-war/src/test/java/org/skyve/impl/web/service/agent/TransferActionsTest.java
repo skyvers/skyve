@@ -30,6 +30,6 @@ class TransferActionsTest {
 				refused.add(implicitName);
 			}
 		}
-		assertEquals(refused, SailEngineExecutor.TRANSFER_ACTIONS);
+		assertEquals(SailEngineExecutor.TRANSFER_ACTIONS, refused);
 	}
 }
