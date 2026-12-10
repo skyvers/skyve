@@ -130,8 +130,10 @@ final class AgentTools {
 	static final String INSTRUCTIONS_KEY = "instructions";
 	/** The result field {@value}. */
 	static final String LISTS_KEY = "lists";
-	/** The result field {@value}, the titles of the menu groups a list is in. */
+	/** The result field {@value}, the titles of the menu groups a list or an edit item is in. */
 	static final String PATH_KEY = "path";
+	/** The result field {@value}, a module's menu items that open a document. */
+	static final String EDITS_KEY = "edits";
 	/** The result field {@value}. */
 	static final String DOCUMENTS_KEY = "documents";
 	/** The result field {@value}. */
@@ -350,7 +352,8 @@ final class AgentTools {
 	static final String INSTRUCTIONS = "This is a Skyve application. Everything here runs as the user who issued your " +
 										"token, with that user's permissions and data: you see what they can see, or " +
 										"less, and with a read token you change nothing. Start with describeSystem " +
-										"for the modules, lists and documents you can reach, use describeDocument for " +
+										"for the modules, lists, edit items and documents you can reach, use " +
+										"describeDocument for " +
 										"a document's attributes " +
 										"and the lists over it, and searchMetadata to find one by name. Read rows with " +
 										"query, a page at a time: start at 0, and ask for the next page from start + " +
@@ -540,23 +543,26 @@ final class AgentTools {
 	 * @return the tool; never {@code null}
 	 */
 	private static @Nonnull AgentTool describeSystem() {
-		Map<String, Object> list = object(map(QUERY_KEY, string(), DOCUMENT_KEY, string(), TITLE_KEY, string(),
+		Map<String, Object> list = object(map(QUERY_KEY, string(), DOCUMENT_KEY, string(), MODEL_KEY, string(), TITLE_KEY, string(),
 												MODULE_KEY, string(), PATH_KEY, string()),
 											TITLE_KEY, MODULE_KEY);
+		Map<String, Object> edit = object(map(DOCUMENT_KEY, string(), TITLE_KEY, string(), MODULE_KEY, string(), PATH_KEY, string()),
+											DOCUMENT_KEY, TITLE_KEY, MODULE_KEY);
 		Map<String, Object> document = object(map(MODULE_KEY, string(), NAME_KEY, string(), SINGULAR_ALIAS_KEY, string(),
 													PLURAL_ALIAS_KEY, string(), DESCRIPTION_KEY, string()),
 												MODULE_KEY, NAME_KEY, SINGULAR_ALIAS_KEY, PLURAL_ALIAS_KEY);
 		Map<String, Object> module = object(map(NAME_KEY, string(), TITLE_KEY, string(),
-												LISTS_KEY, array(list), DOCUMENTS_KEY, array(document)),
-											NAME_KEY, TITLE_KEY, LISTS_KEY, DOCUMENTS_KEY);
+												LISTS_KEY, array(list), EDITS_KEY, array(edit), DOCUMENTS_KEY, array(document)),
+											NAME_KEY, TITLE_KEY, LISTS_KEY, EDITS_KEY, DOCUMENTS_KEY);
 		Map<String, Object> output = object(map(APPLICATION_KEY, string(), CUSTOMER_KEY, string(),
 												USER_KEY, object(map(NAME_KEY, string(), CONTACT_NAME_KEY, string()), NAME_KEY),
 												MODULES_KEY, array(module), INSTRUCTIONS_KEY, string()),
 											CUSTOMER_KEY, USER_KEY, MODULES_KEY, INSTRUCTIONS_KEY);
 		return new AgentTool(DESCRIBE_SYSTEM,
 								"Describe the system",
-								"Lists the modules you can reach, in menu order, each with the lists (queries and " +
-									"document lists) its menu offers and the documents you can read. Start here.",
+								"Lists the modules you can reach, in menu order, each with the lists (queries, " +
+									"document lists and list models, which query reads) and the edit items (a document " +
+									"to open) its menu offers, and the documents you can read. Start here.",
 								freeze(object(map())),
 								freeze(output),
 								AgentScope.read);
@@ -621,25 +627,28 @@ final class AgentTools {
 	 * @return the tool; never {@code null}
 	 */
 	private static @Nonnull AgentTool query() {
-		Map<String, Object> input = object(map(MODULE_KEY, string(), QUERY_KEY, string(), DOCUMENT_KEY, string(),
+		Map<String, Object> input = object(map(MODULE_KEY, string(), QUERY_KEY, string(), DOCUMENT_KEY, string(), MODEL_KEY, string(),
 												FILTER_KEY, filters(), SORT_KEY, sorts(),
 												START_KEY, integer(0, Integer.MAX_VALUE),
 												LIMIT_KEY, integer(1, MAX_QUERY_LIMIT)),
 											MODULE_KEY);
 		Map<String, Object> row = object(map(Bean.DOCUMENT_ID, string(), Bean.BIZ_KEY, string(), VALUES_KEY, map(SCHEMA_TYPE, OBJECT_TYPE)),
 											Bean.DOCUMENT_ID, VALUES_KEY);
-		Map<String, Object> output = object(map(MODULE_KEY, string(), QUERY_KEY, string(), DOCUMENT_KEY, string(),
+		Map<String, Object> output = object(map(MODULE_KEY, string(), QUERY_KEY, string(), MODEL_KEY, string(), DOCUMENT_KEY, string(),
 												COLUMNS_KEY, array(column()), ROWS_KEY, array(row),
 												START_KEY, integer(), LIMIT_KEY, integer(), TOTAL_ROWS_KEY, integer(),
 												MORE_KEY, bool()),
 											MODULE_KEY, DOCUMENT_KEY, COLUMNS_KEY, ROWS_KEY, START_KEY, LIMIT_KEY, TOTAL_ROWS_KEY, MORE_KEY);
 		return new AgentTool(QUERY,
 								"Query a list",
-								"Reads a page of rows of a list you can reach: a query by its name, or a document's " +
-									"default list by the document's name (give one of query and document). Filters " +
-									"(all must match) and sorts may name only the list's filterable and sortable " +
-									"columns. Rows come as the list shows them, with your data permissions applied, " +
-									"in a total order: the list's sort, then bizId.",
+								"Reads a page of rows of a list you can reach: a query by its name, a document's " +
+									"default list by the document's name, or a document's list model by the document's " +
+									"and the model's names, as a menu names it (give one of query and document; model " +
+									"only with document). Filters (all must match) and sorts may name only the list's " +
+									"filterable and sortable columns; a date (yyyy-MM-dd) on a dateTime or timestamp " +
+									"column compares with that whole day. Rows come as the list shows them, with your " +
+									"data permissions applied, in a total order: the list's sort, then bizId; a model's " +
+									"in its own order, which may not be stable.",
 								freeze(input),
 								freeze(output),
 								AgentScope.read);
@@ -824,16 +833,18 @@ final class AgentTools {
 		result.add(write(SELECT,
 							"Select a row",
 							"Selects a row of a grid (binding, or a list grid's name, and row), as clicking it does: " +
-								"runs the grid's selected handlers.",
+								"runs the grid's selected handlers. Without row, clears the grid's selection as its " +
+								"Deselect does: runs its selected handlers, except that a grid that keeps the selected " +
+								"row's id and has none selected runs nothing.",
 							object(map(CONVERSATION_KEY, string(), BINDING_KEY, string(), ROW_KEY, string()),
-									CONVERSATION_KEY, BINDING_KEY, ROW_KEY),
+									CONVERSATION_KEY, BINDING_KEY),
 							observation));
 		result.add(write(ROWS,
 							"Read a grid's rows",
 							"Answers the observation with a page of a grid's rows (binding, or a list grid's name), " +
 								"from offset, at most " + MAX_ROWS_LIMIT + "; a list grid's rows may be filtered and " +
-								"sorted on its filterable and sortable columns, unless its list cannot be filtered " +
-								"(badRequest). A list grid over a query pages in a " +
+								"sorted on its filterable and sortable columns as query takes them, unless its list " +
+								"cannot be filtered (badRequest). A list grid over a query pages in a " +
 								"stable order (bizId breaks ties); one over a model pages in the model's own order, " +
 								"which may not be stable. Changes nothing.",
 							object(map(CONVERSATION_KEY, string(), BINDING_KEY, string(), FILTER_KEY, filters(), SORT_KEY, sorts(),

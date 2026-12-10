@@ -28,6 +28,7 @@ import org.skyve.util.test.SkyveFixture.FixtureType;
 import modules.kitchensink.domain.KitchensinkDocument;
 import modules.kitchensink.domain.ListAttributes;
 import modules.kitchensink.domain.ListAttributes.ConstantEnum;
+import modules.kitchensink.domain.LookupDescription;
 import util.AbstractEngineSail;
 
 /**
@@ -209,20 +210,24 @@ class ListGridStepsEngineH2Test extends AbstractEngineSail {
 																filter(GRID, "date", "greaterThan", "15-Jun-2021"), rows(GRID, 1, "SAIL c"),
 																filter(GRID, "date", "equals", "15-Jun-2021"), rows(GRID, 1, "SAIL b"),
 																filter(GRID, "date", "notEquals", "15-Jun-2021"), rows(GRID, 2, "SAIL c"),
+																"<listGridClearFilter " + GRID + "/>", rows(GRID, 3, null),
+																filter(GRID, "dateTimeAsDate", "notEquals", "06/15/2021"), rows(GRID, 2, "SAIL a"),
 																"<listGridClearFilter " + GRID + "/>", rows(GRID, 3, null))));
 	}
 
 	/**
-	 * A date time shown as a date is filtered by the day it shows; an option by its label or its code; a variant domain
-	 * by its values' descriptions, where not contains also lists the row with no value.
+	 * A date time shown as a date is filtered by the day it shows, not equals leaving out that day; an option by its
+	 * label or its code; a variant domain by its values' descriptions, where not contains also lists the row with no
+	 * value.
 	 */
 	@Test
 	void daysOptionsAndVariantDomainsAreFilteredAsTheBrowsersFilterThem() {
-		EngineRun run = engineString("columns", automation(LOGIN, LIST_VIEW,
+		assertPassed(engineString("columns", automation(LOGIN, LIST_VIEW,
 																filter("", "dateTimeAsDate", "equals", "06/15/2021"), rows("", 1, "SAIL b"),
 																filter("", "dateTimeAsDate", "lessThan", "06/15/2021"), rows("", 1, "SAIL a"),
 																filter("", "dateTimeAsDate", "greaterThan", "06/15/2021"), rows("", 1, "SAIL c"),
-																filter("", "dateTimeAsDate", "notEquals", "06/15/2021"),
+																filter("", "dateTimeAsDate", "notEquals", "06/15/2021"), rows("", 2, "SAIL a"),
+																rows("", 2, "SAIL c"),
 																filter("", "dateTimeAsDate", null, null), rows("", 3, null),
 																filter("", "constantEnum", "equals", "Two (2)!"), rows("", 1, "SAIL b"),
 																filter("", "constantEnum", "equals", "three"), rows("", 1, "SAIL c"),
@@ -232,10 +237,7 @@ class ListGridStepsEngineH2Test extends AbstractEngineSail {
 																filter("", "variantDomain", null, ")!"), rows("", 2, "SAIL a"),
 																filter("", "variantDomain", "notEquals", "TWO"), rows("", 2, "SAIL c"),
 																filter("", "variantDomain", null, "zzz"), rows("", 0, null),
-																filter("", "variantDomain", "notEquals", "zzz"), rows("", 3, null)));
-		assertAll(() -> assertEquals(Map.of("Test #12", "NOT_SUPPORTED not yet supported: listGridFilter notEquals on [dateTimeAsDate], a column filtered by the day"),
-										notPassed(run), run.table()),
-					() -> assertEquals(Outcome.PASSED, run.steps().get(12).outcome(), "the step after one that is not supported runs"));
+																filter("", "variantDomain", "notEquals", "zzz"), rows("", 3, null))));
 	}
 
 	/**
@@ -277,17 +279,27 @@ class ListGridStepsEngineH2Test extends AbstractEngineSail {
 
 	/**
 	 * Refresh, and clear selection on a list view, read the list again and change nothing; clear selection on a list
-	 * grid of an edit view is not supported, since the engine's select cannot deselect.
+	 * grid of an edit view deselects through the select tool, as SmartClient's Deselect does: the grid's selected id
+	 * binding is cleared, and a grid with neither a selected id binding nor a selected handler changes nothing.
 	 */
 	@Test
-	void listGridToolsReadTheListOrAreNotSupported() {
-		EngineRun run = engineString("tools", interactions(LOGIN + LIST_VIEW + filter("", "text", "equals", "SAIL b") +
+	void listGridToolsReadTheListOrDeselect() {
+		LookupDescription lookup = LookupDescription.newInstance();
+		lookup.setDescription("SAIL deselected");
+		Persistence p = CORE.getPersistence();
+		p.save(lookup);
+		p.commit(false);
+		p.begin();
+		String vue = "module=\"kitchensink\" query=\"qListGridFixtureVue\" ";
+		assertPassed(engineString("tools", interactions(LOGIN + LIST_VIEW + filter("", "text", "equals", "SAIL b") +
 																"<listGridTool tool=\"refresh\" />" + "<listGridTool tool=\"clearSelection\" />" + rows("", 1, null),
-															LOGIN + EDIT_VIEW + "<listGridTool " + GRID + "tool=\"refresh\" />" +
-																"<listGridTool " + GRID + "tool=\"clearSelection\" />"));
-		assertEquals(Map.of("Test 1 #4", "NOT_SUPPORTED not yet supported: listGridTool clearSelection on a list grid of an edit view: the engine's select "
-												+ "cannot deselect, which clears the grid's selected id binding and runs its selected handlers"),
-						notPassed(run), run.table());
+														LOGIN + EDIT_VIEW + "<listGridTool " + GRID + "tool=\"refresh\" />" +
+																"<listGridTool " + GRID + "tool=\"clearSelection\" />" +
+																"<listGridSelect " + vue + "rowContaining=\"SAIL deselected\" />" +
+																// a capture of an empty field fails: the select set it
+																"<captureValue binding=\"selectedVueId\" variable=\"selected\" />" +
+																"<listGridTool " + vue + "tool=\"clearSelection\" />" +
+																"<testValue binding=\"selectedVueId\" value=\"\" />")));
 	}
 
 	/**

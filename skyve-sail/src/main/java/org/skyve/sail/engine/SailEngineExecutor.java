@@ -3,6 +3,7 @@ package org.skyve.sail.engine;
 import java.beans.Introspector;
 import java.io.IOException;
 import java.io.InputStream;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
@@ -279,13 +280,13 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	private static final String MODULES = "modules";
 	/** A module's lists, as {@value #DESCRIBE_SYSTEM} describes them. */
 	private static final String LISTS = "lists";
-	/** A module's documents, as {@value #DESCRIBE_SYSTEM} describes them. */
-	private static final String DOCUMENTS = "documents";
+	/** A module's edit items, as {@value #DESCRIBE_SYSTEM} describes them. */
+	private static final String EDITS = "edits";
 	/** The user {@value #DESCRIBE_SYSTEM} describes. */
 	private static final String USER = "user";
 	/** A list's label, or an observation's title. */
 	private static final String TITLE = "title";
-	/** The labels of the menu groups a list is in. */
+	/** The labels of the menu groups a list or an edit item is in. */
 	private static final String PATH = "path";
 	/** The observation's display widgets. */
 	private static final String DISPLAY = "display";
@@ -1124,10 +1125,11 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	/**
 	 * Follows a module's menu item, found in the module's menu metadata by its path of names or labels: a list item
 	 * pushes a list context, as {@code <navigateList/>} does, and an edit item opens a new record, as
-	 * {@code <navigateEdit/>} does. A list item of a query or document must be one the user's menu offers an agent
-	 * ({@value #DESCRIBE_SYSTEM}'s lists, which leave out what the {@code agent} UX/UI does not give the user), as a
-	 * browser can follow only an item its menu shows; the tools check the user's access when they read a list or open a
-	 * record. A tree, map, calendar or link item has no meaning without a browser, and fails as not yet supported.
+	 * {@code <navigateEdit/>} does. The item must be one the user's menu offers an agent ({@value #DESCRIBE_SYSTEM}'s
+	 * lists and edit items, which leave out what the {@code agent} UX/UI does not give the user), as a browser can
+	 * follow only an item its menu shows; the tools check the user's access again when they read a list or open a
+	 * record. A tree, map, calendar or link item has no meaning without a browser, and a group only opens in a
+	 * browser's menu: each fails as not yet supported.
 	 *
 	 * @param menu the step; never {@code null}
 	 * @throws IllegalStateException if the module's menu has no such item, or the user's menu does not offer it
@@ -1144,16 +1146,19 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		if (isBrowserOnly(item)) {
 			throw new NotYetSupportedException(NOT_YET_SUPPORTED + "navigateMenu to a " + item.getClass().getSimpleName());
 		}
+		if (item instanceof MenuGroup) {
+			// a browser opens the group in its menu, which shows nothing else and changes no data
+			throw new NotYetSupportedException(NOT_YET_SUPPORTED + "navigateMenu to a menu group, which only opens the group in a browser's menu");
+		}
+		if (! offers(moduleName, path)) {
+			throw new IllegalStateException(String.format("The menu of %s does not offer an agent the item %s of module %s", signedInName(), itemName, moduleName));
+		}
 		if (item instanceof ListItem listItem) {
-			String modelName = listItem.getModelName();
-			if ((modelName == null) && (! offersList(moduleName, path))) {
-				throw new IllegalStateException(String.format("The menu of %s does not offer an agent the item %s of module %s", signedInName(), itemName, moduleName));
-			}
 			PushListContext push = new PushListContext();
 			push.setModuleName(moduleName);
 			push.setDocumentName(listItem.getDocumentName());
 			push.setQueryName(listItem.getQueryName());
-			push.setModelName(modelName);
+			push.setModelName(listItem.getModelName());
 			executePushListContext(push);
 			return;
 		}
@@ -1229,30 +1234,62 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	}
 
 	/**
-	 * Indicates whether the user's menu offers an agent a list item of a query or document: {@value #DESCRIBE_SYSTEM}
-	 * lists a list of the module with the item's label, groups, and query or document.
+	 * Indicates whether the user's menu offers an agent a list or edit item: {@value #DESCRIBE_SYSTEM} lists a list or
+	 * edit item of the module with the item's label, groups, and query, document or model (see {@link #names}). A
+	 * group is offered when an item in it is, as a browser's menu shows a group that has an item for the user.
 	 *
 	 * @param moduleName the module; never {@code null}
-	 * @param path the list item and its groups; never {@code null}
+	 * @param path the menu item and its groups; never {@code null}
 	 * @return {@code true} if it is offered
 	 */
-	private boolean offersList(@Nonnull String moduleName, @Nonnull MenuPath path) {
-		ListItem item = (ListItem) path.item();
+	private boolean offers(@Nonnull String moduleName, @Nonnull MenuPath path) {
 		Map<String, Object> module = systemModule(moduleName);
 		if (module == null) {
 			return false;
 		}
+		MenuItem item = path.item();
 		String label = item.getLocalisedName();
 		String groups = path.groups();
-		String queryName = item.getQueryName();
-		for (Map<String, Object> list : Observations.list(module, LISTS)) {
-			if (Objects.equals(label, list.get(TITLE)) &&
-					Objects.equals(groups, list.get(PATH)) &&
-					((queryName == null) ? Objects.equals(item.getDocumentName(), list.get(Observations.DOCUMENT)) && (! list.containsKey(QUERY)) : queryName.equals(list.get(QUERY)))) {
+		if (item instanceof MenuGroup group) {
+			String inner = (groups == null) ? label : groups + " / " + label;
+			for (MenuItem child : group.getItems()) {
+				if (offers(moduleName, new MenuPath(child, inner))) {
+					return true;
+				}
+			}
+			return false;
+		}
+		for (Map<String, Object> entry : Observations.list(module, (item instanceof ListItem) ? LISTS : EDITS)) {
+			if (Objects.equals(label, entry.get(TITLE)) && Objects.equals(groups, entry.get(PATH)) && names(item, entry)) {
 				return true;
 			}
 		}
 		return false;
+	}
+
+	/**
+	 * Indicates whether an entry of {@value #DESCRIBE_SYSTEM}'s lists or edit items names what a menu item does: a list
+	 * of a model by its document and model, of a query by its query, and of a document by its document alone; an edit
+	 * item by its document.
+	 *
+	 * @param item the list or edit item; never {@code null}
+	 * @param entry the entry; never {@code null}
+	 * @return {@code true} if it names it
+	 */
+	private static boolean names(@Nonnull MenuItem item, @Nonnull Map<String, Object> entry) {
+		Object document = entry.get(Observations.DOCUMENT);
+		if (item instanceof ListItem list) {
+			String modelName = list.getModelName();
+			String queryName = list.getQueryName();
+			if (modelName != null) {
+				return modelName.equals(entry.get(Observations.MODEL)) && Objects.equals(list.getDocumentName(), document);
+			}
+			if (queryName != null) {
+				return queryName.equals(entry.get(QUERY));
+			}
+			return Objects.equals(list.getDocumentName(), document) && (! entry.containsKey(QUERY)) && (! entry.containsKey(Observations.MODEL));
+		}
+		return (item instanceof EditItem edit) && Objects.equals(edit.getDocumentName(), document);
 	}
 
 	/**
@@ -1291,56 +1328,36 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	/**
 	 * Asserts that the user's menu shows the module, or an item of it, or does not ({@code present="false"}), as an
 	 * agent's menu has them ({@value #DESCRIBE_SYSTEM}, which leaves out what the {@code agent} UX/UI does not give the
-	 * user): a module is shown when it is described; a list item of a query or document when it is one of the module's
-	 * lists (see {@link #offersList}); an edit item when its document is one of the module's documents the user can
-	 * see. A menu item the module's menu metadata does not have is not shown. A list of a model, and a tree, map,
-	 * calendar or link item, which the agent's menu does not list, fail as not yet supported.
+	 * user): a module is shown when it is described; a list or edit item when it is one of the module's lists or edit
+	 * items, and a group when an item in it is (see {@link #offers}). As in a browser, under None it does nothing, and
+	 * a module or item the menu metadata does not have fails the step whether or not it is expected. A tree, map,
+	 * calendar or link item, which the agent's menu does not list, fails as not yet supported.
 	 *
 	 * @param test the step; never {@code null}
+	 * @throws IllegalStateException if the module's menu has no such item
 	 */
 	@Override
 	public void executeTestMenu(@Nonnull TestMenu test) {
 		String moduleName = test.getModuleName();
 		String itemName = test.getItemName();
-		boolean present = ! Boolean.FALSE.equals(test.getPresent());
-		MenuPath path = (itemName == null) ? null : menuItem(moduleName, itemName);
-		MenuItem item = (path == null) ? null : path.item();
-		if ((item != null) && (isBrowserOnly(item) || ((item instanceof ListItem list) && (list.getModelName() != null)))) {
-			throw new NotYetSupportedException(NOT_YET_SUPPORTED + "testMenu of a " + item.getClass().getSimpleName() + ", which the agent's menu does not list");
-		}
 		if (isNoneStrategy()) {
 			// as in the browser: under None a check does no work
 			return;
 		}
-		boolean shown = menuShows(moduleName, itemName, path);
+		boolean present = ! Boolean.FALSE.equals(test.getPresent());
+		// as in the browser, a module the metadata does not have fails (getModule throws), and so does an item
+		customer().getModule(moduleName);
+		MenuPath path = (itemName == null) ? null : menuItem(moduleName, itemName);
+		if ((itemName != null) && (path == null)) {
+			throw new IllegalStateException(String.format("<testMenu/> module %s has no menu item %s", moduleName, itemName));
+		}
+		MenuItem item = (path == null) ? null : path.item();
+		if ((item != null) && isBrowserOnly(item)) {
+			throw new NotYetSupportedException(NOT_YET_SUPPORTED + "testMenu of a " + item.getClass().getSimpleName() + ", which the agent's menu does not list");
+		}
+		boolean shown = (path == null) ? (systemModule(moduleName) != null) : offers(moduleName, path);
 		String what = (itemName == null) ? "module " + moduleName : "item " + itemName + " of module " + moduleName;
 		check(shown == present, () -> String.format("expected the menu %s the %s but it does%s", present ? "to show" : "not to show", what, shown ? "" : " not"));
-	}
-
-	/**
-	 * Indicates whether the agent's menu shows a module, or an item of it, as {@link #executeTestMenu} describes.
-	 *
-	 * @param moduleName the module; never {@code null}
-	 * @param itemName the item's path as the step names it, or {@code null} for the module itself
-	 * @param path the item and its groups, or {@code null} for the module itself, or for an item the module's menu
-	 * 			metadata does not have
-	 * @return {@code true} if the menu shows it
-	 */
-	private boolean menuShows(@Nonnull String moduleName, @Nullable String itemName, @Nullable MenuPath path) {
-		Map<String, Object> module = systemModule(moduleName);
-		if (itemName == null) {
-			return (module != null);
-		}
-		if ((path == null) || (module == null)) {
-			return false;
-		}
-		MenuItem item = path.item();
-		if (item instanceof ListItem) {
-			return offersList(moduleName, path);
-		}
-		// every other kind the agent's menu lists is an edit item
-		return (item instanceof EditItem edit) &&
-				(Observations.entry(module, DOCUMENTS, Observations.NAME, Objects.requireNonNull(edit.getDocumentName())) != null);
 	}
 
 	/**
@@ -2755,7 +2772,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 * @throws IllegalStateException if no row is at the position or contains the text
 	 */
 	private @Nonnull String listRow(@Nonnull EngineContext list, @Nonnull EngineContext.ListCriteria criteria, @Nonnull GridRowStep step) {
-		return bizIdOf(listedRow(listViewRead(list, step).with(criteria), step));
+		return bizIdOf(listedRow(listViewRead(list).with(criteria), step));
 	}
 
 	/**
@@ -2824,27 +2841,20 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 										@Nullable String documentName,
 										@Nullable String modelName) {
 		if (context.getViewType() == ViewType.list) {
-			return listViewRead(listContext(context, moduleName, queryName, documentName, modelName), step);
+			return listViewRead(listContext(context, moduleName, queryName, documentName, modelName));
 		}
 		EngineContext.Conversation conversation = conversation(context, step);
 		return viewListRead(context, conversation, listGridOf(conversation, queryName, documentName, modelName));
 	}
 
 	/**
-	 * Builds the read of a list view's list, as it lists itself, through the {@value #QUERY} tool. A list of a model
-	 * cannot be read: the query tool reads queries only.
+	 * Builds the read of a list view's list, as it lists itself, through the {@value #QUERY} tool.
 	 *
 	 * @param list the list's context; never {@code null}
-	 * @param step the step that reads it, for its failure; never {@code null}
 	 * @return the read; never {@code null}
-	 * @throws NotYetSupportedException for a list of a model
 	 */
-	private static @Nonnull ListRead listViewRead(@Nonnull EngineContext list, @Nonnull Step step) {
-		PushListContext push = Objects.requireNonNull(list.getList());
-		if (push.getModelName() != null) {
-			throw new NotYetSupportedException(NOT_YET_SUPPORTED + opCode(step) + " on a list of a model, which the query tool does not read");
-		}
-		return new ListRead(QUERY, queryArguments(push), START, null, documentOf(list));
+	private static @Nonnull ListRead listViewRead(@Nonnull EngineContext list) {
+		return new ListRead(QUERY, queryArguments(Objects.requireNonNull(list.getList())), START, null, documentOf(list));
 	}
 
 	/**
@@ -2958,17 +2968,25 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 
 	/**
 	 * Starts the {@value #QUERY} tool's arguments for a list: a list of a document's default query names the document
-	 * as its query (ContextualExecutor.newContext), and is passed as the document.
+	 * as its query (ContextualExecutor.newContext), and is passed as the document; a list of a model is passed as its
+	 * document and model, as the menu names it.
 	 *
 	 * @param push the list; never {@code null}
 	 * @return a new mutable map; never {@code null}
 	 */
 	private static @Nonnull Map<String, Object> queryArguments(@Nonnull PushListContext push) {
 		String moduleName = Objects.requireNonNull(push.getModuleName());
-		String queryName = Objects.requireNonNull(push.getQueryName());
+		String modelName = push.getModelName();
 		Map<String, Object> result = new LinkedHashMap<>();
 		result.put(Observations.MODULE, moduleName);
-		result.put((customer().getModule(moduleName).getMetaDataQuery(queryName) == null) ? Observations.DOCUMENT : QUERY, queryName);
+		if (modelName == null) {
+			String queryName = Objects.requireNonNull(push.getQueryName());
+			result.put((customer().getModule(moduleName).getMetaDataQuery(queryName) == null) ? Observations.DOCUMENT : QUERY, queryName);
+		}
+		else {
+			result.put(Observations.DOCUMENT, Objects.requireNonNull(push.getDocumentName()));
+			result.put(Observations.MODEL, modelName);
+		}
 		result.put(LIMIT, Integer.valueOf(QUERY_PAGE));
 		return result;
 	}
@@ -3304,18 +3322,20 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 * Presses a list grid's tool. Refresh reads the list again, with its filter and sort, as SmartClient's Refresh
 	 * fetches it: the engine reads the list afresh at every step, so the read only checks the list is there. Clear
 	 * selection on a list view changes nothing on the server, so it too only checks the list is there; on a list grid of
-	 * an edit view, SmartClient's Deselect clears the grid's selected id binding and runs its selected handlers, which
-	 * the engine's {@code select} cannot do (it selects a row), so the step is not supported.
+	 * an edit view it is the {@value #SELECT} tool with no row, which clears the grid's selection as SmartClient's
+	 * Deselect does (its selected id binding and its selected handlers).
 	 *
 	 * @param tool the step; never {@code null}
-	 * @throws NotYetSupportedException for clear selection on a list grid of an edit view
 	 */
 	@Override
 	public void executeListGridTool(@Nonnull ListGridTool tool) {
 		EngineContext context = context(tool);
 		if ((tool.getTool() == ListGridTool.Tool.clearSelection) && (context.getViewType() != ViewType.list)) {
-			throw new NotYetSupportedException(NOT_YET_SUPPORTED + "listGridTool clearSelection on a list grid of an edit view: " +
-												"the engine's select cannot deselect, which clears the grid's selected id binding and runs its selected handlers");
+			EngineContext.Conversation conversation = conversation(context, tool);
+			Map<String, Object> arguments = conversationArguments(conversation);
+			arguments.put(Observations.BINDING, listGridOf(conversation, tool.getQueryName(), tool.getDocumentName(), tool.getModelName()).get(Observations.NAME));
+			observed(conversation, call(SELECT, arguments));
+			return;
 		}
 		ListRead read = listRead(context, tool, tool.getModuleName(), tool.getQueryName(), tool.getDocumentName(), tool.getModelName());
 		String identifier = tool.getIdentifier(context);
@@ -3351,17 +3371,15 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 * label, else whose code, is the text; for text, the text; for any other type, the column's typed value, read with
 	 * the attribute's converter ({@link DisplayText#toFilterJson}). A variant domain is filtered by its values'
 	 * descriptions ({@link #variantTerms}). A date time or timestamp column shown as a date is filtered by the whole local
-	 * day, as both browsers filter it ({@link DisplayText#showsOnlyTheDay}): equals is the day, less than before it and
-	 * greater than after it.
+	 * day, as both browsers filter it ({@link DisplayText#showsOnlyTheDay}): equals is the day, less than before it,
+	 * greater than after it, and not equals outside it or no value, which the tools take as the day's date.
 	 *
 	 * @param document the list's driving document, or {@code null} for a list of a model
 	 * @param column the column's binding; never {@code null}
 	 * @param operator the operator; never {@code null}
 	 * @param text the value as written, with its tokens substituted; never {@code null}
 	 * @return the terms; never {@code null}
-	 * @throws NotYetSupportedException for a list of a model, whose columns' attributes are not known, and for not
-	 * 			equals on a column filtered by the day, which is two ranges and no value, and the tools' terms must all
-	 * 			match
+	 * @throws NotYetSupportedException for a list of a model, whose columns' attributes are not known
 	 * @throws IllegalArgumentException if the text names no option, the converter refuses it, a variant domain does
 	 * 			not take the operator, or the operator is contains or starts with on a column filtered by the day, which
 	 * 			takes neither, as no date column does
@@ -3405,8 +3423,8 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 			case equals -> List.of(filterTerm(column, GREATER_THAN_OR_EQUAL_TO, day.get(0)), filterTerm(column, FilterOperator.lessThan.name(), day.get(1)));
 			case lessThan -> List.of(filterTerm(column, op, day.get(0)));
 			case greaterThan -> List.of(filterTerm(column, GREATER_THAN_OR_EQUAL_TO, day.get(1)));
-			// outside the day, or no value, which ANDed terms cannot say
-			case notEquals -> throw new NotYetSupportedException(NOT_YET_SUPPORTED + "listGridFilter " + op + " on [" + column + "], a column filtered by the day");
+			// outside the day, or no value: the tools compare a date-time column with a whole day given as a date
+			case notEquals -> List.of(filterTerm(column, op, LocalDateTime.parse((String) value).toLocalDate().toString()));
 			// contains and starts with: a step error, as a browser fails it for an operator its date filter does not take
 			default -> throw new IllegalArgumentException(String.format("[%s] is filtered by the day it shows, by equals, lessThan, greaterThan or notEquals, not %s",
 																		column, op));

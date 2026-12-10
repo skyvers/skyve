@@ -51,6 +51,7 @@ import modules.admin.User.UserExtension;
 import modules.admin.domain.AdminDocument;
 import modules.admin.domain.DataGroup;
 import modules.admin.domain.Snapshot;
+import modules.kitchensink.domain.ConvertersFixture;
 import modules.kitchensink.domain.KitchensinkDocument;
 import modules.kitchensink.domain.ListAttributes;
 import modules.kitchensink.domain.ListAttributes.ConstantEnum;
@@ -66,6 +67,8 @@ class AgentQueryH2Test extends AbstractH2TestTruncate {
 	private static final String KITCHENSINK = "kitchensink";
 	private static final String ADMIN = "admin";
 	private static final String LIST_ATTRIBUTES = "ListAttributes";
+	private static final String CONVERTERS_FIXTURE = "ConvertersFixture";
+	private static final String CONVERTERS_NUMBERS_MODEL = "ConvertersNumbersModel";
 
 	@Test
 	void rowsHoldTypedValuesWithDecimalsAtTheirTypesScale() {
@@ -473,6 +476,120 @@ class AgentQueryH2Test extends AbstractH2TestTruncate {
 					() -> assertEquals(List.of("gamma"), texts(dev, filter("memo", "notEquals", "memo alpha"), filter("memo", "notEquals", "memo beta"))),
 					() -> assertEquals(List.of("alpha", "beta"), texts(dev, filter("memo", "contains", "memo"))),
 					() -> assertEquals(List.of("alpha"), texts(dev, filter("memo", "notEquals", "memo beta"), filter("text", "notEquals", "gamma"))));
+	}
+
+	/**
+	 * A date on a date-time or timestamp column compares with that whole day, as the browsers' list grids filter a
+	 * date-time shown as a date: notEquals leaves the day out and keeps the row with no value; a date-time still compares
+	 * exactly; a date is no value for another operator, nor an impossible one for any.
+	 */
+	@Test
+	void aDateOnADateTimeColumnComparesWithTheWholeDay() {
+		AgentPrincipal dev = principal(commit(user("devUser", DEV)));
+		commit(dated("alpha", LocalDateTime.of(2026, Month.JANUARY, 1, 10, 0), LocalDateTime.of(2026, Month.JANUARY, 1, 23, 59, 59)));
+		commit(dated("beta", LocalDateTime.of(2026, Month.JANUARY, 2, 0, 0), LocalDateTime.of(2026, Month.JANUARY, 2, 12, 0)));
+		commit(dated("delta", LocalDateTime.of(2026, Month.JANUARY, 3, 0, 0), LocalDateTime.of(2026, Month.JANUARY, 5, 0, 0)));
+		commit(dated("gamma", null, null));
+		String day = "2026-01-02";
+
+		assertAll(() -> assertEquals(List.of("beta"), texts(dev, filter("dateTime", "equals", day))),
+					() -> assertEquals(List.of("alpha", "delta", "gamma"), texts(dev, filter("dateTime", "notEquals", day))),
+					() -> assertEquals(List.of("alpha"), texts(dev, filter("dateTime", "lessThan", day))),
+					() -> assertEquals(List.of("alpha", "beta"), texts(dev, filter("dateTime", "lessThanOrEqualTo", day))),
+					() -> assertEquals(List.of("delta"), texts(dev, filter("dateTime", "greaterThan", day))),
+					() -> assertEquals(List.of("beta", "delta"), texts(dev, filter("dateTime", "greaterThanOrEqualTo", day))),
+					() -> assertEquals(List.of("alpha"), texts(dev, filter("timestamp", "equals", "2026-01-01"))),
+					() -> assertEquals(List.of("beta", "delta", "gamma"), texts(dev, filter("timestamp", "notEquals", "2026-01-01"))),
+					() -> assertEquals(List.of("alpha", "delta", "gamma"), texts(dev, filter("dateTime", "notEquals", day), filter("timestamp", "notEquals", "2026-01-03"))),
+					() -> assertEquals(List.of(), texts(dev, filter("dateTime", "equals", "2026-01-02T00:00:01")), "a date-time compares exactly"),
+					() -> assertEquals(List.of("alpha", "delta", "gamma"), texts(dev, filter("dateTime", "notEquals", "2026-01-02T00:00:00"))),
+					() -> assertRefusedFilter(dev, AgentRefusal.TYPE_MISMATCH, filter("dateTime", "in", List.of(day))),
+					() -> assertRefusedFilter(dev, AgentRefusal.TYPE_MISMATCH, filter("dateTime", "contains", day)),
+					() -> assertRefusedFilter(dev, AgentRefusal.TYPE_MISMATCH, filter("dateTime", "equals", "2026-02-30")),
+					() -> assertRefusedFilter(dev, AgentRefusal.BAD_REQUEST, filter("dateTime", "null", day)));
+	}
+
+	/**
+	 * A menu's list of a list model is read by its document and model, as the menu names it, with the model's columns,
+	 * filters, sorts and pages; the call names the model only with its document.
+	 */
+	@Test
+	void aMenusListOfAListModelIsReadByItsDocumentAndModel() {
+		AgentPrincipal dev = principal(commit(user("devUser", DEV)));
+		for (String name : List.of("model b", "model a", "model c", "other")) {
+			commit(convertersFixture(name));
+		}
+		Map<String, Object> model = Map.of("module", KITCHENSINK, "document", CONVERTERS_FIXTURE, "model", CONVERTERS_NUMBERS_MODEL);
+		Map<String, Object> filtered = with(with(model, "filter", List.of(filter("name", "startsWith", "model"))), "sort", List.of(sort("name", "descending")));
+
+		Map<String, Object> answer = result(dev, AgentTools.QUERY, filtered);
+		Map<String, Object> page = result(dev, AgentTools.QUERY, with(with(filtered, "start", Long.valueOf(1)), "limit", Long.valueOf(1)));
+		List<Object> names = new ArrayList<>();
+		for (Map<String, Object> row : list(answer, "rows")) {
+			names.add(((Map<?, ?>) row.get("values")).get("name"));
+		}
+		Map<String, Object> name = column(answer, "name");
+		assertAll(() -> assertEquals(List.of("model c", "model b", "model a"), names),
+					() -> assertEquals(CONVERTERS_NUMBERS_MODEL, answer.get("model")),
+					() -> assertEquals(CONVERTERS_FIXTURE, answer.get("document")),
+					() -> assertFalse(answer.containsKey("query"), "a model is no query"),
+					() -> assertEquals(Boolean.TRUE, name.get("filterable")),
+					() -> assertEquals(Boolean.TRUE, name.get("sortable")),
+					() -> assertEquals(Long.valueOf(3), page.get("totalRows")),
+					() -> assertEquals(Boolean.TRUE, page.get("more")),
+					() -> assertEquals(1, list(page, "rows").size()),
+					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentTools.QUERY, with(model, "filter", List.of(filter("bizKey", "equals", "x"))))),
+					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentTools.QUERY, Map.of("module", KITCHENSINK, "model", CONVERTERS_NUMBERS_MODEL))),
+					() -> assertRefused(AgentRefusal.BAD_REQUEST,
+											call(dev, AgentTools.QUERY, Map.of("module", KITCHENSINK, "query", "qConvertersNumbers", "model", CONVERTERS_NUMBERS_MODEL))));
+	}
+
+	/**
+	 * A list model is read only as the menu's list serves it: the user can access it as a list in the agent UX/UI and
+	 * can read its driving document; otherwise it is not found, as a model that does not exist is.
+	 */
+	@Test
+	void aListModelTheUserCannotReachIsNotFound() {
+		AgentPrincipal basic = principal(commit(user("basicUser", BASIC_USER)));
+		AgentPrincipal dev = principal(commit(user("devUser", DEV)));
+		Map<String, Object> model = Map.of("module", KITCHENSINK, "document", CONVERTERS_FIXTURE, "model", CONVERTERS_NUMBERS_MODEL);
+		// the developer's menu item reaches every UX/UI; refused the agent's only, the model is not found
+		UserImpl desktopOnly = spy((UserImpl) dev.user());
+		doReturn(Boolean.FALSE).when(desktopOnly).canAccess(UserAccess.modelAggregate(KITCHENSINK, CONVERTERS_FIXTURE, CONVERTERS_NUMBERS_MODEL), UxUi.AGENT_NAME);
+		UserImpl unread = spy((UserImpl) dev.user());
+		doReturn(Boolean.FALSE).when(unread).canReadDocument(argThat(d -> CONVERTERS_FIXTURE.equals(d.getName())));
+		String notFound = "There is no model ConvertersNumbersModel of document ConvertersFixture in module kitchensink";
+
+		assertAll(() -> assertNotFound(notFound, call(basic, AgentTools.QUERY, model)),
+					() -> assertNotFound(notFound, call(new AgentPrincipal(desktopOnly, dev.key(), dev.actedBy(), dev.scopes()), AgentTools.QUERY, model)),
+					() -> assertNotFound(notFound, call(new AgentPrincipal(unread, dev.key(), dev.actedBy(), dev.scopes()), AgentTools.QUERY, model)),
+					() -> assertNotFound("There is no model NoSuchModel of document ConvertersFixture in module kitchensink",
+											call(dev, AgentTools.QUERY, with(model, "model", "NoSuchModel"))),
+					() -> assertNotFound("There is no model ConvertersNumbersModel of document ConvertersFixture in module admin",
+											call(dev, AgentTools.QUERY, with(model, "module", ADMIN))),
+					() -> assertNotFound("There is no model ConvertersNumbersModel of document ConvertersFixture in module nosuchmodule",
+											call(dev, AgentTools.QUERY, with(model, "module", "nosuchmodule"))),
+					() -> assertEquals(CONVERTERS_NUMBERS_MODEL, result(dev, AgentTools.QUERY, model).get("model"), "the developer reaches it"));
+	}
+
+	/**
+	 * Builds a ListAttributes row, unsaved, with a date-time and a timestamp.
+	 */
+	private static ListAttributes dated(String text, LocalDateTime dateTime, LocalDateTime timestamp) {
+		ListAttributes result = listAttributes(text, 1);
+		result.setDateTime((dateTime == null) ? null : new DateTime(dateTime));
+		result.setTimestamp((timestamp == null) ? null : new Timestamp(timestamp));
+		return result;
+	}
+
+	/**
+	 * Builds a Converters Fixture, unsaved, with a name.
+	 */
+	private static ConvertersFixture convertersFixture(String name) {
+		ConvertersFixture result = new DataBuilder().fixture(FixtureType.crud).build(KitchensinkDocument.CONVERTERS_FIXTURE);
+		result.setName(name);
+		result.setBizDataGroupId(null);
+		return result;
 	}
 
 	/**
