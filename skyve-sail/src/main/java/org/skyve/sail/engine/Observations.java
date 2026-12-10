@@ -40,6 +40,8 @@ final class Observations {
 	static final String LOOKUP = "lookup";
 	/** The key of a value. */
 	static final String VALUE = "value";
+	/** The key of a membership's members, a list of bizIds. */
+	static final String MEMBERS = "members";
 	/** The key of a grid's or a page's rows. */
 	static final String ROWS = "rows";
 	/** The key of a row's values. */

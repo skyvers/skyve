@@ -10,6 +10,14 @@
 			<criteria webAction="e" module="admin" document="SelfRegistrationActivation" />
 		</route>
 	</uxui>
+	<!-- The agents' UX/UI: conversations over /mcp use it (their views, views/agent/, and their access); no browser
+		 selects it. A route is required; its criteria name this module, so that an application's own agent UX/UI
+		 would not be masked by it. -->
+	<uxui name="agent">
+		<route outcome="/external/home.xhtml">
+			<criteria module="admin" />
+		</route>
+	</uxui>
 	<unsecured>/unsubscribe.xhtml</unsecured>
 	<unsecured>/external/selfRegister.xhtml</unsecured>
 </router>

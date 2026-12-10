@@ -1,7 +1,9 @@
 package org.skyve.impl.web.service.agent;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -43,6 +45,7 @@ import org.skyve.metadata.module.menu.MenuGroup;
 import org.skyve.metadata.module.menu.MenuItem;
 import org.skyve.metadata.module.query.MetaDataQueryDefinition;
 import org.skyve.metadata.module.query.QueryDefinition;
+import org.skyve.metadata.router.UxUi;
 import org.skyve.metadata.user.User;
 import org.skyve.metadata.user.UserAccess;
 import org.skyve.util.Binder;
@@ -56,12 +59,15 @@ import jakarta.annotation.Nullable;
  * The discover tools ({@value AgentTools#DESCRIBE_SYSTEM}, {@value AgentTools#DESCRIBE_DOCUMENT} and
  * {@value AgentTools#SEARCH_METADATA}) and the one rule of what a user can see, which {@link AgentQuery} applies too.
  *
- * <p>What the user can see, in any UX/UI:
+ * <p>What the user can see, in the agent UX/UI ({@value UxUi#AGENT_NAME}: a menu item or role access with a
+ * {@code <uxui>} list reaches agents only when it names {@code agent}):
  * <ul>
- * <li>a module whose menu has an item for the user ({@link User#getAccessibleModuleNames()});</li>
- * <li>a document of such a module that the user can read and can open or list;</li>
+ * <li>a document that the user can read and can open or list, of a module whose menu has an item for the user
+ * ({@link User#getAccessibleModuleNames()});</li>
  * <li>a module query the user can list, over a document the user can read;</li>
- * <li>a document's default list, which the user can list, over a document the user can read.</li>
+ * <li>a document's default list, which the user can list, over a document the user can read;</li>
+ * <li>a module whose menu has an item for the user, and in which the user can see one of the above: a module whose
+ * items are all for other UX/UIs is left out.</li>
  * </ul>
  * Anything else answers {@value AgentRefusal#NOT_FOUND}, as something that does not exist does, so that names do not
  * leak. An attribute that is {@code secret}, or for views only, is never described; nor is a related document the
@@ -105,8 +111,8 @@ final class AgentDiscovery {
 	private final @Nonnull User user;
 	/** The user's customer. */
 	private final @Nonnull Customer customer;
-	/** The names of the modules the user can see. */
-	private final @Nonnull Set<String> moduleNames;
+	/** The names of the modules the user can see, worked out when first needed, or {@code null} until then. */
+	private @Nullable Set<String> moduleNames;
 
 	/**
 	 * Creates the tools for a user.
@@ -116,7 +122,54 @@ final class AgentDiscovery {
 	AgentDiscovery(@Nonnull User user) {
 		this.user = user;
 		customer = user.getCustomer();
-		moduleNames = user.getAccessibleModuleNames();
+	}
+
+	/**
+	 * Returns the names of the modules the user can see: those whose menu has an item for the user, in which the user
+	 * can see a document of its own, list a module query, or list a document's default list.
+	 *
+	 * <p>Complexity: O(d + q) time the first time, where d and q are the numbers of documents and queries of the
+	 * modules whose menu has an item for the user.
+	 *
+	 * @return the names, unmodifiable; never {@code null}
+	 */
+	private @Nonnull Set<String> moduleNames() {
+		Set<String> result = moduleNames;
+		if (result == null) {
+			Set<String> accessible = user.getAccessibleModuleNames();
+			Set<String> visible = new HashSet<>(accessible.size());
+			for (String moduleName : accessible) {
+				if (hasVisible(customer.getModule(moduleName))) {
+					visible.add(moduleName);
+				}
+			}
+			result = Collections.unmodifiableSet(visible);
+			moduleNames = result;
+		}
+		return result;
+	}
+
+	/**
+	 * Decides whether a module whose menu has an item for the user shows the user anything: a document of its own the
+	 * user can open or list, a module query the user can list, or a document's default list from it the user can list.
+	 *
+	 * @param module the module; never {@code null}
+	 * @return {@code true} if it does
+	 */
+	private boolean hasVisible(@Nonnull Module module) {
+		String moduleName = module.getName();
+		for (String documentName : module.getDocumentRefs().keySet()) {
+			Document document = module.getDocument(customer, documentName);
+			if (moduleName.equals(document.getOwningModuleName()) ? isOpenable(document) : isDefaultListVisible(moduleName, document)) {
+				return true;
+			}
+		}
+		for (MetaDataQueryDefinition query : metaDataQueries(module)) {
+			if (isVisible(moduleName, query, drivingDocument(query))) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -136,7 +189,7 @@ final class AgentDiscovery {
 	 * @throws AgentRefusal {@value AgentRefusal#NOT_FOUND} if the user cannot see a module of that name
 	 */
 	@Nonnull Module module(@Nonnull String moduleName) {
-		if (! moduleNames.contains(moduleName)) {
+		if (! moduleNames().contains(moduleName)) {
 			throw new AgentRefusal(AgentRefusal.NOT_FOUND, "There is no module " + moduleName);
 		}
 		return customer.getModule(moduleName);
@@ -155,22 +208,31 @@ final class AgentDiscovery {
 
 	/**
 	 * Indicates whether the user can see a document: it is in a module the user can see, the user can read it, and
-	 * the user can open it or list it in some UX/UI.
+	 * the user can open it or list it in the agent UX/UI.
 	 *
 	 * @param document the document; never {@code null}
 	 * @return {@code true} if the user can see it
 	 */
 	boolean isVisible(@Nonnull Document document) {
-		String moduleName = document.getOwningModuleName();
-		String documentName = document.getName();
-		return moduleNames.contains(moduleName) &&
-				user.canReadDocument(document) &&
-				(user.canAccess(UserAccess.singular(moduleName, documentName)) ||
-					user.canAccess(UserAccess.documentAggregate(moduleName, documentName)));
+		return moduleNames().contains(document.getOwningModuleName()) && isOpenable(document);
 	}
 
 	/**
-	 * Indicates whether the user can list a module query: the user can access it as a list in some UX/UI and can
+	 * Indicates whether the user can read a document and open it or list it in the agent UX/UI, whatever its module.
+	 *
+	 * @param document the document; never {@code null}
+	 * @return {@code true} if the user can
+	 */
+	private boolean isOpenable(@Nonnull Document document) {
+		String moduleName = document.getOwningModuleName();
+		String documentName = document.getName();
+		return user.canReadDocument(document) &&
+				(user.canAccess(UserAccess.singular(moduleName, documentName), UxUi.AGENT_NAME) ||
+					user.canAccess(UserAccess.documentAggregate(moduleName, documentName), UxUi.AGENT_NAME));
+	}
+
+	/**
+	 * Indicates whether the user can list a module query: the user can access it as a list in the agent UX/UI and can
 	 * read the document it is over.
 	 *
 	 * @param moduleName the name of the module the query is in; never {@code null}
@@ -179,19 +241,19 @@ final class AgentDiscovery {
 	 * @return {@code true} if the user can list it
 	 */
 	boolean isVisible(@Nonnull String moduleName, @Nonnull MetaDataQueryDefinition query, @Nonnull Document drivingDocument) {
-		return user.canAccess(UserAccess.queryAggregate(moduleName, query.getName())) && user.canReadDocument(drivingDocument);
+		return user.canAccess(UserAccess.queryAggregate(moduleName, query.getName()), UxUi.AGENT_NAME) && user.canReadDocument(drivingDocument);
 	}
 
 	/**
 	 * Indicates whether the user can list a document's default query from a module: the user can access the document
-	 * as a list in some UX/UI and can read it.
+	 * as a list in the agent UX/UI and can read it.
 	 *
 	 * @param moduleName the name of the module the list is in; never {@code null}
 	 * @param document the document; never {@code null}
 	 * @return {@code true} if the user can list it
 	 */
 	boolean isDefaultListVisible(@Nonnull String moduleName, @Nonnull Document document) {
-		return user.canAccess(UserAccess.documentAggregate(moduleName, document.getName())) && user.canReadDocument(document);
+		return user.canAccess(UserAccess.documentAggregate(moduleName, document.getName()), UxUi.AGENT_NAME) && user.canReadDocument(document);
 	}
 
 	/**
@@ -359,10 +421,11 @@ final class AgentDiscovery {
 	 */
 	@Nonnull Map<String, Object> describeSystem(@Nonnull Map<String, Object> arguments) {
 		AgentTools.refuseOtherArguments(arguments);
-		List<Map<String, Object>> modules = new ArrayList<>(moduleNames.size());
+		Set<String> visible = moduleNames();
+		List<Map<String, Object>> modules = new ArrayList<>(visible.size());
 		for (Module module : customer.getModules()) {
 			String moduleName = module.getName();
-			if (moduleNames.contains(moduleName)) {
+			if (visible.contains(moduleName)) {
 				Map<String, Object> entry = new LinkedHashMap<>(8);
 				entry.put(AgentTools.NAME_KEY, moduleName);
 				entry.put(AgentTools.TITLE_KEY, module.getLocalisedTitle());
@@ -680,8 +743,9 @@ final class AgentDiscovery {
 		List<Map<String, Object>> documents = new ArrayList<>();
 		List<Map<String, Object>> queries = new ArrayList<>();
 		List<Map<String, Object>> attributes = new ArrayList<>();
+		Set<String> visible = moduleNames();
 		for (Module module : customer.getModules()) {
-			if (moduleNames.contains(module.getName())) {
+			if (visible.contains(module.getName())) {
 				searchModule(lowerText, module, modules, documents, attributes);
 			}
 			searchQueries(lowerText, module, queries);

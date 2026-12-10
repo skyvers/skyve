@@ -1,6 +1,7 @@
 package org.skyve.impl.web.service.agent;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -11,6 +12,7 @@ import org.skyve.agent.AgentPrincipal;
 import org.skyve.agent.AgentScope;
 import org.skyve.agent.AgentTool;
 import org.skyve.domain.Bean;
+import org.skyve.impl.metadata.view.ViewGuard.Display;
 import org.skyve.metadata.SortDirection;
 import org.skyve.metadata.controller.AgentPolicy;
 
@@ -210,6 +212,24 @@ final class AgentTools {
 	static final String ZOOM_KEY = "zoom";
 	/** The observation field {@value}: the grids of the current frame's view. */
 	static final String GRIDS_KEY = "grids";
+	/**
+	 * The observation field {@value}: what SmartClient's client-only event actions ({@code setDisabled},
+	 * {@code setInvisible}, {@code toggleDisabled}, {@code toggleVisibility}) changed on the view since its last server
+	 * answer, by binding; absent when they changed nothing. The fields already show the result.
+	 */
+	static final String CLIENT_OVERRIDES_KEY = "clientOverrides";
+	/**
+	 * The observation field {@value}: the view's visible display widgets (blurbs, labels, links and progress bars), in
+	 * view order, each with its kind, its binding when it shows a binding's value, its text and its group; read only.
+	 */
+	static final String DISPLAY_KEY = "display";
+	/**
+	 * The argument, or field of an observed membership ({@code listMembership} or {@code checkMembership}), {@value}:
+	 * its members' bizIds, in order; the field's options are its candidates.
+	 */
+	static final String MEMBERS_KEY = "members";
+	/** The field {@value} of a client override: whether its field is forced hidden ({@code true}) or shown. */
+	static final String INVISIBLE_KEY = "invisible";
 	/** The observation field {@value}: the conversation the agent opened this one from, by a list grid's zoom or add. */
 	static final String OPENED_FROM_KEY = "openedFrom";
 	/** The result field {@value} of {@value #OK}. */
@@ -290,6 +310,10 @@ final class AgentTools {
 	static final int MAX_SEARCH_TEXT = 100;
 	/** The most bindings one {@value #SET} sets. */
 	static final int MAX_SET_VALUES = 50;
+	/** The kinds of display widget an observation lists, as the view's XML names them. */
+	private static final List<String> DISPLAY_KINDS = Arrays.stream(Display.Kind.values()).map(Display.Kind::getName).toList();
+	/** The most members one membership is set to by one {@value #SET}. */
+	static final int MAX_MEMBERS = 500;
 	/** The most rows a page of {@value #FIND} answers. */
 	static final int MAX_FIND_LIMIT = 50;
 	/** The rows a page of {@value #FIND} answers when the call does not say. */
@@ -634,8 +658,11 @@ final class AgentTools {
 	private static @Nonnull List<AgentTool> conversationTools(@Nonnull List<AgentTool> readTools) {
 		Map<String, Object> observation = observation(false);
 		Map<String, Object> c = map(CONVERSATION_KEY, string());
-		Map<String, Object> pair = object(map(BINDING_KEY, string(), VALUE_KEY, value(), GRID_KEY, string(), ROW_KEY, string()),
-											BINDING_KEY, VALUE_KEY);
+		Map<String, Object> members = array(string());
+		members.put(MAX_ITEMS, Integer.valueOf(MAX_MEMBERS));
+		Map<String, Object> pair = object(map(BINDING_KEY, string(), VALUE_KEY, value(), MEMBERS_KEY, members, GRID_KEY, string(),
+												ROW_KEY, string()),
+											BINDING_KEY);
 		Map<String, Object> pairs = array(pair);
 		pairs.put(MAX_ITEMS, Integer.valueOf(MAX_SET_VALUES));
 		Map<String, Object> text = string();
@@ -664,10 +691,11 @@ final class AgentTools {
 							"Set fields",
 							"Sets one field (binding and value) or several in order (values), each as the user would " +
 								"type it and leave the field, running the view's handlers; all or nothing. Clear with " +
-								"null; set a lookup to the bizId of a row that find answers. For a cell of an inline " +
+								"null; set a lookup to the bizId of a row that find answers; set a membership with members, " +
+								"the bizIds of its members, from its options. For a cell of an inline " +
 								"grid, give the grid's binding as grid, the row's bizId as row, and the column's binding.",
-							object(map(CONVERSATION_KEY, string(), BINDING_KEY, string(), VALUE_KEY, value(), GRID_KEY, string(),
-											ROW_KEY, string(), VALUES_KEY, pairs),
+							object(map(CONVERSATION_KEY, string(), BINDING_KEY, string(), VALUE_KEY, value(), MEMBERS_KEY, members,
+											GRID_KEY, string(), ROW_KEY, string(), VALUES_KEY, pairs),
 									CONVERSATION_KEY),
 							observation));
 		result.add(write(GET,
@@ -817,19 +845,23 @@ final class AgentTools {
 		Map<String, Object> field = object(map(BINDING_KEY, string(), LABEL_KEY, string(), HELP_KEY, string(), GROUP_KEY, array(string()),
 												TYPE_KEY, string(), VALUE_KEY, value(), REQUIRED_KEY, bool(), DISABLED_KEY, bool(),
 												OPTIONS_KEY, array(option()), OPTIONS_TRUNCATED_KEY, bool(), LOOKUP_KEY, string(),
-												DESCRIPTION_KEY, string()),
+												DESCRIPTION_KEY, string(), MEMBERS_KEY, array(string())),
 											BINDING_KEY, LABEL_KEY, TYPE_KEY, REQUIRED_KEY, DISABLED_KEY);
+		Map<String, Object> display = object(map(KIND_KEY, enumeration(DISPLAY_KINDS), BINDING_KEY, string(),
+												TEXT_KEY, string(), GROUP_KEY, array(string())),
+											KIND_KEY, TEXT_KEY);
 		Map<String, Object> action = object(map(NAME_KEY, string(), LABEL_KEY, string(), AgentRefusal.CONFIRM_KEY, string(),
 												POLICY_KEY, enumeration(List.of(AgentPolicy.human.name(), AgentPolicy.never.name()))),
 											NAME_KEY, LABEL_KEY);
 		Map<String, Object> message = object(map(SEVERITY_KEY, string(), SUMMARY_KEY, string()), SEVERITY_KEY);
 		Map<String, Object> frame = object(map(BINDING_KEY, string(), ROW_KEY, string(), DOCUMENT_KEY, string(), TITLE_KEY, string()),
 											BINDING_KEY, DOCUMENT_KEY, TITLE_KEY);
+		Map<String, Object> override = object(map(BINDING_KEY, string(), DISABLED_KEY, bool(), INVISIBLE_KEY, bool()), BINDING_KEY);
 		Map<String, Object> properties = map(CONVERSATION_KEY, string(), TITLE_KEY, string(), MODULE_KEY, string(),
 												DOCUMENT_KEY, string(), Bean.DOCUMENT_ID, string(), CREATED_KEY, bool(),
 												PERSISTED_KEY, bool(), ZOOM_KEY, array(frame), FIELDS_KEY, array(field),
 												ACTIONS_KEY, array(action), MESSAGES_KEY, array(message), GRIDS_KEY, array(grid()),
-												OPENED_FROM_KEY, string());
+												DISPLAY_KEY, array(display), CLIENT_OVERRIDES_KEY, array(override), OPENED_FROM_KEY, string());
 		List<String> required = new ArrayList<>(List.of(CONVERSATION_KEY, TITLE_KEY, MODULE_KEY, DOCUMENT_KEY, Bean.DOCUMENT_ID,
 														CREATED_KEY, PERSISTED_KEY, FIELDS_KEY, ACTIONS_KEY, MESSAGES_KEY));
 		if (value) {

@@ -88,9 +88,9 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 	/** A lookup in a cell of an inline grid row. */
 	private static final Why IN_A_CELL = new Why("2a gap: find searches a field's lookup, not a lookup in a grid cell, so the cell's lookup steps cannot run",
 												"in a grid cell|: expected|has no row containing");
-	/** A list membership, which is a collection. */
-	private static final Why MEMBERSHIP = new Why("the engine cannot set or read a list membership (a collection) yet (AgentValues.isSupported)",
-												"members, a collection|members is a collection");
+	/** A check of a membership's order after a move the engine has no operation for. */
+	private static final Why AFTER_A_MEMBERSHIP_MOVE = new Why("checks the order the listMembershipMove before it makes, which the engine cannot do: a set gives an ordered membership's order",
+												"members to be \\[.*\\] in that order but they are");
 	/** A check after a list grid tool the engine has no operation for. */
 	private static final Why AFTER_A_LIST_TOOL = new Why("checks what the listGridTool before it did, which is not yet supported",
 												"<test\\w+ .*: expected");
@@ -109,9 +109,6 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 	/** A document no menu reaches. */
 	private static final Why NOT_IN_A_MENU = new Why("difference: the agent UX/UI gives no access to a document in no menu, which a browser opens by URL",
 												"security: \\w+ does not have access to \\w+ in module|notFound: There is no document");
-	/** A geometry. */
-	private static final Why GEOMETRY = new Why("the engine cannot set or read a geometry yet (AgentValues.isSupported)",
-												"geometry, a geometry|geometry is a geometry");
 	/** A step in a context pushed after a link the engine cannot follow. */
 	private static final Why AFTER_A_LINK = new Why("browser only: its context was pushed after a link, which the engine cannot follow",
 												"was pushed without one");
@@ -246,8 +243,6 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 			entry("List Grid Fixture: filters on a variant domain #17", AFTER_A_FILTER),
 			entry("Links: a link in page markup, and tokens in href and bizId #7", AFTER_A_LINK),
 			entry("Windows, back and refresh #8", AFTER_A_LINK),
-			entry("Kitchen Sink: every widget #34", GEOMETRY),
-			entry("Kitchen Sink: every widget #35", GEOMETRY),
 			entry("Kitchen Sink: every widget #89", REMOVE_ASKS_NOTHING),
 			entry("Actions Fixture: actions, buttons and change events #15", AFTER_UNSUPPORTED),
 			entry("Actions Fixture: actions, buttons and change events #18", AFTER_UNSUPPORTED),
@@ -257,18 +252,15 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 			entry("Dialogs Fixture: confirmations and server-side questions #5", QUESTIONS),
 			entry("Escaping Fixture: zoom in #1", NOT_IN_A_MENU),
 			entry("Contexts, links, maps and scripts #5", AFTER_A_LINK),
-			entry("Ordered list membership: keep its order once saved #19", MEMBERSHIP),
-			entry("Ordered list membership: keep its order once saved #21", MEMBERSHIP),
-			entry("Ordered list membership: keep its order once saved #23", MEMBERSHIP),
-			entry("Ordered list membership: keep its order once saved #26", MEMBERSHIP),
-			entry("Ordered list membership: keep its order once saved #30", MEMBERSHIP));
+			entry("Ordered list membership: keep its order once saved #21", AFTER_A_MEMBERSHIP_MOVE),
+			entry("Ordered list membership: keep its order once saved #23", AFTER_A_MEMBERSHIP_MOVE),
+			entry("Ordered list membership: keep its order once saved #26", AFTER_A_MEMBERSHIP_MOVE),
+			entry("Ordered list membership: keep its order once saved #30", AFTER_A_MEMBERSHIP_MOVE));
 
 	/** The SmartClient script's other FAILED and NOT_SUPPORTED steps, by interaction and step number, and why. */
 	private static final Map<String, Why> SC_NOT_PASSING = Map.<String, Why> ofEntries(
 			entry("A tree and a calendar #4", AFTER_UNSUPPORTED),
 			entry("A tree and a calendar #7", AFTER_UNSUPPORTED),
-			entry("Widgets #29", GEOMETRY),
-			entry("Widgets #30", GEOMETRY),
 			entry("Windows, back, refresh and list grid tools #6", AFTER_A_LIST_TOOL),
 			entry("Windows, back, refresh and list grid tools #11", AFTER_A_LINK),
 			entry("Actions Fixture: a refused upload, a link in a row, a cell and the title #6", AFTER_UNSUPPORTED),
@@ -419,13 +411,13 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 	void thePrimeFacesScriptsStepsPassOrAreNamed() {
 		EngineRun run = engineResource(PF);
 		assertAll(() -> assertNamed(run, PF_NOT_PASSING, PF_OP_CODES, PF_ENDS),
-					() -> assertEquals(List.of(Integer.valueOf(433), Integer.valueOf(77), Integer.valueOf(143), Integer.valueOf(185)), counts(run), run.table()));
+					() -> assertEquals(List.of(Integer.valueOf(436), Integer.valueOf(81), Integer.valueOf(136), Integer.valueOf(185)), counts(run), run.table()));
 	}
 
 	@Test
 	void theSmartClientScriptsStepsPassOrAreNamed() {
 		EngineRun run = engineResource(SC);
 		assertAll(() -> assertNamed(run, SC_NOT_PASSING, SC_OP_CODES, SC_ENDS),
-					() -> assertEquals(List.of(Integer.valueOf(269), Integer.valueOf(11), Integer.valueOf(72), Integer.valueOf(84)), counts(run), run.table()));
+					() -> assertEquals(List.of(Integer.valueOf(271), Integer.valueOf(11), Integer.valueOf(70), Integer.valueOf(84)), counts(run), run.table()));
 	}
 }

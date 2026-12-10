@@ -28,7 +28,9 @@ import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.model.document.DocumentImpl;
 import org.skyve.impl.metadata.module.ModuleImpl;
 import org.skyve.impl.metadata.view.ViewGuard.Cell;
+import org.skyve.impl.metadata.view.ViewGuard.ClientOverrides;
 import org.skyve.impl.metadata.view.ViewGuard.Column;
+import org.skyve.impl.metadata.view.ViewGuard.Display;
 import org.skyve.impl.metadata.view.ViewGuard.Field;
 import org.skyve.impl.metadata.view.ViewGuard.Grid;
 import org.skyve.impl.metadata.view.ViewGuard.Refusal;
@@ -44,10 +46,16 @@ import org.skyve.impl.metadata.view.event.EventAction;
 import org.skyve.impl.metadata.view.event.RerenderEventAction;
 import org.skyve.impl.metadata.view.event.ServerSideActionEventAction;
 import org.skyve.impl.metadata.view.event.SetDisabledEventAction;
+import org.skyve.impl.metadata.view.event.SetInvisibleEventAction;
+import org.skyve.impl.metadata.view.event.ToggleDisabledEventAction;
+import org.skyve.impl.metadata.view.event.ToggleVisibilityEventAction;
 import org.skyve.impl.metadata.view.reference.ActionReference;
 import org.skyve.impl.metadata.view.reference.ExternalReference;
+import org.skyve.impl.metadata.view.widget.Blurb;
 import org.skyve.impl.metadata.view.widget.Button;
 import org.skyve.impl.metadata.view.widget.Link;
+import org.skyve.impl.metadata.view.widget.bound.Label;
+import org.skyve.impl.metadata.view.widget.bound.ProgressBar;
 import org.skyve.impl.metadata.view.widget.bound.ZoomIn;
 import org.skyve.impl.metadata.view.widget.bound.input.CheckBox;
 import org.skyve.impl.metadata.view.widget.bound.input.CheckMembership;
@@ -675,7 +683,7 @@ class ViewGuardTest {
 	 */
 	@Test
 	void aCellCanBeSetOnlyInAnInlineGridThroughAnEditableColumnAndWidget() {
-		ViewImpl view = cellFixture().view();
+		ViewImpl view = cellFixture();
 		Set<String> none = Set.of();
 		ViewGuard usable = guard(view, none);
 		Grid lines = Objects.requireNonNull(usable.getGrid("lines"));
@@ -704,13 +712,11 @@ class ViewGuardTest {
 
 	/**
 	 * A check box cell can be ticked in a grid whose {@code showEdit} is false (as SmartClient), a lookup cell can be
-	 * picked but offers no Edit or New, and a container column's triggers are its buttons and action links while its
-	 * grid is visible and enabled.
+	 * picked but offers no Edit or New, and a container column of buttons and links has no binding and no cell rule.
 	 */
 	@Test
 	void aCellsCheckBoxLookupAndContainerColumnFollowTheirGrid() {
-		CellFixture fixture = cellFixture();
-		ViewImpl view = fixture.view();
+		ViewImpl view = cellFixture();
 		Set<String> none = Set.of();
 		ViewGuard usable = guard(view, none);
 		List<Column> lineColumns = Objects.requireNonNull(usable.getGrid("lines")).getColumns();
@@ -723,30 +729,17 @@ class ViewGuardTest {
 					() -> assertEquals(Refusal.DISABLED, cellRefusal(view, Set.of("ticksEditDisabled"), "ticks", "include"), "but not when edit is disabled"),
 					() -> assertNull(containerColumn.getBinding()),
 					() -> assertNull(containerColumn.getField()),
-					() -> assertFalse(containerColumn.isEditable()),
-					() -> assertEquals(List.of(fixture.button(), fixture.actionLink()), containerColumn.getTriggers(), "a link without an action is not a trigger"),
-					() -> assertEquals(List.of(), lastColumn(view, Set.of("linesHidden")).getTriggers(), "a hidden grid's triggers"),
-					() -> assertEquals(List.of(), lastColumn(view, Set.of("linesDisabled")).getTriggers(), "a disabled grid's triggers"));
+					() -> assertFalse(containerColumn.isEditable()));
 	}
 
 	/**
-	 * The view the cell tests guard, with the container column's button and action link.
+	 * Builds the view the cell tests guard: an edit view with an inline grid {@code lines} (whose container column holds a
+	 * button, an action link and an external link), a grid {@code rows} that is not inline, and an inline grid
+	 * {@code ticks} whose {@code showEdit} is false.
 	 *
-	 * @param view an edit view with an inline grid {@code lines}, a grid {@code rows} that is not inline, and an inline
-	 * 			grid {@code ticks} whose {@code showEdit} is false
-	 * @param button the {@code lines} container column's button
-	 * @param actionLink the {@code lines} container column's link with an action reference
+	 * @return the view
 	 */
-	private record CellFixture(ViewImpl view, Button button, Link actionLink) {
-		// data only
-	}
-
-	/**
-	 * Builds the view the cell tests guard.
-	 *
-	 * @return the view and the container column's triggers
-	 */
-	private static CellFixture cellFixture() {
+	private static ViewImpl cellFixture() {
 		DataGridBoundColumn code = column("code", textField(null));
 		code.setEditable(Boolean.FALSE);
 		TextField locked = textField(null);
@@ -791,7 +784,261 @@ class ViewGuardTest {
 		contained.add(inline);
 		contained.add(notInline);
 		contained.add(noShowEdit);
-		return new CellFixture(view, button, actionLink);
+		return view;
+	}
+
+	/**
+	 * The walk evaluates the conditions the view's client-only event actions read: each {@code setDisabled} and
+	 * {@code setInvisible} action's (not the literals {@code true} and {@code false}), and the own conditions of each
+	 * toggle's target; a view with none evaluates nothing.
+	 */
+	@Test
+	void theWalkSnapshotsTheConditionsClientOnlyActionsRead() {
+		ClientFixture fixture = clientFixture();
+		Map<String, Boolean> conditions = guard(fixture.view(), Set.of("allowed", "targetHidden")).getClientConditions();
+		ViewImpl plain = editView();
+		plain.getContained().add(form(textField("text")));
+		assertAll(() -> assertEquals(Map.of("notAllowed", Boolean.FALSE,
+												"notShown", Boolean.FALSE,
+												"targetDisabled", Boolean.FALSE,
+												"targetHidden", Boolean.TRUE),
+										conditions),
+					() -> assertEquals(Map.of(), guard(plain, Set.of("allowed")).getClientConditions()));
+	}
+
+	/**
+	 * A forced state stands in for the field's own condition in both directions, and an enclosing container still hides
+	 * or disables it; a binding with no forced state, or a guard with no record, follows its conditions.
+	 */
+	@Test
+	void aForcedStateStandsInForTheFieldsOwnCondition() {
+		ClientFixture fixture = clientFixture();
+		ViewImpl view = fixture.view();
+		ClientOverrides overrides = new ClientOverrides();
+		overrides.answered(Map.of("notAllowed", Boolean.TRUE, "notShown", Boolean.TRUE));
+		overrides.apply(fixture.setDisabled(), guard(view, Set.of()));
+		overrides.apply(fixture.setInvisible(), guard(view, Set.of()));
+		ClientOverrides revealing = new ClientOverrides();
+		revealing.answered(Map.of("targetDisabled", Boolean.TRUE, "targetHidden", Boolean.TRUE));
+		revealing.apply(fixture.toggleDisabled(), guard(view, Set.of()));
+		revealing.apply(fixture.toggleVisibility(), guard(view, Set.of()));
+		Field forced = Objects.requireNonNull(guard(view, Set.of(), overrides).getField("target"));
+		Field revealed = Objects.requireNonNull(guard(view, Set.of("targetDisabled", "targetHidden"), revealing).getField("target"));
+		Field inHiddenForm = Objects.requireNonNull(guard(view, Set.of("targetDisabled", "targetHidden", "formHidden", "formDisabled"), revealing).getField("target"));
+		Field unforced = Objects.requireNonNull(guard(view, Set.of("targetDisabled"), overrides).getField("trigger"));
+		Field noRecord = Objects.requireNonNull(guard(view, Set.of("targetDisabled", "targetHidden"), null).getField("target"));
+		assertAll(() -> assertFalse(forced.isVisible(), "forced hidden"),
+					() -> assertFalse(forced.isEnabled(), "forced disabled"),
+					() -> assertEquals(Refusal.INVISIBLE, forced.refuseSet(false)),
+					() -> assertTrue(revealed.isVisible(), "forced shown over its condition"),
+					() -> assertTrue(revealed.isEnabled(), "forced enabled over its condition"),
+					() -> assertFalse(inHiddenForm.isVisible(), "its form still hides it"),
+					() -> assertFalse(inHiddenForm.isEnabled(), "its form still disables it"),
+					() -> assertTrue(unforced.isVisible()),
+					() -> assertTrue(unforced.isEnabled()),
+					() -> assertFalse(noRecord.isVisible()),
+					() -> assertFalse(noRecord.isEnabled()),
+					() -> assertEquals(List.of("target"), List.copyOf(overrides.getBindings())));
+	}
+
+	/**
+	 * A {@code setDisabled} or {@code setInvisible} forces its condition's value as of the last answer, not as the bean
+	 * has it now; a toggle flips the forced state, or the target's own condition as of the last answer; an answer forgets
+	 * every forced state; a target with no field on the view is left alone; the literals read as themselves.
+	 */
+	@Test
+	void anActionForcesItsTargetFromTheLastAnswer() {
+		ClientFixture fixture = clientFixture();
+		ViewImpl view = fixture.view();
+		ClientOverrides overrides = new ClientOverrides();
+		overrides.answered(guard(view, Set.of("notAllowed", "notShown")).getClientConditions());
+		// the bean changed since the answer: live, the target would be enabled and shown
+		ViewGuard now = guard(view, Set.of());
+		overrides.apply(fixture.setDisabled(), now);
+		overrides.apply(fixture.setInvisible(), now);
+		Boolean setDisabled = overrides.getDisabled("target");
+		Boolean setInvisible = overrides.getInvisible("target");
+		overrides.apply(fixture.toggleDisabled(), now);
+		overrides.apply(fixture.toggleVisibility(), now);
+		Boolean toggledDisabled = overrides.getDisabled("target");
+		Boolean toggledInvisible = overrides.getInvisible("target");
+		ClientOverrides own = new ClientOverrides();
+		own.answered(Map.of("targetDisabled", Boolean.TRUE, "targetHidden", Boolean.FALSE));
+		own.apply(fixture.toggleDisabled(), now);
+		own.apply(fixture.toggleVisibility(), now);
+		ClientOverrides literal = new ClientOverrides();
+		literal.answered(Map.of());
+		literal.apply(setDisabled("target", "true"), now);
+		literal.apply(setInvisible("target", "false"), now);
+		literal.apply(setDisabled("nowhere", "true"), now);
+		overrides.answered(Map.of());
+		assertAll(() -> assertEquals(Boolean.TRUE, setDisabled, "disabled as answered"),
+					() -> assertEquals(Boolean.TRUE, setInvisible, "hidden as answered"),
+					() -> assertEquals(Boolean.FALSE, toggledDisabled, "the forced state flipped"),
+					() -> assertEquals(Boolean.FALSE, toggledInvisible, "the forced state flipped"),
+					() -> assertEquals(Boolean.FALSE, own.getDisabled("target"), "its own condition flipped"),
+					() -> assertEquals(Boolean.TRUE, own.getInvisible("target"), "its own condition flipped"),
+					() -> assertEquals(Boolean.TRUE, literal.getDisabled("target")),
+					() -> assertEquals(Boolean.FALSE, literal.getInvisible("target")),
+					() -> assertNull(literal.getDisabled("nowhere"), "no field, nothing done"),
+					() -> assertTrue(overrides.isEmpty(), "an answer forgets them"),
+					() -> assertFalse(own.isEmpty()));
+	}
+
+	/**
+	 * A condition that was not snapshotted at the last answer, or an action that is not client-only, is a fault, not a
+	 * silent guess.
+	 */
+	@Test
+	void aMissingSnapshotOrAServerActionIsRefused() {
+		ClientFixture fixture = clientFixture();
+		ViewGuard now = guard(fixture.view(), Set.of());
+		ClientOverrides overrides = new ClientOverrides();
+		RerenderEventAction rerender = new RerenderEventAction();
+		SetDisabledEventAction setDisabled = fixture.setDisabled();
+		assertAll(() -> assertThrows(IllegalStateException.class, () -> overrides.apply(setDisabled, now)),
+					() -> assertThrows(IllegalArgumentException.class, () -> overrides.apply(rerender, now)),
+					() -> assertTrue(overrides.isEmpty()));
+	}
+
+	/**
+	 * The view the client-only action tests guard: a check box {@code target} (with its own disabled and invisible
+	 * conditions) in a form that can be hidden and disabled, and a text field {@code trigger} whose change handler holds
+	 * the four client-only actions on it.
+	 *
+	 * @param view the view
+	 * @param setDisabled {@code setDisabled target enabled="allowed"}
+	 * @param setInvisible {@code setInvisible target visible="shown"}
+	 * @param toggleDisabled {@code toggleDisabled target}
+	 * @param toggleVisibility {@code toggleVisibility target}
+	 */
+	private record ClientFixture(ViewImpl view,
+									SetDisabledEventAction setDisabled,
+									SetInvisibleEventAction setInvisible,
+									ToggleDisabledEventAction toggleDisabled,
+									ToggleVisibilityEventAction toggleVisibility) {
+		// data only
+	}
+
+	/**
+	 * Builds the view the client-only action tests guard.
+	 *
+	 * @return the view and its actions
+	 */
+	private static ClientFixture clientFixture() {
+		CheckBox target = new CheckBox();
+		target.setBinding("target");
+		target.setXmlDisabledCondition("targetDisabled");
+		target.setXmlInvisibleCondition("targetHidden");
+		Form targetForm = form(target);
+		targetForm.setXmlInvisibleCondition("formHidden");
+		targetForm.setXmlDisabledCondition("formDisabled");
+		SetDisabledEventAction setDisabled = new SetDisabledEventAction();
+		setDisabled.setBinding("target");
+		setDisabled.setXmlEnabledCondition("allowed");
+		SetInvisibleEventAction setInvisible = new SetInvisibleEventAction();
+		setInvisible.setBinding("target");
+		setInvisible.setXmlVisibleCondition("shown");
+		ToggleDisabledEventAction toggleDisabled = new ToggleDisabledEventAction();
+		toggleDisabled.setBinding("target");
+		ToggleVisibilityEventAction toggleVisibility = new ToggleVisibilityEventAction();
+		toggleVisibility.setBinding("target");
+		TextField trigger = textField("trigger");
+		List<EventAction> changed = trigger.getChangedActions();
+		changed.add(setDisabled);
+		changed.add(setInvisible);
+		changed.add(toggleDisabled);
+		changed.add(toggleVisibility);
+		changed.add(setDisabled("target", "true"));
+		ViewImpl view = editView();
+		List<SerializableMetaData> contained = view.getContained();
+		contained.add(form(trigger));
+		contained.add(targetForm);
+		return new ClientFixture(view, setDisabled, setInvisible, toggleDisabled, toggleVisibility);
+	}
+
+	/** Builds a {@code setDisabled} action. */
+	private static SetDisabledEventAction setDisabled(String binding, String disabledCondition) {
+		SetDisabledEventAction result = new SetDisabledEventAction();
+		result.setBinding(binding);
+		result.setXmlDisabledCondition(disabledCondition);
+		return result;
+	}
+
+	/** Builds a {@code setInvisible} action. */
+	private static SetInvisibleEventAction setInvisible(String binding, String invisibleCondition) {
+		SetInvisibleEventAction result = new SetInvisibleEventAction();
+		result.setBinding(binding);
+		result.setXmlInvisibleCondition(invisibleCondition);
+		return result;
+	}
+
+	/**
+	 * Blurbs, labels with their own text or a binding's value, links and progress bars are recorded as display
+	 * widgets, in view order, visible or not, with the titles shown around them; a label for a field, and a display
+	 * widget in a data grid's column, are not. A bound one answers for its binding: the first visible one, which makes
+	 * the binding readable, hidden ones refused as invisible.
+	 */
+	@Test
+	void displayWidgetsAreRecordedOutsideDataGridsInViewOrder() {
+		ViewImpl view = editView();
+		Blurb blurb = new Blurb();
+		blurb.setMarkup("Some <b>markup</b>");
+		Form bordered = form(blurb);
+		bordered.setBorder(Boolean.TRUE);
+		bordered.setBorderTitle("Notes");
+		Label hiddenLabel = new Label();
+		hiddenLabel.setValue("Hidden");
+		hiddenLabel.setXmlInvisibleCondition("hidden");
+		Label forLabel = new Label();
+		forLabel.setValue("For a field");
+		forLabel.setFor("text");
+		Link link = new Link();
+		link.setValue("A link");
+		link.setReference(new ActionReference());
+		ProgressBar hiddenBar = new ProgressBar();
+		hiddenBar.setBinding("progress");
+		hiddenBar.setXmlInvisibleCondition("hidden");
+		ProgressBar shownBar = new ProgressBar();
+		shownBar.setBinding("progress");
+		Label onlyHidden = new Label();
+		onlyHidden.setBinding("secretive");
+		onlyHidden.setXmlInvisibleCondition("hidden");
+		Blurb inGrid = new Blurb();
+		inGrid.setMarkup("In a cell");
+		DataGridContainerColumn container = new DataGridContainerColumn();
+		container.getWidgets().add(inGrid);
+		List<SerializableMetaData> contained = view.getContained();
+		contained.add(bordered);
+		contained.add(form(hiddenLabel));
+		contained.add(form(forLabel));
+		contained.add(form(link));
+		contained.add(form(hiddenBar));
+		contained.add(form(shownBar));
+		contained.add(form(onlyHidden));
+		contained.add(dataGrid("rows", container));
+		ViewGuard guard = guard(view, Set.of("hidden"));
+
+		List<Display> displays = guard.getDisplays();
+		List<Display.Kind> kinds = new ArrayList<>();
+		for (Display display : displays) {
+			kinds.add(display.getKind());
+		}
+		Display progress = Objects.requireNonNull(guard.getDisplay("progress"));
+		assertAll(() -> assertEquals(List.of(Display.Kind.BLURB, Display.Kind.LABEL, Display.Kind.LINK, Display.Kind.PROGRESS_BAR,
+												Display.Kind.PROGRESS_BAR, Display.Kind.LABEL), kinds),
+					() -> assertSame(blurb, displays.get(0).getWidget()),
+					() -> assertEquals(List.of("Notes"), displays.get(0).getGroup()),
+					() -> assertTrue(displays.get(0).isVisible()),
+					() -> assertFalse(displays.get(1).isVisible(), "hidden"),
+					() -> assertNull(displays.get(2).getBinding()),
+					() -> assertEquals("progressBar", Display.Kind.PROGRESS_BAR.getName()),
+					() -> assertSame(shownBar, progress.getWidget(), "the visible one"),
+					() -> assertEquals("progress", progress.getBinding()),
+					() -> assertNull(guard.refuseGet("progress"), "a progress bar shows it"),
+					() -> assertEquals(Refusal.INVISIBLE, guard.refuseGet("secretive")),
+					() -> assertEquals(Refusal.NOT_ON_VIEW, guard.refuseGet("nothing")),
+					() -> assertNull(guard.getDisplay("nothing")));
 	}
 
 	@Test
@@ -855,10 +1102,6 @@ class ViewGuardTest {
 		Zoomable fullZoom = Objects.requireNonNull(usable.getZoomable("full"));
 		Zoomable emptyZoom = Objects.requireNonNull(usable.getZoomable("empty"));
 		Zoomable twiceZoom = Objects.requireNonNull(zoomGuard(view, Set.of("fullHidden"), values).getZoomable("twice"));
-		List<String> bindings = new ArrayList<>();
-		for (Zoomable zoomable : usable.getZoomables()) {
-			bindings.add(zoomable.getBinding());
-		}
 		assertAll(() -> assertNull(fullZoom.refuseZoomIn()),
 					() -> assertSame(full, fullZoom.getWidget()),
 					() -> assertTrue(fullZoom.isVisible()),
@@ -869,8 +1112,7 @@ class ViewGuardTest {
 					() -> assertEquals(Refusal.INVISIBLE, refuseZoomIn(view, Set.of("fullHidden"), values, "full")),
 					() -> assertEquals(Refusal.DISABLED, refuseZoomIn(view, Set.of("fullDisabled"), values, "full")),
 					() -> assertSame(usableTwice, twiceZoom.getWidget(), "the visible one of the two"),
-					() -> assertNull(usable.getZoomable("inGrid"), "a zoomIn in a grid row is the row's"),
-					() -> assertEquals(List.of("full", "empty", "twice"), bindings));
+					() -> assertNull(usable.getZoomable("inGrid"), "a zoomIn in a grid row is the row's"));
 	}
 
 	/**
@@ -916,6 +1158,11 @@ class ViewGuardTest {
 		return ViewGuard.guard(user, document, view, UXUI, bean(trueConditions));
 	}
 
+	/** Guards a view for a bean whose named conditions are true, with a client-only actions' record. */
+	private ViewGuard guard(ViewImpl view, Set<String> trueConditions, ClientOverrides overrides) {
+		return ViewGuard.guard(user, document, view, UXUI, bean(trueConditions), overrides);
+	}
+
 	private void assertState(ViewImpl view, Set<String> trueConditions, String binding, boolean visible, boolean enabled) {
 		Field field = Objects.requireNonNull(guard(view, trueConditions).getField(binding), binding);
 		String message = binding + " with " + trueConditions;
@@ -950,12 +1197,6 @@ class ViewGuardTest {
 		assertEquals(edit, grid.refuse(Grid.Operation.EDIT), message + "edit");
 		assertEquals(remove, grid.refuse(Grid.Operation.REMOVE), message + "remove");
 		assertEquals(select, grid.refuse(Grid.Operation.SELECT), message + "select");
-	}
-
-	/** Returns the last column of the {@code lines} grid of a view walked for the conditions given. */
-	private Column lastColumn(ViewImpl view, Set<String> trueConditions) {
-		List<Column> columns = grid(view, trueConditions, "lines").getColumns();
-		return columns.get(columns.size() - 1);
 	}
 
 	/** Decides a set of a cell as the engine does: through the cell's field, which must be on the view. */

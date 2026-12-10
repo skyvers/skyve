@@ -1,13 +1,18 @@
 package org.skyve.impl.metadata.view;
 
+import java.io.Serial;
+import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 
 import org.skyve.domain.Bean;
 import org.skyve.impl.bind.BindUtil;
@@ -25,9 +30,14 @@ import org.skyve.impl.metadata.view.event.EventAction;
 import org.skyve.impl.metadata.view.event.Focusable;
 import org.skyve.impl.metadata.view.event.Removable;
 import org.skyve.impl.metadata.view.event.Selectable;
-import org.skyve.impl.metadata.view.reference.ActionReference;
-import org.skyve.impl.metadata.view.widget.Button;
+import org.skyve.impl.metadata.view.event.SetDisabledEventAction;
+import org.skyve.impl.metadata.view.event.SetInvisibleEventAction;
+import org.skyve.impl.metadata.view.event.ToggleDisabledEventAction;
+import org.skyve.impl.metadata.view.event.ToggleVisibilityEventAction;
+import org.skyve.impl.metadata.view.widget.Blurb;
 import org.skyve.impl.metadata.view.widget.Link;
+import org.skyve.impl.metadata.view.widget.bound.Label;
+import org.skyve.impl.metadata.view.widget.bound.ProgressBar;
 import org.skyve.impl.metadata.view.widget.bound.ZoomIn;
 import org.skyve.impl.metadata.view.widget.bound.input.CheckBox;
 import org.skyve.impl.metadata.view.widget.bound.input.CheckMembership;
@@ -95,9 +105,12 @@ import jakarta.annotation.Nullable;
  * ({@code SmartClientViewRenderer.bordered} and {@code border}, {@code FacesViewRenderer}'s {@code cb.border}). A field
  * is recorded whatever its attribute's sensitivity: what may be shown to whom is the caller's to decide.
  *
- * <p>Unlike the renderers, a client-side event action that would enable or show a widget in the browser
- * ({@code <setDisabled>}, {@code <setInvisible>}, {@code <toggleDisabled>}, {@code <toggleVisibility>}) is not taken
- * into account: the guard reflects the conditions on the server only.
+ * <p>The client-only event actions ({@code <setDisabled>}, {@code <setInvisible>}, {@code <toggleDisabled>},
+ * {@code <toggleVisibility>}), which only SmartClient runs, are taken into account through the caller's
+ * {@link ClientOverrides}: a field the record forces disabled or hidden is so whatever its own condition says, and one
+ * it forces enabled or shown is so unless an enclosing container is not. The walk also evaluates the conditions those
+ * actions read ({@link #getClientConditions()}), which the caller snapshots at each server answer, as SmartClient reads
+ * them from the last answer's values.
  *
  * <p>The guard answers for the bean and view it is given, wherever that bean is in a conversation: for a zoomed-in
  * row or association, the caller passes the zoomed-in bean and the view shown for it, and every binding the guard
@@ -111,7 +124,8 @@ import jakarta.annotation.Nullable;
  * {@code zoomIn} widget's binding. As in every {@link ViewVisitor} walk, shared default input widget metadata has its
  * binding set and then restored while it is visited.
  *
- * <p>Threading: thread-confined. {@link #guard(User, Document, View, String, Bean)} creates an instance for one walk;
+ * <p>Threading: thread-confined. {@link #guard(User, Document, View, String, Bean, ClientOverrides)} creates an
+ * instance for one walk;
  * its result must not be shared across threads.
  *
  * @since 12.0
@@ -784,10 +798,6 @@ public final class ViewGuard extends NoOpViewVisitor {
 		private final boolean editable;
 		/** The rule for the column's cells, or {@code null} when the column has none. */
 		private @Nullable Field field;
-		/** The column's buttons and action links, in view order. */
-		private final @Nonnull List<MetaData> triggers = new ArrayList<>();
-		/** Whether the column's grid is visible and enabled, without which its buttons and links cannot be used. */
-		private final boolean gridUsable;
 
 		/**
 		 * Creates a column.
@@ -795,13 +805,11 @@ public final class ViewGuard extends NoOpViewVisitor {
 		 * @param binding the column's binding, relative to the row, or {@code null}
 		 * @param title the column's localised title, or {@code null}
 		 * @param editable whether a bound column is not {@code editable="false"}
-		 * @param gridUsable whether the column's grid is visible and enabled
 		 */
-		private Column(@Nullable String binding, @Nullable String title, boolean editable, boolean gridUsable) {
+		private Column(@Nullable String binding, @Nullable String title, boolean editable) {
 			this.binding = binding;
 			this.title = title;
 			this.editable = editable;
-			this.gridUsable = gridUsable;
 		}
 
 		/**
@@ -842,22 +850,6 @@ public final class ViewGuard extends NoOpViewVisitor {
 		 */
 		public @Nullable Field getField() {
 			return field;
-		}
-
-		/**
-		 * Returns the buttons and the links with an action reference that a container column shows in each row, when
-		 * its grid is visible and enabled; none otherwise ({@link ActionAvailability} itself visits them with the grid's
-		 * containers' state, not the grid's own, so this is the stricter answer). A button's action is the view's
-		 * ({@link ActionAvailability#check(User, Document, View, String, Bean, String)}); a link's action is the row
-		 * document's ({@link ActionAvailability#checkRow}), and a link's own visible condition is evaluated against the
-		 * row by the caller. The agent engine does not call it yet: 2b's row-level action triggers are its intended
-		 * consumer.
-		 *
-		 * @return the {@link Button} and {@link Link} metadata, unmodifiable, in view order; empty for a bound column, or
-		 * 			when the grid is invisible or disabled; never {@code null}
-		 */
-		public @Nonnull List<MetaData> getTriggers() {
-			return gridUsable ? Collections.unmodifiableList(triggers) : Collections.emptyList();
 		}
 	}
 
@@ -983,8 +975,289 @@ public final class ViewGuard extends NoOpViewVisitor {
 		}
 	}
 
+	/**
+	 * A widget the view shows for reading only: a blurb, a label (with its own text or a binding's value, not one that
+	 * labels a field), a link or a progress bar, with its visibility as for the bean. Its text is not evaluated here:
+	 * the caller evaluates it, and decides what of it may be shown.
+	 *
+	 * <p>Threading: immutable; the widget metadata is shared with the view.
+	 */
+	public static final class Display {
+		/** What kind of display widget it is. */
+		public enum Kind {
+			/** A {@code blurb}: markup, with expressions. */
+			BLURB("blurb"),
+			/** A {@code label}: its own text, with expressions, or a binding's value. */
+			LABEL("label"),
+			/** A {@code link}: its text, with expressions. */
+			LINK("link"),
+			/** A {@code progressBar}: a binding's value. */
+			PROGRESS_BAR("progressBar");
+
+			/** The kind's name, as the view's XML names the widget. */
+			private final @Nonnull String name;
+
+			/**
+			 * Creates a kind.
+			 *
+			 * @param name the kind's name, as the view's XML names the widget; must not be {@code null}
+			 */
+			Kind(@Nonnull String name) {
+				this.name = name;
+			}
+
+			/**
+			 * Returns the kind's name, as the view's XML names the widget.
+			 *
+			 * @return the name; never {@code null}
+			 */
+			public @Nonnull String getName() {
+				return name;
+			}
+		}
+
+		/** What kind of display widget it is. */
+		private final @Nonnull Kind kind;
+		/** The widget metadata. */
+		private final @Nonnull MetaData widget;
+		/** The bound label's or progress bar's binding, else {@code null}. */
+		private final @Nullable String binding;
+		/** Whether the widget and all its containers are visible. */
+		private final boolean visible;
+		/** The localised titles of the groups the widget is in, outermost first. */
+		private final @Nonnull List<String> group;
+
+		/**
+		 * Creates the state of one display widget.
+		 *
+		 * @param kind what kind of display widget it is; must not be {@code null}
+		 * @param widget the widget metadata; must not be {@code null}
+		 * @param binding the bound label's or progress bar's binding, else {@code null}
+		 * @param visible whether the widget and all its containers are visible
+		 * @param group the groups the widget is in, outermost first; unmodifiable, never {@code null}
+		 */
+		private Display(@Nonnull Kind kind, @Nonnull MetaData widget, @Nullable String binding, boolean visible, @Nonnull List<String> group) {
+			this.kind = kind;
+			this.widget = widget;
+			this.binding = binding;
+			this.visible = visible;
+			this.group = group;
+		}
+
+		/**
+		 * Returns what kind of display widget it is.
+		 *
+		 * @return the kind; never {@code null}
+		 */
+		public @Nonnull Kind getKind() {
+			return kind;
+		}
+
+		/**
+		 * Returns the widget metadata, shared with the view: a {@link Blurb}, {@link Label}, {@link Link} or
+		 * {@link ProgressBar}.
+		 *
+		 * @return the widget; never {@code null}
+		 */
+		public @Nonnull MetaData getWidget() {
+			return widget;
+		}
+
+		/**
+		 * Returns the binding whose value a bound label or a progress bar shows.
+		 *
+		 * @return the binding, or {@code null} for a blurb, a link or a label with its own text
+		 */
+		public @Nullable String getBinding() {
+			return binding;
+		}
+
+		/**
+		 * Indicates whether the widget and all its containers are visible for the bean.
+		 *
+		 * @return {@code true} if the user can see it
+		 */
+		public boolean isVisible() {
+			return visible;
+		}
+
+		/**
+		 * Returns the localised titles of the groups the widget is in, as for a field ({@link Field#getGroup()}).
+		 *
+		 * @return the titles, unmodifiable, empty when there are none; never {@code null}
+		 */
+		public @Nonnull List<String> getGroup() {
+			return group;
+		}
+	}
+
+	/**
+	 * What SmartClient's client-only event actions changed on one view since its last server answer, and the conditions
+	 * those actions read, as of that answer: the emulation's record for one view (a conversation's record, or one zoomed
+	 * frame).
+	 *
+	 * <p>SmartClient applies {@code setDisabled} and {@code setInvisible} with the condition's value from the last
+	 * answer's values (it never evaluates a condition itself), flips a widget's current state for
+	 * {@code toggleDisabled} and {@code toggleVisibility}, does nothing for a binding with no form item, and resets
+	 * every widget from the server's conditions at each answer ({@code editView.js} {@code setDisabled},
+	 * {@code toggleDisabled}, {@code scatter}). The caller calls {@link #answered(Map)} at each operation that gives the
+	 * browser a server answer, with the guard's {@link ViewGuard#getClientConditions()} for the bean as it is then, and
+	 * {@link #apply(EventAction, ViewGuard)} for each client-only action that runs.
+	 *
+	 * <p>Threading: not thread-safe; it belongs to one conversation, which one request works on at a time.
+	 */
+	public static final class ClientOverrides implements Serializable {
+		/** The serialisation version of this class. */
+		@Serial
+		private static final long serialVersionUID = 4196153360466185817L;
+
+		/** The forced disabled state of each binding an action changed, in the order first changed. */
+		private final @Nonnull LinkedHashMap<String, Boolean> disabled = new LinkedHashMap<>();
+		/** The forced invisible state of each binding an action changed, in the order first changed. */
+		private final @Nonnull LinkedHashMap<String, Boolean> invisible = new LinkedHashMap<>();
+		/** The conditions the view's client-only actions read, by condition, as of the last answer. */
+		private final @Nonnull HashMap<String, Boolean> conditions = new HashMap<>();
+
+		/**
+		 * Indicates whether no client-only action changed anything since the last answer.
+		 *
+		 * @return {@code true} if no binding is forced disabled, enabled, hidden or shown
+		 */
+		public boolean isEmpty() {
+			return disabled.isEmpty() && invisible.isEmpty();
+		}
+
+		/**
+		 * Returns the bindings an action changed since the last answer, in the order first changed.
+		 *
+		 * @return a new set; never {@code null}
+		 */
+		public @Nonnull Set<String> getBindings() {
+			Set<String> result = new LinkedHashSet<>(disabled.keySet());
+			result.addAll(invisible.keySet());
+			return result;
+		}
+
+		/**
+		 * Returns the disabled state an action forced on a binding.
+		 *
+		 * @param binding the binding as the view declares it; must not be {@code null}
+		 * @return {@code true} if forced disabled, {@code false} if forced enabled, {@code null} if not changed
+		 */
+		public @Nullable Boolean getDisabled(@Nonnull String binding) {
+			return disabled.get(binding);
+		}
+
+		/**
+		 * Returns the invisible state an action forced on a binding.
+		 *
+		 * @param binding the binding as the view declares it; must not be {@code null}
+		 * @return {@code true} if forced hidden, {@code false} if forced shown, {@code null} if not changed
+		 */
+		public @Nullable Boolean getInvisible(@Nonnull String binding) {
+			return invisible.get(binding);
+		}
+
+		/**
+		 * Records a server answer: forgets every forced state, as SmartClient's {@code scatter} resets every widget from
+		 * the server's conditions, and keeps the conditions the view's client-only actions read as the answer has them.
+		 *
+		 * @param snapshot the conditions' values for the bean as answered ({@link ViewGuard#getClientConditions()});
+		 * 			must not be {@code null}
+		 */
+		public void answered(@Nonnull Map<String, Boolean> snapshot) {
+			disabled.clear();
+			invisible.clear();
+			conditions.clear();
+			conditions.putAll(snapshot);
+		}
+
+		/**
+		 * Applies a client-only event action as SmartClient does, if its target has a field on the view: a
+		 * {@code setDisabled} or {@code setInvisible} forces the target to its condition's value as of the last answer;
+		 * a toggle forces it to the opposite of its current state, the state forced since the last answer, else the
+		 * widget's own condition as of that answer (not its containers': SmartClient flips the item itself).
+		 *
+		 * @param action a {@code setDisabled}, {@code setInvisible}, {@code toggleDisabled} or {@code toggleVisibility}
+		 * 			event action; must not be {@code null}
+		 * @param guard the guard of the view the action's handler is on, for the target's field; must not be
+		 * 			{@code null}
+		 * @throws IllegalArgumentException for any other event action
+		 * @throws IllegalStateException if a condition the action reads was not snapshotted at the last answer
+		 */
+		public void apply(@Nonnull EventAction action, @Nonnull ViewGuard guard) {
+			if (action instanceof SetDisabledEventAction setDisabled) {
+				String binding = Objects.requireNonNull(setDisabled.getBinding(), BINDING);
+				if (guard.getField(binding) != null) {
+					disabled.put(binding, Boolean.valueOf(condition(setDisabled.getDisabledCondition())));
+				}
+			}
+			else if (action instanceof SetInvisibleEventAction setInvisible) {
+				String binding = Objects.requireNonNull(setInvisible.getBinding(), BINDING);
+				if (guard.getField(binding) != null) {
+					invisible.put(binding, Boolean.valueOf(condition(setInvisible.getInvisibleCondition())));
+				}
+			}
+			else if (action instanceof ToggleDisabledEventAction toggleDisabled) {
+				String binding = Objects.requireNonNull(toggleDisabled.getBinding(), BINDING);
+				Field field = guard.getField(binding);
+				if (field != null) {
+					Boolean forced = disabled.get(binding);
+					boolean current = (forced == null) ? condition(field.getWidget().getDisabledCondition()) : forced.booleanValue();
+					disabled.put(binding, Boolean.valueOf(! current));
+				}
+			}
+			else if (action instanceof ToggleVisibilityEventAction toggleVisibility) {
+				String binding = Objects.requireNonNull(toggleVisibility.getBinding(), BINDING);
+				Field field = guard.getField(binding);
+				if (field != null) {
+					Boolean forced = invisible.get(binding);
+					boolean current = (forced == null) ? condition(field.getWidget().getInvisibleCondition()) : forced.booleanValue();
+					invisible.put(binding, Boolean.valueOf(! current));
+				}
+			}
+			else {
+				throw new IllegalArgumentException(action.getClass().getSimpleName() + " is not a client-only event action");
+			}
+		}
+
+		/**
+		 * Returns a condition's value as of the last answer, as SmartClient reads it from the answer's values: none is
+		 * false, and {@code true} and {@code false} are themselves.
+		 *
+		 * @param condition the condition, or {@code null} for none
+		 * @return its value
+		 * @throws IllegalStateException if it was not snapshotted at the last answer
+		 */
+		private boolean condition(@Nullable String condition) {
+			if ((condition == null) || String.valueOf(false).equals(condition)) {
+				return false;
+			}
+			if (String.valueOf(true).equals(condition)) {
+				return true;
+			}
+			Boolean result = conditions.get(condition);
+			if (result == null) {
+				throw new IllegalStateException("Condition " + condition + " was not taken at the last server answer");
+			}
+			return result.booleanValue();
+		}
+	}
+
+	/** The message of a client-only event action with no binding, which view validation refuses. */
+	private static final String BINDING = "A client-only event action's binding";
+
 	/** The bean the view's conditions are evaluated against. */
 	private final @Nonnull Bean bean;
+
+	/** The client-only event actions' record for the view, or {@code null} for none. */
+	private final @Nullable ClientOverrides overrides;
+
+	/** The conditions the view's client-only event actions read, by condition, evaluated against the bean. */
+	private final @Nonnull Map<String, Boolean> clientConditions = new HashMap<>();
+
+	/** The bindings the view's toggles target, whose widgets' own conditions the walk evaluates once it ends. */
+	private final @Nonnull Set<String> toggleTargets = new LinkedHashSet<>();
 
 	/** The fields found, by binding, in the order the view first shows each binding. */
 	private final @Nonnull Map<String, Field> fields = new LinkedHashMap<>();
@@ -994,6 +1267,9 @@ public final class ViewGuard extends NoOpViewVisitor {
 
 	/** How many grids have taken each base name, for naming the next one. */
 	private final @Nonnull Map<String, Integer> gridNameCounts = new HashMap<>();
+
+	/** The display widgets found outside data widgets, in view order. */
+	private final @Nonnull List<Display> displays = new ArrayList<>();
 
 	/** The zoom-in widgets found, by binding, in the order the view first shows each binding. */
 	private final @Nonnull Map<String, Zoomable> zoomables = new LinkedHashMap<>();
@@ -1021,18 +1297,21 @@ public final class ViewGuard extends NoOpViewVisitor {
 	 * @param view the view as rendered for the bean; must not be {@code null}
 	 * @param uxui the UX/UI that resolves component fragments; must not be {@code null}
 	 * @param bean the bean the view's conditions are evaluated against; must not be {@code null}
+	 * @param overrides the client-only event actions' record for the view, or {@code null} for none
 	 */
 	private ViewGuard(@Nonnull CustomerImpl customer,
 						@Nonnull Document document,
 						@Nonnull View view,
 						@Nonnull String uxui,
-						@Nonnull Bean bean) {
+						@Nonnull Bean bean,
+						@Nullable ClientOverrides overrides) {
 		super(customer,
 				(ModuleImpl) customer.getModule(document.getOwningModuleName()),
 				(DocumentImpl) document,
 				(ViewImpl) view,
 				uxui);
 		this.bean = bean;
+		this.overrides = overrides;
 	}
 
 	/**
@@ -1056,9 +1335,88 @@ public final class ViewGuard extends NoOpViewVisitor {
 											@Nonnull View view,
 											@Nonnull String uxui,
 											@Nonnull Bean bean) {
-		ViewGuard result = new ViewGuard((CustomerImpl) user.getCustomer(), document, view, uxui, bean);
+		return guard(user, document, view, uxui, bean, null);
+	}
+
+	/**
+	 * Walks a view for a bean, as {@link #guard(User, Document, View, String, Bean)} does, with the browser's
+	 * client-only event actions since the last server answer taken into account: a field the record forces is visible
+	 * or enabled as it says, and as its containers allow.
+	 *
+	 * @param user the user the view is shown to, whose customer resolves it; must not be {@code null}
+	 * @param document the document owning the view, which is the bean's document; must not be {@code null}
+	 * @param view the view as it is rendered for the bean; must not be {@code null}
+	 * @param uxui the UX/UI that resolves component fragments; must not be {@code null}
+	 * @param bean the bean the view is shown for; must not be {@code null}
+	 * @param overrides the client-only event actions' record for the view, or {@code null} for the server's conditions
+	 * 			only
+	 * @return the guard; never {@code null}
+	 */
+	public static @Nonnull ViewGuard guard(@Nonnull User user,
+											@Nonnull Document document,
+											@Nonnull View view,
+											@Nonnull String uxui,
+											@Nonnull Bean bean,
+											@Nullable ClientOverrides overrides) {
+		ViewGuard result = new ViewGuard((CustomerImpl) user.getCustomer(), document, view, uxui, bean, overrides);
 		result.visit();
+		for (String binding : result.toggleTargets) {
+			Field field = result.fields.get(binding);
+			if (field != null) {
+				InputWidget widget = field.getWidget();
+				result.clientCondition(widget.getDisabledCondition());
+				result.clientCondition(widget.getInvisibleCondition());
+			}
+		}
 		return result;
+	}
+
+	/**
+	 * Returns the conditions the view's client-only event actions read, evaluated against the bean: each
+	 * {@code setDisabled} and {@code setInvisible} action's condition, and the own disabled and invisible conditions of
+	 * each toggle's target, for {@link ClientOverrides#answered(Map)} to snapshot.
+	 *
+	 * @return the conditions' values, by condition, unmodifiable; empty for a view with no client-only event action;
+	 * 			never {@code null}
+	 */
+	public @Nonnull Map<String, Boolean> getClientConditions() {
+		return Collections.unmodifiableMap(clientConditions);
+	}
+
+	/**
+	 * Evaluates a condition a client-only event action reads, once, for {@link #getClientConditions()}; none, and the
+	 * literals {@code true} and {@code false}, which {@link ClientOverrides} reads as themselves, are not evaluated.
+	 *
+	 * @param condition the condition, or {@code null} for none
+	 */
+	private void clientCondition(@Nullable String condition) {
+		if ((condition != null) && (! String.valueOf(true).equals(condition)) && (! String.valueOf(false).equals(condition))) {
+			clientConditions.computeIfAbsent(condition, c -> Boolean.valueOf(holds(c)));
+		}
+	}
+
+	/** Collects the condition a {@code setDisabled} action reads. */
+	@Override
+	public void visitSetDisabledEventAction(@Nonnull SetDisabledEventAction setDisabled, boolean parentVisible, boolean parentEnabled) {
+		clientCondition(setDisabled.getDisabledCondition());
+	}
+
+	/** Collects the condition a {@code setInvisible} action reads. */
+	@Override
+	public void visitSetInvisibleEventAction(@Nonnull SetInvisibleEventAction setInvisible, boolean parentVisible, boolean parentEnabled) {
+		clientCondition(setInvisible.getInvisibleCondition());
+	}
+
+	/** Collects a {@code toggleDisabled} action's target, whose own conditions the walk evaluates once it ends. */
+	@Override
+	public void visitToggleDisabledEventAction(@Nonnull ToggleDisabledEventAction toggleDisabled, boolean parentVisible, boolean parentEnabled) {
+		toggleTargets.add(Objects.requireNonNull(toggleDisabled.getBinding(), BINDING));
+	}
+
+	/** Collects a {@code toggleVisibility} action's target, whose own conditions the walk evaluates once it ends. */
+	@Override
+	public void visitToggleVisibilityEventAction(@Nonnull ToggleVisibilityEventAction toggleVisibility, boolean parentVisible, boolean parentEnabled) {
+		toggleTargets.add(Objects.requireNonNull(toggleVisibility.getBinding(), BINDING));
 	}
 
 	/**
@@ -1090,7 +1448,8 @@ public final class ViewGuard extends NoOpViewVisitor {
 	}
 
 	/**
-	 * Decides whether the user can read a binding: an input widget for it is visible, enabled or not.
+	 * Decides whether the user can read a binding: an input widget for it is visible, enabled or not; or, with none, a
+	 * bound label or progress bar shows it (the first visible one, see {@link #getDisplay(String)}).
 	 *
 	 * @param binding the binding as the view declares it; must not be {@code null}
 	 * @return why the read is refused, or {@code null} if it is allowed
@@ -1098,12 +1457,48 @@ public final class ViewGuard extends NoOpViewVisitor {
 	public @Nullable Refusal refuseGet(@Nonnull String binding) {
 		Field field = fields.get(binding);
 		if (field == null) {
-			return Refusal.NOT_ON_VIEW;
+			Display display = getDisplay(binding);
+			if (display == null) {
+				return Refusal.NOT_ON_VIEW;
+			}
+			return display.isVisible() ? null : Refusal.INVISIBLE;
 		}
 		if (! field.isVisible()) {
 			return Refusal.INVISIBLE;
 		}
 		return null;
+	}
+
+	/**
+	 * Returns the display widgets the view shows outside data widgets (blurbs, labels with their own text or a binding's
+	 * value, links and progress bars), visible or not, in view order.
+	 *
+	 * @return the display widgets, unmodifiable; never {@code null}
+	 */
+	public @Nonnull List<Display> getDisplays() {
+		return Collections.unmodifiableList(displays);
+	}
+
+	/**
+	 * Returns the display widget that shows a binding's value: a bound label or progress bar, the first visible one, else
+	 * the first.
+	 *
+	 * @param binding the binding as the view declares it; must not be {@code null}
+	 * @return the display widget, or {@code null} if none shows the binding
+	 */
+	public @Nullable Display getDisplay(@Nonnull String binding) {
+		Display result = null;
+		for (Display display : displays) {
+			if (binding.equals(display.getBinding())) {
+				if (display.isVisible()) {
+					return display;
+				}
+				if (result == null) {
+					result = display;
+				}
+			}
+		}
+		return result;
 	}
 
 	/**
@@ -1227,16 +1622,6 @@ public final class ViewGuard extends NoOpViewVisitor {
 	}
 
 	/**
-	 * Returns the zoom-in widgets of the view, one for each binding, in the order the view first shows each binding.
-	 * The agent engine does not call it yet: 2b's SAIL recorder is its intended consumer.
-	 *
-	 * @return the zoom-in widgets, unmodifiable; never {@code null}
-	 */
-	public @Nonnull Collection<Zoomable> getZoomables() {
-		return Collections.unmodifiableCollection(zoomables.values());
-	}
-
-	/**
 	 * Determines whether metadata is visible, by evaluating its invisible condition against the bean.
 	 */
 	@Override
@@ -1310,8 +1695,11 @@ public final class ViewGuard extends NoOpViewVisitor {
 			column.field = new Field(binding, widget, grid.isVisible(), cellEnabled, lookup, presentation);
 			return;
 		}
-		boolean widgetVisible = parentVisible && visible(widget);
-		boolean widgetEnabled = parentEnabled && enabled(widget) && textEditable;
+		// a client-only event action's forced state stands in for the widget's own condition, as in SmartClient
+		Boolean forcedInvisible = (overrides == null) ? null : overrides.getInvisible(binding);
+		Boolean forcedDisabled = (overrides == null) ? null : overrides.getDisabled(binding);
+		boolean widgetVisible = parentVisible && ((forcedInvisible == null) ? visible(widget) : (! forcedInvisible.booleanValue()));
+		boolean widgetEnabled = parentEnabled && ((forcedDisabled == null) ? enabled(widget) : (! forcedDisabled.booleanValue())) && textEditable;
 		FormItem item = currentItem;
 		String label = (item == null) ? null : item.getLocalisedLabel();
 		String help = (item == null) ? null : item.getLocalisedHelp();
@@ -1642,8 +2030,7 @@ public final class ViewGuard extends NoOpViewVisitor {
 		if (grid != null) {
 			Column result = new Column(column.getBinding(),
 										column.getLocalisedTitle(),
-										! Boolean.FALSE.equals(column.getEditable()),
-										grid.isVisible() && grid.isEnabled());
+										! Boolean.FALSE.equals(column.getEditable()));
 			grid.columns.add(result);
 			currentColumn = result;
 		}
@@ -1658,13 +2045,13 @@ public final class ViewGuard extends NoOpViewVisitor {
 	}
 
 	/**
-	 * Enters a container column of the data grid or repeater, whose buttons and action links become its triggers.
+	 * Enters a container column of the data grid or repeater.
 	 */
 	@Override
 	public void visitDataGridContainerColumn(@Nonnull DataGridContainerColumn column, boolean parentVisible, boolean parentEnabled) {
 		Grid grid = currentDataGrid;
 		if (grid != null) {
-			Column result = new Column(null, column.getLocalisedTitle(), false, grid.isVisible() && grid.isEnabled());
+			Column result = new Column(null, column.getLocalisedTitle(), false);
 			grid.columns.add(result);
 			currentColumn = result;
 		}
@@ -1676,28 +2063,6 @@ public final class ViewGuard extends NoOpViewVisitor {
 	@Override
 	public void visitedDataGridContainerColumn(@Nonnull DataGridContainerColumn column, boolean parentVisible, boolean parentEnabled) {
 		currentColumn = null;
-	}
-
-	/**
-	 * Records a button in a container column as one of the column's triggers.
-	 */
-	@Override
-	public void visitButton(@Nonnull Button button, boolean parentVisible, boolean parentEnabled) {
-		Column column = currentColumn;
-		if ((currentDataGrid != null) && (column != null)) {
-			column.triggers.add(button);
-		}
-	}
-
-	/**
-	 * Records a link with an action reference in a container column as one of the column's triggers.
-	 */
-	@Override
-	public void visitLink(@Nonnull Link link, boolean parentVisible, boolean parentEnabled) {
-		Column column = currentColumn;
-		if ((currentDataGrid != null) && (column != null) && (link.getReference() instanceof ActionReference)) {
-			column.triggers.add(link);
-		}
 	}
 
 	/**
@@ -1864,5 +2229,56 @@ public final class ViewGuard extends NoOpViewVisitor {
 	@Override
 	public void visitGeometryMap(@Nonnull GeometryMap geometry, boolean parentVisible, boolean parentEnabled) {
 		recordField(geometry, parentVisible, parentEnabled, null);
+	}
+
+	/** Records the blurb as a display widget. */
+	@Override
+	public void visitBlurb(@Nonnull Blurb blurb, boolean parentVisible, boolean parentEnabled) {
+		recordDisplay(Display.Kind.BLURB, blurb, null, parentVisible && visible(blurb));
+	}
+
+	/**
+	 * Records the label as a display widget, unless it labels a field ({@code for}), whose own label the observation
+	 * already gives.
+	 */
+	@Override
+	public void visitLabel(@Nonnull Label label, boolean parentVisible, boolean parentEnabled) {
+		if (label.getFor() == null) {
+			recordDisplay(Display.Kind.LABEL, label, label.getBinding(), parentVisible && visible(label));
+		}
+	}
+
+	/** Records the link as a display widget. */
+	@Override
+	public void visitLink(@Nonnull Link link, boolean parentVisible, boolean parentEnabled) {
+		recordDisplay(Display.Kind.LINK, link, null, parentVisible && visible(link));
+	}
+
+	/** Records the progress bar as a display widget. */
+	@Override
+	public void visitProgressBar(@Nonnull ProgressBar progressBar, boolean parentVisible, boolean parentEnabled) {
+		recordDisplay(Display.Kind.PROGRESS_BAR, progressBar, progressBar.getBinding(), parentVisible && visible(progressBar));
+	}
+
+	/**
+	 * Records a display widget outside data widgets, with the groups it is in; one in a data grid's or repeater's
+	 * column is a cell's, which the grid's rows show.
+	 *
+	 * @param kind what kind of display widget it is; must not be {@code null}
+	 * @param widget the widget metadata; must not be {@code null}
+	 * @param binding the binding whose value it shows, or {@code null}
+	 * @param visible whether it and all its containers are visible
+	 */
+	private void recordDisplay(@Nonnull Display.Kind kind, @Nonnull MetaData widget, @Nullable String binding, boolean visible) {
+		if (currentDataGrid != null) {
+			return;
+		}
+		List<String> group = new ArrayList<>(titles.size());
+		for (String title : titles) {
+			if (title != null) {
+				group.add(title);
+			}
+		}
+		displays.add(new Display(kind, widget, binding, visible, Collections.unmodifiableList(group)));
 	}
 }

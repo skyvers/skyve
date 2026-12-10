@@ -268,6 +268,12 @@ Work through this list. Each item links to the detail.
     [The conversation engine's endpoint is gone](#the-conversation-engines-endpoint-is-gone).
 39. **In a cluster, route `/mcp` by the `Authorization` header** when agents have write tokens: an agent's
     conversations are held on the node that opened them. See [Switching agents on](#switching-agents-on).
+40. **A menu item (or role access) whose `<uxui>` list does not name `agent` is not an agent's.** Agents work in the
+    new `agent` UX/UI, so an item that lists, say, only `desktop` and `external` is refused to them, though their users
+    keep it; an item with no `<uxui>` list reaches every UX/UI, agents included. Add `<uxui name="agent"/>` to the
+    items your users' agents should reach, and a project with its own copy of admin's `router.xml` takes the new
+    `agent` entry. A `views/agent/` folder is now the agent's view, validated by `generateDomain`: rename one that
+    means something else. See [The agent UX/UI](#the-agent-uxui).
 
 `skyve:assemble` does items 5 and 6 and most of 11, but it does not merge: it deletes and
 replaces the Skyve files in your project, among them everything under `WEB-INF/pages` (your own
@@ -1760,12 +1766,13 @@ held for the person keeps its question (below), and what application code had al
 `cacheConversationAndCycleTransaction()` stays kept, as in a browser. Saves and deletes run the document's bizlet and
 validation as in the browser; Skyve's validation messages come back as the refusal `invalid`.
 
-Views are chosen for the UX/UI name `agent`: until Skyve has that UX/UI, an agent sees the generic view (or an
-application's own `views/agent/` view, if it has one: rename any such folder that means something else), and the
-user's access to a document is checked in any UX/UI. An agent never sees or sets an attribute marked `secret` (such
-as a password), which is answered as a field the view does not show, nor a grid column bound to one, and cannot open
-`admin.AgentToken`. Content, background tasks, client-only event actions, a list grid's remove and bizlet questions are
-not available to agents yet: they are refused, and the agent is told why.
+An agent works in the `agent` UX/UI, which admin's router declares and no person is ever put in: it sees the generic
+view (or an application's own `views/agent/` view), and reaches a menu item only when its `<uxui>` list names `agent`
+or it has no list; see [The agent UX/UI](#the-agent-uxui). An agent never sees or sets an attribute marked `secret`
+(such as a password), which is answered as a field the view does not show, nor a grid column bound to one, and cannot
+open `admin.AgentToken`. The view's client-only event actions run as SmartClient runs them; see
+[Client-only event actions for agents](#client-only-event-actions-for-agents). Content, background tasks, a list grid's
+remove and bizlet questions are not available to agents yet: they are refused, and the agent is told why.
 
 **Confirmations.** An action or a save whose view asks the user to confirm it (`confirm="..."`, which the observation
 shows with the action) is refused `confirmationRequired`, with the text, until the agent calls it again with `confirmed:
@@ -1977,6 +1984,78 @@ and list repeaters are read-only. A lookup's Edit and New are offered when the l
 `editable="false"` and the button is not disabled; a `zoomIn` when it is visible, enabled and has a record. List
 widgets are named by their query (or model), with `#2` for a second one on the same query in a view; data widgets by
 their binding.
+
+#### The agent UX/UI
+
+Agents have a UX/UI of their own, `agent` (`UxUi.AGENT_NAME`). Admin's `router.xml` declares it, with one route to the
+external home page for the admin module, so that `generateDomain` validates `views/agent/` views and the access
+processor works out each menu item's and view's accesses for it; no selector ever chooses it for a person
+(`DefaultUxUiSelector` neither selects, emulates nor offers it, and the router's direct paths never name it). Every
+access check of the agent service is made in it (`User.canAccess(access, UxUi.AGENT_NAME)`): opening a record,
+describing a document, and listing a query or a document's default list. A menu item, or a role's access, with a
+`<uxui>` list reaches agents only when the list names `agent`; one with no list reaches every UX/UI. A module in which
+an agent can neither open nor list anything is left out of `describeSystem` and `searchMetadata`.
+
+Admin's menu names `agent` wherever it names `external`: Data Groups, Security Log, Mail Log, Document Creator,
+Reports, Audits and System Dashboard. Its desktop-only items stay the person's: Tags, Snapshots, Report Manager,
+Report Designer, Report Schedules, User Hits and Heap Dumps. A list that a reached document's view shows (the
+Snapshots view's `qSnapshots`, say) is processed for every UX/UI, as for `external`, so an agent can still list it.
+
+An item of your own that lists its UX/UIs needs `agent` added for agents to reach it. For example, a "Staff
+Locations" map item and an "Offices" list item:
+
+```xml
+<map name="Staff Locations" document="Staff" geometryBinding="location">
+	<uxui name="desktop" />
+	<role name="StaffMember" />
+</map>
+<list name="Offices" document="Office">
+	<uxui name="desktop" />
+	<uxui name="external" />
+	<uxui name="agent" />
+	<role name="StaffMember" />
+</list>
+```
+
+The map stays the person's (agents have no map); the agent lists, reads and opens offices.
+
+#### Client-only event actions for agents
+
+A view's `setDisabled`, `setInvisible`, `toggleDisabled` and `toggleVisibility` event actions run in SmartClient only,
+changing what the page shows until the server next answers the view. The agent service runs them as SmartClient does,
+where it refused them before (`clientOnlyHandler` is gone):
+
+- a handler's client-only actions change the view the agent observes: a field they hide leaves the observation (and
+  is refused to `set` as `invisible`), one they disable is refused as `disabled`; the observation lists what they
+  changed under `clientOverrides` (`[{"binding": "...", "disabled": true, "invisible": false}]`, each state only when
+  an action set it), and leaves the key out when nothing is changed;
+- a condition they read is taken as it was at the view's last server answer, not as the record is now, as in the
+  browser (a value set since, with no rerender, does not count yet);
+- a toggle flips what the widget shows now, whatever set it;
+- the next server answer to the view forgets what they did: a rerender or server event action, an action, a save,
+  an inline grid's add, a zoom in from the view or a zoom out back to it, as SmartClient applies the server's answer
+  to the whole page. A row's Remove from its zoom, a grid's remove, a select or set whose handlers are client-only,
+  and a list grid's record opened in the conversation (and its OK, Cancel or delete) leave it;
+- each zoomed-in view keeps its own, and a list whose handlers end in a rerender or server action skips them, as the
+  answer would undo them at once; that server action's agent policy is checked as before.
+
+SmartClient never runs a data grid's added handlers, and runs a lookup's edited and added handlers only for the zoom
+out's answer to undo; the agent service does the same.
+
+#### Memberships, geometry and display widgets for agents
+
+- A `listMembership` or `checkMembership` is set with `members`, a list of bizIds, in place of `value`
+  (`{"binding": "roles", "members": ["...", "..."]}`, at most 500): each must already be a member or be one of the
+  widget's candidates (the collection's domain values, as the browser lists them), else the call is refused
+  `notOffered`; an empty list removes every member. An ordered collection takes the order given; an unordered one keeps
+  its members where they are and adds the new ones. The observation's field lists the `members` and the candidates as
+  `options`; `get` of a collection is refused, pointing at the observation.
+- A geometry is set and read as WKT (`"POINT (1 2)"`), through the attribute's converter; malformed WKT is refused
+  `typeMismatch`.
+- The observation's `display` lists the view's visible blurbs, labels, links and progress bars, in view order, as
+  plain text: `{"kind": "blurb", "text": "...", "group": ["..."]}`, with `binding` for a bound label or progress bar,
+  whose text is its value as the browser shows it. They are read-only: `set` of a progress bar's binding is refused
+  `disabled`. A label for a field, and a display widget in a data grid's column, are not listed.
 
 #### The agent conversations cache (required)
 

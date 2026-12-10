@@ -40,6 +40,7 @@ import org.skyve.metadata.model.Attribute.Sensitivity;
 import org.skyve.metadata.model.Attribute.UsageType;
 import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.module.Module;
+import org.skyve.metadata.router.UxUi;
 import org.skyve.metadata.user.UserAccess;
 import org.skyve.util.JSON;
 
@@ -59,21 +60,24 @@ class AgentDiscoveryH2Test extends AbstractH2TestTruncate {
 	@Test
 	void describeSystemShowsTheUsersModulesListsAndDocuments() {
 		AgentPrincipal basic = principal(commit(user("basicUser", BASIC_USER)));
+		AgentPrincipal administrator = principal(commit(user("securityUser", SECURITY_ADMINISTRATOR)));
 
 		Map<String, Object> system = result(basic, AgentTools.DESCRIBE_SYSTEM, Map.of());
+		List<Map<String, Object>> administratorLists = list(module(list(result(administrator, AgentTools.DESCRIBE_SYSTEM, Map.of()), "modules"), "admin"), "lists");
 
 		List<Map<String, Object>> modules = list(system, "modules");
 		Map<String, Object> admin = module(modules, "admin");
 		List<Map<String, Object>> lists = list(admin, "lists");
-		Map<String, Object> tags = entry(lists, "document", "Tag");
+		Map<String, Object> numbers = entry(administratorLists, "document", "DocumentNumber");
 		Map<String, Object> reports = entry(lists, "query", "qEnabledReports");
 		assertAll(() -> assertEquals(CUSTOMER, system.get("customer")),
 					() -> assertEquals("basicUser", ((Map<?, ?>) system.get("user")).get("name")),
 					() -> assertEquals(AgentTools.INSTRUCTIONS, system.get("instructions")),
 					() -> assertEquals(List.of("admin"), names(modules), "the only module with menu items for the role"),
-					() -> assertEquals("admin", tags.get("module")),
-					() -> assertNull(tags.get("path"), "not in a group"),
-					() -> assertEquals("Reports", reports.get("path"), "in the Reports group, reachable in another UX/UI"),
+					() -> assertNull(entry(lists, "document", "Tag"), "a desktop-only menu item"),
+					() -> assertEquals("admin", numbers.get("module")),
+					() -> assertNull(numbers.get("path"), "not in a group"),
+					() -> assertEquals("Reports", reports.get("path"), "in the Reports group, which names the agent UX/UI"),
 					() -> assertEquals("ReportTemplate", reports.get("document")),
 					() -> assertNull(entry(lists, "document", "Contact"), "only contact roles list contacts"),
 					() -> assertNull(entry(list(admin, "documents"), "name", "DataGroup"), "only security administrators"));
@@ -159,7 +163,7 @@ class AgentDiscoveryH2Test extends AbstractH2TestTruncate {
 		AgentPrincipal admin = principal(commit(user("adminUser", SECURITY_ADMINISTRATOR)));
 		// no role in the H2 customer reaches an aggregate list, so the administrator is granted one
 		UserImpl granted = spy((UserImpl) admin.user());
-		doReturn(Boolean.TRUE).when(granted).canAccess(UserAccess.queryAggregate("admin", "qContactsByContactType"));
+		doReturn(Boolean.TRUE).when(granted).canAccess(UserAccess.queryAggregate("admin", "qContactsByContactType"), UxUi.AGENT_NAME);
 		AgentPrincipal aggregator = new AgentPrincipal(granted, admin.key(), admin.actedBy(), admin.scopes());
 
 		Map<String, Object> users = entry(list(result(admin, AgentTools.DESCRIBE_DOCUMENT, Map.of("module", "admin", "document", "User")), "queries"),

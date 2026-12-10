@@ -39,6 +39,7 @@ import org.skyve.metadata.model.document.Bizlet;
 import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.module.Module;
 import org.skyve.metadata.repository.ProvidedRepository;
+import org.skyve.metadata.router.UxUi;
 import org.skyve.metadata.user.DocumentPermission;
 import org.skyve.metadata.user.User;
 import org.skyve.metadata.view.model.list.ListModel;
@@ -340,7 +341,7 @@ final class AgentFixtures {
 		String xml = "<view name=\"" + viewName + "\" title=\"" + documentName + "\" xmlns=\"http://www.skyve.org/xml/view\">" + body + "</view>";
 		ViewImpl result = XMLMetaData.unmarshalViewString(xml).convert(documentName + "'s " + viewName + " view in a test");
 		Module module = customer.getModule(moduleName);
-		result.resolve(ConversationEngine.AGENT_UX_UI, customer, module, module.getDocument(customer, documentName), false);
+		result.resolve(UxUi.AGENT_NAME, customer, module, module.getDocument(customer, documentName), false);
 		return result;
 	}
 

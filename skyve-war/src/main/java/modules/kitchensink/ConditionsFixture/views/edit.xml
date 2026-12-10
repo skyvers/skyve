@@ -34,12 +34,21 @@
 		</row>
 		<row>
 			<item showHelp="true">
-				<spinner binding="number" />
+				<spinner binding="number">
+					<onChangedHandlers>
+						<setDisabled binding="eventTarget" disabled="{el:not empty bean.text}" />
+					</onChangedHandlers>
+				</spinner>
 			</item>
 		</row>
 		<row>
 			<item showHelp="true">
-				<combo binding="choice" />
+				<combo binding="choice">
+					<onChangedHandlers>
+						<toggleDisabled binding="eventTarget" />
+						<toggleVisibility binding="eventTarget" />
+					</onChangedHandlers>
+				</combo>
 			</item>
 		</row>
 		<row>

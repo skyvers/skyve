@@ -33,6 +33,8 @@ import org.skyve.impl.metadata.model.document.DocumentImpl;
 import org.skyve.impl.metadata.view.ActionAvailability;
 import org.skyve.impl.metadata.view.ViewGuard;
 import org.skyve.impl.metadata.view.ViewGuard.Cell;
+import org.skyve.impl.metadata.view.ViewGuard.ClientOverrides;
+import org.skyve.impl.metadata.view.ViewGuard.Display;
 import org.skyve.impl.metadata.view.ViewGuard.Field;
 import org.skyve.impl.metadata.view.ViewGuard.Grid;
 import org.skyve.impl.metadata.view.ViewGuard.Grid.Operation;
@@ -41,10 +43,14 @@ import org.skyve.impl.metadata.view.ViewGuard.Zoomable;
 import org.skyve.impl.metadata.view.event.EventAction;
 import org.skyve.impl.metadata.view.event.RerenderEventAction;
 import org.skyve.impl.metadata.view.event.ServerSideActionEventAction;
+import org.skyve.impl.metadata.view.widget.Blurb;
+import org.skyve.impl.metadata.view.widget.Link;
+import org.skyve.impl.metadata.view.widget.bound.Label;
 import org.skyve.impl.metadata.view.widget.bound.input.Combo;
 import org.skyve.impl.metadata.view.widget.bound.input.InputWidget;
 import org.skyve.impl.metadata.view.widget.bound.input.LookupDescription;
 import org.skyve.impl.metadata.view.widget.bound.input.LookupDescriptionColumn;
+import org.skyve.impl.metadata.view.widget.bound.input.MembershipWidget;
 import org.skyve.impl.metadata.view.widget.bound.input.Radio;
 import org.skyve.impl.metadata.view.widget.bound.input.Slider;
 import org.skyve.impl.metadata.view.widget.bound.input.Spinner;
@@ -58,6 +64,7 @@ import org.skyve.impl.web.service.agent.AgentWebContext.FrameKind;
 import org.skyve.impl.web.service.agent.PolicyGate.Held;
 import org.skyve.impl.web.service.agent.PolicyGate.Hold;
 import org.skyve.impl.web.service.smartclient.SmartClientEditServlet;
+import org.skyve.metadata.MetaData;
 import org.skyve.metadata.MetaDataException;
 import org.skyve.metadata.controller.AgentPolicy;
 import org.skyve.metadata.controller.ImplicitActionName;
@@ -68,12 +75,14 @@ import org.skyve.metadata.model.Attribute.AttributeType;
 import org.skyve.metadata.model.Attribute.Sensitivity;
 import org.skyve.metadata.model.document.Bizlet;
 import org.skyve.metadata.model.document.Bizlet.DomainValue;
+import org.skyve.metadata.model.document.Collection;
 import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.model.document.DomainType;
 import org.skyve.metadata.model.document.Reference;
 import org.skyve.metadata.model.document.Relation;
 import org.skyve.metadata.module.Module;
 import org.skyve.metadata.module.query.MetaDataQueryDefinition;
+import org.skyve.metadata.router.UxUi;
 import org.skyve.metadata.user.User;
 import org.skyve.metadata.user.UserAccess;
 import org.skyve.metadata.view.Action;
@@ -97,11 +106,11 @@ import jakarta.annotation.Nullable;
  * servlet runs the browser's requests: open, observe, set, get, action, find, save, ok, cancel and delete at the
  * record; zoomIn, add, remove, select, rows and zoomOut on its grids, lookups and associations.
  *
- * <p>Every operation works on the conversation's current bean and its view for the UX/UI {@value #AGENT_UX_UI} (the
- * create view for a new bean, else the edit view), which no router names yet, so that the generic view is used unless
- * an application has an {@code agent} view. The current bean is the top frame's when the conversation is zoomed into a
+ * <p>Every operation works on the conversation's current bean and its view for the UX/UI {@value UxUi#AGENT_NAME} (the
+ * create view for a new bean, else the edit view), which admin's router declares, so that the generic view is used
+ * unless an application has an {@code agent} view. The current bean is the top frame's when the conversation is zoomed into a
  * data grid's row, an association, a lookup's record or a list grid's record ({@link AgentWebContext.Frame}), else the
- * record. Every operation first checks that the user may open the bean's document in some UX/UI and access it, as the
+ * record. Every operation first checks that the user may open the bean's document in the agent UX/UI and access it, as the
  * edit servlet checks on every request; {@code admin.AgentToken} is never opened, so that an agent cannot issue or
  * read tokens. {@code set} and {@code get} are guarded by {@link ViewGuard}, and a binding to a {@code secret}
  * attribute is answered as not on the view; a value must be one the widget offers (a lookup's records, a combo's or
@@ -124,8 +133,6 @@ import jakarta.annotation.Nullable;
  * <p>Threading: thread-confined; one instance per request, on the thread that holds the conversation's persistence.
  */
 final class ConversationEngine {
-	/** The UX/UI an agent's views are selected for, which no router names until phase 2. */
-	static final String AGENT_UX_UI = "agent";
 	/** The observation's type of a field bound to an implicit attribute, such as {@code bizKey}. */
 	static final String IMPLICIT = "implicit";
 	/** The most options a combo or radio group is observed with. */
@@ -282,6 +289,7 @@ final class ConversationEngine {
 	@Nonnull Map<String, Object> open(@Nonnull Opening opened) throws Exception {
 		Bean bean = load(opened);
 		webContext.setCurrentBean(bean);
+		answered(bean);
 		return changed(bean);
 	}
 
@@ -314,7 +322,7 @@ final class ConversationEngine {
 		ImplicitActionName implicitAction;
 		if (bizId == null) {
 			bean = document.newInstance(user);
-			SmartClientEditServlet.applyNewParameters(customer, user, persistence, module, document, bean, opened.parameters(), AGENT_UX_UI);
+			SmartClientEditServlet.applyNewParameters(customer, user, persistence, module, document, bean, opened.parameters(), UxUi.AGENT_NAME);
 			implicitAction = ImplicitActionName.New;
 		}
 		else {
@@ -382,7 +390,7 @@ final class ConversationEngine {
 		Bean bean = frames.currentBean();
 		Document document = accessibleDocument(bean);
 		View view = view(document, bean);
-		ViewGuard guard = ViewGuard.guard(user, document, view, AGENT_UX_UI, bean);
+		ViewGuard guard = guard(document, view, bean);
 		Map<String, Held> human = new LinkedHashMap<>();
 		for (Map.Entry<String, Object> value : values) {
 			String binding = value.getKey();
@@ -432,9 +440,9 @@ final class ConversationEngine {
 	 * view, as the browser shows it before the user types.
 	 *
 	 * <p>Refused before anything is assigned when the binding is to a {@code secret} attribute (as not on the view), the
-	 * guard refuses the binding, the value is of the wrong type, a handler holds a client-only event action, or the
-	 * value is not one the widget offers: an association's record its lookup would not list (or whose list the user
-	 * cannot read), a combo's or radio group's value outside its domain values for the bean, or a spinner's or slider's
+	 * guard refuses the binding, the value is of the wrong type (or a membership's members are not distinct bizIds), or
+	 * the value is not one the widget offers: a membership's member that is neither a member nor a candidate, an
+	 * association's record its lookup would not list (or whose list the user cannot read), a combo's or radio group's value outside its domain values for the bean, or a spinner's or slider's
 	 * number outside its declared minimum and maximum. A refusal after focus handlers ran rolls them back with the
 	 * request.
 	 *
@@ -453,10 +461,11 @@ final class ConversationEngine {
 		View view = view(document, bean);
 		refuseSecret(document, binding);
 		boolean clearing = (json == null);
-		Field field = settableField(ViewGuard.guard(user, document, view, AGENT_UX_UI, bean), document, bean, binding, clearing);
+		Field field = settableField(guard(document, view, bean), document, bean, binding, clearing);
 
 		Attribute attribute = attribute(document, binding);
-		Object value = AgentValues.decode(attribute, binding, json);
+		boolean membership = (field.getWidget() instanceof MembershipWidget);
+		Object value = membership ? members(binding, json) : AgentValues.decode(attribute, binding, json);
 		List<EventAction> focusActions = List.of();
 		List<EventAction> setActions = List.of();
 		if (handlers) {
@@ -469,17 +478,173 @@ final class ConversationEngine {
 			bean = runHandlers(binding, document, view, bean, focusActions);
 			document = accessibleDocument(bean);
 			view = view(document, bean);
-			field = settableField(ViewGuard.guard(user, document, view, AGENT_UX_UI, bean), document, bean, binding, clearing);
+			field = settableField(guard(document, view, bean), document, bean, binding, clearing);
 			setActions = field.getSetActions(clearing);
 			gate.checkHandlers(binding, document, bean, view, setActions);
 		}
-		if (value != null) {
-			value = (attribute.getAttributeType() == AttributeType.association) ?
-						offeredBean(field, document, attribute, bean, binding, (String) value) :
-						offeredValue(field, document, bean, binding, value);
+		if (membership) {
+			@SuppressWarnings("unchecked")
+			List<String> bizIds = (List<String>) value;
+			setMembers(attribute, bean, binding, offeredMembers(document, attribute, bean, binding, bizIds));
 		}
-		BindUtil.populateProperty(user, bean, binding, value, true);
+		else {
+			if (value != null) {
+				value = (attribute.getAttributeType() == AttributeType.association) ?
+							offeredBean(field, document, attribute, bean, binding, (String) value) :
+							offeredValue(field, document, bean, binding, value);
+			}
+			BindUtil.populateProperty(user, bean, binding, value, true);
+		}
 		runHandlers(binding, document, view, bean, setActions);
+	}
+
+	/**
+	 * Reads the members a membership widget ({@code listMembership} or {@code checkMembership}) is set to: a list of
+	 * distinct bizIds, given as {@value AgentTools#MEMBERS_KEY}, or {@code null} for none.
+	 *
+	 * @param binding the membership's binding, for the refusal's message; must not be {@code null}
+	 * @param json the value as read: a list of strings, or {@code null}
+	 * @return the bizIds, in order; never {@code null}
+	 * @throws AgentRefusal {@value AgentRefusal#TYPE_MISMATCH} for anything else, or a bizId given twice
+	 */
+	private static @Nonnull List<String> members(@Nonnull String binding, @Nullable Object json) {
+		if (json == null) {
+			return List.of();
+		}
+		if (json instanceof List<?> list) {
+			List<String> result = new ArrayList<>(list.size());
+			for (Object item : list) {
+				if ((! (item instanceof String bizId)) || result.contains(bizId)) {
+					throw new AgentRefusal(AgentRefusal.TYPE_MISMATCH, binding + " takes distinct bizIds as its members, not " + item);
+				}
+				result.add(bizId);
+			}
+			return result;
+		}
+		throw new AgentRefusal(AgentRefusal.TYPE_MISMATCH,
+								binding + " is a membership: give its members, a list of bizIds, as " + AgentTools.MEMBERS_KEY);
+	}
+
+	/**
+	 * Resolves the members a membership widget is set to, refusing a bizId it would not offer: each must be a member
+	 * already, or one of its candidates, the collection's domain values for the bean as the renderers list them
+	 * (SmartClient's candidates list, {@code ViewJSONManipulator.putVariantAndDynamicDomainValuesInValueMaps}). A new
+	 * member is resolved as the browser's posted bizId is ({@link WebUtil#findReferencedBean}).
+	 *
+	 * @param document the document of the bean being set; must not be {@code null}
+	 * @param attribute the collection; must not be {@code null}
+	 * @param bean the bean being set; must not be {@code null}
+	 * @param binding the membership's binding; must not be {@code null}
+	 * @param bizIds the members' bizIds, in order; must not be {@code null}
+	 * @return the members, in order; never {@code null}
+	 * @throws AgentRefusal {@value AgentRefusal#NOT_OFFERED} for a bizId that is neither a member nor a candidate
+	 * @throws Exception if the domain values or a member cannot be read
+	 */
+	private @Nonnull List<Bean> offeredMembers(@Nonnull Document document,
+												@Nonnull Attribute attribute,
+												@Nonnull Bean bean,
+												@Nonnull String binding,
+												@Nonnull List<String> bizIds)
+	throws Exception {
+		List<Bean> current = collection(bean, binding);
+		List<DomainValue> candidates = null;
+		Document relatedDocument = null;
+		List<Bean> result = new ArrayList<>(bizIds.size());
+		for (String bizId : bizIds) {
+			Bean member = BindUtil.getElementInCollection(current, bizId);
+			if (member == null) {
+				if (candidates == null) {
+					candidates = domainValues(document, bean, binding);
+					Module module = customer.getModule(document.getOwningModuleName());
+					TargetMetaData target = BindUtil.getMetaDataForBinding(customer, module, document, binding);
+					relatedDocument = BindUtil.getRelatedDocument(customer, module, target.getDocument(), (Relation) attribute);
+				}
+				if ((candidates == null) || (! offers(candidates, bizId))) {
+					throw new AgentRefusal(AgentRefusal.NOT_OFFERED, binding + " does not offer " + bizId);
+				}
+				member = WebUtil.findReferencedBean(Objects.requireNonNull(relatedDocument, "The members' document"), bizId, persistence, bean, webContext);
+			}
+			result.add(member);
+		}
+		return result;
+	}
+
+	/**
+	 * Returns the collection a membership widget is bound to.
+	 *
+	 * @param bean the bean being set; must not be {@code null}
+	 * @param binding the membership's binding; must not be {@code null}
+	 * @return the collection; never {@code null}
+	 * @throws AgentRefusal {@value AgentRefusal#UNSUPPORTED} if the binding reaches no collection, through an empty
+	 * 			association
+	 */
+	@SuppressWarnings("unchecked")
+	private static @Nonnull List<Bean> collection(@Nonnull Bean bean, @Nonnull String binding) {
+		List<Bean> result = (List<Bean>) BindUtil.get(bean, binding);
+		if (result == null) {
+			throw new AgentRefusal(AgentRefusal.UNSUPPORTED, binding + " reaches no collection to set");
+		}
+		return result;
+	}
+
+	/**
+	 * Sets a membership widget's collection to its members, as SmartClient's apply sets it
+	 * ({@code ViewJSONManipulator.applyJSON}): an ordered collection takes the members' order; an unordered one keeps
+	 * its members where they are and adds the new ones at its end. Those no longer members are removed; then the
+	 * collection is put in its metadata's order.
+	 *
+	 * @param attribute the collection; must not be {@code null}
+	 * @param bean the bean being set; must not be {@code null}
+	 * @param binding the membership's binding; must not be {@code null}
+	 * @param members the members, in order; must not be {@code null}
+	 */
+	private static void setMembers(@Nonnull Attribute attribute, @Nonnull Bean bean, @Nonnull String binding, @Nonnull List<Bean> members) {
+		List<Bean> current = collection(bean, binding);
+		if ((attribute instanceof Collection collection) && Boolean.TRUE.equals(collection.getOrdered())) {
+			for (int i = 0, l = members.size(); i < l; i++) {
+				Bean member = members.get(i);
+				int index = indexOf(current, member);
+				if (index < 0) {
+					BindUtil.addElementToCollection(bean, binding, i, member);
+				}
+				else if (index != i) {
+					current.remove(index);
+					current.add(i, member);
+				}
+			}
+			while (current.size() > members.size()) {
+				BindUtil.removeElementFromCollection(bean, binding, members.size());
+			}
+		}
+		else {
+			for (int i = current.size() - 1; i >= 0; i--) {
+				if (indexOf(members, current.get(i)) < 0) {
+					BindUtil.removeElementFromCollection(bean, binding, i);
+				}
+			}
+			for (Bean member : members) {
+				if (indexOf(current, member) < 0) {
+					BindUtil.addElementToCollection(bean, binding, current.size(), member);
+				}
+			}
+		}
+		BindUtil.orderByMetaData(bean, binding);
+	}
+
+	/**
+	 * Finds a bean in a list by identity.
+	 *
+	 * @param beans the list; must not be {@code null}
+	 * @param bean the bean; must not be {@code null}
+	 * @return its index, or -1 if the list does not hold it
+	 */
+	private static int indexOf(@Nonnull List<Bean> beans, @Nonnull Bean bean) {
+		for (int i = 0, l = beans.size(); i < l; i++) {
+			if (beans.get(i) == bean) {
+				return i;
+			}
+		}
+		return -1;
 	}
 
 	/**
@@ -505,6 +670,10 @@ final class ConversationEngine {
 	throws Exception {
 		Bean result = bean;
 		Document resultDocument = document;
+		// the list's client-only actions run, but the server's answer to its rerender or server action, applied after
+		// the whole list ran, forgets what they did; so they are skipped
+		boolean answers = isAnswered(actions);
+		ViewGuard clientGuard = null;
 		for (EventAction action : actions) {
 			if (action instanceof RerenderEventAction) {
 				preRerender(binding, resultDocument, result);
@@ -522,10 +691,76 @@ final class ConversationEngine {
 				// must be able to open
 				resultDocument = accessibleDocument(result);
 			}
-			// any other event action runs only in a browser, and the list was refused before it ran
-			// (PolicyGate.refuseClientOnly)
+			else if (! answers) {
+				// a client-only action: as SmartClient applies it, to the view as it is, with the conditions of the
+				// view's last server answer
+				if (clientGuard == null) {
+					clientGuard = guard(document, view, bean);
+				}
+				frames.overrides().apply(action, clientGuard);
+			}
+		}
+		if (answers) {
+			answered(result);
 		}
 		return result;
+	}
+
+	/**
+	 * Decides whether a handler list asks the server for an answer, which SmartClient applies to the whole view once the
+	 * list has run: whether it holds a rerender or a server action.
+	 *
+	 * @param actions the handlers' event actions; must not be {@code null}
+	 * @return {@code true} if it does
+	 */
+	private static boolean isAnswered(@Nonnull List<EventAction> actions) {
+		for (EventAction action : actions) {
+			if ((action instanceof RerenderEventAction) || (action instanceof ServerSideActionEventAction)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Guards the current frame's view with what the client-only event actions changed on it since its last server
+	 * answer.
+	 *
+	 * @param document the bean's document; must not be {@code null}
+	 * @param view the bean's view; must not be {@code null}
+	 * @param bean the current frame's bean; must not be {@code null}
+	 * @return the guard; never {@code null}
+	 */
+	private @Nonnull ViewGuard guard(@Nonnull Document document, @Nonnull View view, @Nonnull Bean bean) {
+		return ViewGuard.guard(user, document, view, UxUi.AGENT_NAME, bean, frames.overrides());
+	}
+
+	/**
+	 * Notes that the current frame's view had a server answer, as SmartClient's {@code scatter} applies one: what the
+	 * client-only event actions changed on it is forgotten, and the conditions they read are taken as the bean has
+	 * them now ({@link ClientOverrides#answered}).
+	 *
+	 * @param bean the current frame's bean; must not be {@code null}
+	 */
+	private void answered(@Nonnull Bean bean) {
+		Document document = document(bean);
+		View view = view(document, bean);
+		frames.overrides().answered(ViewGuard.guard(user, document, view, UxUi.AGENT_NAME, bean).getClientConditions());
+	}
+
+	/**
+	 * Zooms into a frame from the current one: the view zoomed from is answered first, as SmartClient applies its
+	 * changes to the server before it zooms (a data grid's New or zoom, a lookup's New or Edit, a {@code zoomIn}
+	 * widget); then the frame is pushed, with its own record, answered as it is opened.
+	 *
+	 * @param from the current frame's bean, zoomed from; must not be {@code null}
+	 * @param frame the frame; must not be {@code null}
+	 * @param bean the frame's bean; must not be {@code null}
+	 */
+	private void zoomedInto(@Nonnull Bean from, @Nonnull Frame frame, @Nonnull Bean bean) {
+		answered(from);
+		frames.push(frame);
+		answered(bean);
 	}
 
 	/**
@@ -541,11 +776,15 @@ final class ConversationEngine {
 		Document document = accessibleDocument(bean);
 		View view = view(document, bean);
 		refuseSecret(document, binding);
-		Refusal refusal = ViewGuard.guard(user, document, view, AGENT_UX_UI, bean).refuseGet(binding);
+		Refusal refusal = guard(document, view, bean).refuseGet(binding);
 		if (refusal != null) {
 			throw refusal(refusal, binding);
 		}
 		AttributeType type = attribute(document, binding).getAttributeType();
+		if ((type == AttributeType.collection) || (type == AttributeType.inverseMany)) {
+			throw new AgentRefusal(AgentRefusal.UNSUPPORTED, binding + " is a " + type + ": observe it, whose field lists its " +
+										AgentTools.MEMBERS_KEY + " when a membership shows it");
+		}
 		if (! AgentValues.isSupported(type)) {
 			throw new AgentRefusal(AgentRefusal.UNSUPPORTED, binding + " is a " + type + ", which a conversation cannot read yet");
 		}
@@ -577,7 +816,7 @@ final class ConversationEngine {
 		// an action the view declares is refused to agents as such when it is tagged never, whether offered or not
 		AgentPolicy policy = (viewAction == null) ? AgentPolicy.allow : gate.policy(document, className);
 		PolicyGate.refuseNever(policy, className);
-		if (! ActionAvailability.isDirectlyReachable(user, document, view, AGENT_UX_UI, bean, className)) {
+		if (! ActionAvailability.isDirectlyReachable(user, document, view, UxUi.AGENT_NAME, bean, className)) {
 			throw new AgentRefusal(AgentRefusal.ACTION_NOT_OFFERED, className + " is not offered by the view");
 		}
 		refuseUnconfirmed(className, PolicyGate.confirmation(viewAction), confirmed);
@@ -585,7 +824,9 @@ final class ConversationEngine {
 			gate.countRun(document, bean, className, Objects.requireNonNull(viewAction, "The offered action"));
 		}
 		audit(className);
-		return changed(runAction(document, bean, className));
+		Bean result = runAction(document, bean, className);
+		answered(result);
+		return changed(result);
 	}
 
 	/**
@@ -616,7 +857,7 @@ final class ConversationEngine {
 		Document document = accessibleDocument(bean);
 		View view = view(document, bean);
 		refuseSecret(document, binding);
-		Field field = settableField(ViewGuard.guard(user, document, view, AGENT_UX_UI, bean), document, bean, binding, false);
+		Field field = settableField(guard(document, view, bean), document, bean, binding, false);
 		LookupDescription lookup = lookup(field, binding);
 		LookupList list = lookupList(lookup, document, bean, binding);
 		ListModel<Bean> model = list.model();
@@ -870,7 +1111,7 @@ final class ConversationEngine {
 		Bean bean = frames.currentBean();
 		Document document = accessibleDocument(bean);
 		View view = view(document, bean);
-		return new Here(bean, document, view, ViewGuard.guard(user, document, view, AGENT_UX_UI, bean));
+		return new Here(bean, document, view, guard(document, view, bean));
 	}
 
 	/**
@@ -934,7 +1175,7 @@ final class ConversationEngine {
 		if (edited != element) {
 			replaceElement(bean, gridBinding, element, edited);
 		}
-		frames.push(new Frame(FrameKind.ROW, gridBinding, grid.getName(), edited.getBizId(), null));
+		zoomedInto(bean, new Frame(FrameKind.ROW, gridBinding, grid.getName(), edited.getBizId(), null), edited);
 		return changed(edited);
 	}
 
@@ -965,7 +1206,7 @@ final class ConversationEngine {
 		if (edited != related) {
 			BindUtil.setAssociation(bean, binding, edited);
 		}
-		frames.push(new Frame(edit ? FrameKind.LOOKUP_EDIT : FrameKind.ASSOCIATION, binding, null, null, null));
+		zoomedInto(bean, new Frame(edit ? FrameKind.LOOKUP_EDIT : FrameKind.ASSOCIATION, binding, null, null, null), edited);
 		return changed(edited);
 	}
 
@@ -1058,9 +1299,11 @@ final class ConversationEngine {
 			}
 			Bean element = WebUtil.addNewElement(user, bean, gridBinding, bean, webContext);
 			if ((element != null) && (! inline)) {
-				frames.push(new Frame(FrameKind.ROW, gridBinding, gridName, element.getBizId(), null));
+				zoomedInto(bean, new Frame(FrameKind.ROW, gridBinding, gridName, element.getBizId(), null), element);
 				return changed(element);
 			}
+			// an inline grid's add is a server hit, whose answer the view is rendered from again
+			answered(bean);
 			return changed(bean);
 		}
 
@@ -1086,10 +1329,10 @@ final class ConversationEngine {
 													relatedDocument,
 													related,
 													newParameters(bean, lookup.getFilterParameters(), lookup.getParameters()),
-													AGENT_UX_UI);
+													UxUi.AGENT_NAME);
 		related = preExecute(ImplicitActionName.Add, relatedDocument, related, bean);
 		BindUtil.setAssociation(bean, binding, related);
-		frames.push(new Frame(FrameKind.LOOKUP_NEW, binding, null, null, null));
+		zoomedInto(bean, new Frame(FrameKind.LOOKUP_NEW, binding, null, null, null), related);
 		return changed(related);
 	}
 
@@ -1120,7 +1363,9 @@ final class ConversationEngine {
 										" first: " + grid.getName() + " opens its records in this conversation");
 		}
 		Bean opened = load(listed);
+		// the view below is not answered: its list is refreshed when the record closes, not the view
 		frames.push(new Frame(FrameKind.LIST_ROW, grid.getName(), null, opened.getBizId(), opened));
+		answered(opened);
 		return changed(opened);
 	}
 
@@ -1254,7 +1499,7 @@ final class ConversationEngine {
 		Bean parent = Objects.requireNonNull(frames.parentBean(), FrameStack.FRAME_PARENT);
 		Document parentDocument = accessibleDocument(parent);
 		View parentView = view(parentDocument, parent);
-		ViewGuard parentGuard = ViewGuard.guard(user, parentDocument, parentView, AGENT_UX_UI, parent);
+		ViewGuard parentGuard = ViewGuard.guard(user, parentDocument, parentView, UxUi.AGENT_NAME, parent);
 		Frame frame = frames.top();
 		AgentRefusal refusal = frameRemoveRefusal(here, frame, parentGuard);
 		if (refusal != null) {
@@ -1298,7 +1543,7 @@ final class ConversationEngine {
 				result = new AgentRefusal(AgentRefusal.ACTION_NOT_OFFERED,
 											"Remove is offered zoomed in for a saved row only to a user who may delete it");
 			}
-			else if (! ActionAvailability.isFrameActionOffered(user, here.document(), here.view(), AGENT_UX_UI, bean, ImplicitActionName.Remove, true)) {
+			else if (! ActionAvailability.isFrameActionOffered(user, here.document(), here.view(), UxUi.AGENT_NAME, bean, ImplicitActionName.Remove, true)) {
 				result = new AgentRefusal(AgentRefusal.ACTION_NOT_OFFERED, ImplicitActionName.Remove + " is not offered by the view");
 			}
 		}
@@ -1398,7 +1643,7 @@ final class ConversationEngine {
 		Bean parent = Objects.requireNonNull(frames.parentBean(), FrameStack.FRAME_PARENT);
 		Document parentDocument = accessibleDocument(parent);
 		View parentView = view(parentDocument, parent);
-		ViewGuard parentGuard = ViewGuard.guard(user, parentDocument, parentView, AGENT_UX_UI, parent);
+		ViewGuard parentGuard = ViewGuard.guard(user, parentDocument, parentView, UxUi.AGENT_NAME, parent);
 		String binding = frame.binding();
 		List<EventAction> handlers = List.of();
 		if (kind == FrameKind.ROW) {
@@ -1427,6 +1672,8 @@ final class ConversationEngine {
 			BindUtil.orderByMetaData(parent, binding);
 		}
 		Bean result = runHandlers(binding, parentDocument, parentView, parent, handlers);
+		// the view below is rendered again from the server, as SmartClient's zoom out does (popoff(true))
+		answered(result);
 		return changed(result);
 	}
 
@@ -2024,7 +2271,9 @@ final class ConversationEngine {
 	 * @throws Exception if the user may not save the bean, validation fails or application code fails
 	 */
 	@Nonnull Map<String, Object> save(boolean confirmed) throws Exception {
-		return changed(persist(ImplicitActionName.Save, confirmed));
+		Bean saved = persist(ImplicitActionName.Save, confirmed);
+		answered(saved);
+		return changed(saved);
 	}
 
 	/**
@@ -2189,13 +2438,14 @@ final class ConversationEngine {
 	}
 
 	/**
-	 * Checks that the user may open a document, as the edit servlet does on every request but in any UX/UI, as an
-	 * agent's UX/UI has no menus or routes until phase 2. {@code admin.AgentToken} is refused as a document that does
-	 * not exist, so that an agent can neither issue a token nor read one.
+	 * Checks that the user may open a document, as the edit servlet does on every request, in the agent UX/UI
+	 * ({@value UxUi#AGENT_NAME}): a menu item or role access with a {@code <uxui>} list reaches agents only when it
+	 * names {@code agent}; one with no list reaches every UX/UI. {@code admin.AgentToken} is refused as a document that
+	 * does not exist, so that an agent can neither issue a token nor read one.
 	 *
 	 * @param document the document; must not be {@code null}
 	 * @throws AgentRefusal {@value AgentRefusal#NOT_FOUND} for {@code admin.AgentToken}
-	 * @throws SecurityException if the user may not open the document's view in any UX/UI, or access the document
+	 * @throws SecurityException if the user may not open the document's view in the agent UX/UI, or access the document
 	 */
 	private void checkAccess(@Nonnull Document document) {
 		String moduleName = document.getOwningModuleName();
@@ -2204,7 +2454,7 @@ final class ConversationEngine {
 			throw notFound(moduleName, documentName);
 		}
 		String resource = documentName + " in module " + moduleName;
-		if ((! user.canAccess(UserAccess.singular(moduleName, documentName))) || (! user.canAccessDocument(document))) {
+		if ((! user.canAccess(UserAccess.singular(moduleName, documentName), UxUi.AGENT_NAME)) || (! user.canAccessDocument(document))) {
 			throw new SecurityException(resource, user.getName());
 		}
 	}
@@ -2317,6 +2567,10 @@ final class ConversationEngine {
 			result = cell.field();
 		}
 		if (result == null) {
+			Display display = guard.getDisplay(binding);
+			if (display != null) {
+				throw new AgentRefusal(Refusal.DISABLED.getCode(), binding + " is shown read-only, by a " + display.getKind().getName());
+			}
 			throw refusal(Refusal.NOT_ON_VIEW, binding);
 		}
 		Refusal refusal = result.refuseSet(clearing);
@@ -2360,7 +2614,7 @@ final class ConversationEngine {
 									@Nonnull View view,
 									@Nonnull Bean bean,
 									@Nonnull ImplicitActionName implicitName) {
-		if (! ActionAvailability.isDirectlyReachable(user, document, view, AGENT_UX_UI, bean, implicitName)) {
+		if (! ActionAvailability.isDirectlyReachable(user, document, view, UxUi.AGENT_NAME, bean, implicitName)) {
 			throw new AgentRefusal(AgentRefusal.ACTION_NOT_OFFERED, implicitName + " is not offered by the view");
 		}
 	}
@@ -2884,6 +3138,9 @@ final class ConversationEngine {
 	 * disabled; a combo or radio group's options (at most {@value #MAX_OPTIONS}, with {@code optionsTruncated} beyond);
 	 * and a lookup's query or model and the description it shows for its value. A field bound to a {@code secret} attribute is left out.
 	 *
+	 * <p>A field's visibility and {@code disabled} take in what SmartClient's client-only event actions changed on the view
+	 * since its last server answer, which {@value AgentTools#CLIENT_OVERRIDES_KEY} lists when there is any.
+	 *
 	 * <p>{@code created} is {@link Bean#isCreated()}: true for any bean made through {@code newInstance}, saved or not,
 	 * which is what selects the edit view rather than the create view; {@code persisted} tells a saved bean from a new
 	 * one.
@@ -2899,7 +3156,7 @@ final class ConversationEngine {
 	 * @return a new mutable map; never {@code null}
 	 */
 	private @Nonnull Map<String, Object> observation(@Nonnull Bean bean, @Nonnull Document document, @Nonnull View view) {
-		return observation(new Here(bean, document, view, ViewGuard.guard(user, document, view, AGENT_UX_UI, bean)), null, null);
+		return observation(new Here(bean, document, view, guard(document, view, bean)), null, null);
 	}
 
 	/**
@@ -2938,6 +3195,10 @@ final class ConversationEngine {
 			}
 		}
 		result.put(AgentTools.FIELDS_KEY, fields);
+		List<Map<String, Object>> displays = displays(here);
+		if (! displays.isEmpty()) {
+			result.put(AgentTools.DISPLAY_KEY, displays);
+		}
 		result.put(AgentTools.ACTIONS_KEY, availableActions(here));
 
 		List<Map<String, String>> messages = new ArrayList<>();
@@ -2945,6 +3206,103 @@ final class ConversationEngine {
 		addTexts(messages, webContext.getMessages());
 		result.put(AgentTools.MESSAGES_KEY, messages);
 		result.put(AgentTools.GRIDS_KEY, grids(here, pagedName, page));
+		ClientOverrides overrides = frames.overrides();
+		if (! overrides.isEmpty()) {
+			result.put(AgentTools.CLIENT_OVERRIDES_KEY, clientOverrides(document, overrides));
+		}
+		return result;
+	}
+
+	/**
+	 * Describes the visible display widgets of the view (blurbs, labels, links and progress bars), in view order, as
+	 * plain text: each with its kind, its binding when it shows a binding's value, its text and its group. A widget
+	 * whose text reads what an agent may not see (a {@code secret} attribute, or a bizKey that names one) is left out,
+	 * as is one with no text.
+	 *
+	 * @param here the view; must not be {@code null}
+	 * @return a new list; never {@code null}
+	 */
+	private @Nonnull List<Map<String, Object>> displays(@Nonnull Here here) {
+		List<Map<String, Object>> result = new ArrayList<>();
+		Document document = here.document();
+		Bean bean = here.bean();
+		for (Display display : here.guard().getDisplays()) {
+			String text = display.isVisible() ? displayText(document, bean, display) : null;
+			if (text != null) {
+				Map<String, Object> entry = new LinkedHashMap<>(8);
+				entry.put(AgentTools.KIND_KEY, display.getKind().getName());
+				AgentDiscovery.putIfNotNull(entry, AgentTools.BINDING_KEY, display.getBinding());
+				entry.put(AgentTools.TEXT_KEY, text);
+				List<String> groups = display.getGroup();
+				if (! groups.isEmpty()) {
+					List<String> group = new ArrayList<>(groups.size());
+					for (String title : groups) {
+						group.add(OWASP.messageText(title));
+					}
+					entry.put(AgentTools.GROUP_KEY, group);
+				}
+				result.add(entry);
+			}
+		}
+		return result;
+	}
+
+	/**
+	 * Returns a display widget's text as the browser shows it, as plain text: a bound label's or progress bar's value
+	 * as display text (empty for none); a blurb's markup, or a label's or link's own text, with its expressions
+	 * evaluated against the bean.
+	 *
+	 * @param document the bean's document; must not be {@code null}
+	 * @param bean the bean; must not be {@code null}
+	 * @param display the display widget; must not be {@code null}
+	 * @return the text, or {@code null} when it reads what an agent may not see, or there is none
+	 */
+	private @Nullable String displayText(@Nonnull Document document, @Nonnull Bean bean, @Nonnull Display display) {
+		String binding = display.getBinding();
+		if (binding != null) {
+			if (! isDescribed(document, binding)) {
+				return null;
+			}
+			return (BindUtil.get(bean, binding) == null) ? "" : OWASP.messageText(BindUtil.getDisplay(customer, bean, binding));
+		}
+		MetaData widget = display.getWidget();
+		String expression = null;
+		if (widget instanceof Blurb blurb) {
+			expression = blurb.getLocalisedMarkup();
+		}
+		else if (widget instanceof Label label) {
+			expression = label.getLocalisedValue();
+		}
+		else if (widget instanceof Link link) {
+			expression = link.getLocalisedValue();
+		}
+		if ((expression == null) || AgentDiscovery.isExpressionDescribed(customer, document, expression)) {
+			return (expression == null) ? null : OWASP.messageText(BindUtil.formatMessage(expression, bean));
+		}
+		return null;
+	}
+
+	/**
+	 * Describes what the client-only event actions changed on the view since its last server answer: for each binding
+	 * they forced, its forced {@code disabled} and {@code invisible} states, each only when forced; a binding to a
+	 * {@code secret} attribute is left out, as from the fields.
+	 *
+	 * @param document the view's document; must not be {@code null}
+	 * @param overrides the current frame's record, not empty; must not be {@code null}
+	 * @return a new list, in the order the actions first forced each binding; never {@code null}
+	 */
+	private @Nonnull List<Map<String, Object>> clientOverrides(@Nonnull Document document, @Nonnull ClientOverrides overrides) {
+		Set<String> bindings = overrides.getBindings();
+		List<Map<String, Object>> result = new ArrayList<>(bindings.size());
+		for (String binding : bindings) {
+			if (! isSecret(binding(document, binding))) {
+				Map<String, Object> entry = new LinkedHashMap<>(4);
+				entry.put(AgentTools.BINDING_KEY, binding);
+				AgentDiscovery.putIfNotNull(entry, AgentTools.DISABLED_KEY, overrides.getDisabled(binding));
+				AgentDiscovery.putIfNotNull(entry, AgentTools.INVISIBLE_KEY, overrides.getInvisible(binding));
+				result.add(entry);
+			}
+		}
 		return result;
 	}
 
@@ -3005,6 +3363,15 @@ final class ConversationEngine {
 		result.put(AgentTools.DISABLED_KEY, Boolean.valueOf(! field.isEnabled()));
 		InputWidget widget = field.getWidget();
 		if ((widget instanceof Combo) || (widget instanceof Radio)) {
+			putOptions(result, document, bean, binding);
+		}
+		else if ((widget instanceof MembershipWidget) && (value instanceof List<?> beans)) {
+			List<String> members = new ArrayList<>(beans.size());
+			for (Object member : beans) {
+				members.add(((Bean) member).getBizId());
+			}
+			result.put(AgentTools.MEMBERS_KEY, members);
+			// the candidates
 			putOptions(result, document, bean, binding);
 		}
 		else if (widget instanceof LookupDescription lookup) {
@@ -3186,7 +3553,7 @@ final class ConversationEngine {
 		Bean bean = here.bean();
 		List<Map<String, Object>> result = customActions(document, view, bean);
 		if (frames.isZoomed()) {
-			if (ActionAvailability.isFrameActionOffered(user, document, view, AGENT_UX_UI, bean, ImplicitActionName.ZoomOut, true)) {
+			if (ActionAvailability.isFrameActionOffered(user, document, view, UxUi.AGENT_NAME, bean, ImplicitActionName.ZoomOut, true)) {
 				result.add(implicitActionEntry(document, view, ImplicitActionName.ZoomOut));
 			}
 			if (isFrameRemoveListed(here)) {
@@ -3210,12 +3577,12 @@ final class ConversationEngine {
 	 */
 	private void addRecordActions(@Nonnull List<Map<String, Object>> result, @Nonnull Document document, @Nonnull View view, @Nonnull Bean bean) {
 		for (ImplicitActionName implicitName : new ImplicitActionName[] {ImplicitActionName.Save, ImplicitActionName.Delete}) {
-			if (ActionAvailability.isDirectlyReachable(user, document, view, AGENT_UX_UI, bean, implicitName)) {
+			if (ActionAvailability.isDirectlyReachable(user, document, view, UxUi.AGENT_NAME, bean, implicitName)) {
 				result.add(implicitActionEntry(document, view, implicitName));
 			}
 		}
 		for (ImplicitActionName implicitName : new ImplicitActionName[] {ImplicitActionName.OK, ImplicitActionName.Cancel}) {
-			if (ActionAvailability.isFrameActionOffered(user, document, view, AGENT_UX_UI, bean, implicitName, false)) {
+			if (ActionAvailability.isFrameActionOffered(user, document, view, UxUi.AGENT_NAME, bean, implicitName, false)) {
 				result.add(implicitActionEntry(document, view, implicitName));
 			}
 		}
@@ -3238,7 +3605,7 @@ final class ConversationEngine {
 		for (Action action : view.getActions()) {
 			String className = action.getResourceName();
 			if ((action.getImplicitName() == null) && (className != null) && (! names.contains(className)) &&
-					ActionAvailability.isDirectlyReachable(user, document, view, AGENT_UX_UI, bean, className)) {
+					ActionAvailability.isDirectlyReachable(user, document, view, UxUi.AGENT_NAME, bean, className)) {
 				names.add(className);
 				String displayName = action.getLocalisedDisplayName();
 				Map<String, Object> entry = action(className, (displayName == null) ? className : displayName, PolicyGate.confirmation(action));
@@ -3262,7 +3629,7 @@ final class ConversationEngine {
 	private boolean isFrameRemoveListed(@Nonnull Here here) {
 		Bean parent = Objects.requireNonNull(frames.parentBean(), FrameStack.FRAME_PARENT);
 		Document parentDocument = accessibleDocument(parent);
-		ViewGuard parentGuard = ViewGuard.guard(user, parentDocument, view(parentDocument, parent), AGENT_UX_UI, parent);
+		ViewGuard parentGuard = ViewGuard.guard(user, parentDocument, view(parentDocument, parent), UxUi.AGENT_NAME, parent);
 		return frameRemoveRefusal(here, frames.top(), parentGuard) == null;
 	}
 
@@ -3321,7 +3688,7 @@ final class ConversationEngine {
 	 * @return the view; never {@code null}
 	 */
 	private @Nonnull View view(@Nonnull Document document, @Nonnull Bean bean) {
-		return document.getView(AGENT_UX_UI, customer, bean.isCreated() ? ViewType.edit.toString() : ViewType.create.toString());
+		return document.getView(UxUi.AGENT_NAME, customer, bean.isCreated() ? ViewType.edit.toString() : ViewType.create.toString());
 	}
 
 	/**

@@ -604,6 +604,7 @@
 			<list document="DataGroup" name="admin.adminMenu.dataGroup.list.displayName">
 				<uxui name="desktop" />
 				<uxui name="external" />
+				<uxui name="agent" />
 				<uxui name="tablet" />
 				<role name="SecurityAdministrator" />
 			</list>
@@ -616,12 +617,14 @@
 			<list document="SecurityLog" name="Security Log">
 	            <uxui name="desktop"/>
 	            <uxui name="external"/>
+	            <uxui name="agent"/>
 	            <uxui name="tablet"/>
 	            <role name="SecurityAdministrator"/>
 	        </list>
 			<edit document="MailLogList" name="Mail Log">
 	            <uxui name="desktop"/>
 	            <uxui name="external"/>
+	            <uxui name="agent"/>
 	            <uxui name="tablet"/>
 	            <role name="SecurityAdministrator"/>
 	        </edit>
@@ -650,6 +653,7 @@
 			<edit document="DocumentCreator" name="admin.adminMenu.documentCreator.document.displayName">
 				<uxui name="desktop" />
 				<uxui name="external" />
+				<uxui name="agent" />
 				<uxui name="tablet" />
 				<role name="DevOps" />
 			</edit>
@@ -668,6 +672,7 @@
 		<group name="Reports">
 			<list name="Reports" query="qEnabledReports">
 				<uxui name="external" />
+				<uxui name="agent" />
 				<uxui name="tablet"/>
 				<role name="BasicUser"/>
 			</list>
@@ -696,6 +701,7 @@
         <edit document="AuditList" name="admin.adminMenu.audits.list.displayName">
             <uxui name="desktop"/>
             <uxui name="external"/>
+            <uxui name="agent"/>
             <uxui name="tablet"/>
             <role name="SecurityAdministrator"/>
             <role name="AuditManager"/>
@@ -703,6 +709,7 @@
 		<edit document="SystemDashboard" name="admin.adminMenu.systemDashboard.document.displayName">
 			<uxui name="desktop" />
 			<uxui name="external" />
+			<uxui name="agent" />
 			<uxui name="tablet" />
 			<role name="SecurityAdministrator" />
 		</edit>

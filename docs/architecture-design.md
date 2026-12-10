@@ -1277,9 +1277,20 @@ flowchart LR
   would, with the view as the guard: `ViewGuard` (skyve-core) records what the view shows, hides and disables, with each
   field's label, help and group titles; `ActionAvailability.isDirectlyReachable` decides which actions the view offers;
   a combo's, radio group's or lookup's value must be one the widget would offer (`find` lists a lookup's candidates
-  through its own list model and filter parameters). Views are selected for the UX/UI name `agent`, which no router
-  names yet, so the generic view is used; access is checked in any UX/UI. A `secret` attribute is never observed, set or
-  got, and `admin.AgentToken` cannot be opened. Around each operation the engine sets the persistence's audit context
+  through its own list model and filter parameters). Views are selected for the `agent` UX/UI (`UxUi.AGENT_NAME`),
+  which admin's router declares and `DefaultUxUiSelector` never chooses for a person, and every access check is made
+  in it (`User.canAccess(access, UxUi.AGENT_NAME)`), so a menu item whose `<uxui>` list omits `agent` is not an
+  agent's and a module with nothing for one is left out of `describeSystem`. A `secret` attribute is never observed,
+  set or got, and `admin.AgentToken` cannot be opened. A handler's client-only event actions (`setDisabled`,
+  `setInvisible`, `toggleDisabled`, `toggleVisibility`) are emulated as SmartClient runs them: each frame keeps a
+  record (`ViewGuard.ClientOverrides`) of the states they forced, whose conditions are read from a snapshot of the bean
+  taken at the view's last server answer; the observation lists it as `clientOverrides`, and the guard refuses a field
+  it hides or disables. Every server answer to the view (a rerender or server event action, an action, a save, an
+  inline add, a zoom in from it or a zoom out back to it) clears the record and retakes the snapshot
+  (`ConversationEngine.answered`), and a handler list ending in a rerender or server action skips its client-only
+  actions. A `listMembership` or `checkMembership` is set by `members` (bizIds, each a member or one of the domain's
+  candidates), a geometry as WKT, and the view's visible blurbs, labels, links and progress bars are observed,
+  read-only, as `display` (`ViewGuard.Display`). Around each operation the engine sets the persistence's audit context
   (`AbstractPersistence.setAuditContext`), from which `RDBMSAuditInterceptor` fills `ADM_Audit.actionName` (the action's
   class name, `Save` for both `save` and `ok`, or `Delete`; none for `open`, or for a `set` whose change handlers run
   no action) and
