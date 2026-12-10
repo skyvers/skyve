@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.skyve.impl.web.service.agent.AgentFixtures.DEV;
 import static org.skyve.impl.web.service.agent.AgentFixtures.commit;
 import static org.skyve.impl.web.service.agent.AgentFixtures.list;
@@ -76,7 +77,10 @@ class AgentSchemaH2Test extends AbstractH2TestTruncate {
 		Map<String, Object> search = result(dev, AgentTools.SEARCH_METADATA, Map.of("text", "list"));
 		Map<String, Object> query = result(dev, AgentTools.QUERY, listAttributes);
 
+		Map<String, Object> kitchensink = list(system, "modules").stream().filter(module -> KITCHENSINK.equals(module.get("name"))).findFirst().orElseThrow();
 		assertAll(() -> assertFalse(list(system, "modules").isEmpty()),
+					() -> assertFalse(list(kitchensink, "edits").isEmpty(), "edit items to check"),
+					() -> assertTrue(list(kitchensink, "lists").stream().anyMatch(entry -> entry.containsKey("model")), "a list model to check"),
 					() -> assertFalse(list(document, "attributes").isEmpty()),
 					() -> assertFalse(list(document, "queries").isEmpty()),
 					() -> assertFalse(list(search, "hits").isEmpty(), "hits to check"),

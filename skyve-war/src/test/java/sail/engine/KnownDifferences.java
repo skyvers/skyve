@@ -163,13 +163,9 @@ final class KnownDifferences {
 	/** A menu item the agent UX/UI does not have, or has when the renderer's does not. */
 	static final Why AGENT_MENU = new Why(Kind.ENGINE,
 											"the agent's menu is the agent UX/UI's: an item with a <uxui> list without agent is not there (Tags, Snapshots), one listing agent is (Reports) (AgentDiscovery.describeSystem, ConversationEngine.checkAccess)",
-											"Reports/Reports|does not offer an agent the item Tags|does not have access to (Snapshots|Tag) in|There is no query qTags");
+											"Reports/Reports|does not offer an agent the item (Tags|Snapshots)|does not have access to (Snapshots|Tag) in|There is no query qTags");
 	/** A step that needs what an item the agent's menu does not have would have made. */
 	static final Why AFTER_AGENT_MENU = new Why(Kind.ENGINE, "needs the tags the Tags list (not in the agent's menu) would have made", "has no option with the label");
-	/** An edit item whose document describeSystem does not list. */
-	static final Why EDIT_ITEM_NOT_DESCRIBED = new Why(Kind.ENGINE,
-														"describeSystem lists only the documents the user can read (AgentDiscovery.isOpenable needs canReadDocument), so an edit item of a document with no read permission (KitchenSink, UserList: _____) is not shown, though open reaches it",
-														"expected the menu to show the item (Kitchen Sink|Security Admin/Users) ");
 	/** A secret attribute. */
 	static final Why SECRET = new Why(Kind.ENGINE, "agents never set a secret attribute (decision 73, ConversationEngine's ViewGuard): newPassword is notOnView",
 										"notOnView: newPassword is not on the view");
@@ -183,25 +179,6 @@ final class KnownDifferences {
 	/** A sign in through the endpoint. */
 	static final Why NO_SIGN_IN_HISTORY = new Why(Kind.ENGINE, "a sign in through the endpoint is not a web sign in, so SecurityListener writes no Sign In History row",
 													"^expected at least 1 rows but found 0$|has no row 0$");
-
-	// List steps: the differences S7b named (docs/sail.md "Engine executor details")
-
-	/** notEquals on a date time shown as a date. */
-	static final Why NOT_ON_THE_DAY = new Why(Kind.ENGINE, "notEquals on a column filtered by the day is before it, after it or no value, "
-													+ "an OR the tools' filter terms (all of which must match) cannot say",
-												"^not yet supported: listGridFilter notEquals on \\[\\w+\\], a column filtered by the day$");
-	/** A check of the rows the notEquals filter before it, which the engine cannot take, would have left. */
-	static final Why AFTER_NOT_ON_THE_DAY = new Why(Kind.ENGINE, "checks the rows the notEquals filter before it leaves, which the engine cannot take",
-													"qListGridFixtureVueAttributes\".*: expected (2 to 2 rows but found 1|at most 0 rows containing 'SAIL types \\w+ b' but found 1)$");
-	/** Deselecting a list grid's row on an edit view. */
-	static final Why NO_DESELECT = new Why(Kind.ENGINE, "SmartClient's Deselect clears the grid's selected id binding and runs its selected handlers, "
-													+ "and the select tool takes a row to select, not none",
-												"^not yet supported: listGridTool clearSelection on a list grid of an edit view: ");
-	/** A check of what the deselect before it did. */
-	static final Why AFTER_NO_DESELECT = new Why(Kind.ENGINE, "checks the selected id binding the clearSelection before it clears",
-													"expected \\[selectedVueId\\] to show '' but it shows '[\\w-]+'$");
-	/** A check that holds after the deselect, which did nothing. */
-	static final Why VACUOUS_AFTER_NO_DESELECT = new Why(Kind.ENGINE, "a check after the clearSelection, which did nothing", "^step \\d+( of .+)? did nothing$");
 
 	/** The reason the executor gives a step it does not map, before the op-code. */
 	static final String NOT_YET_SUPPORTED = "not yet supported: ";

@@ -1642,18 +1642,18 @@ variant domain by its values' descriptions, with `contains` and `notEquals`
 (Not Contains) only, as both browsers filter one; a date time shown as a date
 by the whole local day, with `equals`, `lessThan`, `greaterThan` and
 `notEquals` (`contains` and `startsWith` fail the step, as on any date).
-`notEquals` lists the rows with no value, as both browsers do. `listGridTool`'s `refresh`, and `clearSelection` on a list view,
-read the list again and change nothing. Not supported yet: `notEquals` on a
-date time shown as a date (outside the day, or no value, which the agent's
-filter terms cannot say, since they must all match), `clearSelection` on a
-list grid of an edit view (the agent's `select` cannot deselect, which
-SmartClient's Deselect does by clearing the grid's selected id binding and
-running its selected handlers), any step on a menu's list of a list model
-(no agent tool reads one), and a filter that would give a list more than 20
-filter terms, the most the agent's `query` and `rows` tools take (a day is
-two terms, and a variant domain's `notEquals` a term for each value whose
-description contains the text; a browser has no such limit): the step is not
-supported and the list keeps its filters. `dataEnter` stores a number as its
+`notEquals` lists the rows with no value, as both browsers do; on a date time
+shown as a date it is outside the day or no value, which the agent's tools
+take as one term with the day's date. `listGridTool`'s `refresh`, and
+`clearSelection` on a list view, read the list again and change nothing;
+`clearSelection` on a list grid of an edit view is the agent's `select` with no
+row, which clears the grid's selected id binding and runs its selected
+handlers, as SmartClient's Deselect does. A menu's list of a list model is read
+with `query`, by its document and model. Not supported yet: a filter that would
+give a list more than 20 filter terms, the most the agent's `query` and `rows`
+tools take (a day's `equals` is two terms, and a variant domain's `notEquals` a
+term for each value whose description contains the text; a browser has no such
+limit): the step is not supported and the list keeps its filters. `dataEnter` stores a number as its
 field shows it, as the browsers do once the form is saved again (2.345 typed
 into a two decimal places field is 2.35; see
 [Known Limitations](#known-limitations)). Typed into a date time shown as a
@@ -4680,8 +4680,8 @@ What each step does without a browser:
 |---|---|
 | `login`, `logout` | Signs the user in as an agent with the roles the database gives them (or the registered view roles), or out. A wrong password fails the step, and `testFailure` after it passes. |
 | `switchMode` | Nothing, and passes: the engine has one UX/UI (`agent`). |
-| `navigateMenu` | A list item the agent's menu offers (`describeSystem`) pushes its list; an edit item opens a new record. An item the agent's menu does not offer fails. A tree, map, calendar or link item, or a model list, is not supported. |
-| `testMenu` | Checks the agent's menu (`describeSystem`): the module, a list item by its title, groups and query or document, an edit item by its document. A tree, map, calendar or link item, or a model list, is not supported. |
+| `navigateMenu` | A list or edit item the agent's menu offers (`describeSystem`'s lists and edits) pushes its list or opens a new record. An item the agent's menu does not offer fails. A tree, map, calendar or link item, or a group (which a browser only opens), is not supported. |
+| `testMenu` | Checks the agent's menu (`describeSystem`): the module, a list item by its title, groups and query, document or model, an edit item by its title, groups and document, and a group by whether an item in it is shown. As in a browser, a module or item the menu metadata does not have fails the step, even with `present="false"`. A tree, map, calendar or link item is not supported. |
 | `tabSelect` | Checks the agent view has the tab, as the automation's renderer finds it, and does nothing else: the engine shows every tab's fields at once. A `desktop` automation reads a `::` path, each title a tab's localised title, as SmartClient does; any other takes the path as one localised title, as PrimeFaces does. The engine does not observe a tab's state, so a tab a condition may stop the renderer selecting (disabled or hidden for SmartClient, hidden for PrimeFaces) is not supported. |
 | `testWidget` | A binding must be bound by a widget of the agent view, or the step fails as the browsers fail it ("is not in the view"). It is visible when the observation shows its field, grid or display widget, and enabled when its field is not disabled; a `secret` attribute's widget, or a kind the observation does not list (a zoom in), is not supported. An action is visible and enabled when the engine offers it: the engine offers only actions that are both, so a hidden and a disabled action cannot be told apart. A tab's state is not supported. |
 | `testMessage` | Checks the messages of the step before it (an error message matches `type="error"` or a fatal one, a `warn` one `type="warning"`), or the view's when that step made no call. |

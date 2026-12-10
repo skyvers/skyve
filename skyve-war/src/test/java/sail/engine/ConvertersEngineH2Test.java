@@ -41,8 +41,6 @@ import util.AbstractEngineSail;
 class ConvertersEngineH2Test extends AbstractEngineSail {
 	/** The groups a known difference falls in, named in a failure's message. */
 	private enum Group {
-		/** The engine does differently what the browsers do, or cannot do it. */
-		ENGINE_DIFFERENCE,
 		/** The renderers differ, and the engine does as one of them does. */
 		RENDERER_DIFFERENCE,
 		/** The executor maps the step wrongly, or not yet. */
@@ -68,24 +66,6 @@ class ConvertersEngineH2Test extends AbstractEngineSail {
 		}
 	}
 
-	/** Not equals on a date time or timestamp column shown as a date. */
-	private static final Why NOT_ON_THE_DAY = new Why(Group.ENGINE_DIFFERENCE,
-														"notEquals on a column filtered by the day is before it, after it or no value, "
-															+ "an OR the tools' filter terms (all of which must match) cannot say",
-														"^not yet supported: listGridFilter notEquals on \\[\\w+\\], a column filtered by the day$");
-	/**
-	 * A check of the rows a filter the engine cannot take would have left, at a step, with the rows it expects and finds.
-	 *
-	 * @param step the step's number in its interaction
-	 * @param counted the regular expression of the rows the check expects and finds, after "expected "
-	 * @return the why
-	 */
-	private static Why afterNotOnTheDay(int step, String counted) {
-		return new Why(Group.ENGINE_DIFFERENCE,
-						"checks the rows the notEquals filter before it leaves, which the engine cannot take",
-						"step " + step + " <testGridRows [^>]*>: expected " + counted + "$");
-	}
-
 	/**
 	 * A check of a list that has record c's stored negative in a Decimal2DollarsAndCentsAbsolute field, saved again
 	 * without typing, at a step, with the rows it expects and finds.
@@ -101,20 +81,8 @@ class ConvertersEngineH2Test extends AbstractEngineSail {
 							+ "which sets only what is typed, keeps it as SmartClient does, so record c is still -7.50",
 						"step " + step + " <testGridRows [^>]*>: expected " + counted + "$");
 	}
-	/** A menu's list of a list model. */
-	private static final Why A_MODEL_LIST = new Why(Group.ENGINE_DIFFERENCE,
-													"engine gap: no tool reads a menu's list of a list model (the query tool reads a query or a "
-														+ "document's default query; rows reads a list grid on a view)",
-													"^not yet supported: testGridRows on a list of a model, which the query tool does not read$");
-
-	/** The PrimeFaces date times and timestamps shown as dates: the Vue list grid's filters. */
-	private static final String PF_DATE_ONLY_FILTERS = "Date times and timestamps shown as dates: filter the Vue list grid by each column, as its cells show the values #";
-	/** The SmartClient date times and timestamps shown as dates: the list grid's filters. */
-	private static final String SC_DATE_ONLY_FILTERS = "Date times and timestamps shown as dates: filter the list grid by each column, as its cells show the values #";
 	/** The PrimeFaces numbers: the Vue list grid's filters. */
 	private static final String PF_NUMBER_FILTERS = "Numbers: filter the Vue list grid by each column, as its cells show the values #";
-	/** The numbers' menu list of a list model. */
-	private static final String MODEL_LIST = "Numbers: the menu's list of a list model, whose document has a default query #";
 
 	/** The groups of converters, a script each in each renderer. */
 	private static final List<String> GROUPS = List.of("dates", "dateTimes", "timestamps", "dateOnly", "times", "numbers");
@@ -145,21 +113,15 @@ class ConvertersEngineH2Test extends AbstractEngineSail {
 			entry("dates", new Expected(Map.of(), 265, 0, 0, 0, 0)),
 			entry("dateTimes", new Expected(Map.of(), 465, 0, 0, 0, 0)),
 			entry("timestamps", new Expected(Map.of(), 465, 0, 0, 0, 0)),
-			entry("dateOnly", new Expected(Map.ofEntries(entry(PF_DATE_ONLY_FILTERS + 41, NOT_ON_THE_DAY),
-															entry(PF_DATE_ONLY_FILTERS + 42, afterNotOnTheDay(42, "2 to 2 rows but found 1")),
-															entry(PF_DATE_ONLY_FILTERS + 43, afterNotOnTheDay(43, "1 to 1 rows containing 'SAIL dateOnly \\w+ b' but found 0")),
-															entry(PF_DATE_ONLY_FILTERS + 44, afterNotOnTheDay(44, "1 to 1 rows containing 'SAIL dateOnly \\w+ c' but found 0"))),
-											461, 3, 1, 0, 0)),
+			entry("dateOnly", new Expected(Map.of(), 465, 0, 0, 0, 0)),
 			entry("times", new Expected(Map.of(), 197, 0, 0, 0, 0)),
 			entry("numbers", new Expected(Map.ofEntries(entry(PF_NUMBER_FILTERS + 138, savedAsItsMagnitude(138, "at most 0 rows but found 1")),
 														entry(PF_NUMBER_FILTERS + 140, savedAsItsMagnitude(140, "at most 0 rows but found 1")),
 														entry(PF_NUMBER_FILTERS + 142, savedAsItsMagnitude(142, "3 to 3 rows but found 2")),
 														entry(PF_NUMBER_FILTERS + 144, savedAsItsMagnitude(144, "1 to 1 rows containing 'SAIL numbers \\w+ c negative' but found 0")),
 														entry(PF_NUMBER_FILTERS + 147, savedAsItsMagnitude(147, "1 to 1 rows but found 0")),
-														entry(PF_NUMBER_FILTERS + 148, savedAsItsMagnitude(148, "1 to 1 rows containing 'SAIL numbers \\w+ c negative' but found 0")),
-														entry(MODEL_LIST + 2, A_MODEL_LIST),
-														entry(MODEL_LIST + 4, A_MODEL_LIST)),
-											1328, 6, 2, 0, 0)));
+														entry(PF_NUMBER_FILTERS + 148, savedAsItsMagnitude(148, "1 to 1 rows containing 'SAIL numbers \\w+ c negative' but found 0"))),
+											1330, 6, 0, 0, 0)));
 
 	/**
 	 * Each SmartClient script's expected run, by its group of converters. Its switchMode, before its interactions,
@@ -169,15 +131,9 @@ class ConvertersEngineH2Test extends AbstractEngineSail {
 			entry("dates", new Expected(Map.of(), 219, 0, 0, 0, 0)),
 			entry("dateTimes", new Expected(Map.of(), 379, 0, 0, 0, 0)),
 			entry("timestamps", new Expected(Map.of(), 379, 0, 0, 0, 0)),
-			entry("dateOnly", new Expected(Map.ofEntries(entry(SC_DATE_ONLY_FILTERS + 41, NOT_ON_THE_DAY),
-															entry(SC_DATE_ONLY_FILTERS + 42, afterNotOnTheDay(42, "2 to 2 rows but found 1")),
-															entry(SC_DATE_ONLY_FILTERS + 43, afterNotOnTheDay(43, "1 to 1 rows containing 'SAIL dateOnly \\w+ b' but found 0")),
-															entry(SC_DATE_ONLY_FILTERS + 44, afterNotOnTheDay(44, "1 to 1 rows containing 'SAIL dateOnly \\w+ c' but found 0"))),
-											375, 3, 1, 0, 0)),
+			entry("dateOnly", new Expected(Map.of(), 379, 0, 0, 0, 0)),
 			entry("times", new Expected(Map.of(), 187, 0, 0, 0, 0)),
-			entry("numbers", new Expected(Map.ofEntries(entry(MODEL_LIST + 2, A_MODEL_LIST),
-														entry(MODEL_LIST + 4, A_MODEL_LIST)),
-											1108, 0, 2, 0, 0)));
+			entry("numbers", new Expected(Map.of(), 1110, 0, 0, 0, 0)));
 
 	@BeforeEach
 	void admin() {
@@ -230,25 +186,38 @@ class ConvertersEngineH2Test extends AbstractEngineSail {
 	/**
 	 * A check that holds after a filter that was not supported in its interaction is VACUOUS, until the column is
 	 * filtered again or the list's filters are cleared; a filter of another column does not end it, and another
-	 * interaction does not count.
+	 * interaction does not count. The filter not supported is one over the tools' 20 terms: ten days (two terms each),
+	 * then a name.
 	 */
 	@Test
 	void aCheckAfterAFilterThatDidNothingIsCountedVacuous() {
 		String login = "<login user=\"admin\" password=\"admin\" />";
-		String list = "<navigateList module=\"kitchensink\" query=\"qConvertersDateOnly\" />";
-		String notOnTheDay = "<listGridFilter column=\"ddMmYyyyDateTime\" operator=\"notEquals\" value=\"05/06/2026\" />";
+		StringBuilder days = new StringBuilder(login).append("<navigateList module=\"kitchensink\" query=\"qConvertersDateOnly\" />");
+		for (String format : List.of("ddMmYyyy", "mmDdYyyy")) {
+			String day = "ddMmYyyy".equals(format) ? "01/02/1990" : "02/01/1990";
+			for (String type : List.of("DateTime", "Timestamp")) {
+				days.append("<listGridFilter column=\"").append(format).append(type).append("\" operator=\"equals\" value=\"").append(day).append("\" />");
+			}
+		}
+		for (String type : List.of("DateTime", "Timestamp")) {
+			days.append("<listGridFilter column=\"ddMmmYyyy").append(type).append("\" operator=\"equals\" value=\"01-Feb-1990\" />")
+					.append("<listGridFilter column=\"mmmDdYyyy").append(type).append("\" operator=\"equals\" value=\"Feb-01-1990\" />")
+					.append("<listGridFilter column=\"yyyyMmDd").append(type).append("\" operator=\"equals\" value=\"1990/02/01\" />");
+		}
+		String overTheLimit = "<listGridFilter column=\"name\" value=\"SAIL\" />";
 		String check = "<testGridRows minRows=\"0\" maxRows=\"1000\" />";
 		EngineRun run = engineString("vacuous",
 										"<automation uxui=\"desktop\" userAgentType=\"desktop\" testStrategy=\"Verify\" xmlns=\"http://www.skyve.org/xml/sail\">" +
-											"<interaction name=\"counted\"><method>" + login + list + notOnTheDay + check +
-												"<listGridFilter column=\"name\" value=\"SAIL\" />" + check +
+											"<interaction name=\"counted\"><method>" + days + overTheLimit + check +
 												"<listGridFilter column=\"ddMmYyyyDateTime\" operator=\"equals\" value=\"05/06/2026\" />" + check +
+												"<listGridFilter column=\"name\" />" + check +
 											"</method></interaction>" +
-											"<interaction name=\"cleared\"><method>" + login + list + notOnTheDay + "<listGridClearFilter />" + check +
+											"<interaction name=\"cleared\"><method>" + days + overTheLimit + "<listGridClearFilter />" + check +
 											"</method></interaction>" +
-											"<interaction name=\"another\"><method>" + login + list + check + "</method></interaction>" +
+											"<interaction name=\"another\"><method>" + login + "<navigateList module=\"kitchensink\" query=\"qConvertersDateOnly\" />" + check +
+											"</method></interaction>" +
 										"</automation>");
-		assertEquals(List.of(Integer.valueOf(12), Integer.valueOf(0), Integer.valueOf(2), Integer.valueOf(0), Integer.valueOf(2)),
+		assertEquals(List.of(Integer.valueOf(32), Integer.valueOf(0), Integer.valueOf(2), Integer.valueOf(0), Integer.valueOf(2)),
 						List.of(Integer.valueOf(run.steps(Outcome.PASSED).size()), Integer.valueOf(run.steps(Outcome.FAILED).size()),
 								Integer.valueOf(run.steps(Outcome.NOT_SUPPORTED).size()), Integer.valueOf(run.steps(Outcome.NOT_RUN).size()),
 								Integer.valueOf(run.steps(Outcome.VACUOUS).size())),

@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -197,19 +199,30 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 																	"<testMenu module=\"kitchensink\" item=\"Lookup values\" />" +
 																	"<testMenu module=\"admin\" item=\"Security Admin/Sign In History\" />" +
 																	"<testMenu module=\"kitchensink\" item=\"Actions Fixture\" />" +
-																	"<testMenu module=\"admin\" item=\"Tags\" present=\"false\" />" +
-																	"<testMenu module=\"kitchensink\" item=\"No such item\" present=\"false\" />",
+																	"<testMenu module=\"kitchensink\" item=\"Kitchen Sink\" />" +
+																	"<testMenu module=\"kitchensink\" item=\"Converters Numbers Model\" />" +
+																	"<testMenu module=\"admin\" item=\"Security Admin\" />" +
+																	"<testMenu module=\"admin\" item=\"Tags\" present=\"false\" />",
 																"<testMenu module=\"admin\" item=\"Tags\" />",
 																"<testMenu module=\"kitchensink\" item=\"Lookup values\" present=\"false\" />",
-																"<testMenu module=\"kitchensink\" item=\"Condition Node Tree\" />"));
+																"<testMenu module=\"kitchensink\" item=\"Condition Node Tree\" />",
+																"<testMenu module=\"kitchensink\" item=\"No such item\" present=\"false\" />",
+																"<testMenu module=\"admin\" item=\"Security Admin\" present=\"false\" />"));
+		// the Kitchen Sink edit item's document is one the user cannot read but can open; the model list is one query
+		// reads; a group is shown when an item in it is; as in a browser, an item the menu does not have fails the step
 		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED,
+												Outcome.PASSED, Outcome.PASSED,
 												Outcome.PASSED, Outcome.FAILED,
 												Outcome.PASSED, Outcome.FAILED,
-												Outcome.PASSED, Outcome.NOT_SUPPORTED),
+												Outcome.PASSED, Outcome.NOT_SUPPORTED,
+												Outcome.PASSED, Outcome.FAILED,
+												Outcome.PASSED, Outcome.FAILED),
 										outcomes(run), run.table()),
-					reasonHas(run, 8, "expected the menu to show the item Tags of module admin but it does not"),
-					reasonHas(run, 10, "expected the menu not to show the item Lookup values of module kitchensink but it does"),
-					reasonHas(run, 12, "not yet supported: testMenu of a TreeItem"));
+					reasonHas(run, 10, "expected the menu to show the item Tags of module admin but it does not"),
+					reasonHas(run, 12, "expected the menu not to show the item Lookup values of module kitchensink but it does"),
+					reasonHas(run, 14, "not yet supported: testMenu of a TreeItem"),
+					reasonHas(run, 16, "module kitchensink has no menu item No such item"),
+					reasonHas(run, 18, "expected the menu not to show the item Security Admin of module admin but it does"));
 	}
 
 	@Test
@@ -218,18 +231,29 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 																		"<testGridRows minRows=\"0\" />",
 																	"<navigateMenu module=\"kitchensink\" item=\"Actions Fixture\" />" +
 																		"<testValue binding=\"outcome\" value=\"\" />",
+																	"<navigateMenu module=\"kitchensink\" item=\"Kitchen Sink\" />" +
+																		"<testWidget binding=\"text\" visible=\"true\" />",
+																	"<navigateMenu module=\"kitchensink\" item=\"Converters Numbers Model\" />" +
+																		"<listGridSort column=\"decimal5TimeDuration\" />" +
+																		"<testGridRows minRows=\"0\" />",
 																	"<navigateMenu module=\"admin\" item=\"Tags\" />",
 																	"<navigateMenu module=\"kitchensink\" item=\"Condition Node Tree\" />",
-																	"<navigateMenu module=\"kitchensink\" item=\"No such item\" />"));
+																	"<navigateMenu module=\"kitchensink\" item=\"No such item\" />",
+																	"<navigateMenu module=\"admin\" item=\"Security Admin\" />"));
+		// the model's list sorts by a column of its own query, which the document's default list does not have
 		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED,
 												Outcome.PASSED, Outcome.PASSED, Outcome.PASSED,
+												Outcome.PASSED, Outcome.PASSED, Outcome.PASSED,
+												Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED,
 												Outcome.PASSED, Outcome.FAILED,
 												Outcome.PASSED, Outcome.NOT_SUPPORTED,
-												Outcome.PASSED, Outcome.FAILED),
+												Outcome.PASSED, Outcome.FAILED,
+												Outcome.PASSED, Outcome.NOT_SUPPORTED),
 										outcomes(run), run.table()),
-					reasonHas(run, 7, "The menu of admin does not offer an agent the item Tags of module admin"),
-					reasonHas(run, 9, "not yet supported: navigateMenu to a TreeItem"),
-					reasonHas(run, 11, "module kitchensink has no menu item No such item"));
+					reasonHas(run, 14, "The menu of admin does not offer an agent the item Tags of module admin"),
+					reasonHas(run, 16, "not yet supported: navigateMenu to a TreeItem"),
+					reasonHas(run, 18, "module kitchensink has no menu item No such item"),
+					reasonHas(run, 20, "not yet supported: navigateMenu to a menu group"));
 	}
 
 	@Test
@@ -399,8 +423,10 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 	void aMenuPathThroughAnItemThatIsNotAGroupHasNoItem() {
 		EngineRun run = engineString("menu paths", interactions("<navigateMenu module=\"kitchensink\" item=\"Lookup values/More\" />",
 																"<testMenu module=\"noSuchModule\" present=\"false\" />"));
-		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.FAILED, Outcome.PASSED, Outcome.PASSED), outcomes(run), run.table()),
-					reasonHas(run, 1, "module kitchensink has no menu item Lookup values/More"));
+		// as in a browser, a module the metadata does not have fails the step, even one expected not to be shown
+		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.FAILED, Outcome.PASSED, Outcome.FAILED), outcomes(run), run.table()),
+					reasonHas(run, 1, "module kitchensink has no menu item Lookup values/More"),
+					reasonHas(run, 3, "noSuchModule"));
 	}
 
 	@Test
@@ -476,9 +502,30 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 		EngineRun run = engineString("unseen module", "<automation uxui=\"desktop\" userAgentType=\"desktop\" testStrategy=\"Verify\" xmlns=\"http://www.skyve.org/xml/sail\">" +
 															"<interaction name=\"Menuless\"><method><login user=\"menuless\" password=\"menuless\" />" +
 															"<navigateMenu module=\"kitchensink\" item=\"Lookup values\" />" +
+															"</method></interaction>" +
+															"<interaction name=\"Edit item\"><method><login user=\"menuless\" password=\"menuless\" />" +
+															"<navigateMenu module=\"kitchensink\" item=\"Kitchen Sink\" />" +
 															"</method></interaction></automation>");
-		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.FAILED), outcomes(run), run.table()),
-					reasonHas(run, 1, "The menu of menuless does not offer an agent the item Lookup values of module kitchensink"));
+		// an edit item is refused as its menu does not offer it, before open would refuse the document
+		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.FAILED, Outcome.PASSED, Outcome.FAILED), outcomes(run), run.table()),
+					reasonHas(run, 1, "The menu of menuless does not offer an agent the item Lookup values of module kitchensink"),
+					reasonHas(run, 3, "The menu of menuless does not offer an agent the item Kitchen Sink of module kitchensink"));
+	}
+
+	/**
+	 * A group whose items are none of them for the user is not shown, though the module is.
+	 */
+	@Test
+	void aGroupWithNothingForTheUserIsNotShown() {
+		user("grouped", "grouped", "admin.BasicUser");
+		EngineRun run = engineString("empty group", "<automation uxui=\"desktop\" userAgentType=\"desktop\" testStrategy=\"Verify\" xmlns=\"http://www.skyve.org/xml/sail\">" +
+															"<interaction name=\"Grouped\"><method><login user=\"grouped\" password=\"grouped\" />" +
+															"<testMenu module=\"admin\" />" +
+															"<testMenu module=\"admin\" item=\"admin.adminMenu.devOps.group.displayName\" present=\"false\" />" +
+															"<testMenu module=\"admin\" item=\"admin.adminMenu.devOps.group.displayName\" />" +
+															"</method></interaction></automation>");
+		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.FAILED), outcomes(run), run.table()),
+					reasonHas(run, 3, "expected the menu to show the item admin.adminMenu.devOps.group.displayName of module admin but it does not"));
 	}
 
 	@Test
@@ -492,19 +539,33 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 
 	@Test
 	void aFilterThatDidNothingIsPutBackByALaterFilterOfItsColumnOrAClear() {
-		// the engine cannot take notEquals on a date time shown as a date; a later filter of that column, or a clear,
-		// leaves the list as a browser's, but a filter of another column does not
-		String list = "<navigateList module=\"kitchensink\" query=\"qListGridFixtureVueAttributes\" />" +
-						"<listGridFilter column=\"dateTimeAsDate\" operator=\"notEquals\" value=\"06/15/2021\" />";
+		// ten day filters are the tools' 20 terms, so the name filter after them is not taken; a later filter of the name
+		// column, or a clear, leaves the list as a browser's, but a filter of another column does not
+		StringBuilder days = new StringBuilder("<navigateList module=\"kitchensink\" query=\"qConvertersDateOnly\" />");
+		for (String type : List.of("DateTime", "Timestamp")) {
+			days.append("<listGridFilter column=\"ddMmYyyy").append(type).append("\" operator=\"equals\" value=\"01/02/1990\" />")
+					.append("<listGridFilter column=\"mmDdYyyy").append(type).append("\" operator=\"equals\" value=\"02/01/1990\" />")
+					.append("<listGridFilter column=\"ddMmmYyyy").append(type).append("\" operator=\"equals\" value=\"01-Feb-1990\" />")
+					.append("<listGridFilter column=\"mmmDdYyyy").append(type).append("\" operator=\"equals\" value=\"Feb-01-1990\" />")
+					.append("<listGridFilter column=\"yyyyMmDd").append(type).append("\" operator=\"equals\" value=\"1990/02/01\" />");
+		}
+		String list = days + "<listGridFilter column=\"name\" value=\"SAIL\" />";
 		String none = "<testGridRows minRows=\"0\" maxRows=\"0\" />";
-		EngineRun run = engineString("put back", interactions(list + none + "<listGridFilter column=\"dateTimeAsDate\" />" + none,
+		EngineRun run = engineString("put back", interactions(list + none + "<listGridFilter column=\"name\" />" + none,
 																list + "<listGridClearFilter />" + none,
-																list + "<listGridFilter column=\"text\" value=\"SAIL\" />" + none));
-		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.NOT_SUPPORTED, Outcome.VACUOUS, Outcome.PASSED, Outcome.PASSED,
-												Outcome.PASSED, Outcome.PASSED, Outcome.NOT_SUPPORTED, Outcome.PASSED, Outcome.PASSED,
-												Outcome.PASSED, Outcome.PASSED, Outcome.NOT_SUPPORTED, Outcome.PASSED, Outcome.VACUOUS),
-										outcomes(run), run.table()),
-					() -> assertEquals("step 3 did nothing", run.steps().get(15).reason(), run.table()));
+																list + "<listGridFilter column=\"ddMmYyyyDateTime\" operator=\"equals\" value=\"01/02/1990\" />" + none));
+		List<Outcome> expected = new ArrayList<>();
+		for (List<Outcome> after : List.of(List.of(Outcome.VACUOUS, Outcome.PASSED, Outcome.PASSED),
+											List.of(Outcome.PASSED, Outcome.PASSED),
+											List.of(Outcome.PASSED, Outcome.VACUOUS))) {
+			// the sign in, the list and its ten day filters, then the name filter
+			expected.addAll(Collections.nCopies(12, Outcome.PASSED));
+			expected.add(Outcome.NOT_SUPPORTED);
+			expected.addAll(after);
+		}
+		List<EngineStepResult> steps = run.steps();
+		assertAll(() -> assertEquals(expected, outcomes(run), run.table()),
+					() -> assertEquals("step 13 did nothing", steps.get(steps.size() - 1).reason(), run.table()));
 	}
 
 	@Test

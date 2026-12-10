@@ -458,6 +458,72 @@ class AgentGridH2Test extends AbstractSkyveTest {
 	}
 
 	/**
+	 * Select with no row deselects as the grids' Deselect does: a list grid's and a data grid's selected id binding is
+	 * cleared, which saves with the record, and their selected handler runs again; with nothing selected, a deselect
+	 * runs nothing. A grid that keeps no selected id runs its selected handlers, here held for the person as any
+	 * human action is.
+	 */
+	@Test
+	void selectWithNoRowDeselectsAndRunsTheSelectedHandlers() {
+		String travel = category("Deselected " + System.nanoTime(), AgentFixtureCategory.Kind.travel, true, true).getBizId();
+		String conversation = addRow(client.setOk(client.conversation(GRID_FIXTURE), AgentGridFixture.kindPropertyName, TRAVEL), "d");
+		String row = rowId(grid(ok(client.observe(conversation)), ROWS), 0);
+		Map<String, Object> nothingSelected = ok(deselect(conversation, CATEGORIES));
+		ok(select(conversation, CATEGORIES, travel));
+		ok(select(conversation, ROWS, row));
+		Map<String, Object> listDeselected = ok(deselect(conversation, CATEGORIES));
+		Map<String, Object> gridDeselected = ok(deselect(conversation, ROWS));
+		Map<String, Object> again = ok(deselect(conversation, ROWS));
+		AgentGridFixture stored = stored(bizId(ok(client.call(AgentTools.SAVE, args(c(again))))));
+		Map<String, Object> lined = ok(add(c(again), LINES));
+		Map<String, Object> deselectLines = args(c(lined), AgentTools.BINDING_KEY, LINES);
+		AgentAnswer held = client.call(AgentTools.SELECT, deselectLines);
+		Map<String, Object> confirmed = ok(client.confirm(confirmation(held).id(), AgentTools.SELECT, deselectLines));
+
+		assertAll(() -> assertEquals(Integer.valueOf(0), value(nothingSelected, AgentGridFixture.selectedCountPropertyName), "nothing ran"),
+					() -> assertEquals(Integer.valueOf(3), value(listDeselected, AgentGridFixture.selectedCountPropertyName)),
+					() -> assertEquals(Integer.valueOf(4), value(gridDeselected, AgentGridFixture.selectedCountPropertyName)),
+					() -> assertEquals(Integer.valueOf(4), value(again, AgentGridFixture.selectedCountPropertyName), "nothing ran"),
+					() -> assertNull(stored.getSelectedCategoryId()),
+					() -> assertNull(stored.getSelectedRowId()),
+					() -> assertEquals(Integer.valueOf(4), stored.getSelectedCount()),
+					() -> assertEquals(Integer.valueOf(1), value(confirmed, AgentGridFixture.humanCountPropertyName)));
+	}
+
+	/**
+	 * A deselect is checked as a select is, and runs nothing when refused: a disabled or invisible grid refuses it; a
+	 * selected id the grid does not list is not found; and a grid whose selected handler runs an action tagged never is
+	 * refused, its selected id kept.
+	 */
+	@Test
+	void aRefusedDeselectRunsNothing() {
+		String office = category("Office " + System.nanoTime(), AgentFixtureCategory.Kind.office, true, true).getBizId();
+		AgentGridFixture fixture = AgentGridFixture.newInstance();
+		fixture.setName("Deselect refused");
+		fixture.setKind(AgentGridFixture.Kind.travel);
+		fixture.setSelectedCategoryId(office);
+		fixture.setNeverCategoryId(office);
+		fixture = AgentFixtures.commit(fixture);
+		String conversation = c(ok(client.open(open(KITCHEN_SINK, GRID_FIXTURE, fixture.getBizId()))));
+		AgentAnswer notListed = deselect(conversation, CATEGORIES);
+		AgentAnswer never = deselect(conversation, NEVER_CATEGORIES);
+		Map<String, Object> after = ok(client.observe(conversation));
+		AgentGridFixture stored = stored(bizId(ok(client.call(AgentTools.SAVE, args(conversation)))));
+		AgentAnswer disabled = deselect(client.conversation(EscapingFixture.DOCUMENT_NAME), ESCAPING_LIST);
+		String conditions = client.setOk(client.conversation(ConditionsFixture.DOCUMENT_NAME), ConditionsFixture.showPropertyName, Boolean.FALSE);
+		AgentAnswer invisible = deselect(conditions, CONDITIONS_GRID);
+
+		assertAll(() -> assertRefused(notListed, AgentRefusal.NOT_FOUND),
+					() -> assertRefused(never, AgentRefusal.NOT_FOR_AGENTS),
+					() -> assertRefused(disabled, "disabled"),
+					() -> assertRefused(invisible, "invisible"),
+					() -> assertEquals(Integer.valueOf(0), value(after, AgentGridFixture.selectedCountPropertyName)),
+					() -> assertEquals(Integer.valueOf(0), value(after, AgentGridFixture.neverCountPropertyName)),
+					() -> assertEquals(office, stored.getSelectedCategoryId()),
+					() -> assertEquals(office, stored.getNeverCategoryId()));
+	}
+
+	/**
 	 * A lookup's Edit is offered only to a user who may update the record it zooms into: a user who may only read
 	 * lookup values is refused the zoom into Model Lookup Fixture's Selection, which has no zoomIn widget to zoom
 	 * through instead.
@@ -1029,6 +1095,11 @@ class AgentGridH2Test extends AbstractSkyveTest {
 	/** Selects a grid's row. */
 	private AgentAnswer select(String conversation, String binding, String row) {
 		return client.call(AgentTools.SELECT, args(conversation, AgentTools.BINDING_KEY, binding, AgentTools.ROW_KEY, row));
+	}
+
+	/** Deselects a grid's row: select with no row. */
+	private AgentAnswer deselect(String conversation, String binding) {
+		return client.call(AgentTools.SELECT, args(conversation, AgentTools.BINDING_KEY, binding));
 	}
 
 	/** Sets a data grid's cell. */

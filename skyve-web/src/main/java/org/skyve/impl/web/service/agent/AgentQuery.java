@@ -1,5 +1,10 @@
 package org.skyve.impl.web.service.agent;
 
+import java.time.DateTimeException;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.ResolverStyle;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -9,6 +14,8 @@ import java.util.regex.Pattern;
 
 import org.skyve.EXT;
 import org.skyve.domain.Bean;
+import org.skyve.domain.types.DateTime;
+import org.skyve.domain.types.Timestamp;
 import org.skyve.impl.web.SortParameterImpl;
 import org.skyve.metadata.SortDirection;
 import org.skyve.metadata.customer.Customer;
@@ -39,16 +46,27 @@ import jakarta.annotation.Nullable;
  * not an expression column), so that an agent cannot probe values the list does not show. A column bound to a
  * {@code secret} attribute, or to an attribute type the agent service cannot convert, is left out of the list
  * altogether. Aggregate queries, and queries whose from or filter clause or a column's expression or filter takes a
- * parameter, are refused. A page is in a total order: the list's sort, then bizId, so that paging neither repeats nor
- * skips a row.
+ * parameter, are refused. A page of a query is in a total order: the list's sort, then bizId, so that paging neither
+ * repeats nor skips a row. A list model, as a menu names it (its document and its name), is read as the menu's list
+ * reads it, with no bean, in the model's own order.
+ *
+ * <p>A date ({@code yyyy-MM-dd}) on a date-time or timestamp column compares with that whole local day, as both
+ * browsers' list grids filter a date-time shown as a date (SmartClient's {@code BizUtil.dayCriteria}, the Vue list
+ * grid's {@code Criteria.js dayCriteria}): equals is from the day's start to the next day's, notEquals outside that
+ * or no value, lessThan before the day, lessThanOrEqualTo before the next day, greaterThan from the next day and
+ * greaterThanOrEqualTo from the day.
  *
  * <p>Threading: thread-confined; an instance serves one call, on the thread's persistence.
  */
 final class AgentQuery {
 	/** A named parameter in a query's from or filter clause or a column's expression, such as {@code :contactId}. */
 	private static final Pattern PARAMETER = Pattern.compile(":[A-Za-z_]");
-	/** The refusal of a call that names both or neither of a query and a document. */
-	private static final String GIVE_ONE_LIST = "Give one of query and document";
+	/** The refusal of a call that names both or neither of a query and a document, or a model without its document. */
+	private static final String GIVE_ONE_LIST = "Give one of query and document, and a model only with its document";
+	/** Says a list that has a filter answered no new filter, which never happens. */
+	private static final String NO_NEW_FILTER = "A list with a filter made no new filter";
+	/** A day on the wire, strictly, as {@link AgentValues} reads a date. */
+	private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("uuuu-MM-dd").withResolverStyle(ResolverStyle.STRICT);
 
 	/** What the user can see. */
 	private final @Nonnull AgentDiscovery discovery;
@@ -97,6 +115,14 @@ final class AgentQuery {
 	 * @param totalRows how many rows the whole list has
 	 */
 	record Fetched(@Nonnull List<Bean> rows, long totalRows) {}
+
+	/**
+	 * The list a call names, ready to read.
+	 *
+	 * @param model the list's model; never {@code null}
+	 * @param document the model's driving document, which the user may read; never {@code null}
+	 */
+	private record Listed(@Nonnull ListModel<Bean> model, @Nonnull Document document) {}
 
 	/**
 	 * A list model of a query over a persistent document whose detail query orders by bizId last, after the list's
@@ -317,8 +343,9 @@ final class AgentQuery {
 	 * <p>Side effects: reads through the thread's persistence, which applies the user's data scope; the rows read are
 	 * sanitised in place as SmartClient's list servlet sanitises them, so the caller should roll back.
 	 *
-	 * @param arguments {@code module}, one of {@code query} and {@code document}, and optionally {@code filter},
-	 * 			{@code sort}, {@code start} and {@code limit}; never {@code null}
+	 * @param arguments {@code module}, one of {@code query} and {@code document} (and with the document, optionally a
+	 * 			{@code model} of it), and optionally {@code filter}, {@code sort}, {@code start} and {@code limit}; never
+	 * 			{@code null}
 	 * @return the result; never {@code null}
 	 * @throws AgentRefusal {@value AgentRefusal#NOT_FOUND} for a list the user cannot reach (or that does not exist),
 	 * 			{@value AgentRefusal#UNSUPPORTED} for an aggregate query or one that takes parameters,
@@ -328,25 +355,24 @@ final class AgentQuery {
 	 * @throws Exception if the list cannot be read
 	 */
 	@Nonnull Map<String, Object> query(@Nonnull Map<String, Object> arguments) throws Exception {
-		AgentTools.refuseOtherArguments(arguments, AgentTools.MODULE_KEY, AgentTools.QUERY_KEY, AgentTools.DOCUMENT_KEY, AgentTools.FILTER_KEY, AgentTools.SORT_KEY, AgentTools.START_KEY, AgentTools.LIMIT_KEY);
+		AgentTools.refuseOtherArguments(arguments, AgentTools.MODULE_KEY, AgentTools.QUERY_KEY, AgentTools.DOCUMENT_KEY, AgentTools.MODEL_KEY,
+											AgentTools.FILTER_KEY, AgentTools.SORT_KEY, AgentTools.START_KEY, AgentTools.LIMIT_KEY);
 		String moduleName = AgentTools.requiredString(arguments, AgentTools.MODULE_KEY);
 		String queryName = AgentTools.optionalString(arguments, AgentTools.QUERY_KEY);
 		String documentName = AgentTools.optionalString(arguments, AgentTools.DOCUMENT_KEY);
-		if ((queryName != null) && (documentName != null)) {
+		String modelName = AgentTools.optionalString(arguments, AgentTools.MODEL_KEY);
+		if (((queryName != null) && (documentName != null)) || ((modelName != null) && (documentName == null))) {
 			throw new AgentRefusal(AgentRefusal.BAD_REQUEST, GIVE_ONE_LIST);
 		}
 		int start = AgentTools.integer(arguments, AgentTools.START_KEY, 0, 0, Integer.MAX_VALUE);
 		int limit = AgentTools.integer(arguments, AgentTools.LIMIT_KEY, AgentTools.DEFAULT_QUERY_LIMIT, 1, AgentTools.MAX_QUERY_LIMIT);
 
-		MetaDataQueryDefinition query = list(moduleName, queryName, documentName);
-		String unsupported = unsupported(query);
-		if (unsupported != null) {
-			throw new AgentRefusal(AgentRefusal.UNSUPPORTED, unsupported);
-		}
-
 		Customer customer = discovery.getCustomer();
-		Document document = discovery.drivingDocument(query);
-		ListModel<Bean> model = newListModel(customer, query, document);
+		Listed listed = (modelName == null) ?
+							queryList(customer, list(moduleName, queryName, documentName)) :
+							modelList(moduleName, Objects.requireNonNull(documentName), modelName);
+		Document document = listed.document();
+		ListModel<Bean> model = listed.model();
 		List<Column> columns = columns(customer, document, model);
 		boolean bizKey = AgentDiscovery.isBizKeyDescribed(customer, document);
 		addFilter(model, columns, arguments.get(AgentTools.FILTER_KEY));
@@ -362,6 +388,7 @@ final class AgentQuery {
 		Map<String, Object> result = new LinkedHashMap<>(16);
 		result.put(AgentTools.MODULE_KEY, moduleName);
 		AgentDiscovery.putIfNotNull(result, AgentTools.QUERY_KEY, queryName);
+		AgentDiscovery.putIfNotNull(result, AgentTools.MODEL_KEY, modelName);
 		result.put(AgentTools.DOCUMENT_KEY, document.getName());
 		result.put(AgentTools.COLUMNS_KEY, describe(columns));
 		result.put(AgentTools.ROWS_KEY, rows);
@@ -390,6 +417,43 @@ final class AgentQuery {
 		TotalOrderListModel result = new TotalOrderListModel(query);
 		result.postConstruct(customer, true);
 		return result;
+	}
+
+	/**
+	 * Returns a query's list, ready to read, if an agent can query it.
+	 *
+	 * @param customer the user's customer; never {@code null}
+	 * @param query the query, which the user can reach; never {@code null}
+	 * @return the list; never {@code null}
+	 * @throws AgentRefusal {@value AgentRefusal#UNSUPPORTED} for an aggregate query or one that takes parameters
+	 */
+	private @Nonnull Listed queryList(@Nonnull Customer customer, @Nonnull MetaDataQueryDefinition query) {
+		String unsupported = unsupported(query);
+		if (unsupported != null) {
+			throw new AgentRefusal(AgentRefusal.UNSUPPORTED, unsupported);
+		}
+		Document document = discovery.drivingDocument(query);
+		return new Listed(newListModel(customer, query, document), document);
+	}
+
+	/**
+	 * Returns a document's list model, ready to read, if the user can reach it, as a menu's list of it is served
+	 * ({@link AgentDiscovery#listModel}).
+	 *
+	 * @param moduleName the module, as the menu names it; never {@code null}
+	 * @param documentName the model's document, as the module refers to it; never {@code null}
+	 * @param modelName the model; never {@code null}
+	 * @return the list; never {@code null}
+	 * @throws AgentRefusal {@value AgentRefusal#NOT_FOUND} if the user cannot reach it, or it does not exist
+	 * @throws NullPointerException if the model has no driving document
+	 */
+	private @Nonnull Listed modelList(@Nonnull String moduleName, @Nonnull String documentName, @Nonnull String modelName) {
+		Module module = module(moduleName);
+		ListModel<Bean> model = (module == null) ? null : discovery.listModel(module, documentName, modelName);
+		if (model == null) {
+			throw new AgentRefusal(AgentRefusal.NOT_FOUND, "There is no model " + modelName + " of document " + documentName + " in module " + moduleName);
+		}
+		return new Listed(model, Objects.requireNonNull(model.getDrivingDocument()));
 	}
 
 	/**
@@ -515,12 +579,128 @@ final class AgentQuery {
 			}
 			Column column = column(columns, binding, true);
 			Object value = map.get(AgentTools.VALUE_KEY);
-			if (op == FilterOp.NOT_EQUALS) {
+			LocalDate day = day(column, op, value);
+			if (day != null) {
+				addDay(model, modelFilter, column, op, day);
+			}
+			else if (op == FilterOp.NOT_EQUALS) {
 				addNullOrNotEquals(model, modelFilter, column, binding, value);
 			}
 			else {
 				addTerm(modelFilter, column, binding, op, value);
 			}
+		}
+	}
+
+	/**
+	 * Returns the day a term compares a date-time or timestamp column with: its value when that is a date
+	 * ({@code yyyy-MM-dd}) and its operator a comparison the browsers make by the day (BizUtil.dayCriteria).
+	 *
+	 * @param column the filterable column the term names; never {@code null}
+	 * @param op the term's operator; never {@code null}
+	 * @param json the term's value, as the agent sent it, or {@code null}
+	 * @return the day, or {@code null} if the term does not compare with a day
+	 */
+	private static @Nullable LocalDate day(@Nonnull Column column, @Nonnull FilterOp op, @Nullable Object json) {
+		Attribute attribute = column.attribute();
+		AttributeType type = (attribute == null) ? null : attribute.getAttributeType();
+		if (((type != AttributeType.dateTime) && (type != AttributeType.timestamp)) || (! (json instanceof String text))) {
+			return null;
+		}
+		return switch (op) {
+			case EQUALS, NOT_EQUALS, LESS_THAN, LESS_THAN_OR_EQUAL_TO, GREATER_THAN, GREATER_THAN_OR_EQUAL_TO -> {
+				try {
+					yield LocalDate.parse(text, DAY);
+				}
+				catch (@SuppressWarnings("unused") DateTimeException e) {
+					// not a day: the term's value is read as the column's type, or refused as not of it
+					yield null;
+				}
+			}
+			default -> null;
+		};
+	}
+
+	/**
+	 * Adds a term that compares a date-time or timestamp column with a whole local day (see the class's comment): the
+	 * day's start and the next day's start bound it, and {@code notEquals} is outside them or no value, an OR as both
+	 * browsers' list grids build it (BizUtil.dayCriteria, Criteria.js dayCriteria).
+	 *
+	 * @param model the list, for the OR's own filters; never {@code null}
+	 * @param filter the list's filter; never {@code null}
+	 * @param column the filterable date-time or timestamp column the term names; never {@code null}
+	 * @param op a comparison {@link #day} answers a day for; never {@code null}
+	 * @param day the day; never {@code null}
+	 */
+	private static void addDay(@Nonnull ListModel<Bean> model,
+								@Nonnull Filter filter,
+								@Nonnull Column column,
+								@Nonnull FilterOp op,
+								@Nonnull LocalDate day) {
+		String binding = column.key();
+		boolean timestamp = (Objects.requireNonNull(column.attribute()).getAttributeType() == AttributeType.timestamp);
+		LocalDateTime start = day.atStartOfDay();
+		LocalDateTime next = day.plusDays(1).atStartOfDay();
+		switch (op) {
+			case EQUALS -> {
+				addAtOrAfter(filter, binding, timestamp, start);
+				addBefore(filter, binding, timestamp, next);
+			}
+			case NOT_EQUALS -> {
+				Filter before = Objects.requireNonNull(model.newFilter(), NO_NEW_FILTER);
+				addBefore(before, binding, timestamp, start);
+				Filter after = Objects.requireNonNull(model.newFilter(), NO_NEW_FILTER);
+				addAtOrAfter(after, binding, timestamp, next);
+				Filter outside = Objects.requireNonNull(model.newFilter(), NO_NEW_FILTER);
+				outside.addNull(binding);
+				outside.addOr(before);
+				outside.addOr(after);
+				filter.addAnd(outside);
+			}
+			case LESS_THAN -> addBefore(filter, binding, timestamp, start);
+			case LESS_THAN_OR_EQUAL_TO -> addBefore(filter, binding, timestamp, next);
+			case GREATER_THAN -> addAtOrAfter(filter, binding, timestamp, next);
+			default -> addAtOrAfter(filter, binding, timestamp, start);
+		}
+	}
+
+	/**
+	 * Adds a term that a date-time or timestamp column is before a local moment, as the column's own type.
+	 *
+	 * @param filter the filter to add the term to; never {@code null}
+	 * @param binding the column's binding; never {@code null}
+	 * @param timestamp whether the column is a timestamp rather than a date-time
+	 * @param moment the moment; never {@code null}
+	 */
+	private static void addBefore(@Nonnull Filter filter,
+									@Nonnull String binding,
+									boolean timestamp,
+									@Nonnull LocalDateTime moment) {
+		if (timestamp) {
+			filter.addLessThan(binding, new Timestamp(moment));
+		}
+		else {
+			filter.addLessThan(binding, new DateTime(moment));
+		}
+	}
+
+	/**
+	 * Adds a term that a date-time or timestamp column is at or after a local moment, as the column's own type.
+	 *
+	 * @param filter the filter to add the term to; never {@code null}
+	 * @param binding the column's binding; never {@code null}
+	 * @param timestamp whether the column is a timestamp rather than a date-time
+	 * @param moment the moment; never {@code null}
+	 */
+	private static void addAtOrAfter(@Nonnull Filter filter,
+										@Nonnull String binding,
+										boolean timestamp,
+										@Nonnull LocalDateTime moment) {
+		if (timestamp) {
+			filter.addGreaterThanOrEqualTo(binding, new Timestamp(moment));
+		}
+		else {
+			filter.addGreaterThanOrEqualTo(binding, new DateTime(moment));
 		}
 	}
 
@@ -541,9 +721,9 @@ final class AgentQuery {
 											@Nonnull Column column,
 											@Nonnull String binding,
 											@Nullable Object json) {
-		Filter notEquals = Objects.requireNonNull(model.newFilter(), "A list with a filter made no new filter");
+		Filter notEquals = Objects.requireNonNull(model.newFilter(), NO_NEW_FILTER);
 		addTerm(notEquals, column, binding, FilterOp.NOT_EQUALS, json);
-		Filter nullOr = Objects.requireNonNull(model.newFilter(), "A list with a filter made no new filter");
+		Filter nullOr = Objects.requireNonNull(model.newFilter(), NO_NEW_FILTER);
 		nullOr.addNull(filterBinding(column.attribute(), binding));
 		nullOr.addOr(notEquals);
 		filter.addAnd(nullOr);

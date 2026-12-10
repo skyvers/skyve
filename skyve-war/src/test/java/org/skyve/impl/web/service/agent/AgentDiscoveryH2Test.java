@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.spy;
@@ -32,7 +33,11 @@ import org.junit.jupiter.api.Test;
 import org.skyve.CORE;
 import org.skyve.agent.AgentAnswer;
 import org.skyve.agent.AgentPrincipal;
+import org.skyve.agent.AgentScope;
 import org.skyve.domain.messages.SecurityException;
+import org.skyve.impl.agent.AgentTokens;
+import org.skyve.impl.metadata.module.menu.EditItem;
+import org.skyve.impl.metadata.module.menu.MenuImpl;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.model.Attribute;
@@ -57,6 +62,11 @@ import util.AbstractH2TestTruncate;
  */
 @SuppressWarnings({"java:S5960", "static-method"}) // assertions are test-only; tests are instance methods
 class AgentDiscoveryH2Test extends AbstractH2TestTruncate {
+	private static final String KITCHENSINK = "kitchensink";
+	private static final String KITCHEN_SINK = "KitchenSink";
+	private static final String CONVERTERS_FIXTURE = "ConvertersFixture";
+	private static final String NUMBERS_MODEL = "ConvertersNumbersModel";
+
 	@Test
 	void describeSystemShowsTheUsersModulesListsAndDocuments() {
 		AgentPrincipal basic = principal(commit(user("basicUser", BASIC_USER)));
@@ -81,6 +91,91 @@ class AgentDiscoveryH2Test extends AbstractH2TestTruncate {
 					() -> assertEquals("ReportTemplate", reports.get("document")),
 					() -> assertNull(entry(lists, "document", "Contact"), "only contact roles list contacts"),
 					() -> assertNull(entry(list(admin, "documents"), "name", "DataGroup"), "only security administrators"));
+	}
+
+	/**
+	 * describeSystem lists a menu's edit items that open opens, as it checks (the agent UX/UI's view of the document and
+	 * the document's access), whether or not the user can read the document; never one open would refuse.
+	 */
+	@Test
+	void describeSystemListsTheEditItemsOpenOpens() {
+		AgentPrincipal dev = principal(commit(user("devUser", DEV)));
+		AgentPrincipal writer = new AgentPrincipal(dev.user(), dev.key(), dev.actedBy(), Set.of(AgentScope.read, AgentScope.write));
+		UserImpl noView = spy((UserImpl) dev.user());
+		doReturn(Boolean.FALSE).when(noView).canAccess(UserAccess.singular(KITCHENSINK, KITCHEN_SINK), UxUi.AGENT_NAME);
+		UserImpl noAccess = spy((UserImpl) dev.user());
+		doReturn(Boolean.FALSE).when(noAccess).canAccessDocument(argThat(document -> (document != null) && KITCHEN_SINK.equals(document.getName())));
+
+		Map<String, Object> kitchensink = module(list(result(dev, AgentTools.DESCRIBE_SYSTEM, Map.of()), "modules"), KITCHENSINK);
+		List<Map<String, Object>> edits = list(kitchensink, "edits");
+		Map<String, Object> sink = entry(edits, "document", KITCHEN_SINK);
+		List<Map<String, Object>> noViewEdits = edits(new AgentPrincipal(noView, dev.key(), dev.actedBy(), dev.scopes()));
+		List<Map<String, Object>> noAccessEdits = edits(new AgentPrincipal(noAccess, dev.key(), dev.actedBy(), dev.scopes()));
+		AgentAnswer opened = call(writer, AgentTools.OPEN, Map.of("module", KITCHENSINK, "document", KITCHEN_SINK));
+
+		assertNotNull(sink, edits.toString());
+		assertAll(() -> assertEquals("Kitchen Sink", sink.get("title")),
+					() -> assertEquals(KITCHENSINK, sink.get("module")),
+					() -> assertNull(sink.get("path"), "not in a group"),
+					() -> assertNull(entry(list(kitchensink, "documents"), "name", KITCHEN_SINK), "the user cannot read it, but can open it"),
+					() -> assertNull(opened.code(), "open opens it: " + opened.message()),
+					() -> assertNotNull(entry(edits, "document", "AgentFixture"), "another edit item"),
+					() -> assertNull(entry(noViewEdits, "document", KITCHEN_SINK), "no view of it in the agent UX/UI"),
+					() -> assertNotNull(entry(noViewEdits, "document", "AgentFixture"), "only the refused item is left out"),
+					() -> assertNull(entry(noAccessEdits, "document", KITCHEN_SINK), "no access to the document"),
+					() -> assertNotNull(entry(noAccessEdits, "document", "AgentFixture"), "only the refused item is left out"));
+	}
+
+	/**
+	 * An edit item in a group says its path, and an edit item of admin.AgentToken, which open refuses as a document that
+	 * does not exist, is never listed, though the user's menu has it.
+	 */
+	@Test
+	void anEditItemSaysItsGroupsAndNeverOffersAnAgentToken() {
+		AgentPrincipal administrator = principal(commit(user("securityUser", SECURITY_ADMINISTRATOR)));
+		UserImpl tokens = spy((UserImpl) administrator.user());
+		MenuImpl menu = new MenuImpl();
+		menu.getItems().add(editItem("Agent Tokens", AgentTokens.AGENT_TOKEN_DOCUMENT_NAME));
+		menu.getItems().add(editItem("Users", "UserList"));
+		doReturn(menu).when(tokens).getModuleMenu("admin");
+
+		List<Map<String, Object>> edits = edits(administrator, "admin");
+		Map<String, Object> users = entry(edits, "document", "UserList");
+		List<Map<String, Object>> tokenEdits = edits(new AgentPrincipal(tokens, administrator.key(), administrator.actedBy(), administrator.scopes()), "admin");
+
+		assertNotNull(users, edits.toString());
+		assertAll(() -> assertEquals("Security Admin", users.get("path"), "in the Security Admin group"),
+					() -> assertEquals(List.of("UserList"), tokenEdits.stream().map(edit -> edit.get("document")).toList(), "the token's item is left out"));
+	}
+
+	/**
+	 * describeSystem lists a menu's list of a list model, as query reads it: the user lists the model in the agent UX/UI
+	 * and can read its driving document.
+	 */
+	@Test
+	void describeSystemListsTheListModelsQueryReads() {
+		AgentPrincipal dev = principal(commit(user("devUser", DEV)));
+		UserImpl noModel = spy((UserImpl) dev.user());
+		doReturn(Boolean.FALSE).when(noModel).canAccess(UserAccess.modelAggregate(KITCHENSINK, CONVERTERS_FIXTURE, NUMBERS_MODEL), UxUi.AGENT_NAME);
+		UserImpl noRead = spy((UserImpl) dev.user());
+		doReturn(Boolean.FALSE).when(noRead).canReadDocument(argThat(document -> (document != null) && CONVERTERS_FIXTURE.equals(document.getName())));
+
+		List<Map<String, Object>> lists = list(module(list(result(dev, AgentTools.DESCRIBE_SYSTEM, Map.of()), "modules"), KITCHENSINK), "lists");
+		Map<String, Object> model = entry(lists, "model", NUMBERS_MODEL);
+		Map<String, Object> fixtures = entry(lists, "title", "Converters Fixtures");
+		AgentPrincipal noModelPrincipal = new AgentPrincipal(noModel, dev.key(), dev.actedBy(), dev.scopes());
+		AgentPrincipal noReadPrincipal = new AgentPrincipal(noRead, dev.key(), dev.actedBy(), dev.scopes());
+		List<Map<String, Object>> noModelLists = list(module(list(result(noModelPrincipal, AgentTools.DESCRIBE_SYSTEM, Map.of()), "modules"), KITCHENSINK), "lists");
+		List<Map<String, Object>> noReadLists = list(module(list(result(noReadPrincipal, AgentTools.DESCRIBE_SYSTEM, Map.of()), "modules"), KITCHENSINK), "lists");
+
+		assertNotNull(model, lists.toString());
+		assertNotNull(fixtures, lists.toString());
+		assertAll(() -> assertEquals(CONVERTERS_FIXTURE, model.get("document")),
+					() -> assertEquals("Converters Numbers Model", model.get("title")),
+					() -> assertNull(fixtures.get("model"), "the document's default list names no model"),
+					() -> assertNull(entry(noModelLists, "model", NUMBERS_MODEL), "no access to the model as a list"),
+					() -> assertNotNull(entry(noModelLists, "title", "Converters Fixtures"), "only the refused list is left out"),
+					() -> assertNull(entry(noReadLists, "model", NUMBERS_MODEL), "cannot read its driving document"));
 	}
 
 	@Test
@@ -371,6 +466,30 @@ class AgentDiscoveryH2Test extends AbstractH2TestTruncate {
 		Set<String> both = new HashSet<>(a);
 		both.retainAll(b);
 		return both.isEmpty();
+	}
+
+	/**
+	 * Returns the kitchen sink's edit items, as describeSystem describes them to a principal.
+	 */
+	private static List<Map<String, Object>> edits(AgentPrincipal principal) {
+		return edits(principal, KITCHENSINK);
+	}
+
+	/**
+	 * Returns a module's edit items, as describeSystem describes them to a principal.
+	 */
+	private static List<Map<String, Object>> edits(AgentPrincipal principal, String moduleName) {
+		return list(module(list(result(principal, AgentTools.DESCRIBE_SYSTEM, Map.of()), "modules"), moduleName), "edits");
+	}
+
+	/**
+	 * Returns an edit menu item.
+	 */
+	private static EditItem editItem(String name, String documentName) {
+		EditItem result = new EditItem();
+		result.setName(name);
+		result.setDocumentName(documentName);
+		return result;
 	}
 
 	private static Map<String, Object> module(List<Map<String, Object>> modules, String name) {
