@@ -561,14 +561,13 @@ final class ConversationEngine {
 	 * @param bizIds the members' bizIds, in order; must not be {@code null}
 	 * @return the members, in order; never {@code null}
 	 * @throws AgentRefusal {@value AgentRefusal#NOT_OFFERED} for a bizId that is neither a member nor a candidate
-	 * @throws Exception if the domain values or a member cannot be read
+	 * @throws NoResultsException if a candidate cannot be read
 	 */
 	private @Nonnull List<Bean> offeredMembers(@Nonnull Document document,
 												@Nonnull Attribute attribute,
 												@Nonnull Bean bean,
 												@Nonnull String binding,
-												@Nonnull List<String> bizIds)
-	throws Exception {
+												@Nonnull List<String> bizIds) {
 		List<Bean> current = collection(bean, binding);
 		List<DomainValue> candidates = null;
 		Document relatedDocument = null;
@@ -624,34 +623,60 @@ final class ConversationEngine {
 	private static void setMembers(@Nonnull Attribute attribute, @Nonnull Bean bean, @Nonnull String binding, @Nonnull List<Bean> members) {
 		List<Bean> current = collection(bean, binding);
 		if ((attribute instanceof Collection collection) && Boolean.TRUE.equals(collection.getOrdered())) {
-			for (int i = 0, l = members.size(); i < l; i++) {
-				Bean member = members.get(i);
-				int index = indexOf(current, member);
-				if (index < 0) {
-					BindUtil.addElementToCollection(bean, binding, i, member);
-				}
-				else if (index != i) {
-					current.remove(index);
-					current.add(i, member);
-				}
-			}
-			while (current.size() > members.size()) {
-				BindUtil.removeElementFromCollection(bean, binding, members.size());
-			}
+			setOrderedMembers(bean, binding, current, members);
 		}
 		else {
-			for (int i = current.size() - 1; i >= 0; i--) {
-				if (indexOf(members, current.get(i)) < 0) {
-					BindUtil.removeElementFromCollection(bean, binding, i);
-				}
-			}
-			for (Bean member : members) {
-				if (indexOf(current, member) < 0) {
-					BindUtil.addElementToCollection(bean, binding, current.size(), member);
-				}
-			}
+			setUnorderedMembers(bean, binding, current, members);
 		}
 		BindUtil.orderByMetaData(bean, binding);
+	}
+
+	/**
+	 * Sets an ordered collection to its members in the order given: each new member added at its place, each kept one
+	 * moved there, and those left after the last member removed.
+	 *
+	 * @param bean the bean being set; must not be {@code null}
+	 * @param binding the membership's binding; must not be {@code null}
+	 * @param current the bean's collection, which this changes; must not be {@code null}
+	 * @param members the members, in order; must not be {@code null}
+	 */
+	private static void setOrderedMembers(@Nonnull Bean bean, @Nonnull String binding, @Nonnull List<Bean> current, @Nonnull List<Bean> members) {
+		for (int i = 0, l = members.size(); i < l; i++) {
+			Bean member = members.get(i);
+			int index = indexOf(current, member);
+			if (index < 0) {
+				BindUtil.addElementToCollection(bean, binding, i, member);
+			}
+			else if (index != i) {
+				current.remove(index);
+				current.add(i, member);
+			}
+		}
+		while (current.size() > members.size()) {
+			BindUtil.removeElementFromCollection(bean, binding, members.size());
+		}
+	}
+
+	/**
+	 * Sets an unordered collection to its members: those no longer members are removed, the rest stay where they are,
+	 * and the new ones are added at the end.
+	 *
+	 * @param bean the bean being set; must not be {@code null}
+	 * @param binding the membership's binding; must not be {@code null}
+	 * @param current the bean's collection, which this changes; must not be {@code null}
+	 * @param members the members; must not be {@code null}
+	 */
+	private static void setUnorderedMembers(@Nonnull Bean bean, @Nonnull String binding, @Nonnull List<Bean> current, @Nonnull List<Bean> members) {
+		for (int i = current.size() - 1; i >= 0; i--) {
+			if (indexOf(members, current.get(i)) < 0) {
+				BindUtil.removeElementFromCollection(bean, binding, i);
+			}
+		}
+		for (Bean member : members) {
+			if (indexOf(current, member) < 0) {
+				BindUtil.addElementToCollection(bean, binding, current.size(), member);
+			}
+		}
 	}
 
 	/**

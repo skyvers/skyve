@@ -202,7 +202,8 @@ class AgentAccessH2Test extends AbstractSkyveTest {
 		DefaultUxUiSelector selector = new DefaultUxUiSelector();
 		HttpServletRequest request = mock(HttpServletRequest.class);
 		HttpSession session = mock(HttpSession.class);
-		when(request.getUserPrincipal()).thenReturn(mock(Principal.class));
+		Principal principal = mock(Principal.class);
+		when(request.getUserPrincipal()).thenReturn(principal);
 		when(request.getSession(false)).thenReturn(session);
 		when(session.getAttribute(AbstractWebContext.UXUI_SESSION_ATTRIBUTE_NAME)).thenReturn(UxUi.AGENT_NAME);
 		List<Executable> checks = new ArrayList<>();

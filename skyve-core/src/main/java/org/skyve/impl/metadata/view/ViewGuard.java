@@ -1202,23 +1202,33 @@ public final class ViewGuard extends NoOpViewVisitor {
 				String binding = Objects.requireNonNull(toggleDisabled.getBinding(), BINDING);
 				Field field = guard.getField(binding);
 				if (field != null) {
-					Boolean forced = disabled.get(binding);
-					boolean current = (forced == null) ? condition(field.getWidget().getDisabledCondition()) : forced.booleanValue();
-					disabled.put(binding, Boolean.valueOf(! current));
+					toggle(disabled, binding, field.getWidget().getDisabledCondition());
 				}
 			}
 			else if (action instanceof ToggleVisibilityEventAction toggleVisibility) {
 				String binding = Objects.requireNonNull(toggleVisibility.getBinding(), BINDING);
 				Field field = guard.getField(binding);
 				if (field != null) {
-					Boolean forced = invisible.get(binding);
-					boolean current = (forced == null) ? condition(field.getWidget().getInvisibleCondition()) : forced.booleanValue();
-					invisible.put(binding, Boolean.valueOf(! current));
+					toggle(invisible, binding, field.getWidget().getInvisibleCondition());
 				}
 			}
 			else {
 				throw new IllegalArgumentException(action.getClass().getSimpleName() + " is not a client-only event action");
 			}
+		}
+
+		/**
+		 * Flips a target's state: the opposite of the state forced since the last answer, else of the widget's own
+		 * condition as of that answer.
+		 *
+		 * @param states the forced states, disabled or invisible, by binding, which this changes; must not be
+		 * 			{@code null}
+		 * @param binding the target's binding; must not be {@code null}
+		 * @param condition the widget's own condition for the state, or {@code null} for none
+		 * @throws IllegalStateException if the condition is read and was not snapshotted at the last answer
+		 */
+		private void toggle(@Nonnull Map<String, Boolean> states, @Nonnull String binding, @Nullable String condition) {
+			states.compute(binding, (key, forced) -> Boolean.valueOf(! ((forced == null) ? condition(condition) : forced.booleanValue())));
 		}
 
 		/**

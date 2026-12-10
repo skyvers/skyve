@@ -31,19 +31,25 @@ import org.junit.jupiter.api.function.Executable;
 import org.skyve.agent.AgentAnswer;
 import org.skyve.agent.AgentConfirmation;
 import org.skyve.domain.Bean;
+import org.skyve.impl.dialog.DialogsStaticSingleton;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
+import org.skyve.impl.web.WebContainer;
 import org.skyve.metadata.repository.ProvidedRepository;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
 
 import modules.kitchensink.domain.AgentFixtureCategory;
 import modules.kitchensink.domain.AgentGridFixture;
 import modules.kitchensink.domain.ConditionsFixture;
 import modules.kitchensink.domain.ConditionsFixtureNode;
 import modules.kitchensink.domain.ConditionsFixtureRow;
+import modules.kitchensink.domain.DialogsFixture;
 import modules.kitchensink.domain.ListAttributes;
 import modules.kitchensink.domain.LookupDescription;
 import modules.test.AbstractSkyveTest;
+import util.TestDialogs;
 
 /**
  * Drives SmartClient's client-only event actions ({@code setDisabled}, {@code setInvisible}, {@code toggleDisabled},
@@ -131,6 +137,38 @@ class AgentClientOnlyH2Test extends AbstractSkyveTest {
 				<defaults />
 			</actions>
 			""";
+
+	/**
+	 * The dialogs fixture's view with Text's change handler toggling Action Text's disabled state, and Ask Once, whose
+	 * question the agent answers.
+	 */
+	private static final String DIALOGS_VIEW = """
+			<form>
+				<column />
+				<row>
+					<item>
+						<textField binding="text">
+							<onChangedHandlers>
+								<toggleDisabled binding="actionText" />
+							</onChangedHandlers>
+						</textField>
+					</item>
+				</row>
+				<row>
+					<item>
+						<textField binding="actionText" />
+					</item>
+				</row>
+				<row>
+					<item>
+						<textField binding="outcome" enabled="false" />
+					</item>
+				</row>
+			</form>
+			<actions>
+				<defaults />
+				<action className="AskOnce" displayName="Ask Once" />
+			</actions>""";
 
 	/** A conditions fixture row's view: Text toggles Flag. */
 	private static final String ROW_VIEW = """
@@ -417,6 +455,36 @@ class AgentClientOnlyH2Test extends AbstractSkyveTest {
 						() -> assertEquals(List.of(lockRows), below.get(AgentTools.CLIENT_OVERRIDES_KEY), "kept, and nothing from above"));
 		}
 		finally {
+			ProvidedRepositoryFactory.set(original);
+		}
+	}
+
+	/**
+	 * An action that asks a question keeps nothing of its call, so the record is as before it while the question waits;
+	 * the answer runs the action again, whose server answer forgets the record, as SmartClient's answer to the action
+	 * the person confirmed would.
+	 */
+	@Test
+	@SuppressWarnings("unchecked")
+	void anAnsweredQuestionsReplayForgetsTheRecord() {
+		ProvidedRepository original = AgentFixtures.spyRepository();
+		DialogsStaticSingleton.setDefault();
+		WebContainer.setHttpServletRequestResponse(new MockHttpServletRequest("POST", "/mcp"), new MockHttpServletResponse());
+		try {
+			AgentFixtures.substituteView(c, KITCHEN_SINK, DialogsFixture.DOCUMENT_NAME, DIALOGS_VIEW);
+			String conversation = client.setOk(client.conversation(DialogsFixture.DOCUMENT_NAME), DialogsFixture.textPropertyName, "x");
+			Map<String, Object> detail = assertRefused(client.action(conversation, "AskOnce"), AgentRefusal.QUESTION_PENDING);
+			Map<String, Object> question = (Map<String, Object>) Objects.requireNonNull(detail.get(AgentRefusal.PENDING_QUESTION_KEY), detail.toString());
+			Map<String, Object> waiting = ok(client.observe(conversation));
+			Map<String, Object> answered = ok(client.answer(conversation, (String) question.get(AgentTools.ID_KEY), "OK"));
+			List<Map<String, Object>> toggled = List.of(entry(DialogsFixture.actionTextPropertyName, Boolean.TRUE, null));
+			assertAll(() -> assertEquals(toggled, waiting.get(AgentTools.CLIENT_OVERRIDES_KEY), "the asking call kept nothing"),
+						() -> assertEquals("Ask once answered OK", value(answered, DialogsFixture.outcomePropertyName)),
+						() -> assertNull(answered.get(AgentTools.CLIENT_OVERRIDES_KEY), "the replayed action's answer forgot it"));
+		}
+		finally {
+			WebContainer.clear();
+			DialogsStaticSingleton.set(new TestDialogs());
 			ProvidedRepositoryFactory.set(original);
 		}
 	}
