@@ -2166,6 +2166,20 @@ The job that evicts expired conversations evicts expired agent conversations too
 when five users each hold 10 tokens with 20 open conversations; past that the cache evicts other conversations, which
 then answer `conversationEnded`. Size `heapSizeEntries` (or the off-heap and disk tiers) for the agents you expect.
 
+#### Lists and typed values in SAIL scripts run by the agent engine
+
+- **`notEquals` lists the rows with no value.** An agent's `notEquals` filter term, in `query` and `rows`, now
+  also lists the rows whose column has no value, as a negated filter does in both browsers' list grids (it was the
+  rows with a value only). Add a `notNull` term for those alone.
+- **SAIL list steps through the engine.** `SailEngineExecutor` runs `listGridFilter`, `listGridClearFilter`,
+  `listGridSort`, `listGridTool` and `captureCell` of a list, through `query` for a list view and `rows` for a list
+  grid on an edit view, and keeps each list's filter and sort for its later reads, as a browser's list keeps them
+  (see "Filtering lists" in `docs/sail.md`). It cannot yet filter a date time shown as a date by `notEquals`,
+  deselect a list grid's row on an edit view, or read a menu's list of a list model.
+- **Typed values.** A number typed into a field is stored as the field shows it (2.345 in a two decimal places
+  field is 2.35), as both browsers store it once the form is saved again; a list filter compares the number as
+  typed.
+
 #### Switching agents on
 
 1. Take the agent service's files, if your project keeps its own copies (`skyve:assemble` replaces all but your

@@ -514,8 +514,39 @@ final class AgentQuery {
 				throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "There is no filter operator " + code);
 			}
 			Column column = column(columns, binding, true);
-			addTerm(modelFilter, column, binding, op, map.get(AgentTools.VALUE_KEY));
+			Object value = map.get(AgentTools.VALUE_KEY);
+			if (op == FilterOp.NOT_EQUALS) {
+				addNullOrNotEquals(model, modelFilter, column, binding, value);
+			}
+			else {
+				addTerm(modelFilter, column, binding, op, value);
+			}
 		}
+	}
+
+	/**
+	 * Adds a {@code notEquals} term that also matches a row with no value in the column, as both browsers' list grids
+	 * negate a filter (SmartClientListServlet.addNullOrCriterion; docs/sail.md "Filtering lists"): a row with no value
+	 * does not equal the value.
+	 *
+	 * @param model the list, for the term's own filters; never {@code null}
+	 * @param filter the list's filter; never {@code null}
+	 * @param column the filterable column the term names; never {@code null}
+	 * @param binding the column's binding; never {@code null}
+	 * @param json the term's value, as the agent sent it, or {@code null}
+	 * @throws AgentRefusal as {@link #addTerm} does
+	 */
+	private static void addNullOrNotEquals(@Nonnull ListModel<Bean> model,
+											@Nonnull Filter filter,
+											@Nonnull Column column,
+											@Nonnull String binding,
+											@Nullable Object json) {
+		Filter notEquals = Objects.requireNonNull(model.newFilter(), "A list with a filter made no new filter");
+		addTerm(notEquals, column, binding, FilterOp.NOT_EQUALS, json);
+		Filter nullOr = Objects.requireNonNull(model.newFilter(), "A list with a filter made no new filter");
+		nullOr.addNull(binding);
+		nullOr.addOr(notEquals);
+		filter.addAnd(nullOr);
 	}
 
 	/**

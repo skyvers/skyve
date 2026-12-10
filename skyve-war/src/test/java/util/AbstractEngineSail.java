@@ -24,6 +24,7 @@ import org.skyve.metadata.sail.language.Scenario;
 import org.skyve.metadata.user.Role;
 import org.skyve.persistence.Persistence;
 import org.skyve.sail.SailViewRoles;
+import org.skyve.sail.engine.AgentEndpoint;
 import org.skyve.sail.engine.EngineStepResult;
 import org.skyve.sail.engine.SailEngineExecutor;
 import org.skyve.util.DataBuilder;
@@ -204,8 +205,32 @@ public abstract class AbstractEngineSail extends AbstractH2TestTruncate {
 	 * @return what each step did, and the failure if any; never {@code null}
 	 */
 	protected final @Nonnull EngineRun engineString(@Nonnull String name, @Nonnull String sail) {
+		return run(name, sail, new SailEngineExecutor());
+	}
+
+	/**
+	 * Runs an automation or scenario through the engine reached through an endpoint, as
+	 * {@link #engineString(String, String)} runs it in this JVM, and answers what each step did.
+	 *
+	 * @param name names the script in the log; never {@code null}
+	 * @param sail the XML; never {@code null}
+	 * @param endpoint how the executor reaches the engine; never {@code null}
+	 * @return what each step did, and the failure if any; never {@code null}
+	 */
+	protected final @Nonnull EngineRun engineString(@Nonnull String name, @Nonnull String sail, @Nonnull AgentEndpoint endpoint) {
+		return run(name, sail, new SailEngineExecutor(endpoint));
+	}
+
+	/**
+	 * Runs an automation or scenario with an executor (see {@link #engineString(String, String)}).
+	 *
+	 * @param name names the script in the log; never {@code null}
+	 * @param sail the XML; never {@code null}
+	 * @param executor the executor; never {@code null}
+	 * @return what each step did, and the failure if any; never {@code null}
+	 */
+	private @Nonnull EngineRun run(@Nonnull String name, @Nonnull String sail, @Nonnull SailEngineExecutor executor) {
 		Scenario scenario = XMLMetaData.unmarshalSAILScenarioString(sail);
-		SailEngineExecutor executor = new SailEngineExecutor();
 		executor.useViewRoles(viewRoles);
 		executor.shareRun(new RunState());
 		AssertionError failure = null;
