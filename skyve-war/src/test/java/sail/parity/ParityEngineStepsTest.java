@@ -119,7 +119,8 @@ class ParityEngineStepsTest {
 		List<EngineStepResult> cut = new ArrayList<>(passed(19));
 		cut.add(step("Scenario", 20, "testValue", Outcome.FAILED, "IllegalStateException: no such row"));
 		cut.add(step("Scenario", 21, "testValue", Outcome.NOT_RUN, "step 20 threw"));
-		AssertionError dropped = assertThrows(AssertionError.class, () -> LayerOne.assertKitchenSinkScenario(passed(20)));
+		List<EngineStepResult> short20 = passed(20);
+		AssertionError dropped = assertThrows(AssertionError.class, () -> LayerOne.assertKitchenSinkScenario(short20));
 		AssertionError cutShort = assertThrows(AssertionError.class, () -> LayerOne.assertKitchenSinkScenario(cut));
 		String message = cutShort.getMessage();
 		assertAll(() -> assertDoesNotThrow(() -> LayerOne.assertKitchenSinkScenario(passed(21))),
@@ -134,7 +135,8 @@ class ParityEngineStepsTest {
 	 */
 	@Test
 	void layerOnesCountsAtOtherStepsFailItsTable() {
-		AssertionError moved = assertThrows(AssertionError.class, () -> LayerOne.assertAdminContactsPrimeFaces(adminContactsPrimeFaces(30)));
+		List<EngineStepResult> uploadAt30 = adminContactsPrimeFaces(30);
+		AssertionError moved = assertThrows(AssertionError.class, () -> LayerOne.assertAdminContactsPrimeFaces(uploadAt30));
 		String message = moved.getMessage();
 		assertAll(() -> assertDoesNotThrow(() -> LayerOne.assertAdminContactsPrimeFaces(adminContactsPrimeFaces(22))),
 					() -> assertTrue(message.contains("NOT_SUPPORTED " + COMMUNICATIONS + " #30"), message),

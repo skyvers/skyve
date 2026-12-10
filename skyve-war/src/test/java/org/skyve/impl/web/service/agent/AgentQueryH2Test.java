@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
 import static org.skyve.impl.web.service.agent.AgentDiscoveryH2Test.assertRefused;
 import static org.skyve.impl.web.service.agent.AgentFixtures.BASIC_USER;
@@ -41,7 +42,10 @@ import org.skyve.domain.types.Decimal2;
 import org.skyve.domain.types.Decimal5;
 import org.skyve.domain.types.TimeOnly;
 import org.skyve.domain.types.Timestamp;
+import org.skyve.impl.metadata.module.menu.ListItem;
 import org.skyve.impl.metadata.user.UserImpl;
+import org.skyve.metadata.module.menu.Menu;
+import org.skyve.metadata.module.menu.MenuGroup;
 import org.skyve.metadata.router.UxUi;
 import org.skyve.metadata.user.UserAccess;
 import org.skyve.util.DataBuilder;
@@ -602,6 +606,32 @@ class AgentQueryH2Test extends AbstractH2TestTruncate {
 										result(dev, AgentToolNames.QUERY, Map.of("module", KITCHENSINK, "document", CONVERTERS_FIXTURE, "model", CONVERTERS_NUMBERS_MODEL)).get("model"),
 										"the menu's model is read"));
 		assertAll(checks);
+	}
+
+	/**
+	 * A list model is found on the module's menu inside a group, after a group that does not list it: only the menu's
+	 * list items are looked at, wherever they are.
+	 */
+	@Test
+	void aListModelInAMenuGroupIsRead() {
+		AgentPrincipal dev = principal(commit(user("devUser", DEV)));
+		ListItem query = new ListItem();
+		query.setQueryName("qConvertersNumbers");
+		ListItem model = new ListItem();
+		model.setDocumentName(CONVERTERS_FIXTURE);
+		model.setModelName(CONVERTERS_NUMBERS_MODEL);
+		MenuGroup queries = mock(MenuGroup.class);
+		doReturn(List.of(query)).when(queries).getItems();
+		MenuGroup models = mock(MenuGroup.class);
+		doReturn(List.of(model)).when(models).getItems();
+		Menu menu = mock(Menu.class);
+		doReturn(List.of(queries, models)).when(menu).getItems();
+		UserImpl grouped = spy((UserImpl) dev.user());
+		doReturn(menu).when(grouped).getModuleMenu(KITCHENSINK);
+		Map<String, Object> arguments = Map.of("module", KITCHENSINK, "document", CONVERTERS_FIXTURE, "model", CONVERTERS_NUMBERS_MODEL);
+
+		assertEquals(CONVERTERS_NUMBERS_MODEL,
+						result(new AgentPrincipal(grouped, dev.key(), dev.actedBy(), dev.scopes()), AgentToolNames.QUERY, arguments).get("model"));
 	}
 
 	/**

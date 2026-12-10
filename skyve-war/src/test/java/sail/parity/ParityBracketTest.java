@@ -75,8 +75,11 @@ class ParityBracketTest {
 	@Test
 	void aFailedRestoreKeepsTheBackup() {
 		IllegalStateException restoreFailure = new IllegalStateException("the restore timed out");
-		IllegalStateException thrown = assertThrows(IllegalStateException.class,
-														() -> ParityBracket.run(step("backup", null), body(null), step("restore", restoreFailure), step("delete", null)));
+		Runnable backup = step("backup", null);
+		Supplier<String> legs = body(null);
+		Runnable restore = step("restore", restoreFailure);
+		Runnable delete = step("delete", null);
+		IllegalStateException thrown = assertThrows(IllegalStateException.class, () -> ParityBracket.run(backup, legs, restore, delete));
 		assertAll(() -> assertSame(restoreFailure, thrown),
 					() -> assertEquals(List.of("backup", "legs", "restore"), steps, "the backup is not deleted"));
 	}
@@ -89,8 +92,11 @@ class ParityBracketTest {
 	void aFailedLegIsThrownWithTheRestoresFailureSuppressed() {
 		AssertionError legFailure = new AssertionError("SAIL scenario: the browser leg failed");
 		IllegalStateException restoreFailure = new IllegalStateException("the restore timed out");
-		AssertionError thrown = assertThrows(AssertionError.class,
-												() -> ParityBracket.run(step("backup", null), body(legFailure), step("restore", restoreFailure), step("delete", null)));
+		Runnable backup = step("backup", null);
+		Supplier<String> legs = body(legFailure);
+		Runnable restore = step("restore", restoreFailure);
+		Runnable delete = step("delete", null);
+		AssertionError thrown = assertThrows(AssertionError.class, () -> ParityBracket.run(backup, legs, restore, delete));
 		assertAll(() -> assertSame(legFailure, thrown),
 					() -> assertArrayEquals(new Throwable[] {restoreFailure}, thrown.getSuppressed()),
 					() -> assertEquals(List.of("backup", "legs", "restore"), steps, "the backup is not deleted"));
@@ -102,8 +108,11 @@ class ParityBracketTest {
 	@Test
 	void aFailedLegStillRestoresAndDeletesTheBackup() {
 		IllegalStateException legFailure = new IllegalStateException("The engine leg wrote no audit rows");
-		IllegalStateException thrown = assertThrows(IllegalStateException.class,
-														() -> ParityBracket.run(step("backup", null), body(legFailure), step("restore", null), step("delete", null)));
+		Runnable backup = step("backup", null);
+		Supplier<String> legs = body(legFailure);
+		Runnable restore = step("restore", null);
+		Runnable delete = step("delete", null);
+		IllegalStateException thrown = assertThrows(IllegalStateException.class, () -> ParityBracket.run(backup, legs, restore, delete));
 		assertAll(() -> assertSame(legFailure, thrown),
 					() -> assertEquals(0, thrown.getSuppressed().length),
 					() -> assertEquals(List.of("backup", "legs", "restore", "delete"), steps));
@@ -115,8 +124,11 @@ class ParityBracketTest {
 	@Test
 	void aFailedBackupRunsNothingElse() {
 		IllegalStateException backupFailure = new IllegalStateException("the backup failed");
-		IllegalStateException thrown = assertThrows(IllegalStateException.class,
-														() -> ParityBracket.run(step("backup", backupFailure), body(null), step("restore", null), step("delete", null)));
+		Runnable backup = step("backup", backupFailure);
+		Supplier<String> legs = body(null);
+		Runnable restore = step("restore", null);
+		Runnable delete = step("delete", null);
+		IllegalStateException thrown = assertThrows(IllegalStateException.class, () -> ParityBracket.run(backup, legs, restore, delete));
 		assertAll(() -> assertSame(backupFailure, thrown),
 					() -> assertEquals(List.of("backup"), steps));
 	}
@@ -129,10 +141,12 @@ class ParityBracketTest {
 	void thenAlwaysKeepsTheBodysFailure() {
 		IllegalStateException bodyFailure = new IllegalStateException("the engine leg failed");
 		IllegalStateException revokeFailure = new IllegalStateException("the revoke failed");
-		IllegalStateException thrown = assertThrows(IllegalStateException.class,
-														() -> ParityBracket.thenAlways(body(bodyFailure), step("revoke", revokeFailure)));
-		IllegalStateException afterPass = assertThrows(IllegalStateException.class,
-														() -> ParityBracket.thenAlways(body(null), step("revoke", revokeFailure)));
+		Supplier<String> failing = body(bodyFailure);
+		Runnable revoke = step("revoke", revokeFailure);
+		Supplier<String> passing = body(null);
+		Runnable revokeAgain = step("revoke", revokeFailure);
+		IllegalStateException thrown = assertThrows(IllegalStateException.class, () -> ParityBracket.thenAlways(failing, revoke));
+		IllegalStateException afterPass = assertThrows(IllegalStateException.class, () -> ParityBracket.thenAlways(passing, revokeAgain));
 		assertAll(() -> assertSame(bodyFailure, thrown),
 					() -> assertArrayEquals(new Throwable[] {revokeFailure}, thrown.getSuppressed()),
 					() -> assertSame(revokeFailure, afterPass),

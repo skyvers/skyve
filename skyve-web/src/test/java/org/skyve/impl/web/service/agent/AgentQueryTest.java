@@ -195,14 +195,15 @@ class AgentQueryTest {
 	@Test
 	void aNotEqualsOnAListThatMakesNoNewFilterIsRefused() {
 		ListModel<Bean> model = mock(ListModel.class);
-		when(model.getFilter()).thenReturn(mock(Filter.class));
+		Filter filter = mock(Filter.class);
+		when(model.getFilter()).thenReturn(filter);
 		when(model.newFilter()).thenReturn(null);
 		List<AgentQuery.Column> columns = List.of(typedColumn("text", AttributeType.text), typedColumn("moment", AttributeType.dateTime));
+		List<Map<String, Object>> byValueTerms = List.of(Map.of("binding", "text", "op", "notEquals", "value", "x"));
+		List<Map<String, Object>> byDayTerms = List.of(Map.of("binding", "moment", "op", "notEquals", "value", "2026-12-11"));
 
-		AgentRefusal byValue = assertThrows(AgentRefusal.class,
-											() -> AgentQuery.addFilter(model, columns, List.of(Map.of("binding", "text", "op", "notEquals", "value", "x"))));
-		AgentRefusal byDay = assertThrows(AgentRefusal.class,
-											() -> AgentQuery.addFilter(model, columns, List.of(Map.of("binding", "moment", "op", "notEquals", "value", "2026-12-11"))));
+		AgentRefusal byValue = assertThrows(AgentRefusal.class, () -> AgentQuery.addFilter(model, columns, byValueTerms));
+		AgentRefusal byDay = assertThrows(AgentRefusal.class, () -> AgentQuery.addFilter(model, columns, byDayTerms));
 
 		assertAll(() -> assertEquals(AgentRefusal.BAD_REQUEST, byValue.getCode()),
 					() -> assertEquals("This list cannot be filtered by notEquals", byValue.getMessage()),

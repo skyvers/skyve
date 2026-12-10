@@ -2236,14 +2236,15 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	public void executeRemove(@Nonnull Remove remove) {
 		EngineContext.Conversation conversation = conversation(editContext(remove), remove);
 		Boolean confirm = remove.getConfirm();
+		String actionName = ImplicitActionName.Remove.name();
 		if (Boolean.FALSE.equals(confirm)) {
-			Map<String, Object> action = Observations.entry(conversation.observation(), AgentToolNames.ACTIONS_KEY, AgentToolNames.NAME_KEY, "Remove");
+			Map<String, Object> action = Observations.entry(conversation.observation(), AgentToolNames.ACTIONS_KEY, AgentToolNames.NAME_KEY, actionName);
 			Object text = (action == null) ? null : action.get(AgentRefusal.CONFIRM_KEY);
-			holds.add(new EngineStepResult.Hold(HoldKind.VIEW_CONFIRMATION, AgentToolNames.REMOVE, "Remove",
+			holds.add(new EngineStepResult.Hold(HoldKind.VIEW_CONFIRMATION, AgentToolNames.REMOVE, actionName,
 												(text == null) ? "the browsers ask before every Remove" : text.toString(), HoldAnswer.DECLINED));
 			return;
 		}
-		AgentAnswer answer = confirming(confirm, conversation, "Remove", AgentToolNames.REMOVE, conversationArguments(conversation));
+		AgentAnswer answer = confirming(confirm, conversation, actionName, AgentToolNames.REMOVE, conversationArguments(conversation));
 		if ((answer != null) && succeeded(remove, conversation, answer)) {
 			pop();
 		}
@@ -3818,18 +3819,14 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 * agent.
 	 *
 	 * @param document the document; never {@code null}
-	 * @param binding the binding; never {@code null}
-	 * @return {@code true} if it does; {@code false} if not, or it names no attribute
+	 * @param binding the binding, which a widget of the document's view binds; never {@code null}
+	 * @return {@code true} if it does; {@code false} if not, or it names no attribute (a condition)
+	 * @throws MetaDataException if the binding is not valid, which loading the view prevents
 	 */
 	private static boolean isSecret(@Nonnull Document document, @Nonnull String binding) {
 		Customer customer = customer();
-		TargetMetaData target;
-		try {
-			target = BindUtil.getMetaDataForBinding(customer, customer.getModule(document.getOwningModuleName()), document, binding);
-		}
-		catch (@SuppressWarnings("unused") MetaDataException e) {
-			return false;
-		}
+		// as the view's widgets were validated, so that a condition is taken as one
+		TargetMetaData target = BindUtil.validateBinding(customer, customer.getModule(document.getOwningModuleName()), document, binding);
 		Attribute attribute = target.getAttribute();
 		return (attribute != null) && (attribute.getSensitivity() == Sensitivity.secret);
 	}

@@ -5,6 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.spy;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -15,6 +18,8 @@ import java.util.Objects;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.skyve.agent.AgentAnswer;
+import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
+import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.sail.engine.AgentEndpoint;
 import org.skyve.sail.engine.InProcessAgentEndpoint;
 
@@ -241,5 +246,46 @@ class AgentEndpointH2Test extends AbstractEngineSail {
 					() -> assertEquals(refused, assertThrows(IllegalStateException.class, () -> nobody.answer("question", null, "observe", none)).getMessage()),
 					() -> assertNull(run.failure(), run.table()),
 					() -> assertEquals(new Exchange("signIn", Arrays.asList(CUSTOMER, "seam", "seam", null), null), inProcess.exchanges.get(0)));
+	}
+
+	/**
+	 * A repository that knows no such user (its {@code retrieveUser} answers {@code null}, as a chain of repositories
+	 * may) refuses the sign in as a wrong password does.
+	 */
+	@Test
+	@SuppressWarnings("static-method") // JUnit runs it on the instance
+	void aUserTheRepositoryDoesNotKnowIsRefusedAsAWrongPasswordIs() {
+		ProvidedRepository original = ProvidedRepositoryFactory.get();
+		InProcessAgentEndpoint endpoint = new InProcessAgentEndpoint();
+		ProvidedRepository unknowing = spy(original);
+		doReturn(null).when(unknowing).retrieveUser(anyString());
+		String refusal;
+		ProvidedRepositoryFactory.set(unknowing);
+		try {
+			refusal = endpoint.signIn(CUSTOMER, "seam", "seam", null);
+		}
+		finally {
+			ProvidedRepositoryFactory.set(original);
+		}
+		assertEquals("The user name or password is not correct", refusal);
+	}
+
+	/**
+	 * A step that reads the agent's menu fails, naming the refusal, when the engine refuses to describe the system.
+	 */
+	@Test
+	void aRefusedDescribeSystemFailsTheMenuStep() {
+		AgentAnswer refused = new AgentAnswer(null, "rateLimited", "Too many requests");
+		ReplayingEndpoint stub = new ReplayingEndpoint(List.of(new Exchange("signIn", List.of(), null), new Exchange("call", List.of(), refused)));
+		EngineRun run = engineString("refused", "<automation uxui=\"desktop\" userAgentType=\"desktop\" testStrategy=\"Assert\" " +
+													"xmlns=\"http://www.skyve.org/xml/sail\"><interaction name=\"Seam\"><method>" +
+													"<login user=\"seam\" password=\"seam\" />" +
+													"<testMenu module=\"kitchensink\" />" +
+													"</method></interaction></automation>",
+										stub);
+		String reason = run.steps().get(1).reason();
+		assertAll(() -> assertEquals(List.of("signIn", "call"), stub.received.stream().map(Exchange::method).limit(2).toList()),
+					() -> assertEquals("describeSystem", stub.received.get(1).request().get(0)),
+					() -> assertEquals("IllegalStateException: The engine refused to describe the system: rateLimited: Too many requests", reason, run.table()));
 	}
 }
