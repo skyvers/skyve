@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!--
+	Parity layer 2's bracket (AbstractParitySail): restores the newest backup, the one parity-backup.xml made, after each
+	leg of a parity run, so that the engine leg starts from the data the browser leg started from and the server is left
+	as it was found. As the admin suite's 99-restore.xml restores in SmartClient: error on orphaned content, reindex
+	both, delete the existing data first; then it waits for the Restore job (parity-backup.xml cleared the completed jobs
+	list before the backup, so the restored list has no RestoreJob row until this restore's finishes), and signs in again
+	to check the restored data can be used. It keeps the backup, for the next restore.
+-->
+<automation uxui="desktop"
+			userAgentType="desktop"
+			testStrategy="Assert"
+			xsi:schemaLocation="http://www.skyve.org/xml/sail ../../../../main/java/schemas/sail.xsd"
+			xmlns="http://www.skyve.org/xml/sail"
+			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<description>Signs in as admin in SmartClient (desktop UX/UI), restores the newest backup, the one made before the parity run, waits for the Restore job, and signs in again.</description>
+	<before>
+		<login user="admin" password="admin" />
+		<testSuccess />
+		<switchMode />
+	</before>
+	<interaction name="Restore the backup made before the parity run">
+		<description>Selects the newest backup in Data Maintenance, sets the restore options, confirms the restore and waits for the Restore job to complete.</description>
+		<method>
+			<navigateEdit module="admin" document="DataMaintenance" />
+			<tabSelect path="Backup/Restore" />
+			<testGridRows module="admin" query="BackupsModel" minRows="1" />
+			<comment>Backups are listed newest first: the first is parity-backup.xml's</comment>
+			<listGridSelect module="admin" query="BackupsModel" row="0" />
+			<dataEnter binding="contentRestoreOption" value="2" />
+			<testValue binding="contentRestoreOption" value="error" />
+			<dataEnter binding="restoreIndexingOption" value="2" />
+			<testValue binding="restoreIndexingOption" value="both" />
+			<dataEnter binding="restorePreProcess" value="8" />
+			<testValue binding="restorePreProcess" value="deleteData" />
+			<action name="Restore" confirm="true" />
+			<testMessage contains="Restore Job has been started" type="info" />
+			<navigateMenu module="admin" item="Jobs" />
+			<testGridRows module="admin" query="qCompletedJobs" rowContaining="RestoreJob" minRows="1" timeoutMillis="120000" />
+		</method>
+	</interaction>
+	<interaction name="Sign in again after the restore">
+		<description>Signs out and back in, which proves admin can still sign in to the restored data.</description>
+		<method>
+			<logout />
+			<login user="admin" password="admin" />
+			<testSuccess />
+		</method>
+	</interaction>
+	<after>
+		<logout />
+	</after>
+</automation>

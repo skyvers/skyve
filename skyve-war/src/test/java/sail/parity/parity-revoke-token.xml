@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!--
+	Parity layer 2 (ParityToken): revokes the token parity-issue-token.xml issued, as admin in PrimeFaces, as a person
+	revokes one: opens it from the Agent Tokens list by its name, {var:parityTokenName}, deletes it, and checks it has
+	gone from the list. ParityToken then checks that the token answers 401.
+-->
+<automation uxui="tablet"
+			userAgentType="tablet"
+			testStrategy="Assert"
+			xsi:schemaLocation="http://www.skyve.org/xml/sail ../../../../main/java/schemas/sail.xsd"
+			xmlns="http://www.skyve.org/xml/sail"
+			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<description>Signs in as admin in PrimeFaces (tablet UX/UI) and revokes the parity run's agent token by deleting it from the Agent Tokens list.</description>
+	<before>
+		<login user="admin" password="admin" />
+		<testSuccess />
+	</before>
+	<interaction name="Revoke the engine leg's agent token">
+		<description>Opens the run's token from the Agent Tokens list, deletes it, and checks the list no longer has it.</description>
+		<method>
+			<navigateList module="admin" query="qAgentTokens" />
+			<listGridZoom module="admin" query="qAgentTokens" rowContaining="{var:parityTokenName}" />
+			<delete />
+			<navigateList module="admin" query="qAgentTokens" />
+			<testGridRows module="admin" query="qAgentTokens" rowContaining="{var:parityTokenName}" maxRows="0" />
+		</method>
+	</interaction>
+	<after>
+		<logout />
+	</after>
+</automation>

@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!--
+	Parity layer 2's bracket, first part (AbstractParitySail): backs up the data before a parity run's browser leg, so that
+	its engine leg can start from the same data. As the admin suite's 00-backup.xml does it in PrimeFaces: clears the
+	completed jobs list (so that the restore's job row can be told from earlier ones), backs up with the content and the
+	audit log and without redaction (so that a restore keeps admin's password), and waits for the job.
+	parity-restore.xml restores the newest backup, this one; parity-delete-backup.xml deletes it at the end.
+-->
+<automation uxui="tablet"
+			userAgentType="tablet"
+			testStrategy="Assert"
+			xsi:schemaLocation="http://www.skyve.org/xml/sail ../../../../main/java/schemas/sail.xsd"
+			xmlns="http://www.skyve.org/xml/sail"
+			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<description>Signs in as admin in PrimeFaces (tablet UX/UI), clears the completed jobs list and backs up the data with its content and audit log, so that a parity run's two legs can start from the same data.</description>
+	<before>
+		<login user="admin" password="admin" />
+		<testSuccess />
+	</before>
+	<interaction name="Clear the completed jobs list">
+		<description>Deletes the completed jobs, so that the restore's job row can be told from earlier ones, and checks the list is empty.</description>
+		<method>
+			<navigateMenu module="admin" item="Jobs" />
+			<action name="DeleteCompletedJobs" />
+			<action name="Refresh" />
+			<testGridRows module="admin" query="qCompletedJobs" maxRows="0" timeoutMillis="10000" />
+		</method>
+	</interaction>
+	<interaction name="Back up the data before the parity run">
+		<description>Starts a full backup with the content and the audit log and without redaction, waits for the Backup job to complete, and checks the backup is listed.</description>
+		<method>
+			<navigateEdit module="admin" document="DataMaintenance" />
+			<tabSelect path="Backup/Restore" />
+			<dataEnter binding="includeContent" value="true" />
+			<dataEnter binding="includeAuditLog" value="true" />
+			<comment>No redaction, so a restore keeps admin's password</comment>
+			<dataEnter binding="dataSensitivity" value="1" />
+			<testValue binding="dataSensitivity" value="none" />
+			<action name="Backup" />
+			<testMessage contains="Backup Job has been started" type="info" />
+			<navigateMenu module="admin" item="Jobs" />
+			<testGridRows module="admin" query="qCompletedJobs" rowContaining="Backup" minRows="1" timeoutMillis="60000" />
+			<navigateMenu module="admin" item="DevOps/Data Maintenance" />
+			<tabSelect path="Backup/Restore" />
+			<action name="RefreshBackupList" />
+			<testGridRows module="admin" query="BackupsModel" minRows="1" timeoutMillis="60000" />
+		</method>
+	</interaction>
+	<after>
+		<logout />
+	</after>
+</automation>
