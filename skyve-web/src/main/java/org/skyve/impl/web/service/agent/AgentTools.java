@@ -486,7 +486,8 @@ final class AgentTools {
 							"End the conversation",
 							"Ends the conversation, discarding what was not saved. In a list grid's record opened in " +
 								"this conversation, closes that record unsaved, goes back to the record below and " +
-								"answers c. Always runs, whatever the view's Cancel shows.",
+								"answers c, as the conversation goes on there. Always runs, whatever the view's Cancel " +
+								"shows.",
 							object(c, AgentToolNames.CONVERSATION_KEY),
 							object(map(AgentToolNames.CANCELLED_KEY, bool(), AgentToolNames.CONVERSATION_KEY, string()), AgentToolNames.CANCELLED_KEY)));
 		result.add(write(AgentToolNames.DELETE,
@@ -494,7 +495,7 @@ final class AgentTools {
 							"Deletes the record as the view's Delete does, which ends the conversation; it needs " +
 								"confirmed: true, and then the person's own confirmation. Not while zoomed in below the " +
 								"record (zoomedIn). In a list grid's record opened in this conversation, it goes back to " +
-								"the record below and answers c.",
+								"the record below and answers c, as the conversation goes on there.",
 							object(map(AgentToolNames.CONVERSATION_KEY, string(), AgentToolNames.CONFIRMED_KEY, bool()), AgentToolNames.CONVERSATION_KEY),
 							object(map(AgentToolNames.DELETED_KEY, bool(), AgentToolNames.CONVERSATION_KEY, string()), AgentToolNames.DELETED_KEY)));
 		rowTools(result, observation);
@@ -574,7 +575,8 @@ final class AgentTools {
 							"Saves the record as the view's OK does, with its validation, and ends the conversation; " +
 								"answers saved and the record's bizId. One with confirm text needs confirmed: true. Not " +
 								"while zoomed in below the record (zoomedIn). In a list grid's record opened in this " +
-								"conversation, it goes back to the record below and answers c.",
+								"conversation, it goes back to the record below and answers c, as the conversation goes on " +
+								"there.",
 							object(map(AgentToolNames.CONVERSATION_KEY, string(), AgentToolNames.CONFIRMED_KEY, bool()), AgentToolNames.CONVERSATION_KEY),
 							object(map(AgentToolNames.SAVED_KEY, bool(), Bean.DOCUMENT_ID, string(), AgentToolNames.CONVERSATION_KEY, string()), AgentToolNames.SAVED_KEY, Bean.DOCUMENT_ID)));
 		result.add(write(AgentToolNames.ANSWER,
