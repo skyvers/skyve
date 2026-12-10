@@ -42,7 +42,7 @@ import util.AbstractEngineSail;
  * test, and so does a change in the count of each outcome.</li>
  * </ul>
  * The PASSED count includes checks that pass only because a NOT_SUPPORTED step before them in their interaction
- * (a list filter, sort or clear-filter, most often) did nothing; the test logs how many.
+ * did nothing; the test logs how many.
  */
 class KitchenSinkEngineH2Test extends AbstractEngineSail {
 	private static final Logger LOGGER = LoggerFactory.getLogger(KitchenSinkEngineH2Test.class);
@@ -68,10 +68,6 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 			entry("testMenu", "2c: an agent has no menu"),
 			entry("upload", "an upload action's file: no tool runs an upload action (attach sets a content field, the binding form)"),
 			entry("testDataEnter", NO_OPERATION),
-			entry("listGridFilter", "2c: list filters through rows or query"),
-			entry("listGridSort", "2c: list sorts through rows or query"),
-			entry("listGridClearFilter", "2c: list filters through rows or query"),
-			entry("listGridTool", NO_OPERATION),
 			entry("navigateTree", NO_OPERATION),
 			entry("navigateCalendar", NO_OPERATION),
 			entry("dataGridMove", NO_OPERATION),
@@ -79,9 +75,17 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 			entry("testMessage", "2c: messages are in the observation; not mapped yet"),
 			entry("captureCell", NO_OPERATION));
 
-	/** A check of a list that a filter or sort before it would have narrowed or ordered, in a browser only. */
-	private static final Why AFTER_A_FILTER = new Why("checks a list the listGridFilter or listGridSort before it narrows or orders, which is browser only for now",
+	/** A check of a list that a filter before it, which the engine cannot take, would have narrowed. */
+	private static final Why AFTER_A_FILTER = new Why("checks a list the listGridFilter before it narrows, which the engine cannot take",
 												"step \\d+ <test\\w+ .*: expected");
+	/** Not equals on a date time column shown as a date. */
+	private static final Why NOT_ON_THE_DAY = new Why("engine difference: notEquals on a column filtered by the day is before it, after it or no value, "
+												+ "an OR the tools' filter terms (all of which must match) cannot say",
+												"^not yet supported: listGridFilter notEquals on \\[\\w+\\], a column filtered by the day$");
+	/** Deselecting a list grid's row on an edit view. */
+	private static final Why NO_DESELECT = new Why("engine gap: SmartClient's Deselect clears the grid's selected id binding and runs its selected handlers, "
+												+ "and the select tool takes a row to select, not none",
+												"^not yet supported: listGridTool clearSelection on a list grid of an edit view: ");
 	/** A step that uses a variable a capture before it would have kept, when that capture is not yet supported. */
 	private static final Why AFTER_A_CAPTURE = new Why("uses a variable the captureCell or captureTitle before it keeps, which is not yet supported",
 												"is not defined: capture it first");
@@ -136,14 +140,13 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 	private static final Pattern THREW = Pattern.compile("^step (\\d+) threw$");
 
 	/** The op-codes of {@link #NOT_YET_BY_OP_CODE} the PrimeFaces script meets. */
-	private static final Set<String> PF_OP_CODES = Set.of("captureCell", "dataGridMove", "listGridClearFilter", "listGridFilter", "listGridSort", "listMembershipMove",
-			"navigateLink", "switchMode", "tabSelect", "testDataEnter", "testMenu", "testWidget",
-			"upload");
+	private static final Set<String> PF_OP_CODES = Set.of("captureCell", "dataGridMove", "listMembershipMove", "navigateLink", "switchMode", "tabSelect",
+			"testDataEnter", "testMenu", "testWidget", "upload");
 	/** The op-codes of {@link #NOT_YET_BY_OP_CODE} the SmartClient script meets. */
 	private static final Set<String> SC_OP_CODES = Set.of("call", "captureCell", "captureTitle", "dataGridMove", "execute", "executeAsync",
-			"listGridTool", "navigateCalendar", "navigateLink", "navigateTree", "pause", "switchMode",
-			"tabSelect", "testDataEnter", "testMenu", "testMessage", "testScript", "testWidget",
-			"upload", "waitFor");
+			"navigateCalendar", "navigateLink", "navigateTree", "pause", "switchMode", "tabSelect",
+			"testDataEnter", "testMenu", "testMessage", "testScript", "testWidget", "upload",
+			"waitFor");
 
 	/** The PrimeFaces script's steps that threw and ended their interaction, and how many steps after each did not run. */
 	private static final Map<String, Integer> PF_ENDS = Map.<String, Integer> ofEntries(
@@ -153,7 +156,6 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 			entry("Kitchen Sink: every widget #89", Integer.valueOf(34)),
 			entry("Links: a link in page markup, and tokens in href and bizId #7", Integer.valueOf(8)),
 			entry("Lookup description columns in an inline data grid #12", Integer.valueOf(7)),
-			entry("Lookup values: generated numbers, filters and sorts #29", Integer.valueOf(30)),
 			entry("Windows, back and refresh #8", Integer.valueOf(32)));
 	/** The SmartClient script's steps that threw and ended their interaction, and how many steps after each did not run. */
 	private static final Map<String, Integer> SC_ENDS = Map.<String, Integer> ofEntries(
@@ -173,69 +175,9 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 			entry("Lookup description columns in an inline data grid #6", IN_A_CELL),
 			entry("Lookup description columns in an inline data grid #11", IN_A_CELL),
 			entry("Lookup description columns in an inline data grid #12", IN_A_CELL),
-			entry("Lookup values: generated numbers, filters and sorts #21", AFTER_A_FILTER),
-			entry("Lookup values: generated numbers, filters and sorts #26", AFTER_A_FILTER),
-			entry("Lookup values: generated numbers, filters and sorts #29", AFTER_A_CAPTURE),
-			entry("List Grid Fixture: filters and sorts in a Vue list grid and a PrimeFaces data table #4", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters and sorts in a Vue list grid and a PrimeFaces data table #6", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters and sorts in a Vue list grid and a PrimeFaces data table #8", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters and sorts in a Vue list grid and a PrimeFaces data table #11", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters and sorts in a Vue list grid and a PrimeFaces data table #18", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters and sorts in a Vue list grid and a PrimeFaces data table #20", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters and sorts in a Vue list grid and a PrimeFaces data table #25", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters on each column type #6", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters on each column type #9", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters on each column type #10", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters on each column type #14", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters on each column type #18", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters on each column type #19", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters on each column type #21", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters on each column type #25", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters on each column type #28", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters on each column type #31", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters on each column type #34", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters on each column type #35", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters on each column type #38", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters on each column type #41", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters on each column type #42", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters on each column type #45", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters on each column type #49", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters on each column type #52", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters on each column type #57", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters on each column type #60", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters on each column type #63", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters on each column type #64", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters on each column type #67", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters on each column type #70", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters on each column type #73", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters on each column type #77", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters on each column type #80", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters on each column type #81", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters on each column type #84", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters on each column type #89", AFTER_A_FILTER),
+			entry("List Grid Fixture: filters on each column type #91", NOT_ON_THE_DAY),
 			entry("List Grid Fixture: filters on each column type #92", AFTER_A_FILTER),
 			entry("List Grid Fixture: filters on each column type #93", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters on each column type #95", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters on each column type #98", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters on each column type #108", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters on each column type #111", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters on each column type #114", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters on each column type #116", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters on each column type #121", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters on each column type #124", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters on each column type #125", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters on each column type #130", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters on each column type #134", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters on each column type #138", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters on each column type #143", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters on each column type #148", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters on each column type #152", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters on a variant domain #6", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters on a variant domain #10", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters on a variant domain #11", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters on a variant domain #14", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters on a variant domain #15", AFTER_A_FILTER),
-			entry("List Grid Fixture: filters on a variant domain #17", AFTER_A_FILTER),
 			entry("Links: a link in page markup, and tokens in href and bizId #7", AFTER_A_LINK),
 			entry("Windows, back and refresh #8", AFTER_A_LINK),
 			entry("Kitchen Sink: every widget #89", REMOVE_ASKS_NOTHING),
@@ -255,6 +197,7 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 	private static final Map<String, Why> SC_NOT_PASSING = Map.<String, Why> ofEntries(
 			entry("A tree and a calendar #4", AFTER_UNSUPPORTED),
 			entry("A tree and a calendar #7", AFTER_UNSUPPORTED),
+			entry("Windows, back, refresh and list grid tools #5", NO_DESELECT),
 			entry("Windows, back, refresh and list grid tools #6", AFTER_A_LIST_TOOL),
 			entry("Windows, back, refresh and list grid tools #11", AFTER_A_LINK),
 			entry("Actions Fixture: a refused upload, a link in a row, a cell and the title #6", AFTER_UNSUPPORTED),
@@ -348,7 +291,7 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 					() -> assertEquals(new TreeMap<>(ends), endsMet, () -> "The steps that ended their interaction, in the run:\n" + run.table()));
 	}
 
-	/** The list steps the executor does not support, which leave the list as it was. */
+	/** The list steps that, when not supported, leave the list as it was. */
 	private static final Set<String> LIST_NO_OPS = Set.of("listGridFilter", "listGridSort", "listGridClearFilter");
 
 	/**
@@ -404,13 +347,13 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 	void thePrimeFacesScriptsStepsPassOrAreNamed() {
 		EngineRun run = engineResource(PF);
 		assertAll(() -> assertNamed(run, PF_NOT_PASSING, PF_OP_CODES, PF_ENDS),
-					() -> assertEquals(List.of(Integer.valueOf(447), Integer.valueOf(80), Integer.valueOf(136), Integer.valueOf(175)), counts(run), run.table()));
+					() -> assertEquals(List.of(Integer.valueOf(626), Integer.valueOf(19), Integer.valueOf(48), Integer.valueOf(145)), counts(run), run.table()));
 	}
 
 	@Test
 	void theSmartClientScriptsStepsPassOrAreNamed() {
 		EngineRun run = engineResource(SC);
 		assertAll(() -> assertNamed(run, SC_NOT_PASSING, SC_OP_CODES, SC_ENDS),
-					() -> assertEquals(List.of(Integer.valueOf(281), Integer.valueOf(10), Integer.valueOf(67), Integer.valueOf(78)), counts(run), run.table()));
+					() -> assertEquals(List.of(Integer.valueOf(282), Integer.valueOf(10), Integer.valueOf(66), Integer.valueOf(78)), counts(run), run.table()));
 	}
 }

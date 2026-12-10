@@ -880,4 +880,45 @@ class SailEngineMappingH2Test extends AbstractEngineSail {
 	private static List<Outcome> outcomes(EngineRun run) {
 		return run.steps().stream().map(EngineStepResult::outcome).toList();
 	}
+
+	/**
+	 * A filtered list grid on an edit view is read with the rows tool, its filter and page by page, to find the row a
+	 * later step names; an implicit column (the business key) is filtered as text.
+	 */
+	@Test
+	void aFilteredListGridIsReadPageByPageWithItsFilter() {
+		Map<String, Object> listGrid = Map.of("name", "fixtures", "query", FIXTURE, "kind", "listGrid", "rows", List.of());
+		Map<String, Object> near = Map.of("name", "fixtures", "query", FIXTURE, "kind", "listGrid", "total", Long.valueOf(2),
+											"rows", List.of(Map.of("bizId", "f8", "description", "Near", "values", Map.of("name", "Near"))));
+		Map<String, Object> far = Map.of("name", "fixtures", "query", FIXTURE, "kind", "listGrid", "total", Long.valueOf(2),
+											"rows", List.of(Map.of("bizId", "f9", "description", "Far", "values", Map.of("name", "Far"))));
+		fake.answer(observation(C1, FIXTURE, List.of(), listGrid),
+					observation(C1, FIXTURE, List.of(), near),
+					observation(C1, FIXTURE, List.of(), near),
+					observation(C1, FIXTURE, List.of(), far),
+					observation(C1, FIXTURE, List.of(), listGrid));
+		run("<listGridFilter module=\"kitchensink\" document=\"OrderedGridFixture\" column=\"bizKey\" value=\"a\" />",
+			"<listGridSelect module=\"kitchensink\" document=\"OrderedGridFixture\" rowContaining=\"Far\" />");
+		String filter = "filter=[{binding=bizKey, op=contains, value=a}]";
+		assertEquals(List.of(OPEN_CALL,
+								"rows {binding=fixtures, c=c1, " + filter + ", limit=200, offset=0}",
+								"rows {binding=fixtures, c=c1, " + filter + ", limit=200, offset=0}",
+								"rows {binding=fixtures, c=c1, " + filter + ", limit=200, offset=1}",
+								"select {binding=fixtures, c=c1, row=f9}"),
+						fake.calls);
+	}
+
+	/**
+	 * A list grid of a model cannot be filtered: its columns' attributes are not known, so a filter's text cannot be
+	 * read as their values. The engine is not called.
+	 */
+	@Test
+	void aFilterOnAListGridOfAModelIsNotSupported() {
+		Map<String, Object> modelGrid = Map.of("name", "modelled", "model", "M", "kind", "listGrid", "rows", List.of());
+		fake.answer(observation(C1, FIXTURE, List.of(), modelGrid));
+		EngineRun run = engineString("mapping", automationUnder("Verify", "<listGridFilter module=\"kitchensink\" document=\"OrderedGridFixture\" model=\"M\" column=\"name\" value=\"x\" />"));
+		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.NOT_SUPPORTED), outcomes(run), run.table()),
+					() -> assertEquals("not yet supported: listGridFilter on a list grid of a model, whose columns are not known", run.steps().get(2).reason()),
+					() -> assertEquals(List.of(OPEN_CALL), fake.calls));
+	}
 }

@@ -457,6 +457,25 @@ class AgentQueryH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
+	 * A row with no value in the column does not equal the value, as both browsers' list grids negate a filter; the
+	 * other operators still leave it out.
+	 */
+	@Test
+	void notEqualsListsTheRowsWithNoValue() {
+		AgentPrincipal dev = principal(commit(user("devUser", DEV)));
+		commit(listAttributes("alpha", 1));
+		commit(listAttributes("beta", 2));
+		ListAttributes gamma = listAttributes("gamma", 3);
+		gamma.setMemo(null);
+		commit(gamma);
+
+		assertAll(() -> assertEquals(List.of("beta", "gamma"), texts(dev, filter("memo", "notEquals", "memo alpha"))),
+					() -> assertEquals(List.of("gamma"), texts(dev, filter("memo", "notEquals", "memo alpha"), filter("memo", "notEquals", "memo beta"))),
+					() -> assertEquals(List.of("alpha", "beta"), texts(dev, filter("memo", "contains", "memo"))),
+					() -> assertEquals(List.of("alpha"), texts(dev, filter("memo", "notEquals", "memo beta"), filter("text", "notEquals", "gamma"))));
+	}
+
+	/**
 	 * Asserts a not-found refusal with its message, which must not tell a hidden list from a missing one.
 	 */
 	private static void assertNotFound(String message, AgentAnswer answer) {

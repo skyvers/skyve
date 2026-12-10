@@ -1626,6 +1626,32 @@ grid then stays in advanced filtering until the view is opened again, so later
 filters on it are clauses too. An association `equals` fails once the grid is
 in advanced filtering, because that hides the row.
 
+**Engine executor details.** `SailEngineExecutor`, which runs a script through
+the agent engine with no browser, reads a list view's list with the agent's
+`query` tool and a list grid on an edit view with its `rows` tool. A filter,
+sort or clear reads the list once, so a column the list cannot filter or sort
+by fails the step with the engine's reason, and is then kept for that list
+(by its query, document or model, as the step names it) and applied to every
+later read of it: `testGridRows`, `listGridZoom`, `listGridSelect` and
+`captureCell`. Filters of different columns must all match, a new filter on a
+column replaces its old one, a filter with no value clears its column, and a
+sort is by one column, as a click on its title sorts. A value is read as the
+column's display text, with the attribute's converter, and compared as typed
+(not rounded to what a cell shows); an option by its label, else its code; a
+variant domain by its values' descriptions, with `contains` and `notEquals`
+(Not Contains) only, as both browsers filter one; a date time shown as a date
+by the whole local day. `notEquals` lists the rows with no value, as both
+browsers do. `listGridTool`'s `refresh`, and `clearSelection` on a list view,
+read the list again and change nothing. Not supported yet: `notEquals` on a
+date time shown as a date (outside the day, or no value, which the agent's
+filter terms cannot say, since they must all match), `clearSelection` on a
+list grid of an edit view (the agent's `select` cannot deselect, which
+SmartClient's Deselect does by clearing the grid's selected id binding and
+running its selected handlers), and any step on a menu's list of a list model
+(no agent tool reads one). `dataEnter` stores a number as its field shows it,
+as the browsers do once the form is saved again (2.345 typed into a two
+decimal places field is 2.35; see [Known Limitations](#known-limitations)).
+
 ### Assertions
 
 Assertions follow the [test strategy](#test-strategies-and-failure-reports).

@@ -37,11 +37,13 @@ import org.skyve.impl.web.service.agent.AgentContent;
 import org.skyve.impl.web.service.agent.AgentRefusal;
 import org.skyve.impl.web.service.agent.AgentValues;
 import org.skyve.metadata.MetaDataException;
+import org.skyve.metadata.SortDirection;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.model.Attribute;
 import org.skyve.metadata.model.Attribute.AttributeType;
 import org.skyve.metadata.model.document.Collection;
 import org.skyve.metadata.model.document.Document;
+import org.skyve.metadata.model.document.DomainType;
 import org.skyve.metadata.model.document.Relation;
 import org.skyve.metadata.module.Module;
 import org.skyve.metadata.module.menu.MenuGroup;
@@ -98,6 +100,7 @@ import org.skyve.metadata.sail.language.step.interaction.grids.DataGridZoom;
 import org.skyve.metadata.sail.language.step.interaction.grids.GridRowStep;
 import org.skyve.metadata.sail.language.step.interaction.grids.ListGridClearFilter;
 import org.skyve.metadata.sail.language.step.interaction.grids.ListGridFilter;
+import org.skyve.metadata.sail.language.step.interaction.grids.ListGridFilter.FilterOperator;
 import org.skyve.metadata.sail.language.step.interaction.grids.ListGridNew;
 import org.skyve.metadata.sail.language.step.interaction.grids.ListGridSelect;
 import org.skyve.metadata.sail.language.step.interaction.grids.ListGridSort;
@@ -123,10 +126,12 @@ import org.skyve.metadata.sail.language.step.interaction.session.Login;
 import org.skyve.metadata.sail.language.step.interaction.session.Logout;
 import org.skyve.metadata.sail.language.step.interaction.session.SwitchMode;
 import org.skyve.metadata.view.View.ViewType;
+import org.skyve.metadata.view.model.list.ListModel;
 import org.skyve.sail.InterpretedWebDriverExecutor;
 import org.skyve.sail.SailViewRoles;
 import org.skyve.sail.engine.EngineStepResult.HoldAnswer;
 import org.skyve.sail.engine.EngineStepResult.HoldKind;
+import org.skyve.util.Binder.TargetMetaData;
 import org.skyve.util.JSON;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -243,6 +248,22 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	private static final String OFFSET = "offset";
 	/** The argument of a page's size. */
 	private static final String LIMIT = "limit";
+	/** The argument of a list's filter terms. */
+	private static final String FILTER = "filter";
+	/** The argument of a list's sort terms. */
+	private static final String SORT = "sort";
+	/** A filter term's operator. */
+	private static final String OP = "op";
+	/** A sort term's direction. */
+	private static final String DIRECTION = "direction";
+	/** The filter operator a list grid step has no name for, which a filter by the day starts with. */
+	private static final String GREATER_THAN_OR_EQUAL_TO = "greaterThanOrEqualTo";
+	/** The tools' filter operator for a value in a set of values. */
+	private static final String IN = "in";
+	/** The tools' filter operator for no value. */
+	private static final String NULL = "null";
+	/** The tools' filter operator for a value. */
+	private static final String NOT_NULL = "notNull";
 	/** The most rows a page of {@value #FIND} answers. */
 	private static final int FIND_PAGE = 50;
 	/** The most rows a page of {@value #QUERY} answers. */
@@ -1520,9 +1541,20 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		}
 	}
 
+	/**
+	 * Keeps the text a list's cell shows in a variable, as {@code <captureValue/>} keeps a field's: the cell of the
+	 * column, in the row the step names, of the list as its filter and sort leave it. A data grid's cell (named by the
+	 * grid's binding) is not supported yet.
+	 *
+	 * @param capture the step; never {@code null}
+	 */
 	@Override
 	public void executeCaptureCell(@Nonnull CaptureCell capture) {
-		throw notYetSupported(capture);
+		if (capture.getBinding() != null) {
+			// a data grid's cell
+			throw notYetSupported(capture);
+		}
+		captureListCell(capture);
 	}
 
 	@Override
@@ -1972,18 +2004,21 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	@Override
 	public void executeListGridZoom(@Nonnull ListGridZoom zoom) {
 		EngineContext context = context(zoom);
+		String moduleName = zoom.getModuleName();
 		String queryName = zoom.getQueryName();
 		String documentName = zoom.getDocumentName();
 		String modelName = zoom.getModelName();
+		// the step's own identifier names the zoom: the list's filter and sort are kept under the list's
+		EngineContext.ListCriteria criteria = context.criteria(NavigateList.listGridIdentifier(context, moduleName, queryName, documentName, modelName));
 		if (context.getViewType() == ViewType.list) {
-			EngineContext list = listContext(context, zoom.getModuleName(), queryName, documentName, modelName);
+			EngineContext list = listContext(context, moduleName, queryName, documentName, modelName);
 			openInNewContext(Objects.requireNonNull(list.getModuleName()),
 								Objects.requireNonNull(list.getDocumentName()),
-								listRow(list, zoom));
+								listRow(list, criteria, zoom));
 			return;
 		}
 		EngineContext.Conversation conversation = conversation(context, zoom);
-		Map<String, Object> arguments = listGridRowArguments(context, conversation, listGridOf(conversation, queryName, documentName, modelName), zoom);
+		Map<String, Object> arguments = listGridRowArguments(context, conversation, listGridOf(conversation, queryName, documentName, modelName), criteria, zoom);
 		enterFromListGrid(context, conversation, call(ZOOM_IN, arguments));
 	}
 
@@ -1996,16 +2031,19 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	@Override
 	public void executeListGridSelect(@Nonnull ListGridSelect select) {
 		EngineContext context = context(select);
+		String moduleName = select.getModuleName();
 		String queryName = select.getQueryName();
 		String documentName = select.getDocumentName();
 		String modelName = select.getModelName();
+		// the step's own identifier names the selection: the list's filter and sort are kept under the list's
+		EngineContext.ListCriteria criteria = context.criteria(NavigateList.listGridIdentifier(context, moduleName, queryName, documentName, modelName));
 		if (context.getViewType() == ViewType.list) {
 			// selecting a row of a list view changes nothing on the server: the row must be there
-			listRow(listContext(context, select.getModuleName(), queryName, documentName, modelName), select);
+			listRow(listContext(context, moduleName, queryName, documentName, modelName), criteria, select);
 			return;
 		}
 		EngineContext.Conversation conversation = conversation(context, select);
-		Map<String, Object> arguments = listGridRowArguments(context, conversation, listGridOf(conversation, queryName, documentName, modelName), select);
+		Map<String, Object> arguments = listGridRowArguments(context, conversation, listGridOf(conversation, queryName, documentName, modelName), criteria, select);
 		observed(conversation, call(SELECT, arguments));
 	}
 
@@ -2027,22 +2065,29 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	}
 
 	/**
-	 * Builds the arguments that name a row of a list grid: the grid by its name and the row the step names.
+	 * Builds the arguments that name a row of a list grid: the grid by its name and the row the step names, in the list
+	 * as the grid's filter and sort leave it.
 	 *
 	 * @param context the step's context; never {@code null}
 	 * @param conversation its conversation; never {@code null}
 	 * @param grid the observed list grid; never {@code null}
+	 * @param criteria the list's filter and sort; never {@code null}
 	 * @param step the step; never {@code null}
 	 * @return the arguments; never {@code null}
 	 */
 	private @Nonnull Map<String, Object> listGridRowArguments(@Nonnull EngineContext context,
 																@Nonnull EngineContext.Conversation conversation,
 																@Nonnull Map<String, Object> grid,
+																@Nonnull EngineContext.ListCriteria criteria,
 																@Nonnull GridRowStep step) {
 		String name = Objects.requireNonNull((String) grid.get(Observations.NAME), "A list grid with no name");
 		Map<String, Object> result = conversationArguments(conversation);
 		result.put(Observations.BINDING, name);
-		result.put(ROW, gridRow(context, conversation, name, grid, step));
+		// the observation's rows are the list as it lists itself: a filtered or sorted list is read with the rows tool
+		String row = criteria.isEmpty() ?
+						gridRow(context, conversation, name, grid, step) :
+						bizIdOf(listedRow(viewListRead(context, conversation, grid).with(criteria), step));
+		result.put(ROW, row);
 		return result;
 	}
 
@@ -2108,24 +2153,225 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	}
 
 	/**
-	 * Finds the bizId of the row a list grid step names in a list's pages, through the {@value #QUERY} tool, in the
-	 * list's own order. A model's list cannot be queried yet.
+	 * Finds the bizId of the row a list grid step names in a list view's list, as its filter and sort leave it.
 	 *
 	 * @param list the list's context; never {@code null}
+	 * @param criteria the list's filter and sort; never {@code null}
 	 * @param step the step naming the row; never {@code null}
 	 * @return the bizId; never {@code null}
 	 * @throws IllegalStateException if no row is at the position or contains the text
 	 */
-	private @Nonnull String listRow(@Nonnull EngineContext list, @Nonnull GridRowStep step) {
+	private @Nonnull String listRow(@Nonnull EngineContext list, @Nonnull EngineContext.ListCriteria criteria, @Nonnull GridRowStep step) {
+		return bizIdOf(listedRow(listViewRead(list, step).with(criteria), step));
+	}
+
+	/**
+	 * Returns a row's bizId.
+	 *
+	 * @param row the row as the tools answer it; never {@code null}
+	 * @return the bizId; never {@code null}
+	 */
+	private static @Nonnull String bizIdOf(@Nonnull Map<String, Object> row) {
+		return Objects.requireNonNull((String) row.get(Observations.BIZ_ID), "A row with no bizId");
+	}
+
+	/**
+	 * How a list grid step reads a list's rows, as its filter and sort leave them: a list view's list through the
+	 * {@value #QUERY} tool, or a list grid on an edit view through the {@value #ROWS} tool.
+	 *
+	 * @param tool {@value #QUERY} or {@value #ROWS}; never {@code null}
+	 * @param arguments the tool's arguments, with the filter and sort, without the page's start; never {@code null}
+	 * @param startKey the argument of the page's first row; never {@code null}
+	 * @param grid the list grid's name, whose page the {@value #ROWS} tool's observation holds, or {@code null} for
+	 * 			the {@value #QUERY} tool, which answers the page itself
+	 * @param document the rows' document, to show their values as display text, or {@code null} to leave the values as
+	 * 			the tools answer them
+	 */
+	private record ListRead(@Nonnull String tool,
+							@Nonnull Map<String, Object> arguments,
+							@Nonnull String startKey,
+							@Nullable String grid,
+							@Nullable Document document) {
+		/**
+		 * Returns this read with a filter and sort.
+		 *
+		 * @param criteria the filter and sort; never {@code null}
+		 * @return a new read; never {@code null}
+		 */
+		@Nonnull ListRead with(@Nonnull EngineContext.ListCriteria criteria) {
+			Map<String, Object> result = new LinkedHashMap<>(arguments);
+			List<Map<String, Object>> terms = criteria.filterTerms();
+			if (! terms.isEmpty()) {
+				result.put(FILTER, terms);
+			}
+			Map<String, Object> sort = criteria.sort();
+			if (sort != null) {
+				result.put(SORT, List.of(sort));
+			}
+			return new ListRead(tool, result, startKey, grid, document);
+		}
+	}
+
+	/**
+	 * Builds the read of the list a list grid step names, as it lists itself: the list view's list (or another the step
+	 * names), or a list grid on the edit view.
+	 *
+	 * @param context the step's context; never {@code null}
+	 * @param step the step; never {@code null}
+	 * @param moduleName the step's module, or {@code null}
+	 * @param queryName the step's query, or {@code null}
+	 * @param documentName the step's document, or {@code null}
+	 * @param modelName the step's model, or {@code null}
+	 * @return the read; never {@code null}
+	 */
+	private @Nonnull ListRead listRead(@Nonnull EngineContext context,
+										@Nonnull Step step,
+										@Nullable String moduleName,
+										@Nullable String queryName,
+										@Nullable String documentName,
+										@Nullable String modelName) {
+		if (context.getViewType() == ViewType.list) {
+			return listViewRead(listContext(context, moduleName, queryName, documentName, modelName), step);
+		}
+		EngineContext.Conversation conversation = conversation(context, step);
+		return viewListRead(context, conversation, listGridOf(conversation, queryName, documentName, modelName));
+	}
+
+	/**
+	 * Builds the read of a list view's list, as it lists itself, through the {@value #QUERY} tool. A list of a model
+	 * cannot be read: the query tool reads queries only.
+	 *
+	 * @param list the list's context; never {@code null}
+	 * @param step the step that reads it, for its failure; never {@code null}
+	 * @return the read; never {@code null}
+	 * @throws NotYetSupportedException for a list of a model
+	 */
+	private static @Nonnull ListRead listViewRead(@Nonnull EngineContext list, @Nonnull Step step) {
 		PushListContext push = Objects.requireNonNull(list.getList());
 		if (push.getModelName() != null) {
 			throw new NotYetSupportedException(NOT_YET_SUPPORTED + opCode(step) + " on a list of a model, which the query tool does not read");
 		}
-		String result = pagedRow(QUERY, queryArguments(push), START, step, documentOf(list));
-		if (result == null) {
-			throw new IllegalStateException("The list has no " + describeRow(step));
+		return new ListRead(QUERY, queryArguments(push), START, null, documentOf(list));
+	}
+
+	/**
+	 * Builds the read of a list grid on an edit view, as it lists itself, through the {@value #ROWS} tool.
+	 *
+	 * @param context the edit view's context; never {@code null}
+	 * @param conversation its conversation; never {@code null}
+	 * @param grid the observed list grid; never {@code null}
+	 * @return the read; never {@code null}
+	 */
+	private static @Nonnull ListRead viewListRead(@Nonnull EngineContext context,
+													@Nonnull EngineContext.Conversation conversation,
+													@Nonnull Map<String, Object> grid) {
+		String name = Objects.requireNonNull((String) grid.get(Observations.NAME), "A list grid with no name");
+		Map<String, Object> arguments = conversationArguments(conversation);
+		arguments.put(Observations.BINDING, name);
+		arguments.put(LIMIT, Integer.valueOf(ROWS_PAGE));
+		return new ListRead(ROWS, arguments, OFFSET, name, rowDocument(context, grid));
+	}
+
+	/**
+	 * Reads a page of a list, as its filter and sort leave it.
+	 *
+	 * @param read the read; never {@code null}
+	 * @param start the page's first row, from 0
+	 * @return the page: its rows ({@value Observations#ROWS}) and whether more follow; never {@code null}
+	 * @throws IllegalStateException if the engine refuses the read
+	 */
+	private @Nonnull Map<String, Object> listPage(@Nonnull ListRead read, int start) {
+		Map<String, Object> arguments = new LinkedHashMap<>(read.arguments());
+		arguments.put(read.startKey(), Integer.valueOf(start));
+		Map<String, Object> page = result(call(read.tool(), arguments));
+		if (page == null) {
+			throw new IllegalStateException("The list cannot be read: " + lastRefusal());
 		}
-		return result;
+		String grid = read.grid();
+		// the rows tool answers an observation with the page in its grid; the query tool answers the page itself
+		return (grid == null) ? page : Observations.grid(page, grid);
+	}
+
+	/**
+	 * Finds the row a step names in a list's pages: the row at its position, or the first row with a value whose display
+	 * text contains its text.
+	 *
+	 * @param read the list's read; never {@code null}
+	 * @param step the step naming the row; never {@code null}
+	 * @return the row, with its values as display text; never {@code null}
+	 * @throws IllegalStateException if no row is at the position or contains the text
+	 */
+	private @Nonnull Map<String, Object> listedRow(@Nonnull ListRead read, @Nonnull GridRowStep step) {
+		Integer row = step.getRow();
+		String rowContaining = step.getRowContaining();
+		String text = (rowContaining == null) ? null : substituteTokens(rowContaining);
+		int start = 0;
+		while (true) {
+			Map<String, Object> page = listPage(read, start);
+			List<Map<String, Object>> rows = displayed(read.document(), Observations.list(page, Observations.ROWS));
+			for (int i = 0, l = rows.size(); i < l; i++) {
+				Map<String, Object> candidate = rows.get(i);
+				if ((row == null) ? Observations.contains(candidate, Objects.requireNonNull(text)) : (row.intValue() == start + i)) {
+					return candidate;
+				}
+			}
+			if (rows.isEmpty() || (! Observations.hasMore(page, start + rows.size()))) {
+				throw new IllegalStateException("The list has no " + describeRow(step));
+			}
+			start += rows.size();
+		}
+	}
+
+	/**
+	 * Keeps the display text of a list's cell in a capture step's variable, trimmed, or the part of it the step's
+	 * pattern picks.
+	 *
+	 * @param capture the step; never {@code null}
+	 * @throws IllegalStateException if the list has no such row or column, the cell shows nothing, or the pattern does
+	 * 			not match it
+	 */
+	private void captureListCell(@Nonnull CaptureCell capture) {
+		EngineContext context = context(capture);
+		ListRead read = listRead(context, capture, capture.getModuleName(), capture.getQueryName(), capture.getDocumentName(), capture.getModelName());
+		Map<String, Object> row = listedRow(read.with(context.criteria(capture.getIdentifier(context))), capture);
+		String column = capture.getColumn();
+		String variable = capture.getVariable();
+		if (! ((row.get(Observations.VALUES) instanceof Map<?, ?> values) && values.containsKey(column))) {
+			throw new IllegalStateException(String.format("The list has no column [%s] to keep in {var:%s}", column, variable));
+		}
+		Object value = values.get(column);
+		String text = (value == null) ? "" : value.toString().trim();
+		if (text.isEmpty()) {
+			throw new IllegalStateException(String.format("Column [%s] of the %s shows no value to keep in {var:%s}", column, describeRow(capture), variable));
+		}
+		String pattern = capture.getPattern();
+		String kept = CaptureStep.extract(pattern, text);
+		if (kept == null) {
+			throw new IllegalStateException(String.format("Column [%s] of the %s shows '%s', which the pattern %s does not match",
+															column, describeRow(capture), text, pattern));
+		}
+		putVariable(variable, kept.trim());
+	}
+
+	/**
+	 * Counts the rows of a list, as its filter and sort leave it, that contain some text, through every page.
+	 *
+	 * @param read the list's read; never {@code null}
+	 * @param rowContaining the text the rows counted contain, or {@code null} for every row
+	 * @return the count
+	 */
+	private int countRows(@Nonnull ListRead read, @Nullable String rowContaining) {
+		int result = 0;
+		int start = 0;
+		while (true) {
+			Map<String, Object> page = listPage(read, start);
+			List<Map<String, Object>> rows = Observations.list(page, Observations.ROWS);
+			result += Observations.count(displayed(read.document(), rows), rowContaining);
+			if (rows.isEmpty() || (! Observations.hasMore(page, start + rows.size()))) {
+				return result;
+			}
+			start += rows.size();
+		}
 	}
 
 	/**
@@ -2360,7 +2606,12 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		EngineContext context = context(test);
 		String containing = test.getRowContaining();
 		String rowContaining = (containing == null) ? null : substituteTokens(containing);
-		int rows = (context.getViewType() == ViewType.list) ? listRows(context, test, rowContaining) : viewGridRows(context, test, rowContaining);
+		// a list grid's filter and sort apply; a data grid (named by its binding) has neither
+		EngineContext.ListCriteria criteria = (test.getBinding() == null) ? context.criteria(test.getIdentifier(context)) : EngineContext.ListCriteria.NONE;
+		int rows = ((context.getViewType() == ViewType.list) || (! criteria.isEmpty())) ?
+						countRows(listRead(context, test, test.getModuleName(), test.getQueryName(), test.getDocumentName(), test.getModelName()).with(criteria),
+									rowContaining) :
+						viewGridRows(context, test, rowContaining);
 		Integer min = test.getMinRows();
 		Integer max = test.getMaxRows();
 		String range;
@@ -2376,39 +2627,6 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		String within = (rowContaining == null) ? "" : " containing '" + rowContaining + "'";
 		check(((min == null) || (rows >= min.intValue())) && ((max == null) || (rows <= max.intValue())),
 				() -> String.format("expected %s rows%s but found %d", range, within, Integer.valueOf(rows)));
-	}
-
-	/**
-	 * Counts the rows of a list, through every page of the {@value #QUERY} tool.
-	 *
-	 * @param context the list view's context; never {@code null}
-	 * @param test the step, which may name another list; never {@code null}
-	 * @param rowContaining the text the rows counted contain, or {@code null} for every row
-	 * @return the count
-	 */
-	private int listRows(@Nonnull EngineContext context, @Nonnull TestGridRows test, @Nullable String rowContaining) {
-		EngineContext list = listContext(context, test.getModuleName(), test.getQueryName(), test.getDocumentName(), test.getModelName());
-		PushListContext push = Objects.requireNonNull(list.getList());
-		if (push.getModelName() != null) {
-			throw new NotYetSupportedException(NOT_YET_SUPPORTED + "testGridRows on a list of a model, which the query tool does not read");
-		}
-		Map<String, Object> arguments = queryArguments(push);
-		Document document = documentOf(list);
-		int result = 0;
-		int start = 0;
-		while (true) {
-			arguments.put(START, Integer.valueOf(start));
-			Map<String, Object> page = result(call(QUERY, arguments));
-			if (page == null) {
-				throw new IllegalStateException("The list cannot be read: " + lastRefusal());
-			}
-			List<Map<String, Object>> rows = Observations.list(page, Observations.ROWS);
-			result += Observations.count(displayed(document, rows), rowContaining);
-			if (rows.isEmpty() || (! Observations.hasMore(page, start + rows.size()))) {
-				return result;
-			}
-			start += rows.size();
-		}
 	}
 
 	/**
@@ -2435,24 +2653,247 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		return Observations.count(displayed(rowDocument(context, grid), Observations.list(grid, Observations.ROWS)), rowContaining);
 	}
 
+	/**
+	 * Filters a column of a list, or clears the column's filter, as a browser's column filter does: the filter is kept
+	 * with the list's other column filters (all of which must match) and applies to every later read of the list
+	 * ({@code <testGridRows/>}, {@code <listGridZoom/>}, {@code <listGridSelect/>}, {@code <captureCell/>}) until it is
+	 * cleared. The value is the column's display text, turned into the column's typed value as a browser reads it (see
+	 * {@link #filterTerms}). The list is read once with the filter, as a browser fetches it, so a filter the list cannot
+	 * take fails this step, with the engine's reason.
+	 *
+	 * @param filter the step; never {@code null}
+	 */
 	@Override
 	public void executeListGridFilter(@Nonnull ListGridFilter filter) {
-		throw notYetSupported(filter);
+		EngineContext context = context(filter);
+		String column = filter.getColumn();
+		ListRead read = listRead(context, filter, filter.getModuleName(), filter.getQueryName(), filter.getDocumentName(), filter.getModelName());
+		String value = filter.getValue();
+		List<Map<String, Object>> terms = (value == null) ?
+											null :
+											filterTerms(read.document(), column, filter.getEffectiveOperator(), substituteTokens(value));
+		String identifier = filter.getIdentifier(context);
+		applyCriteria(context, identifier, read, context.criteria(identifier).withFilter(column, terms));
 	}
 
+	/**
+	 * Clears every column filter of a list, as a browser's clear does; the sort stays. The list is read once without
+	 * them, as a browser fetches it.
+	 *
+	 * @param clear the step; never {@code null}
+	 */
 	@Override
 	public void executeListGridClearFilter(@Nonnull ListGridClearFilter clear) {
-		throw notYetSupported(clear);
+		EngineContext context = context(clear);
+		ListRead read = listRead(context, clear, clear.getModuleName(), clear.getQueryName(), clear.getDocumentName(), clear.getModelName());
+		String identifier = clear.getIdentifier(context);
+		applyCriteria(context, identifier, read, context.criteria(identifier).withoutFilters());
 	}
 
+	/**
+	 * Sorts a list by a column alone, as a click on a browser's column title does; the filters stay. The list is read
+	 * once in that order, so a column the list cannot sort by fails this step, with the engine's reason.
+	 *
+	 * @param sort the step; never {@code null}
+	 */
 	@Override
 	public void executeListGridSort(@Nonnull ListGridSort sort) {
-		throw notYetSupported(sort);
+		EngineContext context = context(sort);
+		ListRead read = listRead(context, sort, sort.getModuleName(), sort.getQueryName(), sort.getDocumentName(), sort.getModelName());
+		Map<String, Object> term = new LinkedHashMap<>();
+		term.put(Observations.BINDING, sort.getColumn());
+		term.put(DIRECTION, Boolean.TRUE.equals(sort.getDescending()) ? SortDirection.descending.name() : SortDirection.ascending.name());
+		String identifier = sort.getIdentifier(context);
+		applyCriteria(context, identifier, read, context.criteria(identifier).withSort(term));
 	}
 
+	/**
+	 * Presses a list grid's tool. Refresh reads the list again, with its filter and sort, as SmartClient's Refresh
+	 * fetches it: the engine reads the list afresh at every step, so the read only checks the list is there. Clear
+	 * selection on a list view changes nothing on the server, so it too only checks the list is there; on a list grid of
+	 * an edit view, SmartClient's Deselect clears the grid's selected id binding and runs its selected handlers, which
+	 * the engine's {@code select} cannot do (it selects a row), so the step is not supported.
+	 *
+	 * @param tool the step; never {@code null}
+	 * @throws NotYetSupportedException for clear selection on a list grid of an edit view
+	 */
 	@Override
 	public void executeListGridTool(@Nonnull ListGridTool tool) {
-		throw notYetSupported(tool);
+		EngineContext context = context(tool);
+		if ((tool.getTool() == ListGridTool.Tool.clearSelection) && (context.getViewType() != ViewType.list)) {
+			throw new NotYetSupportedException(NOT_YET_SUPPORTED + "listGridTool clearSelection on a list grid of an edit view: " +
+												"the engine's select cannot deselect, which clears the grid's selected id binding and runs its selected handlers");
+		}
+		ListRead read = listRead(context, tool, tool.getModuleName(), tool.getQueryName(), tool.getDocumentName(), tool.getModelName());
+		String identifier = tool.getIdentifier(context);
+		applyCriteria(context, identifier, read, context.criteria(identifier));
+	}
+
+	/**
+	 * Reads a list once with a filter and sort, as a browser fetches it when they change, and keeps them for every later
+	 * read of the list if the engine takes them. A refusal fails the step, unless the next step is a
+	 * {@code <testFailure/>}, which then checks it; the list's filter and sort are then as they were.
+	 *
+	 * @param context the step's context, which keeps the list's filter and sort; never {@code null}
+	 * @param identifier the list's identifier; never {@code null}
+	 * @param read the list's read, as it lists itself; never {@code null}
+	 * @param criteria the filter and sort; never {@code null}
+	 * @throws IllegalStateException if the engine refuses them and the next step is not a {@code <testFailure/>}
+	 */
+	private void applyCriteria(@Nonnull EngineContext context,
+								@Nonnull String identifier,
+								@Nonnull ListRead read,
+								@Nonnull EngineContext.ListCriteria criteria) {
+		ListRead filtered = read.with(criteria);
+		Map<String, Object> arguments = new LinkedHashMap<>(filtered.arguments());
+		arguments.put(filtered.startKey(), Integer.valueOf(0));
+		if (result(call(filtered.tool(), arguments)) != null) {
+			context.criteria(identifier, criteria);
+		}
+	}
+
+	/**
+	 * Builds the filter terms of a column filter, as the agent tools take them, from the value as a browser's list grid
+	 * reads it (docs/sail.md "Filtering lists"): for an option (an enumeration or a constant domain), the option whose
+	 * label, else whose code, is the text; for text, the text; for any other type, the column's typed value, read with
+	 * the attribute's converter ({@link DisplayText#toFilterJson}). A variant domain is filtered by its values'
+	 * descriptions ({@link #variantTerms}). A date time or timestamp column shown as a date is filtered by the whole local
+	 * day, as both browsers filter it ({@link DisplayText#showsOnlyTheDay}): equals is the day, less than before it and
+	 * greater than after it.
+	 *
+	 * @param document the list's driving document, or {@code null} for a list of a model
+	 * @param column the column's binding; never {@code null}
+	 * @param operator the operator; never {@code null}
+	 * @param text the value as written, with its tokens substituted; never {@code null}
+	 * @return the terms; never {@code null}
+	 * @throws NotYetSupportedException for a list of a model, whose columns' attributes are not known, and for not
+	 * 			equals on a column filtered by the day, which is two ranges and no value, and the tools' terms must all
+	 * 			match
+	 * @throws IllegalArgumentException if the text names no option, the converter refuses it, or a variant domain does
+	 * 			not take the operator
+	 */
+	private static @Nonnull List<Map<String, Object>> filterTerms(@Nullable Document document,
+																	@Nonnull String column,
+																	@Nonnull FilterOperator operator,
+																	@Nonnull String text) {
+		if (document == null) {
+			throw new NotYetSupportedException(NOT_YET_SUPPORTED + "listGridFilter on a list grid of a model, whose columns are not known");
+		}
+		Customer customer = customer();
+		TargetMetaData target = BindUtil.getMetaDataForBinding(customer, customer.getModule(document.getOwningModuleName()), document, column);
+		Attribute attribute = target.getAttribute();
+		// the operators are named as the tools name them
+		String op = operator.name();
+		if (attribute == null) {
+			// an implicit attribute holds text
+			return List.of(filterTerm(column, op, text));
+		}
+		DomainType domainType = attribute.getDomainType();
+		if (domainType == DomainType.variant) {
+			return variantTerms(Objects.requireNonNull(target.getDocument()), attribute, column, operator, text);
+		}
+		Object value;
+		if (domainType == DomainType.constant) {
+			DocumentImpl owner = (DocumentImpl) Objects.requireNonNull(target.getDocument());
+			value = DisplayText.optionCode(owner.getDomainValues((CustomerImpl) customer, DomainType.constant, attribute, null, true), column, text);
+		}
+		else if (isText(attribute.getAttributeType())) {
+			value = text;
+		}
+		else {
+			value = Objects.requireNonNull(DisplayText.toFilterJson(customer, attribute, column, text));
+		}
+		if (! DisplayText.showsOnlyTheDay(customer, attribute)) {
+			return List.of(filterTerm(column, op, value));
+		}
+		List<String> day = DisplayText.day((String) Objects.requireNonNull(value));
+		return switch (operator) {
+			case equals -> List.of(filterTerm(column, GREATER_THAN_OR_EQUAL_TO, day.get(0)), filterTerm(column, FilterOperator.lessThan.name(), day.get(1)));
+			case lessThan -> List.of(filterTerm(column, op, day.get(0)));
+			case greaterThan -> List.of(filterTerm(column, GREATER_THAN_OR_EQUAL_TO, day.get(1)));
+			// not equals is outside the day or no value, which ANDed terms cannot say; contains and starts with are refused
+			default -> throw new NotYetSupportedException(NOT_YET_SUPPORTED + "listGridFilter " + op + " on [" + column + "], a column filtered by the day");
+		};
+	}
+
+	/**
+	 * Indicates whether an attribute type holds text, which a list filter takes as it is written.
+	 *
+	 * @param type the type; never {@code null}
+	 * @return {@code true} for text, memo, markup, colour and id
+	 */
+	private static boolean isText(@Nonnull AttributeType type) {
+		return switch (type) {
+			case text, memo, markup, colour, id -> true;
+			default -> false;
+		};
+	}
+
+	/**
+	 * Builds the filter terms of a variant domain column, as both browsers filter one: the text is matched, ignoring
+	 * case, against the values' descriptions, and the row's code must be one of the (at most 100) codes whose description
+	 * contains it, for {@code contains}, or none of them, for {@code notEquals} (the PrimeFaces Vue list grid's Not
+	 * Contains, which also lists the rows with no value, as the tools' {@code notEquals} does), as SmartClientListServlet
+	 * finds them (ListModel.getTop100VariantDomainValueCodesFromDescriptionFilter). When no description contains the text,
+	 * {@code contains} lists no row (no value is both missing and present: the tools' {@code in} takes one value or more)
+	 * and {@code notEquals} every row.
+	 *
+	 * @param owner the document that holds the attribute; never {@code null}
+	 * @param attribute the column's attribute; never {@code null}
+	 * @param column the column's binding; never {@code null}
+	 * @param operator the operator; never {@code null}
+	 * @param text the text, as written, with its tokens substituted; never {@code null}
+	 * @return the terms; never {@code null}
+	 * @throws IllegalArgumentException for an operator other than {@code contains} and {@code notEquals}, which a
+	 * 			browser's variant domain filter does not offer
+	 */
+	private static @Nonnull List<Map<String, Object>> variantTerms(@Nonnull Document owner,
+																	@Nonnull Attribute attribute,
+																	@Nonnull String column,
+																	@Nonnull FilterOperator operator,
+																	@Nonnull String text) {
+		if ((operator != FilterOperator.contains) && (operator != FilterOperator.notEquals)) {
+			throw new IllegalArgumentException(String.format("[%s] is a variant domain, filtered by contains or notEquals on its descriptions, not %s",
+																column, operator));
+		}
+		AttributeType type = attribute.getAttributeType();
+		List<Object> codes = new ArrayList<>();
+		for (Object code : ListModel.getTop100VariantDomainValueCodesFromDescriptionFilter(owner, attribute, text)) {
+			// a text code and an association's bizId are as the tools take them
+			codes.add((code instanceof String) ? code : Objects.requireNonNull(AgentValues.encode(type, code)));
+		}
+		List<Map<String, Object>> result = new ArrayList<>();
+		if (operator == FilterOperator.notEquals) {
+			for (Object code : codes) {
+				result.add(filterTerm(column, operator.name(), code));
+			}
+		}
+		else if (codes.isEmpty()) {
+			result.add(filterTerm(column, NULL, null));
+			result.add(filterTerm(column, NOT_NULL, null));
+		}
+		else {
+			result.add(filterTerm(column, IN, codes));
+		}
+		return result;
+	}
+
+	/**
+	 * Builds one filter term, as the agent tools take it.
+	 *
+	 * @param column the column's binding; never {@code null}
+	 * @param op the operator's code; never {@code null}
+	 * @param value the value, as the agent tools take it, or {@code null} for an operator that takes none
+	 * @return a new term; never {@code null}
+	 */
+	private static @Nonnull Map<String, Object> filterTerm(@Nonnull String column, @Nonnull String op, @Nullable Object value) {
+		Map<String, Object> result = new LinkedHashMap<>();
+		result.put(Observations.BINDING, column);
+		result.put(OP, op);
+		if (value != null) {
+			result.put(Observations.VALUE, value);
+		}
+		return result;
 	}
 
 	/**

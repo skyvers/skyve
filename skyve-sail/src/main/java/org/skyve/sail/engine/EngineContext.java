@@ -1,5 +1,10 @@
 package org.skyve.sail.engine;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import org.skyve.impl.sail.execution.AutomationContext;
@@ -23,6 +28,9 @@ public final class EngineContext extends AutomationContext<GenerateListContext, 
 	private @Nullable Conversation conversation;
 	/** The frame's depth in its conversation: 0 for the root, 1 for the first zoom, and so on. */
 	private int depth;
+	/** The filter and sort the list grid steps have put on each list this context's view shows, by the list's
+	 * identifier (as {@code NavigateList.listGridIdentifier} names it); a list not here has neither. */
+	private final Map<String, ListCriteria> lists = new HashMap<>();
 
 	/**
 	 * Creates a context with no view, for {@code ContextualExecutor.newContext} to fill.
@@ -58,6 +66,26 @@ public final class EngineContext extends AutomationContext<GenerateListContext, 
 	void frame(@Nonnull Conversation framed, int frameDepth) {
 		conversation = framed;
 		depth = frameDepth;
+	}
+
+	/**
+	 * Returns the filter and sort the list grid steps have put on a list this context's view shows.
+	 *
+	 * @param identifier the list's identifier, as {@code NavigateList.listGridIdentifier} names it; never {@code null}
+	 * @return the criteria, {@link ListCriteria#NONE} for a list with neither; never {@code null}
+	 */
+	@Nonnull ListCriteria criteria(@Nonnull String identifier) {
+		return lists.getOrDefault(identifier, ListCriteria.NONE);
+	}
+
+	/**
+	 * Keeps the filter and sort of a list this context's view shows, for every later read of the list.
+	 *
+	 * @param identifier the list's identifier, as {@code NavigateList.listGridIdentifier} names it; never {@code null}
+	 * @param criteria the criteria; never {@code null}
+	 */
+	void criteria(@Nonnull String identifier, @Nonnull ListCriteria criteria) {
+		lists.put(identifier, criteria);
 	}
 
 	/**
@@ -130,6 +158,90 @@ public final class EngineContext extends AutomationContext<GenerateListContext, 
 		void observed(@Nonnull String answeredC, @Nonnull Map<String, Object> latest) {
 			c = answeredC;
 			observation = latest;
+		}
+	}
+
+	/**
+	 * The filter and sort of a list, as the agent tools take them: each filtered column's terms, in the order the
+	 * columns were first filtered (all of them must match, as a browser's column filters do), and the sort, which a
+	 * browser's click on a column title makes that column's alone.
+	 *
+	 * <p>Threading: immutable.
+	 *
+	 * @param filters each filtered column's terms, by its binding; never {@code null}
+	 * @param sort the sort term, or {@code null} for the list's own order
+	 */
+	record ListCriteria(@Nonnull Map<String, List<Map<String, Object>>> filters, @Nullable Map<String, Object> sort) {
+		/** A list with neither a filter nor a sort. */
+		static final ListCriteria NONE = new ListCriteria(Map.of(), null);
+
+		/**
+		 * Makes the criteria, keeping the filters' order.
+		 *
+		 * @param filters each filtered column's terms, by its binding; never {@code null}
+		 * @param sort the sort term, or {@code null}
+		 */
+		ListCriteria {
+			filters = Collections.unmodifiableMap(new LinkedHashMap<>(filters));
+		}
+
+		/**
+		 * Returns these criteria with a column's filter replaced, or cleared.
+		 *
+		 * @param column the column's binding; never {@code null}
+		 * @param terms the column's terms, or {@code null} to clear its filter
+		 * @return the new criteria; never {@code null}
+		 */
+		@Nonnull ListCriteria withFilter(@Nonnull String column, @Nullable List<Map<String, Object>> terms) {
+			Map<String, List<Map<String, Object>>> result = new LinkedHashMap<>(filters);
+			if (terms == null) {
+				result.remove(column);
+			}
+			else {
+				result.put(column, List.copyOf(terms));
+			}
+			return new ListCriteria(result, sort);
+		}
+
+		/**
+		 * Returns these criteria with no filter, and the same sort.
+		 *
+		 * @return the new criteria; never {@code null}
+		 */
+		@Nonnull ListCriteria withoutFilters() {
+			return new ListCriteria(Map.of(), sort);
+		}
+
+		/**
+		 * Returns these criteria with another sort, and the same filters.
+		 *
+		 * @param term the sort term; never {@code null}
+		 * @return the new criteria; never {@code null}
+		 */
+		@Nonnull ListCriteria withSort(@Nonnull Map<String, Object> term) {
+			return new ListCriteria(filters, Map.copyOf(term));
+		}
+
+		/**
+		 * Indicates whether the list is read as it lists itself: with no filter and no sort.
+		 *
+		 * @return {@code true} for neither a filter nor a sort
+		 */
+		boolean isEmpty() {
+			return filters.isEmpty() && (sort == null);
+		}
+
+		/**
+		 * Returns every column's filter terms, as the tools' {@code filter} argument takes them.
+		 *
+		 * @return a new list; never {@code null}
+		 */
+		@Nonnull List<Map<String, Object>> filterTerms() {
+			List<Map<String, Object>> result = new ArrayList<>();
+			for (List<Map<String, Object>> terms : filters.values()) {
+				result.addAll(terms);
+			}
+			return result;
 		}
 	}
 }
