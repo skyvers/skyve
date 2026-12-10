@@ -379,8 +379,8 @@ class SailEngineExecutorH2Test extends AbstractEngineSail {
 		EngineRun none = engineString("strategy", automation(TestStrategy.None, LOGIN, NEW_UPLOAD_FIXTURE, tab, rows));
 		EngineRun verify = engineString("strategy", automation(TestStrategy.Verify, LOGIN, NEW_UPLOAD_FIXTURE, tab, rows));
 		assertAll(() -> assertNull(none.failure(), none.table()),
-					() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED), outcomes(none), none.table()),
-					() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.NOT_SUPPORTED, Outcome.FAILED), outcomes(verify), verify.table()));
+					() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED), none.outcomes(), none.table()),
+					() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.NOT_SUPPORTED, Outcome.FAILED), verify.outcomes(), verify.table()));
 	}
 
 	@Test
