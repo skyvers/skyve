@@ -4416,6 +4416,153 @@ The interpreted executors ([How the Interpreted Executors Work](#how-the-interpr
 run the same SAIL without generating Java, with every op-code; prefer them for
 tests you keep.
 
+## Parity layer 2
+
+Parity layer 2 runs a SAIL script twice against one deployed server, once in
+a browser and once through the agent engine over `/mcp`, from the same data,
+and compares what each run **saved**, as the server's audit rows record it. A
+step the engine executor cannot do yet shows in the engine's step table; it
+fails layer 2 only if it changes what is saved. Layer 1 (the engine's own step
+checks, on H2) judges the steps.
+
+The ITs are in skyve-war's `src/test/java/sail/parity`, one per script:
+
+| IT | Script | What its saves cover |
+|---|---|---|
+| `ConvertersDatesParitySailIT` | `sail/kitchenSink/pf/pf-converters-dates.xml` | every date converter typed in fields and an inline grid row (PrimeFaces) |
+| `KitchenSinkScenarioParitySailIT` | `sail/kitchenSink/scenario/kitchensink-scenario.xml` | an insert in PrimeFaces and a delete in SmartClient, with a document number |
+| `AdminContactsParitySailIT` | `sail/admin/pf/02-contacts-communications.xml` | admin documents inserted, updated and deleted, uploads, generated data |
+
+Scripts that sign in as a user they make during the run (admin 03 and 11)
+are left out: the engine leg signs in with tokens issued before the run.
+
+### Running it
+
+Each IT is tagged `sail`, so it runs only with `-Psail`, or through surefire
+with an explicit `-Dtest`, against a disposable server with the `demo`
+customer (it has the audit interceptor; `bizhub` has not). It needs the
+server's database, which it reads directly:
+
+```bash
+mvn -pl skyve-war -am test -Dtest=ConvertersDatesParitySailIT \
+	-Dsurefire.failIfNoSpecifiedTests=false -Dsurefire.rerunFailingTestsCount=0 -DforkCount=1 \
+	-Dsail.baseUrl=http://localhost:8180/skyve/ \
+	"-Dparity.jdbcUrl=jdbc:h2:file:<run>/content/skyve;IFEXISTS=TRUE;IGNORECASE=TRUE;AUTO_SERVER=TRUE"
+```
+
+| Setting | Default | |
+|---|---|---|
+| `parity.jdbcUrl` | none: the IT is skipped, saying why | the server's JDBC URL. The run-skyve server's H2 has `AUTO_SERVER=TRUE`, so the IT can read it while the server runs. |
+| `parity.jdbcUser`, `parity.jdbcPassword` | `sa`, `sa` | the database user |
+| `parity.customer` | `demo` | the customer the scripts run as; it must have the `RDBMSAuditInterceptor` |
+
+Do not set `sail.failureDir`, `sail.snapshotDir`, `sail.videoDir` or
+`sail.evidence` for a parity run: the token's page must never be recorded,
+and the IT refuses to start the token's scripts if a setting would keep
+evidence. A run takes about three minutes for the converters script, most of
+it the backup and the two restores.
+
+### What a run does
+
+1. Checks that the customer audits its writes.
+2. Backs up the data (`parity-backup.xml`, PrimeFaces: Data Maintenance, with
+   the content and the audit log, no redaction).
+3. **The browser leg**: runs the script through the SAIL harness, unchanged,
+   then reads the audit rows written after the newest row before it.
+4. Restores the backup (`parity-restore.xml`, SmartClient), so that the
+   engine leg starts from the same data and the same document numbers.
+5. Issues a one day write token for admin through the UI
+   (`parity-issue-token.xml`).
+6. **The engine leg**: runs the same script through `SailEngineExecutor` with
+   `McpAgentEndpoint`, so that every step is a call of `/mcp` as admin's agent,
+   under Verify, so that a step it cannot do does not stop the saves after
+   it; then reads its audit rows.
+7. Revokes the token through the UI (`parity-revoke-token.xml`), in a
+   `finally`, and checks that it answers 401.
+8. Restores the backup again and deletes it (`parity-delete-backup.xml`), in a
+   `finally`: the server is left as it was found.
+9. Normalises both legs' rows, compares them, writes the report to
+   `target/sail/parity/<script>.txt` (with the engine's step table), and fails
+   on any difference that the IT's table of known differences does not
+   accept, and on any engine row that the agent did not write.
+
+A leg that wrote no audit rows fails the run, as does a customer without the
+interceptor: a run never passes by comparing nothing.
+
+### What it compares
+
+The rows are aligned by operation, module and document (`I
+kitchensink.ConvertersFixture`), as a longest common subsequence, so that one
+row only a leg wrote does not shift every row after it. Each aligned pair is
+compared column by column (operation, module, document, user) and, in the
+detail JSON, bean by bean (the record is `the record`, a grid row
+`dateRows[0]`) and value by value. Each difference is one line of the report:
+
+```text
+browser #0 engine #0 I kitchensink.ConvertersFixture value dateRows[0].ddMmYyyy: browser "2026-05-06" engine "2026-05-07"
+browser only: browser #1 U kitchensink.ConvertersFixture U kitchensink.ConvertersFixture "SAIL dates mxhdbq6f a" by admin
+```
+
+An IT accepts a difference with an entry of its table, `KnownDifference(kind,
+reason, regex)`; the regex is found in the line. The kinds are **executor
+gap** (a step the executor cannot do yet, so the engine did not save what the
+browser did), **engine difference** (the engine saves something else than the
+renderers), **renderer difference** (a renderer saves something else than the
+engine and the other renderer) and **normalisation gap** (something that
+legitimately differs and is not normalised yet). An entry that accepts
+nothing is listed as "no longer met", so that the table can shrink as the
+executor improves; it does not fail the run.
+
+### The normalisation table
+
+`AuditNormaliser.Normalisation`, applied in this order:
+
+| Entry | What | Why, and what is done |
+|---|---|---|
+| `AUDIT_ROW` | the audit row's own `bizId` and `millis` | never the same in two legs; dropped |
+| `AGENT_COLUMNS` | `actedBy`, `actionName`, `conversationId` | filled for an agent's changes only; dropped (the IT checks that every engine row has `actedBy`) |
+| `RECORD_IDS` | every record id, in the columns and the detail | made afresh for each insert; each becomes `{id}` |
+| `RUN_TOKEN` | the run token in any text | each run has its own; an 8 character base-36 word whose time is within the leg (60 s slack) becomes `{run}` |
+| `BIZ_KEYS` | the record's `bizKey` and each bean's | computed from fields that are compared themselves, and may hold an id, a time or the run token; dropped |
+| `NOW_TIMES` | a date-time or timestamp within the leg | stamped at the save (a created time, a default of now); becomes `{now}`. A typed date-time is far from the run and stays |
+| `ROW_ORDER` | rows written in the same millisecond | one save writes its rows in the flush order; they are sorted by operation, document and values |
+
+Versions and optimistic locks are not in the audit detail, so there is
+nothing to normalise for them.
+
+### Token hygiene
+
+- The token exists only in memory, for the run: `TakeIssuedToken` reads it
+  from the Issue message, clears the page's messages and leaves the page at
+  once, and returns nothing, so it is never a script variable. The token's
+  scripts run in a scenario of their own that keeps no evidence.
+  `McpAgentEndpoint` holds it for the user and never logs it; its
+  `toString` and its refusals do not include it.
+- The token is named `SAIL parity <base-36 time>`, which the audit's `actedBy`
+  shows and the revoke finds it by.
+- The token is revoked in a `finally`, and the run checks that it then
+  answers 401. If the issue failed after the token was issued, the revoke
+  still runs.
+- After a run, a token found in `target/sail`, the surefire reports or the
+  server log is a bug: grep for `skyve_[A-Za-z0-9_-]{43}`.
+
+### The endpoint
+
+`org.skyve.sail.engine.McpAgentEndpoint` is the executor's `AgentEndpoint`
+over `/mcp`. It speaks revision 2026-07-28 (`server/discover` at sign in,
+`MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` headers, the revision in
+`_meta`) and declares form elicitation, so that a hold or a question comes
+back as `input_required` with an id. A hold is confirmed by retrying the call
+with `requestState` and an accepted `confirm` form; a question is answered (or
+declined) the same way with the `answer` form. A question's form carries
+only the buttons that go on, so the endpoint reads the whole question
+(`pendingQuestion`, with its aborts) with `observe`. A refusal becomes an
+answer with its code, message and detail; a JSON-RPC error (an unknown tool)
+throws. A `429` is retried after the server's `Retry-After`, three times.
+`signIn` selects the token registered for the user and password, refuses
+others with the engine's text ("The user name or password is not correct"),
+and answers `HTTP 401: ...` for a token the server refuses.
+
 ## Other Executors
 
 The `Executor` visitor (`org.skyve.metadata.sail.execution.Executor`) has

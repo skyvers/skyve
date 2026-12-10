@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!--
+	Parity layer 2 (ParityToken): issues the write token a parity run's engine leg signs in with, as admin in PrimeFaces,
+	as a person issues one. The token is shown once, in the Issue action's message: TakeIssuedToken reads it from the page
+	into memory and leaves the page at once, so that no later step, trace or evidence can hold it. ParityToken runs this
+	in a scenario of its own that keeps no evidence. The token's name, {var:parityTokenName}, is unique to the run, so that
+	parity-revoke-token.xml finds it.
+-->
+<automation uxui="tablet"
+			userAgentType="tablet"
+			testStrategy="Assert"
+			xsi:schemaLocation="http://www.skyve.org/xml/sail ../../../../main/java/schemas/sail.xsd"
+			xmlns="http://www.skyve.org/xml/sail"
+			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<description>Signs in as admin in PrimeFaces (tablet UX/UI) and issues a one day write token for the parity run's engine leg, which is read from the page into memory only.</description>
+	<before>
+		<login user="admin" password="admin" />
+		<testSuccess />
+	</before>
+	<interaction name="Issue the engine leg's agent token">
+		<description>Opens a new agent token, names it for the run, gives it one day and the write scope, issues it, and reads it from the message into memory.</description>
+		<method>
+			<navigateEdit module="admin" document="AgentToken" />
+			<dataEnter binding="name" value="{var:parityTokenName}" />
+			<dataEnter binding="days" value="1" />
+			<comment>The combo's first option is empty: 2 is the write scope</comment>
+			<dataEnter binding="scope" value="2" />
+			<testValue binding="scope" value="write" />
+			<action name="Issue" />
+			<call className="sail.parity.TakeIssuedToken" />
+		</method>
+	</interaction>
+	<after>
+		<logout />
+	</after>
+</automation>

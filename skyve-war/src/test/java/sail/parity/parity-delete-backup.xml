@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!--
+	Parity layer 2's bracket, last part (AbstractParitySail): deletes the backup parity-backup.xml made, after the last
+	restore, as the admin suite's 99-restore.xml deletes its own in SmartClient. The restore keeps the backups, so the
+	newest is still the parity run's.
+-->
+<automation uxui="desktop"
+			userAgentType="desktop"
+			testStrategy="Assert"
+			xsi:schemaLocation="http://www.skyve.org/xml/sail ../../../../main/java/schemas/sail.xsd"
+			xmlns="http://www.skyve.org/xml/sail"
+			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<description>Signs in as admin in SmartClient (desktop UX/UI) and deletes the backup made before the parity run, checking the Delete Backup button is disabled again.</description>
+	<before>
+		<login user="admin" password="admin" />
+		<testSuccess />
+		<switchMode />
+	</before>
+	<interaction name="Delete the backup made before the parity run">
+		<description>Selects the newest backup, the parity run's, and deletes it.</description>
+		<method>
+			<navigateEdit module="admin" document="DataMaintenance" />
+			<tabSelect path="Backup/Restore" />
+			<testGridRows module="admin" query="BackupsModel" minRows="1" />
+			<listGridSelect module="admin" query="BackupsModel" row="0" />
+			<action name="DeleteBackup" confirm="true" />
+			<testWidget action="DeleteBackup" enabled="false" />
+		</method>
+	</interaction>
+	<after>
+		<logout />
+	</after>
+</automation>

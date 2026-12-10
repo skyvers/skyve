@@ -2237,3 +2237,13 @@ the session nor counts a hit for `/mcp`.
 base (`InternalBaseH2Test`) installs it and configures the agent conversations cache
 (`UtilImpl.AGENT_CONVERSATION_CACHE`); elsewhere call `AgentServiceStaticSingleton.set(new DefaultAgentService())`,
 and set `UtilImpl.AGENT_CONVERSATION_CACHE` before the caches start if the test uses the conversation tools.
+
+#### Parity layer 2: a script in the browser and over `/mcp`, compared
+
+A SAIL script can now run through the agent engine against a deployed server: `org.skyve.sail.engine.McpAgentEndpoint`
+(in the `skyve-sail` jar) is the SAIL engine executor's endpoint over `/mcp`, with a token per user that the test
+registers. Skyve's parity ITs (`sail.parity.*ParitySailIT`, tagged `sail`) use it to run a script in a browser and
+then through the engine, from the same backed-up data, and compare what each run saved, as the audit rows show it,
+after normalising what legitimately differs (ids, the run token, business keys, times of the run, the agent's audit
+columns). They issue the token through the UI and revoke it in a `finally`. See "Parity layer 2" in `docs/sail.md`.
+Nothing changes for an application: the ITs and their helpers are in Skyve's own test tree.
