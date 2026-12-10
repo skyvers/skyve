@@ -4449,6 +4449,8 @@ The ITs are in skyve-war's `src/test/java/sail/parity`, one per script:
 
 Scripts that sign in as a user they make during the run (admin 03 and 11)
 are left out: the engine leg signs in with tokens issued before the run.
+Admin 08 is left out too: it is mostly uploads and tags, whose bytes and
+associations the audit does not show.
 
 ### Running it
 
@@ -4613,7 +4615,10 @@ and answers `HTTP 401: ...` for a token the server refuses.
 ## Other Executors
 
 The `Executor` visitor (`org.skyve.metadata.sail.execution.Executor`) has
-other implementations, which generate test code instead of driving a browser:
+other implementations besides the browser executors: the generators below,
+which write test code instead of driving a browser, and the agent engine
+executor ([The agent engine executor](#the-agent-engine-executor)), which runs
+a script through the agent tools with no browser.
 
 - skyve-ext `WebDriverExecutor`, with its skyve-web PrimeFaces subclass
   `PrimeFacesInlineWebDriverExecutor`, which the Control Panel uses
@@ -4683,11 +4688,11 @@ What each step does without a browser:
 | `navigateMenu` | A list or edit item the agent's menu offers (`describeSystem`'s lists and edits) pushes its list or opens a new record. An item the agent's menu does not offer fails, as does an edit item of a module `describeSystem` does not show (one with no document, query or default list the user can read), though `open` would open it. A tree, map, calendar or link item, or a group (which a browser only opens), is not supported. |
 | `testMenu` | Checks the agent's menu (`describeSystem`): the module, a list item by its title, groups and query, document or model, an edit item by its title, groups and document, and a group by whether an item in it is shown. As in a browser, a module or item the menu metadata does not have fails the step, even with `present="false"`. A tree, map, calendar or link item is not supported. |
 | `tabSelect` | Checks the agent view has the tab, as the automation's renderer finds it, and does nothing else: the engine shows every tab's fields at once. A `desktop` automation reads a `::` path, each title a tab's localised title, as SmartClient does; any other takes the path as one localised title, as PrimeFaces does. The engine does not observe a tab's state, so a tab a condition may stop the renderer selecting (disabled or hidden for SmartClient, hidden for PrimeFaces) is not supported. |
-| `testWidget` | A binding must be bound by a widget of the agent view, or the step fails as the browsers fail it ("is not in the view"). It is visible when the observation shows its field, grid or display widget, and enabled when its field is not disabled; a `secret` attribute's widget, or a kind the observation does not list (a zoom in), is not supported. An action is visible when the observation lists it and enabled when its entry is not `disabled` (the engine lists an action the view shows but disables with `disabled: true`, and leaves out one it hides), so `enabled="false"` needs it shown and disabled and `visible="false"` needs it not shown, as in a browser. A download, upload, BizPort, report or print action is never listed (the engine refuses to run one), so its state is not supported. A tab's state is not supported. |
+| `testWidget` | A binding must be bound by a widget of the agent view, or the step fails as the browsers fail it ("is not in the view"). It is visible when the observation shows its field, grid or display widget, and enabled when its field is not disabled; a `secret` attribute's widget, or a kind the observation does not list (a zoom in), is not supported. An action is visible when the observation lists it and enabled when its entry is not `disabled` (the engine lists an action the view shows but disables with `disabled: true`, and leaves out one it hides), so `enabled="false"` needs it shown and disabled and `visible="false"` needs it not shown, as in a browser. A download, upload, BizPort, report or print action is never listed (the engine refuses to run one), so its state is not supported. A tab must be on the agent view, and its state is not supported. Under the None strategy the step does nothing, a tab's included, as in a browser; so does `testGridRows`. |
 | `testMessage` | Checks the messages of the step before it (an error message matches `type="error"` or a fatal one, a `warn` one `type="warning"`), or the view's when that step made no call. |
 | `captureTitle`, `captureCell` | Keep the view's title, or a data grid's or a list's cell as the engine shows it (a list's as its filter and sort leave it; see the Engine executor details under list grids), through the step's pattern. A blank value fails, as in the browsers. |
 | `remove` | Removes the zoomed-in row. With `confirm="false"` it calls nothing and passes: both browsers ask before every Remove, so the step is the person declining. |
-| `call` | Runs a `SailCall` that does not need a browser with this executor. A call that extends `AbstractSailCall`, which refuses any executor but a browser's, is not supported; an `AssertionError` from a call is a failed check, a `TestAbortedException` skips the test as in the browser, and anything else fails the step. |
+| `call` | Runs a `SailCall` that does not need a browser with this executor. A call that extends `AbstractSailCall`, which refuses any executor but a browser's, is not supported, and is not run (its parameters are not checked either); an `AssertionError` from a call is a failed check, a `TestAbortedException` skips the test as in the browser, and anything else fails the step. |
 | `testDataEnter` | Fills the agent view with generated data (`TestDataEnterViewVisitor`, `DataBuilder`), as `dataEnter` steps. The values are random. |
 | `upload` | With `binding`, attaches the file (`attach`). With `action`, not supported. |
 

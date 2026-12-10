@@ -195,7 +195,7 @@ class ConversationEngineTest {
 		ConversationEngine.putDomainValues(few, List.of(new DomainValue("t", "Tom &amp; Jerry")));
 		assertAll(() -> assertEquals(ConversationEngine.MAX_OPTIONS, ((List<?>) truncated.get("options")).size()),
 					() -> assertEquals(Boolean.TRUE, truncated.get("optionsTruncated")),
-					() -> assertEquals(List.of(Map.of(AgentTools.CODE_KEY, "t", AgentTools.DESCRIPTION_KEY, "Tom & Jerry")), few.get("options")),
+					() -> assertEquals(List.of(Map.of(AgentToolNames.CODE_KEY, "t", AgentToolNames.DESCRIPTION_KEY, "Tom & Jerry")), few.get("options")),
 					() -> assertFalse(few.containsKey("optionsTruncated")),
 					() -> assertEquals(List.of(), optionsOf(List.of()), "a dynamic domain with no owning bean offers none"));
 	}
@@ -372,7 +372,7 @@ class ConversationEngineTest {
 	private static Object optionsOf(List<DomainValue> domainValues) {
 		Map<String, Object> result = new LinkedHashMap<>();
 		ConversationEngine.putDomainValues(result, domainValues);
-		return result.get(AgentTools.OPTIONS_KEY);
+		return result.get(AgentToolNames.OPTIONS_KEY);
 	}
 
 	/** Unbinds the thread's persistence, which has no public way to be unbound but committing it. */

@@ -27,7 +27,7 @@ import org.skyve.metadata.user.User;
 import org.skyve.metadata.user.UserAccess;
 
 /**
- * Tests what of {@value AgentTools#DESCRIBE_DOCUMENT} no document of the H2 tests' customer reaches, with mocked
+ * Tests what of {@value AgentToolNames#DESCRIBE_DOCUMENT} no document of the H2 tests' customer reaches, with mocked
  * metadata: a relation to a document the user cannot see does not name it, and a bizKey whose expression names a
  * {@code secret} attribute, at any step of a binding, or that cannot be checked, is left out.
  * {@code AgentDiscoveryH2Test} tests the tool through real metadata.

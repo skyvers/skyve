@@ -595,8 +595,8 @@ class AgentClientOnlyH2Test extends AbstractSkyveTest {
 			conversation = forced(checks, geometryMap + " changed", client.set(conversation, geometryMap, WKT));
 			conversation = flip(checks, conversation);
 			conversation = forced(checks, membership + " changed",
-									client.call(AgentTools.SET, args(conversation, AgentTools.BINDING_KEY, membership,
-																		AgentTools.MEMBERS_KEY, List.of(picked))));
+									client.call(AgentToolNames.SET, args(conversation, AgentToolNames.BINDING_KEY, membership,
+																		AgentToolNames.MEMBERS_KEY, List.of(picked))));
 
 			// the lookup's Edit and New: zoomed into and out of, the view's answer wipes what the handlers did
 			conversation = flip(checks, client.setOk(conversation, lookup, picked));
@@ -618,7 +618,7 @@ class AgentClientOnlyH2Test extends AbstractSkyveTest {
 			conversation = forced(checks, treeGrid + " selected", select(conversation, treeGrid, noded));
 			conversation = flip(checks, conversation);
 			conversation = forced(checks, dataGrid + " removed",
-									client.call(AgentTools.REMOVE, args(conversation, AgentTools.BINDING_KEY, dataGrid, AgentTools.ROW_KEY, row)));
+									client.call(AgentToolNames.REMOVE, args(conversation, AgentToolNames.BINDING_KEY, dataGrid, AgentToolNames.ROW_KEY, row)));
 		}
 		assertAll(checks);
 	}
@@ -634,10 +634,10 @@ class AgentClientOnlyH2Test extends AbstractSkyveTest {
 		Map<String, Object> before = ok(client.set(conversation, ConditionsFixture.numberPropertyName, Long.valueOf(3)));
 		String answered = client.setOk(c(before), ConditionsFixture.showPropertyName, Boolean.TRUE);
 		Map<String, Object> after = ok(client.set(answered, ConditionsFixture.numberPropertyName, Long.valueOf(4)));
-		assertAll(() -> assertEquals(List.of(entry(TARGET, Boolean.FALSE, null)), before.get(AgentTools.CLIENT_OVERRIDES_KEY)),
-					() -> assertEquals(Boolean.FALSE, field(before, TARGET).get(AgentTools.DISABLED_KEY)),
-					() -> assertEquals(List.of(entry(TARGET, Boolean.TRUE, null)), after.get(AgentTools.CLIENT_OVERRIDES_KEY)),
-					() -> assertEquals(Boolean.TRUE, field(after, TARGET).get(AgentTools.DISABLED_KEY)));
+		assertAll(() -> assertEquals(List.of(entry(TARGET, Boolean.FALSE, null)), before.get(AgentToolNames.CLIENT_OVERRIDES_KEY)),
+					() -> assertEquals(Boolean.FALSE, field(before, TARGET).get(AgentToolNames.DISABLED_KEY)),
+					() -> assertEquals(List.of(entry(TARGET, Boolean.TRUE, null)), after.get(AgentToolNames.CLIENT_OVERRIDES_KEY)),
+					() -> assertEquals(Boolean.TRUE, field(after, TARGET).get(AgentToolNames.DISABLED_KEY)));
 	}
 
 	/**
@@ -654,13 +654,13 @@ class AgentClientOnlyH2Test extends AbstractSkyveTest {
 		Map<String, Object> toggled = ok(client.set(c(two), CHOICE, "one"));
 		Map<String, Object> set = ok(client.set(c(toggled), "textField1", "x"));
 		Map<String, Object> again = ok(client.set(c(set), CHOICE, "two"));
-		assertAll(() -> assertEquals(List.of(entry(TARGET, Boolean.TRUE, Boolean.TRUE)), one.get(AgentTools.CLIENT_OVERRIDES_KEY)),
+		assertAll(() -> assertEquals(List.of(entry(TARGET, Boolean.TRUE, Boolean.TRUE)), one.get(AgentToolNames.CLIENT_OVERRIDES_KEY)),
 					() -> assertNull(field(one, TARGET), "hidden"),
 					() -> assertRefused(hidden, "invisible"),
-					() -> assertEquals(List.of(entry(TARGET, Boolean.FALSE, Boolean.FALSE)), two.get(AgentTools.CLIENT_OVERRIDES_KEY)),
-					() -> assertEquals(Boolean.FALSE, field(two, TARGET).get(AgentTools.DISABLED_KEY)),
-					() -> assertEquals(List.of(entry(TARGET, Boolean.FALSE, Boolean.FALSE)), set.get(AgentTools.CLIENT_OVERRIDES_KEY)),
-					() -> assertEquals(List.of(entry(TARGET, Boolean.TRUE, Boolean.TRUE)), again.get(AgentTools.CLIENT_OVERRIDES_KEY)));
+					() -> assertEquals(List.of(entry(TARGET, Boolean.FALSE, Boolean.FALSE)), two.get(AgentToolNames.CLIENT_OVERRIDES_KEY)),
+					() -> assertEquals(Boolean.FALSE, field(two, TARGET).get(AgentToolNames.DISABLED_KEY)),
+					() -> assertEquals(List.of(entry(TARGET, Boolean.FALSE, Boolean.FALSE)), set.get(AgentToolNames.CLIENT_OVERRIDES_KEY)),
+					() -> assertEquals(List.of(entry(TARGET, Boolean.TRUE, Boolean.TRUE)), again.get(AgentToolNames.CLIENT_OVERRIDES_KEY)));
 	}
 
 	/**
@@ -691,20 +691,20 @@ class AgentClientOnlyH2Test extends AbstractSkyveTest {
 			String lockRows = AgentGridFixture.lockRowsPropertyName;
 			String name = AgentGridFixture.namePropertyName;
 			Map<String, Object> marked = ok(client.set(client.conversation(GRID_FIXTURE), name, "Saved"));
-			Map<String, Object> saved = ok(client.call(AgentTools.SAVE, args(c(marked))));
+			Map<String, Object> saved = ok(client.call(AgentToolNames.SAVE, args(c(marked))));
 			String conversation = c(saved);
 			Map<String, Object> zoomed = ok(add(client.setOk(conversation, name, "Zoomed"), AgentGridFixture.rowsPropertyName));
-			Map<String, Object> removed = ok(client.call(AgentTools.REMOVE, args(c(zoomed))));
+			Map<String, Object> removed = ok(client.call(AgentToolNames.REMOVE, args(c(zoomed))));
 			String row = c(ok(zoomOut(client.setOk(c(ok(add(conversation, AgentGridFixture.rowsPropertyName))), "name", "Row"))));
 			Map<String, Object> grown = ok(client.observe(row));
 			Map<String, Object> remarked = ok(client.set(row, name, "Selected"));
 			Map<String, Object> selected = ok(select(c(remarked), AgentGridFixture.rowsPropertyName, rowId(grown, AgentGridFixture.rowsPropertyName)));
-			assertAll(() -> assertEquals(List.of(entry(lockRows, Boolean.TRUE, null)), marked.get(AgentTools.CLIENT_OVERRIDES_KEY)),
-						() -> assertFalse(saved.containsKey(AgentTools.CLIENT_OVERRIDES_KEY), "the save forgot it"),
-						() -> assertNull(zoomed.get(AgentTools.CLIENT_OVERRIDES_KEY), "the zoomed row has none"),
-						() -> assertNull(removed.get(AgentTools.CLIENT_OVERRIDES_KEY), "the zoom in forgot it"),
-						() -> assertEquals(List.of(entry(lockRows, Boolean.TRUE, null)), remarked.get(AgentTools.CLIENT_OVERRIDES_KEY)),
-						() -> assertNull(selected.get(AgentTools.CLIENT_OVERRIDES_KEY), "the select's server action forgot it"));
+			assertAll(() -> assertEquals(List.of(entry(lockRows, Boolean.TRUE, null)), marked.get(AgentToolNames.CLIENT_OVERRIDES_KEY)),
+						() -> assertFalse(saved.containsKey(AgentToolNames.CLIENT_OVERRIDES_KEY), "the save forgot it"),
+						() -> assertNull(zoomed.get(AgentToolNames.CLIENT_OVERRIDES_KEY), "the zoomed row has none"),
+						() -> assertNull(removed.get(AgentToolNames.CLIENT_OVERRIDES_KEY), "the zoom in forgot it"),
+						() -> assertEquals(List.of(entry(lockRows, Boolean.TRUE, null)), remarked.get(AgentToolNames.CLIENT_OVERRIDES_KEY)),
+						() -> assertNull(selected.get(AgentToolNames.CLIENT_OVERRIDES_KEY), "the select's server action forgot it"));
 		}
 		finally {
 			ProvidedRepositoryFactory.set(original);
@@ -726,17 +726,17 @@ class AgentClientOnlyH2Test extends AbstractSkyveTest {
 			String conversation = c(ok(client.set(client.conversation(CONDITIONS), CHOICE, "one")));
 			Map<String, Object> zoomed = ok(add(conversation, "dataGrid1"));
 			Map<String, Object> toggled = ok(client.set(c(zoomed), text, "t"));
-			Map<String, Object> removed = ok(client.call(AgentTools.REMOVE, args(c(toggled))));
+			Map<String, Object> removed = ok(client.call(AgentToolNames.REMOVE, args(c(toggled))));
 			Map<String, Object> again = ok(add(c(removed), "dataGrid1"));
 			Map<String, Object> retoggled = ok(client.set(c(again), text, "u"));
 			Map<String, Object> out = ok(zoomOut(c(retoggled)));
-			assertAll(() -> assertNull(zoomed.get(AgentTools.CLIENT_OVERRIDES_KEY), "nothing from below"),
-						() -> assertEquals(List.of(entry(flag, Boolean.TRUE, null)), toggled.get(AgentTools.CLIENT_OVERRIDES_KEY)),
-						() -> assertEquals(List.of(entry(TARGET, Boolean.FALSE, Boolean.FALSE)), removed.get(AgentTools.CLIENT_OVERRIDES_KEY),
+			assertAll(() -> assertNull(zoomed.get(AgentToolNames.CLIENT_OVERRIDES_KEY), "nothing from below"),
+						() -> assertEquals(List.of(entry(flag, Boolean.TRUE, null)), toggled.get(AgentToolNames.CLIENT_OVERRIDES_KEY)),
+						() -> assertEquals(List.of(entry(TARGET, Boolean.FALSE, Boolean.FALSE)), removed.get(AgentToolNames.CLIENT_OVERRIDES_KEY),
 											"only the removed handlers"),
-						() -> assertNull(again.get(AgentTools.CLIENT_OVERRIDES_KEY), "a new zoom starts with none"),
-						() -> assertEquals(List.of(entry(flag, Boolean.TRUE, null)), retoggled.get(AgentTools.CLIENT_OVERRIDES_KEY)),
-						() -> assertNull(out.get(AgentTools.CLIENT_OVERRIDES_KEY), "the zoom out forgot it"));
+						() -> assertNull(again.get(AgentToolNames.CLIENT_OVERRIDES_KEY), "a new zoom starts with none"),
+						() -> assertEquals(List.of(entry(flag, Boolean.TRUE, null)), retoggled.get(AgentToolNames.CLIENT_OVERRIDES_KEY)),
+						() -> assertNull(out.get(AgentToolNames.CLIENT_OVERRIDES_KEY), "the zoom out forgot it"));
 		}
 		finally {
 			ProvidedRepositoryFactory.set(original);
@@ -757,28 +757,28 @@ class AgentClientOnlyH2Test extends AbstractSkyveTest {
 			String name = AgentGridFixture.namePropertyName;
 			String categoryName = "Listed " + System.nanoTime();
 			String listed = category(categoryName, AgentFixtureCategory.Kind.travel, true, true).getBizId();
-			String conversation = c(ok(client.call(AgentTools.SAVE, args(client.setOk(client.conversation(GRID_FIXTURE), name, "Listing")))));
+			String conversation = c(ok(client.call(AgentToolNames.SAVE, args(client.setOk(client.conversation(GRID_FIXTURE), name, "Listing")))));
 			// the same value: the handler runs, and the record stays without unsaved changes
 			Map<String, Object> marked = ok(client.set(conversation, name, "Listing"));
 			Map<String, Object> opened = ok(zoomIn(c(marked), CATEGORIES, listed));
 			Map<String, Object> inner = ok(client.set(c(opened), AgentFixtureCategory.namePropertyName, categoryName));
 			Map<String, Object> created = ok(add(c(inner), CATEGORIES));
-			ok(client.call(AgentTools.CANCEL, args(c(created))));
+			ok(client.call(AgentToolNames.CANCEL, args(c(created))));
 			Map<String, Object> back = ok(client.observe(conversation));
-			ok(client.call(AgentTools.CANCEL, args(conversation)));
+			ok(client.call(AgentToolNames.CANCEL, args(conversation)));
 			Map<String, Object> below = ok(client.observe(conversation));
 
 			Map<String, Object> lockRows = entry(AgentGridFixture.lockRowsPropertyName, Boolean.TRUE, null);
 			Map<String, Object> taxable = entry(AgentFixtureCategory.taxablePropertyName, Boolean.TRUE, null);
-			assertAll(() -> assertEquals(List.of(lockRows), marked.get(AgentTools.CLIENT_OVERRIDES_KEY)),
-						() -> assertNull(opened.get(AgentTools.CLIENT_OVERRIDES_KEY), "nothing from below"),
-						() -> assertEquals(List.of(taxable), inner.get(AgentTools.CLIENT_OVERRIDES_KEY)),
-						() -> assertNull(created.get(AgentTools.CLIENT_OVERRIDES_KEY), "nothing from below"),
-						() -> assertEquals(AgentFixtureCategory.DOCUMENT_NAME, back.get(AgentTools.DOCUMENT_KEY)),
+			assertAll(() -> assertEquals(List.of(lockRows), marked.get(AgentToolNames.CLIENT_OVERRIDES_KEY)),
+						() -> assertNull(opened.get(AgentToolNames.CLIENT_OVERRIDES_KEY), "nothing from below"),
+						() -> assertEquals(List.of(taxable), inner.get(AgentToolNames.CLIENT_OVERRIDES_KEY)),
+						() -> assertNull(created.get(AgentToolNames.CLIENT_OVERRIDES_KEY), "nothing from below"),
+						() -> assertEquals(AgentFixtureCategory.DOCUMENT_NAME, back.get(AgentToolNames.DOCUMENT_KEY)),
 						() -> assertEquals(listed, back.get(Bean.DOCUMENT_ID)),
-						() -> assertEquals(List.of(taxable), back.get(AgentTools.CLIENT_OVERRIDES_KEY), "kept across the re-read"),
-						() -> assertEquals(GRID_FIXTURE, below.get(AgentTools.DOCUMENT_KEY)),
-						() -> assertEquals(List.of(lockRows), below.get(AgentTools.CLIENT_OVERRIDES_KEY), "kept, and nothing from above"));
+						() -> assertEquals(List.of(taxable), back.get(AgentToolNames.CLIENT_OVERRIDES_KEY), "kept across the re-read"),
+						() -> assertEquals(GRID_FIXTURE, below.get(AgentToolNames.DOCUMENT_KEY)),
+						() -> assertEquals(List.of(lockRows), below.get(AgentToolNames.CLIENT_OVERRIDES_KEY), "kept, and nothing from above"));
 		}
 		finally {
 			ProvidedRepositoryFactory.set(original);
@@ -802,11 +802,11 @@ class AgentClientOnlyH2Test extends AbstractSkyveTest {
 			Map<String, Object> detail = assertRefused(client.action(conversation, "AskOnce"), AgentRefusal.QUESTION_PENDING);
 			Map<String, Object> question = (Map<String, Object>) Objects.requireNonNull(detail.get(AgentRefusal.PENDING_QUESTION_KEY), detail.toString());
 			Map<String, Object> waiting = ok(client.observe(conversation));
-			Map<String, Object> answered = ok(client.answer(conversation, (String) question.get(AgentTools.ID_KEY), "OK"));
+			Map<String, Object> answered = ok(client.answer(conversation, (String) question.get(AgentToolNames.ID_KEY), "OK"));
 			List<Map<String, Object>> toggled = List.of(entry(DialogsFixture.actionTextPropertyName, Boolean.TRUE, null));
-			assertAll(() -> assertEquals(toggled, waiting.get(AgentTools.CLIENT_OVERRIDES_KEY), "the asking call kept nothing"),
+			assertAll(() -> assertEquals(toggled, waiting.get(AgentToolNames.CLIENT_OVERRIDES_KEY), "the asking call kept nothing"),
 						() -> assertEquals("Ask once answered OK", value(answered, DialogsFixture.outcomePropertyName)),
-						() -> assertNull(answered.get(AgentTools.CLIENT_OVERRIDES_KEY), "the replayed action's answer forgot it"));
+						() -> assertNull(answered.get(AgentToolNames.CLIENT_OVERRIDES_KEY), "the replayed action's answer forgot it"));
 		}
 		finally {
 			WebContainer.clear();
@@ -856,9 +856,9 @@ class AgentClientOnlyH2Test extends AbstractSkyveTest {
 			Map<String, Object> set = ok(client.set(c(shown), lockRows, Boolean.FALSE));
 			assertAll(() -> assertNull(field(opened, lockRows), "hidden by its condition"),
 						() -> assertRefused(before, "invisible"),
-						() -> assertEquals(List.of(entry(lockRows, null, Boolean.FALSE)), shown.get(AgentTools.CLIENT_OVERRIDES_KEY)),
+						() -> assertEquals(List.of(entry(lockRows, null, Boolean.FALSE)), shown.get(AgentToolNames.CLIENT_OVERRIDES_KEY)),
 						() -> assertEquals(Boolean.TRUE, value(shown, lockRows), "shown, with its value"),
-						() -> assertEquals(Boolean.TRUE, got.get(AgentTools.VALUE_KEY)),
+						() -> assertEquals(Boolean.TRUE, got.get(AgentToolNames.VALUE_KEY)),
 						() -> assertEquals(Boolean.FALSE, value(set, lockRows), "set"));
 		}
 		finally {
@@ -884,9 +884,9 @@ class AgentClientOnlyH2Test extends AbstractSkyveTest {
 			AgentAnswer after = client.set(c(shown), runHuman, Boolean.TRUE);
 			Map<String, Object> last = ok(client.observe(c(shown)));
 			assertAll(() -> assertRefused(before, "invisible"),
-						() -> assertEquals(List.of(entry(runHuman, null, Boolean.FALSE)), shown.get(AgentTools.CLIENT_OVERRIDES_KEY)),
+						() -> assertEquals(List.of(entry(runHuman, null, Boolean.FALSE)), shown.get(AgentToolNames.CLIENT_OVERRIDES_KEY)),
 						() -> assertRefused(after, AgentRefusal.ACTION_NOT_OFFERED),
-						() -> assertEquals(List.of(entry(runHuman, null, Boolean.FALSE)), last.get(AgentTools.CLIENT_OVERRIDES_KEY),
+						() -> assertEquals(List.of(entry(runHuman, null, Boolean.FALSE)), last.get(AgentToolNames.CLIENT_OVERRIDES_KEY),
 											"no server answer"),
 						() -> assertNull(value(last, runHuman), "the value is not kept"),
 						() -> assertEquals(Integer.valueOf(0), value(last, AgentGridFixture.selectedCountPropertyName), "Note Selection did not run"));
@@ -953,13 +953,13 @@ class AgentClientOnlyH2Test extends AbstractSkyveTest {
 		ProvidedRepository original = AgentFixtures.spyRepository();
 		try {
 			AgentFixtures.substituteView(c, KITCHEN_SINK, GRID_FIXTURE, LIVE_VIEW);
-			List<Map<String, Object>> values = List.of(Map.of(AgentTools.BINDING_KEY, AgentGridFixture.lockRowsPropertyName, AgentTools.VALUE_KEY, Boolean.TRUE),
-														Map.of(AgentTools.BINDING_KEY, AgentGridFixture.runHumanPropertyName, AgentTools.VALUE_KEY, Boolean.TRUE));
-			AgentAnswer plain = client.call(AgentTools.SET, args(client.conversation(GRID_FIXTURE), AgentTools.VALUES_KEY, values));
+			List<Map<String, Object>> values = List.of(Map.of(AgentToolNames.BINDING_KEY, AgentGridFixture.lockRowsPropertyName, AgentToolNames.VALUE_KEY, Boolean.TRUE),
+														Map.of(AgentToolNames.BINDING_KEY, AgentGridFixture.runHumanPropertyName, AgentToolNames.VALUE_KEY, Boolean.TRUE));
+			AgentAnswer plain = client.call(AgentToolNames.SET, args(client.conversation(GRID_FIXTURE), AgentToolNames.VALUES_KEY, values));
 			Map<String, Object> unrelated = ok(client.set(client.conversation(GRID_FIXTURE), AgentGridFixture.namePropertyName, "Unrelated"));
-			AgentAnswer overridden = client.call(AgentTools.SET, args(c(unrelated), AgentTools.VALUES_KEY, values));
+			AgentAnswer overridden = client.call(AgentToolNames.SET, args(c(unrelated), AgentToolNames.VALUES_KEY, values));
 			assertAll(() -> assertEquals(Integer.valueOf(1), value(ok(plain), AgentGridFixture.selectedCountPropertyName), "no override"),
-						() -> assertEquals(List.of(entry(AgentGridFixture.runNeverPropertyName, Boolean.FALSE, null)), unrelated.get(AgentTools.CLIENT_OVERRIDES_KEY)),
+						() -> assertEquals(List.of(entry(AgentGridFixture.runNeverPropertyName, Boolean.FALSE, null)), unrelated.get(AgentToolNames.CLIENT_OVERRIDES_KEY)),
 						() -> assertEquals(Integer.valueOf(1), value(ok(overridden), AgentGridFixture.selectedCountPropertyName), "an unrelated override"));
 		}
 		finally {
@@ -983,10 +983,10 @@ class AgentClientOnlyH2Test extends AbstractSkyveTest {
 			Map<String, Object> enabled = ok(client.set(conversation, AgentGridFixture.namePropertyName, "Enabled"));
 			Map<String, Object> ran = ok(client.set(c(enabled), runHuman, Boolean.TRUE));
 			assertAll(() -> assertRefused(before, "disabled"),
-						() -> assertEquals(List.of(entry(runHuman, Boolean.FALSE, null)), enabled.get(AgentTools.CLIENT_OVERRIDES_KEY)),
+						() -> assertEquals(List.of(entry(runHuman, Boolean.FALSE, null)), enabled.get(AgentToolNames.CLIENT_OVERRIDES_KEY)),
 						() -> assertEquals(Boolean.TRUE, value(ran, runHuman)),
 						() -> assertEquals(Integer.valueOf(1), value(ran, AgentGridFixture.selectedCountPropertyName), "Note Selection ran"),
-						() -> assertNull(ran.get(AgentTools.CLIENT_OVERRIDES_KEY), "its answer forgot the record"));
+						() -> assertNull(ran.get(AgentToolNames.CLIENT_OVERRIDES_KEY), "its answer forgot the record"));
 		}
 		finally {
 			ProvidedRepositoryFactory.set(original);
@@ -1008,13 +1008,13 @@ class AgentClientOnlyH2Test extends AbstractSkyveTest {
 			AgentAnswer row = client.set(c(zoomed), ConditionsFixtureRow.textPropertyName, "t");
 			String categoryName = "Snapshot " + System.nanoTime();
 			String listed = category(categoryName, AgentFixtureCategory.Kind.travel, true, true).getBizId();
-			String below = c(ok(client.call(AgentTools.SAVE, args(client.setOk(client.conversation(GRID_FIXTURE), AgentGridFixture.namePropertyName, "Snapshot")))));
+			String below = c(ok(client.call(AgentToolNames.SAVE, args(client.setOk(client.conversation(GRID_FIXTURE), AgentGridFixture.namePropertyName, "Snapshot")))));
 			Map<String, Object> opened = ok(zoomIn(below, CATEGORIES, listed));
 			AgentAnswer category = client.set(c(opened), AgentFixtureCategory.namePropertyName, categoryName);
 			assertAll(() -> assertEquals(List.of(entry(ConditionsFixtureRow.flagPropertyName, Boolean.TRUE, null)),
-											ok(row).get(AgentTools.CLIENT_OVERRIDES_KEY), "a new row"),
+											ok(row).get(AgentToolNames.CLIENT_OVERRIDES_KEY), "a new row"),
 						() -> assertEquals(List.of(entry(AgentFixtureCategory.taxablePropertyName, Boolean.FALSE, null)),
-											ok(category).get(AgentTools.CLIENT_OVERRIDES_KEY), "a saved category"));
+											ok(category).get(AgentToolNames.CLIENT_OVERRIDES_KEY), "a saved category"));
 		}
 		finally {
 			ProvidedRepositoryFactory.set(original);
@@ -1030,21 +1030,21 @@ class AgentClientOnlyH2Test extends AbstractSkyveTest {
 	void aServerActionInAMixedListIsStillHeldOrRefused() {
 		String conversation = client.setOk(client.setOk(client.conversation(GRID_FIXTURE), AgentGridFixture.namePropertyName, "Mixed"),
 											AgentGridFixture.lockRowsPropertyName, Boolean.TRUE);
-		Map<String, Object> setArgs = args(conversation, AgentTools.BINDING_KEY, AgentGridFixture.runHumanPropertyName,
-											AgentTools.VALUE_KEY, Boolean.TRUE);
-		AgentAnswer held = client.call(AgentTools.SET, setArgs);
+		Map<String, Object> setArgs = args(conversation, AgentToolNames.BINDING_KEY, AgentGridFixture.runHumanPropertyName,
+											AgentToolNames.VALUE_KEY, Boolean.TRUE);
+		AgentAnswer held = client.call(AgentToolNames.SET, setArgs);
 		AgentConfirmation asked = held.confirmation();
 		assertNotNull(asked, () -> held.code() + ": " + held.message());
-		Map<String, Object> confirmed = ok(client.confirm(asked.id(), AgentTools.SET, setArgs));
+		Map<String, Object> confirmed = ok(client.confirm(asked.id(), AgentToolNames.SET, setArgs));
 		AgentAnswer never = client.set(c(confirmed), AgentGridFixture.runNeverPropertyName, Boolean.TRUE);
 		Map<String, Object> last = ok(client.observe(c(confirmed)));
 		assertAll(() -> assertRefused(held, AgentRefusal.HUMAN_CONFIRMATION_REQUIRED),
 					() -> assertEquals(Integer.valueOf(1), value(confirmed, AgentGridFixture.humanCountPropertyName)),
-					() -> assertNull(confirmed.get(AgentTools.CLIENT_OVERRIDES_KEY), "the answer forgot the setDisabled"),
-					() -> assertEquals(Boolean.FALSE, field(confirmed, AgentGridFixture.lockRowsPropertyName).get(AgentTools.DISABLED_KEY)),
+					() -> assertNull(confirmed.get(AgentToolNames.CLIENT_OVERRIDES_KEY), "the answer forgot the setDisabled"),
+					() -> assertEquals(Boolean.FALSE, field(confirmed, AgentGridFixture.lockRowsPropertyName).get(AgentToolNames.DISABLED_KEY)),
 					() -> assertRefused(never, AgentRefusal.NOT_FOR_AGENTS),
 					() -> assertEquals(Integer.valueOf(0), value(last, AgentGridFixture.neverCountPropertyName)),
-					() -> assertNull(last.get(AgentTools.CLIENT_OVERRIDES_KEY), "nothing ran"));
+					() -> assertNull(last.get(AgentToolNames.CLIENT_OVERRIDES_KEY), "nothing ran"));
 	}
 
 	// harness
@@ -1064,13 +1064,13 @@ class AgentClientOnlyH2Test extends AbstractSkyveTest {
 		AgentAnswer before = client.set(conversation, lockRows, Boolean.TRUE);
 		Map<String, Object> enabled = ok(client.set(conversation, AgentGridFixture.namePropertyName, "Enabled " + System.nanoTime()));
 		Map<String, Object> set = ok(client.set(c(enabled), lockRows, Boolean.TRUE));
-		Map<String, Object> saved = ok(client.call(AgentTools.SAVE, args(c(set))));
+		Map<String, Object> saved = ok(client.call(AgentToolNames.SAVE, args(c(set))));
 		AbstractPersistence persistence = AbstractPersistence.get();
 		persistence.evictAllCached();
 		AgentGridFixture stored = persistence.retrieve(KITCHEN_SINK, GRID_FIXTURE, (String) saved.get(Bean.DOCUMENT_ID));
 		checks.add(() -> assertRefused(before, "disabled"));
-		checks.add(() -> assertEquals(List.of(entry(lockRows, Boolean.FALSE, null)), enabled.get(AgentTools.CLIENT_OVERRIDES_KEY), action));
-		checks.add(() -> assertEquals(Boolean.FALSE, field(enabled, lockRows).get(AgentTools.DISABLED_KEY), action + ": enabled"));
+		checks.add(() -> assertEquals(List.of(entry(lockRows, Boolean.FALSE, null)), enabled.get(AgentToolNames.CLIENT_OVERRIDES_KEY), action));
+		checks.add(() -> assertEquals(Boolean.FALSE, field(enabled, lockRows).get(AgentToolNames.DISABLED_KEY), action + ": enabled"));
 		checks.add(() -> assertEquals(Boolean.TRUE, value(set, lockRows), action + ": set"));
 		checks.add(() -> assertEquals(Boolean.TRUE, Objects.requireNonNull(stored, action).getLockRows(), action + ": stored"));
 	}
@@ -1085,7 +1085,7 @@ class AgentClientOnlyH2Test extends AbstractSkyveTest {
 		choiceOne = ! choiceOne;
 		String choice = choiceOne ? "one" : "two";
 		Map<String, Object> flipped = ok(client.set(conversation, CHOICE, choice));
-		checks.add(() -> assertEquals(List.of(entry(TARGET, Boolean.TRUE, Boolean.TRUE)), flipped.get(AgentTools.CLIENT_OVERRIDES_KEY),
+		checks.add(() -> assertEquals(List.of(entry(TARGET, Boolean.TRUE, Boolean.TRUE)), flipped.get(AgentToolNames.CLIENT_OVERRIDES_KEY),
 										"flipped by " + choice));
 		return c(flipped);
 	}
@@ -1097,7 +1097,7 @@ class AgentClientOnlyH2Test extends AbstractSkyveTest {
 	 */
 	private static String forced(List<Executable> checks, String handler, AgentAnswer answer) {
 		Map<String, Object> result = ok(answer);
-		checks.add(() -> assertEquals(List.of(entry(TARGET, Boolean.FALSE, Boolean.FALSE)), result.get(AgentTools.CLIENT_OVERRIDES_KEY), handler));
+		checks.add(() -> assertEquals(List.of(entry(TARGET, Boolean.FALSE, Boolean.FALSE)), result.get(AgentToolNames.CLIENT_OVERRIDES_KEY), handler));
 		return c(result);
 	}
 
@@ -1116,53 +1116,53 @@ class AgentClientOnlyH2Test extends AbstractSkyveTest {
 	 * @return the conversation
 	 */
 	private static String wiped(List<Executable> checks, String answer, Map<String, Object> observation) {
-		checks.add(() -> assertNull(observation.get(AgentTools.CLIENT_OVERRIDES_KEY), answer + " forgets the record"));
+		checks.add(() -> assertNull(observation.get(AgentToolNames.CLIENT_OVERRIDES_KEY), answer + " forgets the record"));
 		return c(observation);
 	}
 
 	/** Builds a record entry as the observation lists it, leaving out a state the record does not hold. */
 	private static Map<String, Object> entry(String binding, Boolean disabled, Boolean invisible) {
 		Map<String, Object> result = new LinkedHashMap<>();
-		result.put(AgentTools.BINDING_KEY, binding);
+		result.put(AgentToolNames.BINDING_KEY, binding);
 		if (disabled != null) {
-			result.put(AgentTools.DISABLED_KEY, disabled);
+			result.put(AgentToolNames.DISABLED_KEY, disabled);
 		}
 		if (invisible != null) {
-			result.put(AgentTools.INVISIBLE_KEY, invisible);
+			result.put(AgentToolNames.INVISIBLE_KEY, invisible);
 		}
 		return result;
 	}
 
 	/** Adds a row through a grid or a lookup. */
 	private AgentAnswer add(String conversation, String binding) {
-		return client.call(AgentTools.ADD, args(conversation, AgentTools.BINDING_KEY, binding));
+		return client.call(AgentToolNames.ADD, args(conversation, AgentToolNames.BINDING_KEY, binding));
 	}
 
 	/** Zooms into a grid's row, or a lookup's record with no row. */
 	private AgentAnswer zoomIn(String conversation, String binding, String row) {
-		Map<String, Object> arguments = args(conversation, AgentTools.BINDING_KEY, binding);
+		Map<String, Object> arguments = args(conversation, AgentToolNames.BINDING_KEY, binding);
 		if (row != null) {
-			arguments.put(AgentTools.ROW_KEY, row);
+			arguments.put(AgentToolNames.ROW_KEY, row);
 		}
-		return client.call(AgentTools.ZOOM_IN, arguments);
+		return client.call(AgentToolNames.ZOOM_IN, arguments);
 	}
 
 	/** Zooms out. */
 	private AgentAnswer zoomOut(String conversation) {
-		return client.call(AgentTools.ZOOM_OUT, args(conversation));
+		return client.call(AgentToolNames.ZOOM_OUT, args(conversation));
 	}
 
 	/** Selects a grid's row. */
 	private AgentAnswer select(String conversation, String binding, String row) {
-		return client.call(AgentTools.SELECT, args(conversation, AgentTools.BINDING_KEY, binding, AgentTools.ROW_KEY, row));
+		return client.call(AgentToolNames.SELECT, args(conversation, AgentToolNames.BINDING_KEY, binding, AgentToolNames.ROW_KEY, row));
 	}
 
 	/** Returns the names of an observation's grids of a kind, in the view's order. */
 	private static List<String> gridNames(Map<String, Object> observation, String kind) {
 		List<String> result = new ArrayList<>();
-		for (Map<String, Object> grid : list(observation, AgentTools.GRIDS_KEY)) {
-			if (kind.equals(grid.get(AgentTools.KIND_KEY))) {
-				result.add((String) grid.get(AgentTools.NAME_KEY));
+		for (Map<String, Object> grid : list(observation, AgentToolNames.GRIDS_KEY)) {
+			if (kind.equals(grid.get(AgentToolNames.KIND_KEY))) {
+				result.add((String) grid.get(AgentToolNames.NAME_KEY));
 			}
 		}
 		return result;
@@ -1170,9 +1170,9 @@ class AgentClientOnlyH2Test extends AbstractSkyveTest {
 
 	/** Returns the bizId of the first row of an observation's grid, which it must show. */
 	private static String rowId(Map<String, Object> observation, String gridName) {
-		for (Map<String, Object> grid : list(observation, AgentTools.GRIDS_KEY)) {
-			if (gridName.equals(grid.get(AgentTools.NAME_KEY))) {
-				return (String) Objects.requireNonNull(list(grid, AgentTools.ROWS_KEY).get(0).get(Bean.DOCUMENT_ID));
+		for (Map<String, Object> grid : list(observation, AgentToolNames.GRIDS_KEY)) {
+			if (gridName.equals(grid.get(AgentToolNames.NAME_KEY))) {
+				return (String) Objects.requireNonNull(list(grid, AgentToolNames.ROWS_KEY).get(0).get(Bean.DOCUMENT_ID));
 			}
 		}
 		throw new AssertionError(gridName + " is not in " + observation);

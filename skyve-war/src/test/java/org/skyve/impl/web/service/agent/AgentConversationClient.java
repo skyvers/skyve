@@ -128,7 +128,7 @@ final class AgentConversationClient {
 
 	/** Opens a new kitchen sink document and returns its conversation. */
 	String conversation(String documentName) {
-		return c(ok(call(AgentTools.OPEN, open(documentName))));
+		return c(ok(call(AgentToolNames.OPEN, open(documentName))));
 	}
 
 	/** Builds the arguments of an open of a new kitchen sink document. */
@@ -139,8 +139,8 @@ final class AgentConversationClient {
 	/** Builds the arguments of an open. */
 	static Map<String, Object> open(String moduleName, String documentName, String bizId) {
 		Map<String, Object> result = new LinkedHashMap<>();
-		result.put(AgentTools.MODULE_KEY, moduleName);
-		result.put(AgentTools.DOCUMENT_KEY, documentName);
+		result.put(AgentToolNames.MODULE_KEY, moduleName);
+		result.put(AgentToolNames.DOCUMENT_KEY, documentName);
 		if (bizId != null) {
 			result.put(Bean.DOCUMENT_ID, bizId);
 		}
@@ -150,7 +150,7 @@ final class AgentConversationClient {
 	/** Builds the arguments of a call on a conversation, with name and value pairs. */
 	static Map<String, Object> args(String c, Object... nameValues) {
 		Map<String, Object> result = new LinkedHashMap<>();
-		result.put(AgentTools.CONVERSATION_KEY, c);
+		result.put(AgentToolNames.CONVERSATION_KEY, c);
 		for (int i = 0; i < nameValues.length; i += 2) {
 			result.put((String) nameValues[i], nameValues[i + 1]);
 		}
@@ -159,39 +159,39 @@ final class AgentConversationClient {
 
 	/** Opens a document. */
 	AgentAnswer open(Map<String, Object> arguments) {
-		return call(AgentTools.OPEN, arguments);
+		return call(AgentToolNames.OPEN, arguments);
 	}
 
 	/** Observes a conversation. */
 	AgentAnswer observe(String c) {
-		return call(AgentTools.OBSERVE, args(c));
+		return call(AgentToolNames.OBSERVE, args(c));
 	}
 
 	/** Sets a binding. */
 	AgentAnswer set(String c, String binding, Object value) {
-		return call(AgentTools.SET, args(c, AgentTools.BINDING_KEY, binding, AgentTools.VALUE_KEY, value));
+		return call(AgentToolNames.SET, args(c, AgentToolNames.BINDING_KEY, binding, AgentToolNames.VALUE_KEY, value));
 	}
 
 	/** Reads a binding. */
 	AgentAnswer get(String c, String binding) {
-		return call(AgentTools.GET, args(c, AgentTools.BINDING_KEY, binding));
+		return call(AgentToolNames.GET, args(c, AgentToolNames.BINDING_KEY, binding));
 	}
 
 	/** Runs an action, unconfirmed. */
 	AgentAnswer action(String c, String name) {
-		return call(AgentTools.ACTION, args(c, AgentTools.NAME_KEY, name));
+		return call(AgentToolNames.ACTION, args(c, AgentToolNames.NAME_KEY, name));
 	}
 
 	/** Attaches a file to a binding. */
 	AgentAnswer attach(String c, String binding, String fileName, String contentType, byte[] bytes) {
-		return call(AgentTools.ATTACH, args(c, AgentTools.BINDING_KEY, binding, AgentContent.FILE_NAME_KEY, fileName,
+		return call(AgentToolNames.ATTACH, args(c, AgentToolNames.BINDING_KEY, binding, AgentContent.FILE_NAME_KEY, fileName,
 												AgentContent.CONTENT_TYPE_KEY, contentType,
-												AgentTools.BASE64_KEY, Base64.getEncoder().encodeToString(bytes)));
+												AgentToolNames.BASE64_KEY, Base64.getEncoder().encodeToString(bytes)));
 	}
 
 	/** Downloads a binding's file. */
 	AgentAnswer download(String c, String binding) {
-		return call(AgentTools.DOWNLOAD, args(c, AgentTools.BINDING_KEY, binding));
+		return call(AgentToolNames.DOWNLOAD, args(c, AgentToolNames.BINDING_KEY, binding));
 	}
 
 	/** Sets a binding, which must succeed, and returns the conversation. */
@@ -216,7 +216,7 @@ final class AgentConversationClient {
 	 * Confirms a held delete as the agent, as the transport does once the person said yes.
 	 */
 	AgentAnswer confirm(String id, Map<String, Object> arguments) {
-		return confirm(id, AgentTools.DELETE, arguments);
+		return confirm(id, AgentToolNames.DELETE, arguments);
 	}
 
 	/**
@@ -236,10 +236,10 @@ final class AgentConversationClient {
 	}
 
 	/**
-	 * Answers a conversation's pending question as the agent, through the {@value AgentTools#ANSWER} tool.
+	 * Answers a conversation's pending question as the agent, through the {@value AgentToolNames#ANSWER} tool.
 	 */
 	AgentAnswer answer(String c, String id, String code) {
-		return call(AgentTools.ANSWER, args(c, AgentTools.ID_KEY, id, AgentTools.CODE_KEY, code));
+		return call(AgentToolNames.ANSWER, args(c, AgentToolNames.ID_KEY, id, AgentToolNames.CODE_KEY, code));
 	}
 
 	/**
@@ -272,26 +272,26 @@ final class AgentConversationClient {
 		if (result.containsKey(AgentContent.DATA_KEY)) {
 			Map<String, Object> structured = new LinkedHashMap<>(result);
 			structured.remove(AgentContent.DATA_KEY);
-			AgentSchemas.assertValid(structured, Objects.requireNonNull(AgentTools.tool(AgentTools.DOWNLOAD)).outputSchema(), AgentTools.DOWNLOAD);
+			AgentSchemas.assertValid(structured, Objects.requireNonNull(AgentTools.tool(AgentToolNames.DOWNLOAD)).outputSchema(), AgentToolNames.DOWNLOAD);
 			return result;
 		}
-		if (result.containsKey(AgentTools.DELETED_KEY)) {
-			tool = AgentTools.DELETE;
+		if (result.containsKey(AgentToolNames.DELETED_KEY)) {
+			tool = AgentToolNames.DELETE;
 		}
-		else if (result.containsKey(AgentTools.CANCELLED_KEY)) {
-			tool = AgentTools.CANCEL;
+		else if (result.containsKey(AgentToolNames.CANCELLED_KEY)) {
+			tool = AgentToolNames.CANCEL;
 		}
-		else if (result.containsKey(AgentTools.SAVED_KEY)) {
-			tool = AgentTools.OK;
+		else if (result.containsKey(AgentToolNames.SAVED_KEY)) {
+			tool = AgentToolNames.OK;
 		}
-		else if (result.containsKey(AgentTools.ROWS_KEY)) {
-			tool = AgentTools.FIND;
+		else if (result.containsKey(AgentToolNames.ROWS_KEY)) {
+			tool = AgentToolNames.FIND;
 		}
-		else if (result.containsKey(AgentTools.VALUE_KEY)) {
-			tool = AgentTools.GET;
+		else if (result.containsKey(AgentToolNames.VALUE_KEY)) {
+			tool = AgentToolNames.GET;
 		}
 		else {
-			tool = AgentTools.OBSERVE;
+			tool = AgentToolNames.OBSERVE;
 		}
 		AgentSchemas.assertValid(result, Objects.requireNonNull(AgentTools.tool(tool), tool).outputSchema(), tool);
 		return result;
@@ -311,7 +311,7 @@ final class AgentConversationClient {
 
 	/** Returns an observation's conversation. */
 	static String c(Map<String, Object> observation) {
-		return (String) Objects.requireNonNull(observation.get(AgentTools.CONVERSATION_KEY), observation.toString());
+		return (String) Objects.requireNonNull(observation.get(AgentToolNames.CONVERSATION_KEY), observation.toString());
 	}
 
 	/** Returns the key that starts a conversation. */
@@ -329,7 +329,7 @@ final class AgentConversationClient {
 	static Map<String, Object> field(Map<String, Object> observation, String binding) {
 		for (Object field : (List<Object>) observation.get(FIELDS)) {
 			Map<String, Object> map = (Map<String, Object>) field;
-			if (binding.equals(map.get(AgentTools.BINDING_KEY))) {
+			if (binding.equals(map.get(AgentToolNames.BINDING_KEY))) {
 				return map;
 			}
 		}
@@ -340,14 +340,14 @@ final class AgentConversationClient {
 	static Object value(Map<String, Object> observation, String binding) {
 		Map<String, Object> field = field(observation, binding);
 		assertNotNull(field, binding + " in " + observation);
-		return field.get(AgentTools.VALUE_KEY);
+		return field.get(AgentToolNames.VALUE_KEY);
 	}
 
 	/** Returns the names of the actions an observation offers. */
 	static List<String> actions(Map<String, Object> observation) {
 		List<String> result = new ArrayList<>();
 		for (Map<String, Object> action : AgentFixtures.list(observation, ACTIONS)) {
-			result.add((String) action.get(AgentTools.NAME_KEY));
+			result.add((String) action.get(AgentToolNames.NAME_KEY));
 		}
 		return result;
 	}
@@ -355,7 +355,7 @@ final class AgentConversationClient {
 	/** Returns the action an observation offers with a name, or null if it does not offer it. */
 	static Map<String, Object> action(Map<String, Object> observation, String name) {
 		for (Map<String, Object> action : AgentFixtures.list(observation, ACTIONS)) {
-			if (name.equals(action.get(AgentTools.NAME_KEY))) {
+			if (name.equals(action.get(AgentToolNames.NAME_KEY))) {
 				return action;
 			}
 		}

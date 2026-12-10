@@ -93,7 +93,7 @@ import util.AbstractH2TestTruncate;
 /**
  * Tests that an agent can read nothing its user cannot, for users of four real roles. Every document and every list
  * of every module of the customer is asked for: a document the agent may describe is one the user can read in a
- * module the user can see, and is among those {@value AgentTools#DESCRIBE_SYSTEM} shows; every list the agent may
+ * module the user can see, and is among those {@value AgentToolNames#DESCRIBE_SYSTEM} shows; every list the agent may
  * query, the user can list in some UX/UI, and SmartClient's list servlet answers the user the same rows and the same
  * total, in the same order where the list's sort keys differ (the agent breaks their ties by bizId, the servlet does
  * not), each agent row's columns among the servlet row's with the same values. The lists the user's menu shows can all
@@ -105,7 +105,7 @@ class AgentParityH2Test extends AbstractH2TestTruncate {
 	/** The UX/UIs of the H2 tests' router, in which a list may be listed. */
 	private static final List<String> UX_UIS = List.of(UxUi.DESKTOP_NAME, "external", "tablet", "phone");
 	/** As many rows as the query tool answers at once. */
-	private static final int ROWS = AgentTools.MAX_QUERY_LIMIT;
+	private static final int ROWS = AgentToolNames.MAX_QUERY_LIMIT;
 
 	private static final ObjectMapper JSON = new ObjectMapper();
 	/** The customer whose rows no user of the H2 tests' customer may read. */
@@ -235,7 +235,7 @@ class AgentParityH2Test extends AbstractH2TestTruncate {
 		User user = principal.user();
 		Customer customer = user.getCustomer();
 		Set<String> moduleNames = user.getAccessibleModuleNames();
-		Map<String, Object> system = result(principal, AgentTools.DESCRIBE_SYSTEM, Map.of());
+		Map<String, Object> system = result(principal, AgentToolNames.DESCRIBE_SYSTEM, Map.of());
 		Set<String> shownDocuments = new LinkedHashSet<>();
 		Set<String> shownLists = new LinkedHashSet<>();
 		for (Map<String, Object> module : list(system, "modules")) {
@@ -259,7 +259,7 @@ class AgentParityH2Test extends AbstractH2TestTruncate {
 			for (String documentName : module.getDocumentRefs().keySet()) {
 				Document document = module.getDocument(customer, documentName);
 				String owningModuleName = document.getOwningModuleName();
-				AgentAnswer answer = ask(principal, AgentTools.DESCRIBE_DOCUMENT, Map.of("module", moduleName, "document", documentName));
+				AgentAnswer answer = ask(principal, AgentToolNames.DESCRIBE_DOCUMENT, Map.of("module", moduleName, "document", documentName));
 				String code = answer.code();
 				String name = owningModuleName + "." + documentName;
 				if (code == null) {
@@ -331,7 +331,7 @@ class AgentParityH2Test extends AbstractH2TestTruncate {
 		User user = principal.user();
 		String moduleName = module.getName();
 		String label = moduleName + "." + name;
-		AgentAnswer answer = ask(principal, AgentTools.QUERY, Map.of("module", moduleName, kind, name, "limit", Long.valueOf(ROWS)));
+		AgentAnswer answer = ask(principal, AgentToolNames.QUERY, Map.of("module", moduleName, kind, name, "limit", Long.valueOf(ROWS)));
 		String code = answer.code();
 		if (AgentRefusal.NOT_FOUND.equals(code)) {
 			return Outcome.NOT_FOUND;

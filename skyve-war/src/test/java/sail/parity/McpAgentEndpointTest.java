@@ -14,6 +14,8 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.URI;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
@@ -27,8 +29,20 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.skyve.agent.AgentAnswer;
+import org.skyve.sail.engine.AgentEndpoint;
 import org.skyve.sail.engine.McpAgentEndpoint;
 import org.skyve.util.JSON;
+import org.slf4j.ILoggerFactory;
+import org.slf4j.IMarkerFactory;
+import org.slf4j.LoggerFactory;
+import org.slf4j.Marker;
+import org.slf4j.event.Level;
+import org.slf4j.helpers.BasicMarkerFactory;
+import org.slf4j.helpers.LegacyAbstractLogger;
+import org.slf4j.helpers.MessageFormatter;
+import org.slf4j.helpers.NOPMDCAdapter;
+import org.slf4j.spi.MDCAdapter;
+import org.slf4j.spi.SLF4JServiceProvider;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
@@ -41,8 +55,10 @@ import jakarta.annotation.Nullable;
  * answers each request with the next canned response: a 429 fails at once with the server's reason and its
  * {@code Retry-After}, never waited out; a server without the revision, a body that is not JSON, a refused call, a hold
  * the server did not ask the person about, an input request of an unknown kind, a question that names no conversation or
- * whose conversation waits for another one, and an unreachable server each fail with the reason; an interrupted request
- * fails and keeps the interrupt. {@code McpAgentEndpointH2Test} tests the answers of the real servlet.
+ * whose conversation waits for another one, a refusal with no text block, and an unreachable server each fail with the
+ * reason; an interrupted request fails and keeps the interrupt; a hold and a question are logged by their tool only, never
+ * by the record they name; a URL that would send the token in clear over a network is refused.
+ * {@code McpAgentEndpointH2Test} tests the answers of the real servlet.
  */
 class McpAgentEndpointTest {
 	/** The token the canned server is sent: made up, never a real one. */
@@ -249,7 +265,7 @@ class McpAgentEndpointTest {
 
 	/**
 	 * A call the server refuses with a status, or answers with something other than a tool result, fails with the
-	 * reason; a refusal with no more than its code and message has no detail.
+	 * reason, a refusal with no text block included; a refusal with no more than its code and message has no detail.
 	 */
 	@Test
 	void aCallThatIsNotAToolResultFails() {
@@ -261,11 +277,13 @@ class McpAgentEndpointTest {
 		results("{\"resultType\":\"input_required\",\"requestState\":\"h1\",\"inputRequests\":{\"other\":{}}}",
 				"{\"isError\":true,\"content\":[{\"type\":\"text\",\"text\":\"{\\\"error\\\":{\\\"code\\\":\\\"humanConfirmationRequired\\\",\\\"message\\\":\\\"Delete it?\\\"}}\"}]}",
 				"{\"isError\":true,\"content\":[{\"type\":\"text\",\"text\":\"{\\\"error\\\":{\\\"code\\\":\\\"notFound\\\",\\\"message\\\":\\\"No such record\\\"}}\"}]}",
-				"[]");
+				"[]",
+				"{\"isError\":true,\"content\":[]}");
 		IllegalStateException unknown = assertThrows(IllegalStateException.class, () -> endpoint.call("save", IN_C1));
 		IllegalStateException unasked = assertThrows(IllegalStateException.class, () -> endpoint.call("delete", IN_C1));
 		AgentAnswer notFound = endpoint.call("edit", Map.of("m", "admin"));
 		IllegalStateException notAnObject = assertThrows(IllegalStateException.class, () -> endpoint.call("observe", IN_C1));
+		IllegalStateException noText = assertThrows(IllegalStateException.class, () -> endpoint.call("save", IN_C1));
 
 		assertAll(() -> assertEquals("The server refused observe: HTTP 403: The user may not use agents", refused.getMessage()),
 					() -> assertEquals("The server refused observe: HTTP 502: {gateway=down}", proxied.getMessage()),
@@ -274,7 +292,8 @@ class McpAgentEndpointTest {
 					() -> assertEquals("notFound", notFound.code()),
 					() -> assertEquals("No such record", notFound.message()),
 					() -> assertNull(notFound.detail()),
-					() -> assertEquals("Expected the result of observe to be a JSON object, but it is []", notAnObject.getMessage()));
+					() -> assertEquals("Expected the result of observe to be a JSON object, but it is []", notAnObject.getMessage()),
+					() -> assertEquals("Expected the refusal of save to have a text block, but its content is empty", noText.getMessage()));
 	}
 
 	/**
@@ -320,5 +339,216 @@ class McpAgentEndpointTest {
 
 		assertAll(() -> assertTrue(request.getMessage().startsWith("Interrupted sending server/discover"), request.getMessage()),
 					() -> assertTrue(requestKept));
+	}
+
+	/**
+	 * A hold and a question are logged by their tool only: the title of the person's form names the record (its business
+	 * key), and never reaches the log. The endpoint runs in a class loader of its own whose SLF4J records, as the test
+	 * JVM has no SLF4J provider to read.
+	 *
+	 * @throws Exception if the endpoint cannot be made in its own class loader
+	 */
+	@Test
+	@SuppressWarnings("unchecked") // the recorded messages are the provider's own list
+	void aHoldOrAQuestionIsLoggedByItsToolOnly() throws Exception {
+		// the test JVM's own SLF4J is bound before the property names the recording provider
+		LoggerFactory.getILoggerFactory();
+		String property = LoggerFactory.PROVIDER_PROPERTY_KEY;
+		String previous = System.getProperty(property);
+		System.setProperty(property, RecordingProvider.class.getName());
+		try (Recorded loader = new Recorded()) {
+			Class<?> type = loader.loadClass(McpAgentEndpoint.class.getName());
+			AgentEndpoint recorded = (AgentEndpoint) type.getConstructor(URI.class, String.class, Duration.class)
+															.newInstance(URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/mcp"),
+																			"demo",
+																			Duration.ofSeconds(10));
+			type.getMethod("register", String.class, String.class, String.class).invoke(recorded, "admin", "admin", TOKEN);
+			respond(new Canned(200, null, DISCOVERED));
+			assertNull(recorded.signIn("demo", "admin", "admin", null));
+			results("{\"resultType\":\"input_required\",\"requestState\":\"h1\",\"inputRequests\":{\"confirm\":{\"params\":" +
+						"{\"message\":\"Delete it?\",\"requestedSchema\":{\"properties\":{\"confirm\":{\"title\":\"Jane Citizen\"}}}}}}}",
+					"{\"resultType\":\"input_required\",\"requestState\":\"q1\",\"inputRequests\":{\"answer\":{}}}",
+					"{\"structuredContent\":{\"pendingQuestion\":{\"id\":\"q1\",\"title\":\"Jane Citizen\",\"message\":\"Go on?\",\"buttons\":[\"YES\"]}}}");
+			AgentAnswer held = recorded.call("delete", IN_C1);
+			AgentAnswer asked = recorded.call("execute", IN_C1);
+			((AutoCloseable) recorded).close();
+			List<String> messages = List.copyOf((List<String>) loader.loadClass(RecordingProvider.class.getName()).getField("MESSAGES").get(null));
+
+			assertAll(() -> assertEquals(AgentAnswer.HUMAN_CONFIRMATION_REQUIRED, held.code()),
+						() -> assertEquals(AgentAnswer.QUESTION_PENDING, asked.code()),
+						() -> assertTrue(messages.contains("MCP delete held for the person"), messages.toString()),
+						() -> assertTrue(messages.contains("MCP execute asked a question"), messages.toString()),
+						() -> assertTrue(messages.stream().noneMatch(message -> message.contains("Jane Citizen")), messages.toString()));
+		}
+		finally {
+			if (previous == null) {
+				System.clearProperty(property);
+			}
+			else {
+				System.setProperty(property, previous);
+			}
+		}
+	}
+
+	/**
+	 * A URL that would send the tokens in clear over a network is refused; https, and http to this machine, are taken.
+	 */
+	@Test
+	@SuppressWarnings("resource") // nothing is sent, and close only forgets the tokens
+	void aUrlThatSendsTheTokenInClearOverANetworkIsRefused() {
+		Duration timeout = Duration.ofSeconds(1);
+		IllegalArgumentException network = assertThrows(IllegalArgumentException.class,
+															() -> new McpAgentEndpoint(URI.create("http://skyve.example/mcp"), "demo", timeout));
+		IllegalArgumentException relative = assertThrows(IllegalArgumentException.class,
+															() -> new McpAgentEndpoint(URI.create("localhost:8750/skyve/mcp"), "demo", timeout));
+
+		assertAll(() -> assertEquals("The tokens would cross a network in clear to http://skyve.example/mcp: give an https URL, or an http one to localhost, 127.x.x.x or [::1]",
+										network.getMessage()),
+					() -> assertTrue(relative.getMessage().startsWith("The tokens would cross a network in clear"), relative.getMessage()),
+					() -> new McpAgentEndpoint(URI.create("https://skyve.example/mcp"), "demo", timeout).close(),
+					() -> new McpAgentEndpoint(URI.create("http://localhost:8750/skyve/mcp"), "demo", timeout).close(),
+					() -> new McpAgentEndpoint(URI.create("http://[::1]:8750/skyve/mcp"), "demo", timeout).close());
+	}
+
+	/**
+	 * Loads the endpoint, SLF4J and the recording provider afresh, and everything else from the test's class loader, so
+	 * that the endpoint's logger is bound to the recording provider.
+	 */
+	private static final class Recorded extends URLClassLoader {
+		/**
+		 * Loads from where the endpoint, SLF4J and this test are.
+		 */
+		Recorded() {
+			super(new URL[] {location(McpAgentEndpoint.class), location(LoggerFactory.class), location(McpAgentEndpointTest.class)},
+					McpAgentEndpointTest.class.getClassLoader());
+		}
+
+		/**
+		 * Returns where a class was loaded from.
+		 *
+		 * @param type the class; never {@code null}
+		 * @return its jar or folder; never {@code null}
+		 */
+		private static @Nonnull URL location(@Nonnull Class<?> type) {
+			return type.getProtectionDomain().getCodeSource().getLocation();
+		}
+
+		/**
+		 * Loads the endpoint, SLF4J and the recording provider itself, and delegates everything else.
+		 *
+		 * @param name the class's name; never {@code null}
+		 * @param resolve whether to link the class
+		 * @return the class; never {@code null}
+		 * @throws ClassNotFoundException if there is no such class
+		 */
+		@Override
+		protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+			if (! (name.startsWith("org.slf4j.") ||
+					name.startsWith(McpAgentEndpoint.class.getName()) ||
+					name.startsWith(McpAgentEndpointTest.class.getName() + "$Recording"))) {
+				return super.loadClass(name, resolve);
+			}
+			synchronized (getClassLoadingLock(name)) {
+				Class<?> result = findLoadedClass(name);
+				if (result == null) {
+					result = findClass(name);
+				}
+				if (resolve) {
+					resolveClass(result);
+				}
+				return result;
+			}
+		}
+	}
+
+	/**
+	 * An SLF4J provider whose loggers record each message, formatted, at every level.
+	 */
+	public static final class RecordingProvider implements SLF4JServiceProvider {
+		/** The messages logged, in order. */
+		public static final List<String> MESSAGES = new CopyOnWriteArrayList<>();
+
+		/** Makes the recording loggers. */
+		private final ILoggerFactory loggers = RecordingLogger::new;
+		/** Makes markers, which the loggers ignore. */
+		private final IMarkerFactory markers = new BasicMarkerFactory();
+		/** Keeps no diagnostic context. */
+		private final MDCAdapter mdc = new NOPMDCAdapter();
+
+		@Override
+		public ILoggerFactory getLoggerFactory() {
+			return loggers;
+		}
+
+		@Override
+		public IMarkerFactory getMarkerFactory() {
+			return markers;
+		}
+
+		@Override
+		public MDCAdapter getMDCAdapter() {
+			return mdc;
+		}
+
+		@Override
+		public String getRequestedApiVersion() {
+			return "2.0.99";
+		}
+
+		@Override
+		public void initialize() {
+			// nothing to set up
+		}
+	}
+
+	/**
+	 * A logger that records each message, formatted, in {@link RecordingProvider#MESSAGES}.
+	 */
+	static final class RecordingLogger extends LegacyAbstractLogger {
+		private static final long serialVersionUID = 1L;
+
+		/**
+		 * Names the logger.
+		 *
+		 * @param name the logger's name; never {@code null}
+		 */
+		RecordingLogger(@Nonnull String name) {
+			this.name = name;
+		}
+
+		@Override
+		public boolean isTraceEnabled() {
+			return true;
+		}
+
+		@Override
+		public boolean isDebugEnabled() {
+			return true;
+		}
+
+		@Override
+		public boolean isInfoEnabled() {
+			return true;
+		}
+
+		@Override
+		public boolean isWarnEnabled() {
+			return true;
+		}
+
+		@Override
+		public boolean isErrorEnabled() {
+			return true;
+		}
+
+		@Override
+		protected String getFullyQualifiedCallerName() {
+			return null;
+		}
+
+		@Override
+		protected void handleNormalizedLoggingCall(Level level, Marker marker, String pattern, Object[] arguments, Throwable throwable) {
+			RecordingProvider.MESSAGES.add(MessageFormatter.basicArrayFormat(pattern, arguments));
+		}
 	}
 }

@@ -51,7 +51,7 @@ class AgentDisabledActionsH2Test extends AbstractSkyveTest {
 	private static final String RUN_FROM_TAB_BUTTON = "RunFromTabButton";
 	private static final String RUN_SHARED = "RunShared";
 	private static final String DISABLED = Refusal.DISABLED.getCode();
-	private static final String DISABLED_KEY = AgentTools.DISABLED_KEY;
+	private static final String DISABLED_KEY = AgentToolNames.DISABLED_KEY;
 
 	private boolean originalAccessControl;
 	private boolean addedAgentRole;
@@ -103,8 +103,8 @@ class AgentDisabledActionsH2Test extends AbstractSkyveTest {
 			Map<String, Object> disabledEntry = action(disabled, RUN_FROM_TOOLBAR);
 			assertNotNull(enabledEntry, enabled.toString());
 			assertNotNull(disabledEntry, disabled.toString());
-			assertAll(() -> assertEquals(Map.of(AgentTools.NAME_KEY, RUN_FROM_TOOLBAR, AgentTools.LABEL_KEY, "Run From Toolbar"), enabledEntry),
-						() -> assertEquals(Map.of(AgentTools.NAME_KEY, RUN_FROM_TOOLBAR, AgentTools.LABEL_KEY, "Run From Toolbar", DISABLED_KEY, Boolean.TRUE),
+			assertAll(() -> assertEquals(Map.of(AgentToolNames.NAME_KEY, RUN_FROM_TOOLBAR, AgentToolNames.LABEL_KEY, "Run From Toolbar"), enabledEntry),
+						() -> assertEquals(Map.of(AgentToolNames.NAME_KEY, RUN_FROM_TOOLBAR, AgentToolNames.LABEL_KEY, "Run From Toolbar", DISABLED_KEY, Boolean.TRUE),
 											disabledEntry),
 						() -> assertRefused(refused, DISABLED),
 						() -> assertEquals("RunFromToolbar is disabled", refused.message()),
@@ -155,9 +155,9 @@ class AgentDisabledActionsH2Test extends AbstractSkyveTest {
 		Map<String, Object> opened = ok(client.observe(conversation));
 		client.setOk(conversation, ActionsFixture.disableSavePropertyName, Boolean.TRUE);
 		Map<String, Object> disabled = ok(client.set(conversation, ActionsFixture.disableDeletePropertyName, Boolean.TRUE));
-		AgentAnswer save = client.call(AgentTools.SAVE, args(conversation));
-		AgentAnswer okTool = client.call(AgentTools.OK, args(conversation));
-		AgentAnswer delete = client.call(AgentTools.DELETE, args(conversation, AgentTools.CONFIRMED_KEY, Boolean.TRUE));
+		AgentAnswer save = client.call(AgentToolNames.SAVE, args(conversation));
+		AgentAnswer okTool = client.call(AgentToolNames.OK, args(conversation));
+		AgentAnswer delete = client.call(AgentToolNames.DELETE, args(conversation, AgentToolNames.CONFIRMED_KEY, Boolean.TRUE));
 		Map<String, Object> after = ok(client.observe(conversation));
 
 		assertAll(() -> assertEquals(List.of(), disabledNames(opened)),
@@ -166,7 +166,7 @@ class AgentDisabledActionsH2Test extends AbstractSkyveTest {
 					() -> assertRefused(save, DISABLED),
 					() -> assertRefused(okTool, DISABLED),
 					() -> assertRefused(delete, DISABLED),
-					() -> assertEquals(Boolean.FALSE, after.get(AgentTools.PERSISTED_KEY), "not saved"));
+					() -> assertEquals(Boolean.FALSE, after.get(AgentToolNames.PERSISTED_KEY), "not saved"));
 	}
 
 	/**
@@ -203,7 +203,7 @@ class AgentDisabledActionsH2Test extends AbstractSkyveTest {
 	private static List<String> disabledNames(Map<String, Object> observation) {
 		return AgentFixtures.list(observation, AgentConversationClient.ACTIONS).stream()
 								.filter(entry -> Boolean.TRUE.equals(entry.get(DISABLED_KEY)))
-								.map(entry -> (String) entry.get(AgentTools.NAME_KEY))
+								.map(entry -> (String) entry.get(AgentToolNames.NAME_KEY))
 								.toList();
 	}
 }

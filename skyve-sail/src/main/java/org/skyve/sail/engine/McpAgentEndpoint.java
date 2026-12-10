@@ -18,6 +18,7 @@ import org.skyve.agent.AgentAnswer;
 import org.skyve.agent.AgentConfirmation;
 import org.skyve.agent.AgentQuestion;
 import org.skyve.impl.web.service.agent.AgentRefusal;
+import org.skyve.impl.web.service.agent.AgentToolNames;
 import org.skyve.util.JSON;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -64,10 +65,6 @@ public final class McpAgentEndpoint implements AgentEndpoint, AutoCloseable {
 	private static final String TOOLS_CALL = "tools/call";
 	/** The JSON-RPC method that asks the server's versions and capabilities. */
 	private static final String DISCOVER = "server/discover";
-	/** The tool that observes a conversation. */
-	private static final String OBSERVE = "observe";
-	/** The argument naming a call's conversation. */
-	private static final String CONVERSATION = "c";
 	/** The member of a result, and of a retry's parameters, holding the server's state for the retry. */
 	private static final String REQUEST_STATE = "requestState";
 	/** The member of a retry's parameters holding the answers to the server's input requests. */
@@ -99,7 +96,7 @@ public final class McpAgentEndpoint implements AgentEndpoint, AutoCloseable {
 	/** The status of an answer. */
 	private static final int OK = 200;
 
-	/** Logs the calls and their outcomes, never a token or a call's arguments. */
+	/** Logs the calls and their outcomes, never a token, a call's arguments, or the record a hold or a question names. */
 	private static final Logger LOGGER = LoggerFactory.getLogger(McpAgentEndpoint.class);
 
 	/**
@@ -150,15 +147,33 @@ public final class McpAgentEndpoint implements AgentEndpoint, AutoCloseable {
 	/**
 	 * Creates an endpoint with no user registered.
 	 *
-	 * @param url the server's {@code /mcp} URL, such as {@code http://localhost:8750/skyve/mcp}; never {@code null}
+	 * @param url the server's {@code /mcp} URL, such as {@code http://localhost:8750/skyve/mcp}: {@code https}, or
+	 * 			{@code http} to this machine only, as the tokens go in every request; never {@code null}
 	 * @param customerName the customer whose users the tokens are for, such as {@code demo}; never {@code null}
 	 * @param timeout how long a request may take; never {@code null}
+	 * @throws IllegalArgumentException if the URL is neither {@code https} nor {@code http} to this machine, so a token
+	 * 			would cross a network in clear
 	 */
 	public McpAgentEndpoint(@Nonnull URI url, @Nonnull String customerName, @Nonnull Duration timeout) {
+		String scheme = url.getScheme();
+		if ((! "https".equalsIgnoreCase(scheme)) && ((! "http".equalsIgnoreCase(scheme)) || (! isLoopback(url.getHost())))) {
+			throw new IllegalArgumentException("The tokens would cross a network in clear to " + url +
+												": give an https URL, or an http one to localhost, 127.x.x.x or [::1]");
+		}
 		this.url = url;
 		this.customerName = customerName;
 		this.timeout = timeout;
 		client = HttpClient.newBuilder().connectTimeout(timeout).build();
+	}
+
+	/**
+	 * Indicates whether a URL's host is this machine, by its name or address as written (a name is not looked up).
+	 *
+	 * @param host the host; {@code null} for none
+	 * @return {@code true} for {@code localhost}, an IPv4 loopback address and {@code [::1]}
+	 */
+	private static boolean isLoopback(@Nullable String host) {
+		return (host != null) && ("localhost".equalsIgnoreCase(host) || host.startsWith("127.") || "[::1]".equals(host));
 	}
 
 	/**
@@ -368,7 +383,8 @@ public final class McpAgentEndpoint implements AgentEndpoint, AutoCloseable {
 			Map<String, Object> form = map(map(confirmation, "the confirmation of " + tool).get(PARAMS), "the confirmation's form");
 			String message = (String) Objects.requireNonNull(form.get(MESSAGE), "the confirmation's message");
 			String title = fieldTitle(form, CONFIRM);
-			LOGGER.info("MCP {} held for the person: {}", tool, title);
+			// never the title, which names the record (its business key)
+			LOGGER.info("MCP {} held for the person", tool);
 			return new AgentAnswer(null,
 									AgentAnswer.HUMAN_CONFIRMATION_REQUIRED,
 									message,
@@ -395,7 +411,7 @@ public final class McpAgentEndpoint implements AgentEndpoint, AutoCloseable {
 		}
 		detail.put(AgentRefusal.PENDING_QUESTION_KEY, pending);
 		detail.put(AgentRefusal.ASKED_KEY, Boolean.TRUE);
-		LOGGER.info("MCP {} asked a question: {}", tool, title);
+		LOGGER.info("MCP {} asked a question", tool);
 		return new AgentAnswer(null, AgentAnswer.QUESTION_PENDING, questionMessage, detail, null, question);
 	}
 
@@ -414,22 +430,22 @@ public final class McpAgentEndpoint implements AgentEndpoint, AutoCloseable {
 													@Nonnull String tool,
 													@Nonnull Map<String, Object> arguments,
 													@Nonnull String id) {
-		Object conversation = arguments.get(CONVERSATION);
+		Object conversation = arguments.get(AgentToolNames.CONVERSATION_KEY);
 		if (conversation == null) {
 			throw new IllegalStateException(tool + " asked a question, but names no conversation to read it from");
 		}
 		Map<String, Object> observeArguments = new LinkedHashMap<>();
-		observeArguments.put(CONVERSATION, conversation);
+		observeArguments.put(AgentToolNames.CONVERSATION_KEY, conversation);
 		Map<String, Object> params = new LinkedHashMap<>();
-		params.put(NAME, OBSERVE);
+		params.put(NAME, AgentToolNames.OBSERVE);
 		params.put("arguments", observeArguments);
-		Response response = post(credential, TOOLS_CALL, params, OBSERVE);
+		Response response = post(credential, TOOLS_CALL, params, AgentToolNames.OBSERVE);
 		int status = response.status();
 		Map<String, Object> body = response.body();
 		if (status != OK) {
 			throw new IllegalStateException("The server refused to observe the question of " + tool + ": " + refusedRequest(status, body));
 		}
-		Map<String, Object> result = result(body, OBSERVE);
+		Map<String, Object> result = result(body, AgentToolNames.OBSERVE);
 		Map<String, Object> observation = map(result.get("structuredContent"), "the observation of the question of " + tool);
 		Map<String, Object> pending = map(observation.get(AgentRefusal.PENDING_QUESTION_KEY), "the pending question of " + tool);
 		if (! id.equals(pending.get("id"))) {
@@ -454,6 +470,9 @@ public final class McpAgentEndpoint implements AgentEndpoint, AutoCloseable {
 	 */
 	private static @Nonnull AgentAnswer refusal(@Nonnull String tool, @Nonnull Map<String, Object> result) {
 		List<?> content = (List<?>) Objects.requireNonNull(result.get("content"), "the content of the refusal of " + tool);
+		if (content.isEmpty()) {
+			throw new IllegalStateException("Expected the refusal of " + tool + " to have a text block, but its content is empty");
+		}
 		Map<String, Object> block = map(content.get(0), "the refusal's text block");
 		Map<String, Object> text = json((String) Objects.requireNonNull(block.get("text"), "the refusal's text"), "the refusal of " + tool);
 		Map<String, Object> error = map(text.get(ERROR), "the refusal's error");

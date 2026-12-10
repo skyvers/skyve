@@ -141,9 +141,9 @@ class AgentConversationStoreH2Test extends AbstractSkyveTest {
 	@Test
 	void cancelEndsAConversationWithoutSaving() {
 		String conversation = client.setOk(client.conversation(AgentFixture.DOCUMENT_NAME), AgentFixture.referencePropertyName, "R-1");
-		Map<String, Object> cancelled = ok(client.call(AgentTools.CANCEL, args(conversation)));
+		Map<String, Object> cancelled = ok(client.call(AgentToolNames.CANCEL, args(conversation)));
 		AgentAnswer ended = client.observe(conversation);
-		assertAll(() -> assertEquals(Map.of(AgentTools.CANCELLED_KEY, Boolean.TRUE), cancelled),
+		assertAll(() -> assertEquals(Map.of(AgentToolNames.CANCELLED_KEY, Boolean.TRUE), cancelled),
 					() -> assertRefused(ended, AgentRefusal.CONVERSATION_ENDED),
 					() -> assertNull(agentCache().get(key(conversation)), "out of the cache"),
 					() -> assertEquals(0, count(AgentFixture.MODULE_NAME, AgentFixture.DOCUMENT_NAME), "nothing saved"));
@@ -170,9 +170,9 @@ class AgentConversationStoreH2Test extends AbstractSkyveTest {
 		conversation = c(ok(client.action(conversation, "AskOnce")));
 		conversation = client.setOk(conversation, DialogsFixture.askOnSavePropertyName, Boolean.TRUE);
 		conversation = client.setOk(conversation, DialogsFixture.askOnDeletePropertyName, Boolean.TRUE);
-		conversation = c(ok(client.call(AgentTools.SAVE, args(conversation))));
-		Map<String, Object> arguments = args(conversation, AgentTools.CONFIRMED_KEY, Boolean.TRUE);
-		AgentAnswer held = client.call(AgentTools.DELETE, arguments);
+		conversation = c(ok(client.call(AgentToolNames.SAVE, args(conversation))));
+		Map<String, Object> arguments = args(conversation, AgentToolNames.CONFIRMED_KEY, Boolean.TRUE);
+		AgentAnswer held = client.call(AgentToolNames.DELETE, arguments);
 		Map<String, Object> deleted = ok(client.confirm(Objects.requireNonNull(held.confirmation()).id(), arguments));
 		AbstractPersistence own = AbstractPersistence.get();
 		assertAll(() -> assertEquals(List.of("DialogsFixture.preRerender=null@" + key,
@@ -180,7 +180,7 @@ class AgentConversationStoreH2Test extends AbstractSkyveTest {
 												"DialogsFixture.preSave=Save@" + key,
 												"DialogsFixture.preDelete=Delete@" + key),
 										seen),
-					() -> assertEquals(Boolean.TRUE, deleted.get(AgentTools.DELETED_KEY)),
+					() -> assertEquals(Boolean.TRUE, deleted.get(AgentToolNames.DELETED_KEY)),
 					() -> assertNull(own.getAuditActionName(), "the caller's persistence"),
 					() -> assertNull(own.getAuditConversationId(), "the caller's persistence"));
 	}
@@ -202,9 +202,9 @@ class AgentConversationStoreH2Test extends AbstractSkyveTest {
 			}
 		});
 		String conversation = client.conversation(DIALOGS_FIXTURE);
-		List<Map<String, Object>> values = List.of(Map.of(AgentTools.BINDING_KEY, DialogsFixture.textPropertyName, AgentTools.VALUE_KEY, TYPED),
-													Map.of(AgentTools.BINDING_KEY, DialogsFixture.outcomePropertyName, AgentTools.VALUE_KEY, "set"));
-		AgentAnswer refused = client.call(AgentTools.SET, args(conversation, AgentTools.VALUES_KEY, values));
+		List<Map<String, Object>> values = List.of(Map.of(AgentToolNames.BINDING_KEY, DialogsFixture.textPropertyName, AgentToolNames.VALUE_KEY, TYPED),
+													Map.of(AgentToolNames.BINDING_KEY, DialogsFixture.outcomePropertyName, AgentToolNames.VALUE_KEY, "set"));
+		AgentAnswer refused = client.call(AgentToolNames.SET, args(conversation, AgentToolNames.VALUES_KEY, values));
 		Map<String, Object> observed = ok(client.observe(conversation));
 		assertAll(() -> assertRefused(refused, "disabled"),
 					() -> assertNull(value(observed, DialogsFixture.textPropertyName), "the first value is not kept"),
@@ -218,18 +218,18 @@ class AgentConversationStoreH2Test extends AbstractSkyveTest {
 	@Test
 	void aSetOfSeveralValuesSetsThemInOrder() {
 		String conversation = client.conversation(DIALOGS_FIXTURE);
-		List<Map<String, Object>> values = List.of(Map.of(AgentTools.BINDING_KEY, DialogsFixture.textPropertyName, AgentTools.VALUE_KEY, TYPED),
-													Map.of(AgentTools.BINDING_KEY, DialogsFixture.actionTextPropertyName, AgentTools.VALUE_KEY, "action"));
-		Map<String, Object> set = ok(client.call(AgentTools.SET, args(conversation, AgentTools.VALUES_KEY, values)));
-		List<Object> tooMany = new ArrayList<>(Arrays.asList(new Object[AgentTools.MAX_SET_VALUES + 1]));
-		tooMany.replaceAll(o -> Map.of(AgentTools.BINDING_KEY, DialogsFixture.actionTextPropertyName, AgentTools.VALUE_KEY, "a"));
+		List<Map<String, Object>> values = List.of(Map.of(AgentToolNames.BINDING_KEY, DialogsFixture.textPropertyName, AgentToolNames.VALUE_KEY, TYPED),
+													Map.of(AgentToolNames.BINDING_KEY, DialogsFixture.actionTextPropertyName, AgentToolNames.VALUE_KEY, "action"));
+		Map<String, Object> set = ok(client.call(AgentToolNames.SET, args(conversation, AgentToolNames.VALUES_KEY, values)));
+		List<Object> tooMany = new ArrayList<>(Arrays.asList(new Object[AgentToolNames.MAX_SET_VALUES + 1]));
+		tooMany.replaceAll(o -> Map.of(AgentToolNames.BINDING_KEY, DialogsFixture.actionTextPropertyName, AgentToolNames.VALUE_KEY, "a"));
 		assertAll(() -> assertEquals(TYPED, value(set, DialogsFixture.textPropertyName)),
 					() -> assertEquals("action", value(set, DialogsFixture.actionTextPropertyName)),
 					() -> assertEquals("Ask once answered OK", value(set, DialogsFixture.outcomePropertyName), "the second value's handler ran last"),
-					() -> assertRefused(client.call(AgentTools.SET, args(conversation, AgentTools.VALUES_KEY, List.of())), AgentRefusal.BAD_REQUEST),
-					() -> assertRefused(client.call(AgentTools.SET, args(conversation, AgentTools.VALUES_KEY, tooMany)), AgentRefusal.BAD_REQUEST),
-					() -> assertRefused(client.call(AgentTools.SET, args(conversation, AgentTools.VALUES_KEY, List.of("text"))), AgentRefusal.BAD_REQUEST),
-					() -> assertRefused(client.call(AgentTools.SET, args(conversation, AgentTools.VALUES_KEY, values, AgentTools.BINDING_KEY, "text")), AgentRefusal.BAD_REQUEST));
+					() -> assertRefused(client.call(AgentToolNames.SET, args(conversation, AgentToolNames.VALUES_KEY, List.of())), AgentRefusal.BAD_REQUEST),
+					() -> assertRefused(client.call(AgentToolNames.SET, args(conversation, AgentToolNames.VALUES_KEY, tooMany)), AgentRefusal.BAD_REQUEST),
+					() -> assertRefused(client.call(AgentToolNames.SET, args(conversation, AgentToolNames.VALUES_KEY, List.of("text"))), AgentRefusal.BAD_REQUEST),
+					() -> assertRefused(client.call(AgentToolNames.SET, args(conversation, AgentToolNames.VALUES_KEY, values, AgentToolNames.BINDING_KEY, "text")), AgentRefusal.BAD_REQUEST));
 	}
 
 	/**
@@ -243,9 +243,9 @@ class AgentConversationStoreH2Test extends AbstractSkyveTest {
 		for (AgentTool tool : EXT.getAgentService().tools(reader)) {
 			offered.add(tool.name());
 		}
-		assertAll(() -> assertFalse(offered.contains(AgentTools.OPEN), offered.toString()),
-					() -> assertTrue(offered.contains(AgentTools.QUERY), offered.toString()),
-					() -> assertRefused(client.call(AgentTools.OPEN, open(DIALOGS_FIXTURE)), AgentRefusal.NOT_FOUND),
+		assertAll(() -> assertFalse(offered.contains(AgentToolNames.OPEN), offered.toString()),
+					() -> assertTrue(offered.contains(AgentToolNames.QUERY), offered.toString()),
+					() -> assertRefused(client.call(AgentToolNames.OPEN, open(DIALOGS_FIXTURE)), AgentRefusal.NOT_FOUND),
 					() -> assertRefused(client.confirm(UUID.randomUUID().toString(), args(UUID.randomUUID().toString())), AgentRefusal.NOT_FOUND));
 	}
 
@@ -331,7 +331,7 @@ class AgentConversationStoreH2Test extends AbstractSkyveTest {
 		List<Map<String, String>> messages = Objects.requireNonNull(context.getMessages());
 		Map<String, String> first = messages.get(0);
 		String confirmationId = UUID.randomUUID().toString();
-		String pending = new PendingConfirmation(confirmationId, AgentTools.DELETE, "digest", Map.of(ConversationEngine.DELETE_ACTION, Integer.valueOf(1)), "bizId", null, 1L, "Delete it?", "Claim: 22.00", null).toString();
+		String pending = new PendingConfirmation(confirmationId, AgentToolNames.DELETE, "digest", Map.of(ConversationEngine.DELETE_ACTION, Integer.valueOf(1)), "bizId", null, 1L, "Delete it?", "Claim: 22.00", null).toString();
 		assertAll(() -> assertEquals(2, messages.size()),
 					() -> assertEquals("warn", first.get("severity")),
 					() -> assertTrue(first.get("summary").contains("amount"), first.toString()),

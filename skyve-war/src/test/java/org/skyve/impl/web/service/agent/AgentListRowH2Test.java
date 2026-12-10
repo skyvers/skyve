@@ -146,8 +146,8 @@ class AgentListRowH2Test extends AbstractSkyveTest {
 		String listed = category("Unsaved " + System.nanoTime(), AgentFixtureCategory.Kind.travel, true, true).getBizId();
 		String unsaved = client.setOk(client.conversation(GRID_FIXTURE), NAME, "Unsaved");
 		AgentAnswer zoomed = zoomIn(client, unsaved, listed);
-		AgentAnswer added = client.call(AgentTools.ADD, args(unsaved, AgentTools.BINDING_KEY, LISTED));
-		String saved = c(ok(client.call(AgentTools.SAVE, args(unsaved))));
+		AgentAnswer added = client.call(AgentToolNames.ADD, args(unsaved, AgentToolNames.BINDING_KEY, LISTED));
+		String saved = c(ok(client.call(AgentToolNames.SAVE, args(unsaved))));
 		Map<String, Object> opened = ok(zoomIn(client, saved, listed));
 
 		AgentConversationClient reader = rightsClient(DocumentPermission._R__C, DocumentPermission.CRUDD);
@@ -196,16 +196,16 @@ class AgentListRowH2Test extends AbstractSkyveTest {
 	void aDeletedListGridRecordLeavesTheRecordBelowInTheConversation() {
 		String deletable = category("Deletable " + System.nanoTime(), AgentFixtureCategory.Kind.travel, true, true).getBizId();
 		String conversation = client.setOk(client.conversation(GRID_FIXTURE), NAME, "Below");
-		String row = client.setOk(c(ok(client.call(AgentTools.ADD, args(conversation, AgentTools.BINDING_KEY, AgentGridFixture.rowsPropertyName)))),
+		String row = client.setOk(c(ok(client.call(AgentToolNames.ADD, args(conversation, AgentToolNames.BINDING_KEY, AgentGridFixture.rowsPropertyName)))),
 									AgentGridFixtureRow.namePropertyName, "Row");
-		String saved = c(ok(client.call(AgentTools.SAVE, args(c(ok(client.call(AgentTools.ZOOM_OUT, args(row))))))));
+		String saved = c(ok(client.call(AgentToolNames.SAVE, args(c(ok(client.call(AgentToolNames.ZOOM_OUT, args(row))))))));
 		String opened = c(ok(zoomIn(client, saved, deletable)));
-		Map<String, Object> deleteArgs = args(opened, AgentTools.CONFIRMED_KEY, Boolean.TRUE);
-		AgentAnswer held = client.call(AgentTools.DELETE, deleteArgs);
+		Map<String, Object> deleteArgs = args(opened, AgentToolNames.CONFIRMED_KEY, Boolean.TRUE);
+		AgentAnswer held = client.call(AgentToolNames.DELETE, deleteArgs);
 		Map<String, Object> deleted = ok(client.confirm(Objects.requireNonNull(held.confirmation(), "asked").id(), deleteArgs));
 		String below = c(deleted);
 		boolean inSession = isInConversationsSession(below);
-		String fixtureId = bizId(ok(client.call(AgentTools.SAVE, args(client.setOk(below, NAME, "Kept")))));
+		String fixtureId = bizId(ok(client.call(AgentToolNames.SAVE, args(client.setOk(below, NAME, "Kept")))));
 
 		AgentGridFixture stored = stored(fixtureId);
 		assertAll(() -> assertTrue(inSession, "the fixture is still in the conversation's persistence"),
@@ -227,10 +227,10 @@ class AgentListRowH2Test extends AbstractSkyveTest {
 		String noteId = note.getBizId();
 		String newName = "New category " + System.nanoTime();
 		String noted = zoomInNote(note);
-		String added = c(ok(client.call(AgentTools.ADD, args(noted, AgentTools.BINDING_KEY, AgentFrameFixtureNote.categoryPropertyName))));
-		ok(client.call(AgentTools.ZOOM_OUT, args(client.setOk(added, AgentFixtureCategory.namePropertyName, newName))));
-		Map<String, Object> cancelled = ok(client.call(AgentTools.CANCEL, args(noted)));
-		Map<String, Object> saved = ok(client.call(AgentTools.SAVE, args(c(cancelled))));
+		String added = c(ok(client.call(AgentToolNames.ADD, args(noted, AgentToolNames.BINDING_KEY, AgentFrameFixtureNote.categoryPropertyName))));
+		ok(client.call(AgentToolNames.ZOOM_OUT, args(client.setOk(added, AgentFixtureCategory.namePropertyName, newName))));
+		Map<String, Object> cancelled = ok(client.call(AgentToolNames.CANCEL, args(noted)));
+		Map<String, Object> saved = ok(client.call(AgentToolNames.SAVE, args(c(cancelled))));
 
 		assertAll(() -> assertEquals(fixture.getBizId(), bizId(saved)),
 					() -> assertEquals(0, countCategories(newName), "the new category is not stored"),
@@ -249,15 +249,15 @@ class AgentListRowH2Test extends AbstractSkyveTest {
 		String opened = c(ok(client.open(open(KITCHEN_SINK, GRID_FIXTURE, rootId))));
 		client.setOk(c(ok(zoomIn(client, opened, goneCategory))), TAX_RATE, new BigDecimal("0.55"));
 		deleteElsewhere(AgentFixtureCategory.DOCUMENT_NAME, goneCategory);
-		Map<String, Object> cancelled = ok(client.call(AgentTools.CANCEL, args(opened)));
-		Map<String, Object> saved = ok(client.call(AgentTools.SAVE, args(client.setOk(c(cancelled), NAME, "Saved after"))));
+		Map<String, Object> cancelled = ok(client.call(AgentToolNames.CANCEL, args(opened)));
+		Map<String, Object> saved = ok(client.call(AgentToolNames.SAVE, args(client.setOk(c(cancelled), NAME, "Saved after"))));
 
 		String listed = category("Listed " + System.nanoTime(), AgentFixtureCategory.Kind.travel, true, true).getBizId();
 		String goneRoot = storedRoot("Gone root");
 		String below = c(ok(client.open(open(KITCHEN_SINK, GRID_FIXTURE, goneRoot))));
 		client.setOk(c(ok(zoomIn(client, below, listed))), TAX_RATE, new BigDecimal("0.66"));
 		deleteElsewhere(GRID_FIXTURE, goneRoot);
-		AgentAnswer orphaned = client.call(AgentTools.CANCEL, args(below));
+		AgentAnswer orphaned = client.call(AgentToolNames.CANCEL, args(below));
 		AgentAnswer after = client.observe(below);
 
 		assertAll(() -> assertEquals(rootId, bizId(saved)),
@@ -291,9 +291,9 @@ class AgentListRowH2Test extends AbstractSkyveTest {
 		String listed = category("Touching " + System.nanoTime(), AgentFixtureCategory.Kind.travel, true, true).getBizId();
 		String rootId = storedRoot("Untouched");
 		String opened = c(ok(zoomIn(client, c(ok(client.open(open(KITCHEN_SINK, GRID_FIXTURE, rootId)))), listed)));
-		AgentAnswer cancelled = client.call(AgentTools.CANCEL, args(opened));
-		AgentAnswer deleted = client.call(AgentTools.DELETE, args(opened, AgentTools.CONFIRMED_KEY, Boolean.TRUE));
-		Map<String, Object> below = ok(client.observe(c(ok(client.call(AgentTools.OK, args(opened))))));
+		AgentAnswer cancelled = client.call(AgentToolNames.CANCEL, args(opened));
+		AgentAnswer deleted = client.call(AgentToolNames.DELETE, args(opened, AgentToolNames.CONFIRMED_KEY, Boolean.TRUE));
+		Map<String, Object> below = ok(client.observe(c(ok(client.call(AgentToolNames.OK, args(opened))))));
 		AgentFixtures.substituteBizlet(AgentFrameFixtureNote.DOCUMENT_NAME, new Bizlet<AgentFrameFixtureNote>() {
 			@Override
 			public AgentFrameFixtureNote preExecute(ImplicitActionName actionName,
@@ -307,7 +307,7 @@ class AgentListRowH2Test extends AbstractSkyveTest {
 				return bean;
 			}
 		});
-		AgentAnswer noteCancelled = client.call(AgentTools.CANCEL, args(zoomInNote(storedNote("Untouched"))));
+		AgentAnswer noteCancelled = client.call(AgentToolNames.CANCEL, args(zoomInNote(storedNote("Untouched"))));
 
 		assertAll(() -> assertRefused(cancelled, AgentRefusal.UNSUPPORTED),
 					() -> assertRefused(noteCancelled, AgentRefusal.UNSUPPORTED),
@@ -327,7 +327,7 @@ class AgentListRowH2Test extends AbstractSkyveTest {
 		ok(zoomIn(client, opened, listed));
 		// the kitchen sink's role reads the fixture in the user's data group only
 		client.principal().user().setDataGroupId("another data group");
-		AgentAnswer cancelled = client.call(AgentTools.CANCEL, args(opened));
+		AgentAnswer cancelled = client.call(AgentToolNames.CANCEL, args(opened));
 		AgentAnswer after = client.observe(opened);
 
 		assertAll(() -> assertRefused(cancelled, AgentRefusal.SECURITY),
@@ -348,9 +348,9 @@ class AgentListRowH2Test extends AbstractSkyveTest {
 		String opened = c(ok(client.open(open(KITCHEN_SINK, GRID_FIXTURE, storedRoot("Nested root")))));
 		ok(zoomIn(client, opened, first));
 		client.setOk(c(ok(zoomInCategories(opened, second))), TAX_RATE, new BigDecimal("0.22"));
-		Map<String, Object> cancelled = ok(client.observe(c(ok(client.call(AgentTools.CANCEL, args(opened))))));
+		Map<String, Object> cancelled = ok(client.observe(c(ok(client.call(AgentToolNames.CANCEL, args(opened))))));
 		AgentAnswer refused = zoomInCategories(client.setOk(opened, TAX_RATE, new BigDecimal("0.33")), second);
-		ok(client.call(AgentTools.CANCEL, args(opened)));
+		ok(client.call(AgentToolNames.CANCEL, args(opened)));
 
 		AgentFixtureCategory held = category("Taken " + System.nanoTime(), AgentFixtureCategory.Kind.travel, true, true);
 		AgentGridFixture holder = AgentGridFixture.newInstance();
@@ -358,10 +358,10 @@ class AgentListRowH2Test extends AbstractSkyveTest {
 		holder.setCategory(held);
 		String holderId = AgentFixtures.commit(holder).getBizId();
 		String below = c(ok(client.open(open(KITCHEN_SINK, GRID_FIXTURE, holderId))));
-		String zoomed = c(ok(client.call(AgentTools.ZOOM_IN, args(below, AgentTools.BINDING_KEY, AgentGridFixture.categoryPropertyName))));
+		String zoomed = c(ok(client.call(AgentToolNames.ZOOM_IN, args(below, AgentToolNames.BINDING_KEY, AgentGridFixture.categoryPropertyName))));
 		ok(zoomInCategories(zoomed, second));
 		uncategoriseElsewhere(holderId);
-		AgentAnswer orphaned = client.call(AgentTools.CANCEL, args(below));
+		AgentAnswer orphaned = client.call(AgentToolNames.CANCEL, args(below));
 		AgentAnswer after = client.observe(below);
 
 		assertAll(() -> assertEquals(first, bizId(cancelled), "back in the first"),
@@ -380,8 +380,8 @@ class AgentListRowH2Test extends AbstractSkyveTest {
 	void aRecordNoLongerReadableIsNotDeleted() {
 		String rootId = storedRoot("Not deleted");
 		String opened = c(ok(client.open(open(KITCHEN_SINK, GRID_FIXTURE, rootId))));
-		Map<String, Object> deleteArgs = args(opened, AgentTools.CONFIRMED_KEY, Boolean.TRUE);
-		AgentAnswer asked = client.call(AgentTools.DELETE, deleteArgs);
+		Map<String, Object> deleteArgs = args(opened, AgentToolNames.CONFIRMED_KEY, Boolean.TRUE);
+		AgentAnswer asked = client.call(AgentToolNames.DELETE, deleteArgs);
 		// the kitchen sink's role reads the fixture in the user's data group only
 		client.principal().user().setDataGroupId("another data group");
 		AgentAnswer deleted = client.confirm(Objects.requireNonNull(asked.confirmation(), "asked").id(), deleteArgs);
@@ -443,13 +443,13 @@ class AgentListRowH2Test extends AbstractSkyveTest {
 		String rootId = AgentFixtures.commit(root).getBizId();
 		AgentConversationClient reader = rightsClient(DocumentPermission.CRUDD, DocumentPermission._R__C);
 		String opened = c(ok(reader.open(open(KITCHEN_SINK, GRID_FIXTURE, rootId))));
-		String zoomed = c(ok(reader.call(AgentTools.ZOOM_IN, args(opened, AgentTools.BINDING_KEY, AgentGridFixture.categoryPropertyName))));
-		String out = c(ok(reader.call(AgentTools.ZOOM_OUT, args(reader.setOk(zoomed, TAX_RATE, new BigDecimal("0.99"))))));
-		Map<String, Object> deleteArgs = args(out, AgentTools.CONFIRMED_KEY, Boolean.TRUE);
-		AgentAnswer asked = reader.call(AgentTools.DELETE, deleteArgs);
+		String zoomed = c(ok(reader.call(AgentToolNames.ZOOM_IN, args(opened, AgentToolNames.BINDING_KEY, AgentGridFixture.categoryPropertyName))));
+		String out = c(ok(reader.call(AgentToolNames.ZOOM_OUT, args(reader.setOk(zoomed, TAX_RATE, new BigDecimal("0.99"))))));
+		Map<String, Object> deleteArgs = args(out, AgentToolNames.CONFIRMED_KEY, Boolean.TRUE);
+		AgentAnswer asked = reader.call(AgentToolNames.DELETE, deleteArgs);
 		Map<String, Object> deleted = ok(reader.confirm(Objects.requireNonNull(asked.confirmation(), "asked").id(), deleteArgs));
 
-		assertAll(() -> assertEquals(Boolean.TRUE, deleted.get(AgentTools.DELETED_KEY)),
+		assertAll(() -> assertEquals(Boolean.TRUE, deleted.get(AgentToolNames.DELETED_KEY)),
 					() -> assertNull(storedOrNull(rootId)),
 					() -> assertEquals(STORED_RATE, storedCategory(held.getBizId()).getTaxRate()));
 	}
@@ -463,15 +463,15 @@ class AgentListRowH2Test extends AbstractSkyveTest {
 	private static void saveAfterCancel(AgentConversationClient caller, String rootId, String categoryId) {
 		String opened = c(ok(caller.open(open(KITCHEN_SINK, GRID_FIXTURE, rootId))));
 		String rated = caller.setOk(c(ok(zoomIn(caller, opened, categoryId))), TAX_RATE, new BigDecimal("0.77"));
-		ok(caller.call(AgentTools.CANCEL, args(rated)));
+		ok(caller.call(AgentToolNames.CANCEL, args(rated)));
 		// the cancelled record left no unsaved change below, so the list grid opens it again
-		ok(caller.call(AgentTools.CANCEL, args(c(ok(zoomIn(caller, rated, categoryId))))));
-		ok(caller.call(AgentTools.SAVE, args(rated)));
+		ok(caller.call(AgentToolNames.CANCEL, args(c(ok(zoomIn(caller, rated, categoryId))))));
+		ok(caller.call(AgentToolNames.SAVE, args(rated)));
 	}
 
 	/** Zooms into a category of the list grid that continues the conversation, as a client's agent. */
 	private static AgentAnswer zoomIn(AgentConversationClient caller, String conversation, String row) {
-		return caller.call(AgentTools.ZOOM_IN, args(conversation, AgentTools.BINDING_KEY, LISTED, AgentTools.ROW_KEY, row));
+		return caller.call(AgentToolNames.ZOOM_IN, args(conversation, AgentToolNames.BINDING_KEY, LISTED, AgentToolNames.ROW_KEY, row));
 	}
 
 	/**
@@ -479,7 +479,7 @@ class AgentListRowH2Test extends AbstractSkyveTest {
 	 * client's agent.
 	 */
 	private AgentAnswer zoomInCategories(String conversation, String row) {
-		return client.call(AgentTools.ZOOM_IN, args(conversation, AgentTools.BINDING_KEY, CATEGORIES, AgentTools.ROW_KEY, row));
+		return client.call(AgentToolNames.ZOOM_IN, args(conversation, AgentToolNames.BINDING_KEY, CATEGORIES, AgentToolNames.ROW_KEY, row));
 	}
 
 	/** A category bizlet whose preExecute fails for an edit, with an exception it makes. */
@@ -616,6 +616,6 @@ class AgentListRowH2Test extends AbstractSkyveTest {
 	/** Opens a note's frame fixture, and zooms into the note through the Notes list grid, returning the conversation. */
 	private String zoomInNote(AgentFrameFixtureNote note) {
 		String opened = c(ok(client.open(open(KITCHEN_SINK, AgentFrameFixture.DOCUMENT_NAME, note.getFixture().getBizId()))));
-		return c(ok(client.call(AgentTools.ZOOM_IN, args(opened, AgentTools.BINDING_KEY, NOTES, AgentTools.ROW_KEY, note.getBizId()))));
+		return c(ok(client.call(AgentToolNames.ZOOM_IN, args(opened, AgentToolNames.BINDING_KEY, NOTES, AgentToolNames.ROW_KEY, note.getBizId()))));
 	}
 }

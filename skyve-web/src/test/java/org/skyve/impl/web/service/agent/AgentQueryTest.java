@@ -189,6 +189,38 @@ class AgentQueryTest {
 	}
 
 	/**
+	 * A notEquals term ORs filters of its own, so on a list whose model has a filter but makes no new one it is refused
+	 * as a bad request, by a value and by the day, and not left to fail as an internal error.
+	 */
+	@Test
+	@SuppressWarnings("unchecked") // a mock of the generic list model
+	void aNotEqualsOnAListThatMakesNoNewFilterIsRefused() {
+		ListModel<Bean> model = mock(ListModel.class);
+		when(model.getFilter()).thenReturn(mock(Filter.class));
+		when(model.newFilter()).thenReturn(null);
+		List<AgentQuery.Column> columns = List.of(typedColumn("text", AttributeType.text), typedColumn("moment", AttributeType.dateTime));
+
+		AgentRefusal byValue = assertThrows(AgentRefusal.class,
+											() -> AgentQuery.addFilter(model, columns, List.of(Map.of("binding", "text", "op", "notEquals", "value", "x"))));
+		AgentRefusal byDay = assertThrows(AgentRefusal.class,
+											() -> AgentQuery.addFilter(model, columns, List.of(Map.of("binding", "moment", "op", "notEquals", "value", "2026-12-11"))));
+
+		assertAll(() -> assertEquals(AgentRefusal.BAD_REQUEST, byValue.getCode()),
+					() -> assertEquals("This list cannot be filtered by notEquals", byValue.getMessage()),
+					() -> assertEquals(AgentRefusal.BAD_REQUEST, byDay.getCode()),
+					() -> assertEquals("This list cannot be filtered by notEquals", byDay.getMessage()));
+	}
+
+	/**
+	 * A filterable and sortable column bound to an attribute of a type.
+	 */
+	private static AgentQuery.Column typedColumn(String binding, AttributeType type) {
+		Attribute attribute = mock(Attribute.class);
+		when(attribute.getAttributeType()).thenReturn(type);
+		return new AgentQuery.Column(binding, mock(MetaDataQueryProjectedColumn.class), binding, attribute, true, true);
+	}
+
+	/**
 	 * A query with one column.
 	 */
 	private static MetaDataQueryDefinition query(MetaDataQueryColumn column) {

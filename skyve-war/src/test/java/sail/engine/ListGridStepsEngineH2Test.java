@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Test;
 import org.skyve.CORE;
 import org.skyve.domain.types.DateOnly;
 import org.skyve.domain.types.DateTime;
+import org.skyve.impl.web.service.agent.AgentToolNames;
 import org.skyve.metadata.sail.language.Automation.TestStrategy;
 import org.skyve.persistence.Persistence;
 import org.skyve.sail.engine.EngineStepResult;
@@ -369,7 +370,8 @@ class ListGridStepsEngineH2Test extends AbstractEngineSail {
 				.append(rows(numbers, 0, null));
 		EngineRun run = engineString("terms", automation(steps.toString()));
 		// the check after the filter that did nothing is vacuous; the filter of the same column after the clear puts it back
-		assertEquals(Map.of("Test #23", "NOT_SUPPORTED not yet supported: listGridFilter on [name] would filter the list by 21 terms, and the query and rows tools take at most 20",
+		assertEquals(Map.of("Test #23", "NOT_SUPPORTED not yet supported: listGridFilter on [name] would filter the list by " + (AgentToolNames.MAX_FILTER_TERMS + 1) +
+									" terms, and the query and rows tools take at most " + AgentToolNames.MAX_FILTER_TERMS,
 							"Test #24", "VACUOUS step 23 did nothing"),
 						notPassed(run), run.table());
 	}

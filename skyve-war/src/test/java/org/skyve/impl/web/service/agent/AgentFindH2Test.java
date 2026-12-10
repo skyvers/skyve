@@ -39,7 +39,7 @@ import modules.kitchensink.domain.ModelLookupFixture;
 import modules.test.AbstractSkyveTest;
 
 /**
- * Tests {@value AgentTools#FIND} through the agent service on the agent fixture's Category lookup: it lists what the
+ * Tests {@value AgentToolNames#FIND} through the agent service on the agent fixture's Category lookup: it lists what the
  * lookup offers (its query's filter and its filter parameter on Kind), searched by text in the lookup's description as
  * PrimeFaces' lookup searches, a page at a time, changing nothing; it takes no query or parameters of the agent's; and
  * it, like a set of the lookup, is refused {@value AgentRefusal#SECURITY} when the user cannot read the categories.
@@ -87,18 +87,18 @@ class AgentFindH2Test extends AbstractSkyveTest {
 	void findListsWhatTheLookupOffers() {
 		String conversation = client.setOk(client.conversation(AgentFixture.DOCUMENT_NAME), AgentFixture.kindPropertyName, "Travel");
 		Map<String, Object> all = find(conversation);
-		Map<String, Object> searched = find(conversation, AgentTools.TEXT_KEY, "Fa");
-		Map<String, Object> second = find(conversation, AgentTools.LIMIT_KEY, Integer.valueOf(1), AgentTools.START_KEY, Integer.valueOf(1));
-		Map<String, Object> first = list(all, AgentTools.ROWS_KEY).get(0);
+		Map<String, Object> searched = find(conversation, AgentToolNames.TEXT_KEY, "Fa");
+		Map<String, Object> second = find(conversation, AgentToolNames.LIMIT_KEY, Integer.valueOf(1), AgentToolNames.START_KEY, Integer.valueOf(1));
+		Map<String, Object> first = list(all, AgentToolNames.ROWS_KEY).get(0);
 		assertAll(() -> assertEquals(List.of("Fares", "Fuel"), descriptions(all)),
-					() -> assertEquals(Long.valueOf(2), all.get(AgentTools.TOTAL_ROWS_KEY)),
-					() -> assertEquals(Boolean.FALSE, all.get(AgentTools.MORE_KEY)),
-					() -> assertEquals(CATEGORY, all.get(AgentTools.BINDING_KEY)),
+					() -> assertEquals(Long.valueOf(2), all.get(AgentToolNames.TOTAL_ROWS_KEY)),
+					() -> assertEquals(Boolean.FALSE, all.get(AgentToolNames.MORE_KEY)),
+					() -> assertEquals(CATEGORY, all.get(AgentToolNames.BINDING_KEY)),
 					() -> assertEquals(36, String.valueOf(first.get(Bean.DOCUMENT_ID)).length()),
 					() -> assertEquals(List.of("Fares"), descriptions(searched), "contains the text, of the claim's kind, active"),
 					() -> assertEquals(List.of("Fuel"), descriptions(second)),
-					() -> assertEquals(Boolean.FALSE, second.get(AgentTools.MORE_KEY)),
-					() -> assertEquals(Integer.valueOf(1), second.get(AgentTools.START_KEY)));
+					() -> assertEquals(Boolean.FALSE, second.get(AgentToolNames.MORE_KEY)),
+					() -> assertEquals(Integer.valueOf(1), second.get(AgentToolNames.START_KEY)));
 	}
 
 	/**
@@ -107,7 +107,7 @@ class AgentFindH2Test extends AbstractSkyveTest {
 	@Test
 	void findFollowsTheFilterParameter() {
 		String conversation = client.setOk(client.conversation(AgentFixture.DOCUMENT_NAME), AgentFixture.kindPropertyName, "Office");
-		assertEquals(List.of("Fax paper"), descriptions(find(conversation, AgentTools.TEXT_KEY, "Fa")));
+		assertEquals(List.of("Fax paper"), descriptions(find(conversation, AgentToolNames.TEXT_KEY, "Fa")));
 	}
 
 	/**
@@ -124,20 +124,20 @@ class AgentFindH2Test extends AbstractSkyveTest {
 
 	/**
 	 * Find takes only its own arguments: no query, parameters or filter of the agent's; and a text of 2 to 100
-	 * characters and a limit of 1 to {@value AgentTools#MAX_FIND_LIMIT}.
+	 * characters and a limit of 1 to {@value AgentToolNames#MAX_FIND_LIMIT}.
 	 */
 	@Test
 	void findRefusesArgumentsItDoesNotTake() {
 		String conversation = client.conversation(AgentFixture.DOCUMENT_NAME);
 		String bad = AgentRefusal.BAD_REQUEST;
 		assertAll(() -> assertRefused(findAnswer(conversation, "parameters", Map.of("kind", "office")), bad),
-					() -> assertRefused(findAnswer(conversation, AgentTools.QUERY_KEY, "qAgentFixtureCategories"), bad),
-					() -> assertRefused(findAnswer(conversation, AgentTools.FILTER_KEY, List.of()), bad),
-					() -> assertRefused(findAnswer(conversation, AgentTools.TEXT_KEY, "F"), bad),
-					() -> assertRefused(findAnswer(conversation, AgentTools.TEXT_KEY, "F".repeat(101)), bad),
-					() -> assertRefused(findAnswer(conversation, AgentTools.LIMIT_KEY, Integer.valueOf(AgentTools.MAX_FIND_LIMIT + 1)), bad),
-					() -> assertRefused(findAnswer(conversation, AgentTools.START_KEY, Integer.valueOf(-1)), bad),
-					() -> assertRefused(client.call(AgentTools.FIND, args(conversation)), bad));
+					() -> assertRefused(findAnswer(conversation, AgentToolNames.QUERY_KEY, "qAgentFixtureCategories"), bad),
+					() -> assertRefused(findAnswer(conversation, AgentToolNames.FILTER_KEY, List.of()), bad),
+					() -> assertRefused(findAnswer(conversation, AgentToolNames.TEXT_KEY, "F"), bad),
+					() -> assertRefused(findAnswer(conversation, AgentToolNames.TEXT_KEY, "F".repeat(101)), bad),
+					() -> assertRefused(findAnswer(conversation, AgentToolNames.LIMIT_KEY, Integer.valueOf(AgentToolNames.MAX_FIND_LIMIT + 1)), bad),
+					() -> assertRefused(findAnswer(conversation, AgentToolNames.START_KEY, Integer.valueOf(-1)), bad),
+					() -> assertRefused(client.call(AgentToolNames.FIND, args(conversation)), bad));
 	}
 
 	/**
@@ -147,9 +147,9 @@ class AgentFindH2Test extends AbstractSkyveTest {
 	@Test
 	void findIsOnlyOfALookupTheViewShows() {
 		String conversation = client.conversation(AgentFixture.DOCUMENT_NAME);
-		assertAll(() -> assertRefused(findAnswer(conversation, AgentTools.BINDING_KEY, AgentFixture.referencePropertyName), AgentRefusal.UNSUPPORTED),
-					() -> assertRefused(findAnswer(conversation, AgentTools.BINDING_KEY, AgentFixture.notesPropertyName), "invisible"),
-					() -> assertRefused(findAnswer(conversation, AgentTools.BINDING_KEY, AgentFixture.internalCodePropertyName), "notOnView"));
+		assertAll(() -> assertRefused(findAnswer(conversation, AgentToolNames.BINDING_KEY, AgentFixture.referencePropertyName), AgentRefusal.UNSUPPORTED),
+					() -> assertRefused(findAnswer(conversation, AgentToolNames.BINDING_KEY, AgentFixture.notesPropertyName), "invisible"),
+					() -> assertRefused(findAnswer(conversation, AgentToolNames.BINDING_KEY, AgentFixture.internalCodePropertyName), "notOnView"));
 	}
 
 	/**
@@ -163,7 +163,7 @@ class AgentFindH2Test extends AbstractSkyveTest {
 		String fares = category("Fares 2", AgentFixtureCategory.Kind.travel, true, true).getBizId();
 		String conversation = c(ok(claimsOnly.open(open(AgentFixture.DOCUMENT_NAME))));
 		conversation = c(ok(claimsOnly.set(conversation, AgentFixture.kindPropertyName, "Travel")));
-		AgentAnswer find = claimsOnly.call(AgentTools.FIND, args(conversation, AgentTools.BINDING_KEY, CATEGORY));
+		AgentAnswer find = claimsOnly.call(AgentToolNames.FIND, args(conversation, AgentToolNames.BINDING_KEY, CATEGORY));
 		AgentAnswer pick = claimsOnly.set(conversation, CATEGORY, fares);
 		assertAll(() -> assertRefused(find, AgentRefusal.SECURITY),
 					() -> assertRefused(pick, AgentRefusal.SECURITY));
@@ -180,22 +180,22 @@ class AgentFindH2Test extends AbstractSkyveTest {
 		String beta = lookupValue("Beta");
 		String selection = ModelLookupFixture.selectionPropertyName;
 		String conversation = client.conversation(ModelLookupFixture.DOCUMENT_NAME);
-		Map<String, Object> byDescription = ok(client.call(AgentTools.FIND, args(conversation, AgentTools.BINDING_KEY, selection, AgentTools.TEXT_KEY, "lph")));
-		Map<String, Object> byId = ok(client.call(AgentTools.FIND, args(conversation, AgentTools.BINDING_KEY, selection, AgentTools.TEXT_KEY, beta.substring(0, 13))));
-		List<Map<String, Object>> columns = list(byDescription, AgentTools.COLUMNS_KEY);
+		Map<String, Object> byDescription = ok(client.call(AgentToolNames.FIND, args(conversation, AgentToolNames.BINDING_KEY, selection, AgentToolNames.TEXT_KEY, "lph")));
+		Map<String, Object> byId = ok(client.call(AgentToolNames.FIND, args(conversation, AgentToolNames.BINDING_KEY, selection, AgentToolNames.TEXT_KEY, beta.substring(0, 13))));
+		List<Map<String, Object>> columns = list(byDescription, AgentToolNames.COLUMNS_KEY);
 		Map<String, Object> description = columns.get(0);
 		Map<String, Object> bizId = columns.get(1);
-		Map<String, Object> row = list(byDescription, AgentTools.ROWS_KEY).get(0);
+		Map<String, Object> row = list(byDescription, AgentToolNames.ROWS_KEY).get(0);
 		assertAll(() -> assertEquals(List.of("Alpha"), descriptions(byDescription)),
 					() -> assertEquals(List.of("Beta"), descriptions(byId)),
 					() -> assertEquals(2, columns.size()),
-					() -> assertEquals(LookupDescription.descriptionPropertyName, description.get(AgentTools.NAME_KEY)),
-					() -> assertEquals("Lookup Description", description.get(AgentTools.TITLE_KEY)),
-					() -> assertEquals("text", description.get(AgentTools.TYPE_KEY)),
-					() -> assertEquals(Bean.DOCUMENT_ID, bizId.get(AgentTools.NAME_KEY)),
-					() -> assertNull(bizId.get(AgentTools.TYPE_KEY)),
+					() -> assertEquals(LookupDescription.descriptionPropertyName, description.get(AgentToolNames.NAME_KEY)),
+					() -> assertEquals("Lookup Description", description.get(AgentToolNames.TITLE_KEY)),
+					() -> assertEquals("text", description.get(AgentToolNames.TYPE_KEY)),
+					() -> assertEquals(Bean.DOCUMENT_ID, bizId.get(AgentToolNames.NAME_KEY)),
+					() -> assertNull(bizId.get(AgentToolNames.TYPE_KEY)),
 					() -> assertEquals(Map.of(LookupDescription.descriptionPropertyName, "Alpha", Bean.DOCUMENT_ID, alpha),
-										row.get(AgentTools.VALUES_KEY)));
+										row.get(AgentToolNames.VALUES_KEY)));
 	}
 
 	/**
@@ -215,19 +215,19 @@ class AgentFindH2Test extends AbstractSkyveTest {
 		Map<String, Object> listed;
 		Map<String, Object> searched;
 		try {
-			listed = ok(client.call(AgentTools.FIND, args(conversation, AgentTools.BINDING_KEY, selection)));
-			searched = ok(client.call(AgentTools.FIND, args(conversation, AgentTools.BINDING_KEY, selection, AgentTools.TEXT_KEY, "lph")));
+			listed = ok(client.call(AgentToolNames.FIND, args(conversation, AgentToolNames.BINDING_KEY, selection)));
+			searched = ok(client.call(AgentToolNames.FIND, args(conversation, AgentToolNames.BINDING_KEY, selection, AgentToolNames.TEXT_KEY, "lph")));
 		}
 		finally {
 			description.setSensitivity(sensitivity);
 		}
-		List<Map<String, Object>> columns = list(listed, AgentTools.COLUMNS_KEY);
-		Map<String, Object> row = list(listed, AgentTools.ROWS_KEY).get(0);
+		List<Map<String, Object>> columns = list(listed, AgentToolNames.COLUMNS_KEY);
+		Map<String, Object> row = list(listed, AgentToolNames.ROWS_KEY).get(0);
 		assertAll(() -> assertEquals(1, columns.size(), columns.toString()),
-					() -> assertEquals(Bean.DOCUMENT_ID, columns.get(0).get(AgentTools.NAME_KEY)),
-					() -> assertEquals(Map.of(Bean.DOCUMENT_ID, alpha), row.get(AgentTools.VALUES_KEY)),
-					() -> assertFalse(row.containsKey(AgentTools.DESCRIPTION_KEY), row.toString()),
-					() -> assertEquals(List.of(), list(searched, AgentTools.ROWS_KEY), "not searched in the secret"));
+					() -> assertEquals(Bean.DOCUMENT_ID, columns.get(0).get(AgentToolNames.NAME_KEY)),
+					() -> assertEquals(Map.of(Bean.DOCUMENT_ID, alpha), row.get(AgentToolNames.VALUES_KEY)),
+					() -> assertFalse(row.containsKey(AgentToolNames.DESCRIPTION_KEY), row.toString()),
+					() -> assertEquals(List.of(), list(searched, AgentToolNames.ROWS_KEY), "not searched in the secret"));
 	}
 
 	// harness
@@ -246,18 +246,18 @@ class AgentFindH2Test extends AbstractSkyveTest {
 
 	/** Finds in the category lookup, unless the arguments name another binding, with more arguments. */
 	private AgentAnswer findAnswer(String conversation, Object... nameValues) {
-		Map<String, Object> arguments = args(conversation, AgentTools.BINDING_KEY, CATEGORY);
+		Map<String, Object> arguments = args(conversation, AgentToolNames.BINDING_KEY, CATEGORY);
 		for (int i = 0; i < nameValues.length; i += 2) {
 			arguments.put((String) nameValues[i], nameValues[i + 1]);
 		}
-		return client.call(AgentTools.FIND, arguments);
+		return client.call(AgentToolNames.FIND, arguments);
 	}
 
 	/** Returns the descriptions of a find's rows, in order. */
 	private static List<Object> descriptions(Map<String, Object> found) {
 		List<Object> result = new ArrayList<>();
-		for (Map<String, Object> row : list(found, AgentTools.ROWS_KEY)) {
-			result.add(row.get(AgentTools.DESCRIPTION_KEY));
+		for (Map<String, Object> row : list(found, AgentToolNames.ROWS_KEY)) {
+			result.add(row.get(AgentToolNames.DESCRIPTION_KEY));
 		}
 		return result;
 	}

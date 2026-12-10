@@ -431,7 +431,7 @@ final class FrameStack {
 				String alias = listedDocument.getLocalisedSingularAlias();
 				throw new AgentRefusal(AgentRefusal.UNSUPPORTED,
 										operation + " would lose changes below this " + alias + " that are not its own, so nothing was changed: " +
-											AgentTools.OK + " saves them with it");
+											AgentToolNames.OK + " saves them with it");
 			}
 		}
 	}

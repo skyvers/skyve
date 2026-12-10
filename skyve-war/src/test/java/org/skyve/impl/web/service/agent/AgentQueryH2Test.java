@@ -58,7 +58,7 @@ import modules.kitchensink.domain.ListAttributes.ConstantEnum;
 import util.AbstractH2TestTruncate;
 
 /**
- * Tests the {@value AgentTools#QUERY} tool through the agent service, as users with real roles resolved by the
+ * Tests the {@value AgentToolNames#QUERY} tool through the agent service, as users with real roles resolved by the
  * repository: typed values (decimals at their type's scale), every filter operator, filters and sorts only on the
  * list's own filterable and sortable columns, paging, the user's data scope, and each refusal.
  */
@@ -86,7 +86,7 @@ class AgentQueryH2Test extends AbstractH2TestTruncate {
 		row.setTime(new TimeOnly(13, 14, 15));
 		row = commit(row);
 
-		Map<String, Object> answer = result(dev, AgentTools.QUERY, listAttributes(filter("text", "equals", "typed")));
+		Map<String, Object> answer = result(dev, AgentToolNames.QUERY, listAttributes(filter("text", "equals", "typed")));
 
 		List<Map<String, Object>> rows = list(answer, "rows");
 		Map<String, Object> first = rows.get(0);
@@ -157,12 +157,12 @@ class AgentQueryH2Test extends AbstractH2TestTruncate {
 					() -> assertRefusedFilter(dev, AgentRefusal.BAD_REQUEST, filter("memo", "null", "x")),
 					() -> assertRefusedFilter(dev, AgentRefusal.BAD_REQUEST, filter("text", "equals", null)),
 					() -> assertRefusedFilter(dev, AgentRefusal.BAD_REQUEST, filter("text", "in", List.of())),
-					() -> assertRefusedFilter(dev, AgentRefusal.BAD_REQUEST, filter("text", "in", Collections.nCopies(AgentTools.MAX_IN_VALUES + 1, "a"))),
+					() -> assertRefusedFilter(dev, AgentRefusal.BAD_REQUEST, filter("text", "in", Collections.nCopies(AgentToolNames.MAX_IN_VALUES + 1, "a"))),
 					() -> assertRefusedFilter(dev, AgentRefusal.BAD_REQUEST, filter("text", "in", "a")),
 					() -> assertRefusedFilter(dev, AgentRefusal.BAD_REQUEST, "not a term"),
 					() -> assertRefusedFilter(dev, AgentRefusal.BAD_REQUEST, Map.of("binding", "text", "op", "equals", "value", "a", "other", "b")),
 					() -> assertRefusedFilter(dev, AgentRefusal.BAD_REQUEST, Map.of("op", "equals", "value", "a")),
-					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentTools.QUERY, Map.of("module", KITCHENSINK, "document", LIST_ATTRIBUTES, "filter", "text"))),
+					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentToolNames.QUERY, Map.of("module", KITCHENSINK, "document", LIST_ATTRIBUTES, "filter", "text"))),
 					() -> assertRefusedFilter(dev, AgentRefusal.TYPE_MISMATCH, filter("normalInteger", "equals", "seven")),
 					() -> assertRefusedFilter(dev, AgentRefusal.TYPE_MISMATCH, filter("decimal2", "equals", "1.234")),
 					() -> assertRefusedFilter(dev, AgentRefusal.TYPE_MISMATCH, filter("date", "equals", "2 January 2026")),
@@ -175,14 +175,14 @@ class AgentQueryH2Test extends AbstractH2TestTruncate {
 		AgentPrincipal admin = principal(commit(user("adminUser", SECURITY_ADMINISTRATOR)));
 		Map<String, Object> communications = Map.of("module", ADMIN, "document", "Communication");
 
-		Map<String, Object> answer = result(admin, AgentTools.QUERY, with(communications, "filter", List.of(filter("template.bizKey", "contains", "x"))));
+		Map<String, Object> answer = result(admin, AgentToolNames.QUERY, with(communications, "filter", List.of(filter("template.bizKey", "contains", "x"))));
 
 		Map<String, Object> column = column(answer, "template.bizKey");
 		assertAll(() -> assertFalse(column.containsKey("type"), "an implicit attribute has no type"),
 					() -> assertEquals(Boolean.TRUE, column.get("filterable")),
 					() -> assertEquals(List.of(), list(answer, "rows")),
 					() -> assertRefused(AgentRefusal.TYPE_MISMATCH,
-											call(admin, AgentTools.QUERY, with(communications, "filter", List.of(filter("template.bizKey", "equals", Long.valueOf(5)))))));
+											call(admin, AgentToolNames.QUERY, with(communications, "filter", List.of(filter("template.bizKey", "equals", Long.valueOf(5)))))));
 	}
 
 	@Test
@@ -194,16 +194,16 @@ class AgentQueryH2Test extends AbstractH2TestTruncate {
 		Map<String, Object> schedules = Map.of("module", ADMIN, "query", "qReportSchedules");
 		Map<String, Object> logins = Map.of("module", ADMIN, "query", "qLoginHistory");
 
-		assertAll(() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentTools.QUERY, with(escaping, "filter", List.of(filter("normalInteger", "equals", Long.valueOf(1)))))),
-					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentTools.QUERY, with(escaping, "sort", List.of(sort("normalInteger", null))))),
-					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentTools.QUERY, with(categories, "filter", List.of(filter("active", "equals", Boolean.TRUE))))),
-					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentTools.QUERY, with(categories, "sort", List.of(sort("active", "descending"))))),
+		assertAll(() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentToolNames.QUERY, with(escaping, "filter", List.of(filter("normalInteger", "equals", Long.valueOf(1)))))),
+					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentToolNames.QUERY, with(escaping, "sort", List.of(sort("normalInteger", null))))),
+					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentToolNames.QUERY, with(categories, "filter", List.of(filter("active", "equals", Boolean.TRUE))))),
+					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentToolNames.QUERY, with(categories, "sort", List.of(sort("active", "descending"))))),
 					// Report Schedules is a desktop-only menu item, which an agent does not reach
-					() -> assertRefused(AgentRefusal.NOT_FOUND, call(admin, AgentTools.QUERY, schedules)),
-					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(admin, AgentTools.QUERY, with(logins, "filter", List.of(filter("countryName", "equals", "x"))))),
-					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(admin, AgentTools.QUERY, with(logins, "sort", List.of(sort("countryName", null))))),
-					() -> assertEquals(List.of(), list(result(dev, AgentTools.QUERY, with(escaping, "filter", List.of(filter("text", "equals", "a")))), "rows")),
-					() -> assertEquals(List.of(), list(result(admin, AgentTools.QUERY, with(logins, "filter", List.of(filter("userName", "equals", "nobody")))), "rows")));
+					() -> assertRefused(AgentRefusal.NOT_FOUND, call(admin, AgentToolNames.QUERY, schedules)),
+					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(admin, AgentToolNames.QUERY, with(logins, "filter", List.of(filter("countryName", "equals", "x"))))),
+					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(admin, AgentToolNames.QUERY, with(logins, "sort", List.of(sort("countryName", null))))),
+					() -> assertEquals(List.of(), list(result(dev, AgentToolNames.QUERY, with(escaping, "filter", List.of(filter("text", "equals", "a")))), "rows")),
+					() -> assertEquals(List.of(), list(result(admin, AgentToolNames.QUERY, with(logins, "filter", List.of(filter("userName", "equals", "nobody")))), "rows")));
 	}
 
 	@Test
@@ -214,14 +214,14 @@ class AgentQueryH2Test extends AbstractH2TestTruncate {
 		commit(listAttributes("gamma", 1));
 		Map<String, Object> all = listAttributes();
 
-		assertAll(() -> assertEquals(List.of("gamma", "alpha", "beta"), texts(result(dev, AgentTools.QUERY, with(all, "sort", List.of(sort("normalInteger", null)))))),
-					() -> assertEquals(List.of("beta", "alpha", "gamma"), texts(result(dev, AgentTools.QUERY, with(all, "sort", List.of(sort("normalInteger", "descending")))))),
-					() -> assertEquals(List.of("alpha", "beta", "gamma"), texts(result(dev, AgentTools.QUERY, with(all, "sort", List.of(sort("text", "ascending")))))),
-					() -> assertEquals(texts(result(dev, AgentTools.QUERY, all)), texts(result(dev, AgentTools.QUERY, with(all, "sort", List.of()))), "the list's own order"),
-					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentTools.QUERY, with(all, "sort", List.of(sort("text", "up"))))),
-					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentTools.QUERY, with(all, "sort", List.of("text")))),
-					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentTools.QUERY, with(all, "sort", "text"))),
-					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentTools.QUERY, with(all, "sort", List.of(Map.of("binding", "text", "by", "x"))))));
+		assertAll(() -> assertEquals(List.of("gamma", "alpha", "beta"), texts(result(dev, AgentToolNames.QUERY, with(all, "sort", List.of(sort("normalInteger", null)))))),
+					() -> assertEquals(List.of("beta", "alpha", "gamma"), texts(result(dev, AgentToolNames.QUERY, with(all, "sort", List.of(sort("normalInteger", "descending")))))),
+					() -> assertEquals(List.of("alpha", "beta", "gamma"), texts(result(dev, AgentToolNames.QUERY, with(all, "sort", List.of(sort("text", "ascending")))))),
+					() -> assertEquals(texts(result(dev, AgentToolNames.QUERY, all)), texts(result(dev, AgentToolNames.QUERY, with(all, "sort", List.of()))), "the list's own order"),
+					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentToolNames.QUERY, with(all, "sort", List.of(sort("text", "up"))))),
+					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentToolNames.QUERY, with(all, "sort", List.of("text")))),
+					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentToolNames.QUERY, with(all, "sort", "text"))),
+					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentToolNames.QUERY, with(all, "sort", List.of(Map.of("binding", "text", "by", "x"))))));
 	}
 
 	@Test
@@ -234,9 +234,9 @@ class AgentQueryH2Test extends AbstractH2TestTruncate {
 		Map<String, Object> first = with(with(sorted, "start", Long.valueOf(0)), "limit", Long.valueOf(2));
 		Map<String, Object> last = with(with(sorted, "start", Long.valueOf(4)), "limit", Long.valueOf(2));
 
-		Map<String, Object> firstPage = result(dev, AgentTools.QUERY, first);
-		Map<String, Object> lastPage = result(dev, AgentTools.QUERY, last);
-		Map<String, Object> wholePage = result(dev, AgentTools.QUERY, sorted);
+		Map<String, Object> firstPage = result(dev, AgentToolNames.QUERY, first);
+		Map<String, Object> lastPage = result(dev, AgentToolNames.QUERY, last);
+		Map<String, Object> wholePage = result(dev, AgentToolNames.QUERY, sorted);
 		assertAll(() -> assertEquals(List.of("row1", "row2"), texts(firstPage)),
 					() -> assertEquals(Long.valueOf(5), firstPage.get("totalRows")),
 					() -> assertEquals(Boolean.TRUE, firstPage.get("more")),
@@ -244,27 +244,27 @@ class AgentQueryH2Test extends AbstractH2TestTruncate {
 					() -> assertEquals(List.of("row5"), texts(lastPage)),
 					() -> assertEquals(Integer.valueOf(4), lastPage.get("start")),
 					() -> assertEquals(Boolean.FALSE, lastPage.get("more")),
-					() -> assertEquals(Integer.valueOf(AgentTools.DEFAULT_QUERY_LIMIT), wholePage.get("limit")),
+					() -> assertEquals(Integer.valueOf(AgentToolNames.DEFAULT_QUERY_LIMIT), wholePage.get("limit")),
 					() -> assertEquals(5, texts(wholePage).size()),
-					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentTools.QUERY, with(sorted, "limit", Long.valueOf(0)))),
-					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentTools.QUERY, with(sorted, "limit", Long.valueOf(AgentTools.MAX_QUERY_LIMIT + 1L)))),
-					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentTools.QUERY, with(sorted, "start", Long.valueOf(-1)))),
-					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentTools.QUERY, with(sorted, "start", "0"))));
+					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentToolNames.QUERY, with(sorted, "limit", Long.valueOf(0)))),
+					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentToolNames.QUERY, with(sorted, "limit", Long.valueOf(AgentToolNames.MAX_QUERY_LIMIT + 1L)))),
+					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentToolNames.QUERY, with(sorted, "start", Long.valueOf(-1)))),
+					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentToolNames.QUERY, with(sorted, "start", "0"))));
 	}
 
 	@Test
 	void aFilterAndASortTakeABoundedNumberOfTerms() {
 		AgentPrincipal dev = principal(commit(user("devUser", DEV)));
 		Map<String, Object> all = listAttributes();
-		List<Object> filters = Collections.nCopies(AgentTools.MAX_FILTER_TERMS, filter("text", "notEquals", "x"));
-		List<Object> tooManyFilters = Collections.nCopies(AgentTools.MAX_FILTER_TERMS + 1, filter("text", "notEquals", "x"));
-		List<Object> sorts = Collections.nCopies(AgentTools.MAX_SORT_TERMS, sort("text", null));
-		List<Object> tooManySorts = Collections.nCopies(AgentTools.MAX_SORT_TERMS + 1, sort("text", null));
+		List<Object> filters = Collections.nCopies(AgentToolNames.MAX_FILTER_TERMS, filter("text", "notEquals", "x"));
+		List<Object> tooManyFilters = Collections.nCopies(AgentToolNames.MAX_FILTER_TERMS + 1, filter("text", "notEquals", "x"));
+		List<Object> sorts = Collections.nCopies(AgentToolNames.MAX_SORT_TERMS, sort("text", null));
+		List<Object> tooManySorts = Collections.nCopies(AgentToolNames.MAX_SORT_TERMS + 1, sort("text", null));
 
-		AgentAnswer filtered = call(dev, AgentTools.QUERY, with(all, "filter", tooManyFilters));
-		AgentAnswer sorted = call(dev, AgentTools.QUERY, with(all, "sort", tooManySorts));
-		assertAll(() -> assertEquals(List.of(), list(result(dev, AgentTools.QUERY, with(all, "filter", filters)), "rows")),
-					() -> assertEquals(List.of(), list(result(dev, AgentTools.QUERY, with(all, "sort", sorts)), "rows")),
+		AgentAnswer filtered = call(dev, AgentToolNames.QUERY, with(all, "filter", tooManyFilters));
+		AgentAnswer sorted = call(dev, AgentToolNames.QUERY, with(all, "sort", tooManySorts));
+		assertAll(() -> assertEquals(List.of(), list(result(dev, AgentToolNames.QUERY, with(all, "filter", filters)), "rows")),
+					() -> assertEquals(List.of(), list(result(dev, AgentToolNames.QUERY, with(all, "sort", sorts)), "rows")),
 					() -> assertRefused(AgentRefusal.BAD_REQUEST, filtered),
 					() -> assertEquals("A filter takes at most 20 terms", filtered.message()),
 					() -> assertRefused(AgentRefusal.BAD_REQUEST, sorted),
@@ -287,12 +287,12 @@ class AgentQueryH2Test extends AbstractH2TestTruncate {
 		Map<String, Object> sorted = with(listAttributes(), "sort", List.of(sort("normalInteger", "descending")));
 		List<Object> paged = new ArrayList<>();
 		for (long start = 0; start < bizIds.size(); start++) {
-			paged.addAll(bizIds(result(dev, AgentTools.QUERY, with(with(sorted, "start", Long.valueOf(start)), "limit", Long.valueOf(1)))));
+			paged.addAll(bizIds(result(dev, AgentToolNames.QUERY, with(with(sorted, "start", Long.valueOf(start)), "limit", Long.valueOf(1)))));
 		}
 
 		List<Object> expected = List.of("agent-tie-a", "agent-tie-b", "agent-tie-c");
-		assertAll(() -> assertEquals(expected, bizIds(result(dev, AgentTools.QUERY, sorted)), "sorted"),
-					() -> assertEquals(expected, bizIds(result(dev, AgentTools.QUERY, listAttributes())), "in the list's own order"),
+		assertAll(() -> assertEquals(expected, bizIds(result(dev, AgentToolNames.QUERY, sorted)), "sorted"),
+					() -> assertEquals(expected, bizIds(result(dev, AgentToolNames.QUERY, listAttributes())), "in the list's own order"),
 					() -> assertEquals(expected, paged, "a page at a time"));
 	}
 
@@ -309,7 +309,7 @@ class AgentQueryH2Test extends AbstractH2TestTruncate {
 		commit(row);
 		commit(listAttributes("imprecise", 2));
 
-		Map<?, ?> values = (Map<?, ?>) list(result(dev, AgentTools.QUERY, listAttributes(filter("text", "equals", "precise"))), "rows").get(0).get("values");
+		Map<?, ?> values = (Map<?, ?>) list(result(dev, AgentToolNames.QUERY, listAttributes(filter("text", "equals", "precise"))), "rows").get(0).get("values");
 		Object timestamp = values.get("timestamp");
 		Object dateTime = values.get("dateTime");
 
@@ -323,10 +323,10 @@ class AgentQueryH2Test extends AbstractH2TestTruncate {
 	void aCallNamesExactlyOneListAndNoOtherArguments() {
 		AgentPrincipal dev = principal(commit(user("devUser", DEV)));
 
-		assertAll(() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentTools.QUERY, Map.of("module", KITCHENSINK))),
-					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentTools.QUERY, Map.of("module", KITCHENSINK, "document", LIST_ATTRIBUTES, "query", "qEscapingFixture"))),
-					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentTools.QUERY, Map.of("document", LIST_ATTRIBUTES))),
-					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentTools.QUERY, Map.of("module", KITCHENSINK, "document", LIST_ATTRIBUTES, "where", "1=1"))));
+		assertAll(() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentToolNames.QUERY, Map.of("module", KITCHENSINK))),
+					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentToolNames.QUERY, Map.of("module", KITCHENSINK, "document", LIST_ATTRIBUTES, "query", "qEscapingFixture"))),
+					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentToolNames.QUERY, Map.of("document", LIST_ATTRIBUTES))),
+					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentToolNames.QUERY, Map.of("module", KITCHENSINK, "document", LIST_ATTRIBUTES, "where", "1=1"))));
 	}
 
 	@Test
@@ -334,12 +334,12 @@ class AgentQueryH2Test extends AbstractH2TestTruncate {
 		AgentPrincipal basic = principal(commit(user("basicUser", BASIC_USER)));
 		AgentPrincipal admin = principal(commit(user("adminUser", SECURITY_ADMINISTRATOR)));
 
-		AgentAnswer hiddenDocument = call(basic, AgentTools.QUERY, Map.of("module", KITCHENSINK, "document", LIST_ATTRIBUTES));
-		AgentAnswer missingDocument = call(basic, AgentTools.QUERY, Map.of("module", ADMIN, "document", "NoSuchDocument"));
-		AgentAnswer hiddenDefaultList = call(admin, AgentTools.QUERY, Map.of("module", ADMIN, "document", "User"));
-		AgentAnswer hiddenQuery = call(basic, AgentTools.QUERY, Map.of("module", ADMIN, "query", "qUsers"));
-		AgentAnswer missingQuery = call(basic, AgentTools.QUERY, Map.of("module", ADMIN, "query", "qNoSuchQuery"));
-		AgentAnswer missingModule = call(basic, AgentTools.QUERY, Map.of("module", "nosuchmodule", "query", "qUsers"));
+		AgentAnswer hiddenDocument = call(basic, AgentToolNames.QUERY, Map.of("module", KITCHENSINK, "document", LIST_ATTRIBUTES));
+		AgentAnswer missingDocument = call(basic, AgentToolNames.QUERY, Map.of("module", ADMIN, "document", "NoSuchDocument"));
+		AgentAnswer hiddenDefaultList = call(admin, AgentToolNames.QUERY, Map.of("module", ADMIN, "document", "User"));
+		AgentAnswer hiddenQuery = call(basic, AgentToolNames.QUERY, Map.of("module", ADMIN, "query", "qUsers"));
+		AgentAnswer missingQuery = call(basic, AgentToolNames.QUERY, Map.of("module", ADMIN, "query", "qNoSuchQuery"));
+		AgentAnswer missingModule = call(basic, AgentToolNames.QUERY, Map.of("module", "nosuchmodule", "query", "qUsers"));
 		assertAll(() -> assertNotFound("There is no document ListAttributes in module kitchensink", hiddenDocument),
 					() -> assertNotFound("There is no document NoSuchDocument in module admin", missingDocument),
 					() -> assertNotFound("There is no document User in module admin", hiddenDefaultList),
@@ -356,9 +356,9 @@ class AgentQueryH2Test extends AbstractH2TestTruncate {
 		doReturn(Boolean.TRUE).when(granted).canAccess(UserAccess.queryAggregate(ADMIN, "qContactsByContactType"), UxUi.AGENT_NAME);
 		AgentPrincipal aggregator = new AgentPrincipal(granted, admin.key(), admin.actedBy(), admin.scopes());
 
-		assertAll(() -> assertRefused(AgentRefusal.UNSUPPORTED, call(admin, AgentTools.QUERY, Map.of("module", ADMIN, "query", "qUsersInGroup"))),
-					() -> assertRefused(AgentRefusal.UNSUPPORTED, call(aggregator, AgentTools.QUERY, Map.of("module", ADMIN, "query", "qContactsByContactType"))),
-					() -> assertRefused(AgentRefusal.NOT_FOUND, call(admin, AgentTools.QUERY, Map.of("module", ADMIN, "query", "qContactsByContactType"))));
+		assertAll(() -> assertRefused(AgentRefusal.UNSUPPORTED, call(admin, AgentToolNames.QUERY, Map.of("module", ADMIN, "query", "qUsersInGroup"))),
+					() -> assertRefused(AgentRefusal.UNSUPPORTED, call(aggregator, AgentToolNames.QUERY, Map.of("module", ADMIN, "query", "qContactsByContactType"))),
+					() -> assertRefused(AgentRefusal.NOT_FOUND, call(admin, AgentToolNames.QUERY, Map.of("module", ADMIN, "query", "qContactsByContactType"))));
 	}
 
 	@Test
@@ -369,7 +369,7 @@ class AgentQueryH2Test extends AbstractH2TestTruncate {
 		doReturn(Boolean.FALSE).when(refused).canReadDocument(argThat(d -> LIST_ATTRIBUTES.equals(d.getName())));
 		AgentPrincipal unread = new AgentPrincipal(refused, dev.key(), dev.actedBy(), dev.scopes());
 		List<Object> shown = new ArrayList<>();
-		for (Map<String, Object> module : list(result(unread, AgentTools.DESCRIBE_SYSTEM, Map.of()), "modules")) {
+		for (Map<String, Object> module : list(result(unread, AgentToolNames.DESCRIBE_SYSTEM, Map.of()), "modules")) {
 			for (Map<String, Object> entry : list(module, "lists")) {
 				shown.add(entry.get("document"));
 			}
@@ -381,12 +381,12 @@ class AgentQueryH2Test extends AbstractH2TestTruncate {
 		assertAll(() -> assertFalse(shown.contains(LIST_ATTRIBUTES), shown.toString()),
 					() -> assertTrue(shown.contains("AgentFixtureCategory"), shown.toString()),
 					() -> assertNotFound("There is no document ListAttributes in module kitchensink",
-											call(unread, AgentTools.QUERY, Map.of("module", KITCHENSINK, "document", LIST_ATTRIBUTES))),
+											call(unread, AgentToolNames.QUERY, Map.of("module", KITCHENSINK, "document", LIST_ATTRIBUTES))),
 					() -> assertNotFound("There is no query qEscapingFixture in module kitchensink",
-											call(unread, AgentTools.QUERY, Map.of("module", KITCHENSINK, "query", "qEscapingFixture"))),
+											call(unread, AgentToolNames.QUERY, Map.of("module", KITCHENSINK, "query", "qEscapingFixture"))),
 					() -> assertNotFound("There is no document ListAttributes in module kitchensink",
-											call(unread, AgentTools.DESCRIBE_DOCUMENT, Map.of("module", KITCHENSINK, "document", LIST_ATTRIBUTES))),
-					() -> assertEquals(List.of(), list(result(unread, AgentTools.QUERY, Map.of("module", KITCHENSINK, "query", "qAgentFixtureCategories")), "rows"),
+											call(unread, AgentToolNames.DESCRIBE_DOCUMENT, Map.of("module", KITCHENSINK, "document", LIST_ATTRIBUTES))),
+					() -> assertEquals(List.of(), list(result(unread, AgentToolNames.QUERY, Map.of("module", KITCHENSINK, "query", "qAgentFixtureCategories")), "rows"),
 											"another document's list"));
 	}
 
@@ -394,7 +394,7 @@ class AgentQueryH2Test extends AbstractH2TestTruncate {
 	void secretColumnsAreNeitherDescribedNorSent() {
 		AgentPrincipal admin = principal(commit(user("adminUser", SECURITY_ADMINISTRATOR)));
 
-		Map<String, Object> answer = result(admin, AgentTools.QUERY, Map.of("module", ADMIN, "query", "qUsers"));
+		Map<String, Object> answer = result(admin, AgentToolNames.QUERY, Map.of("module", ADMIN, "query", "qUsers"));
 
 		List<Map<String, Object>> rows = list(answer, "rows");
 		List<Object> names = new ArrayList<>();
@@ -414,7 +414,7 @@ class AgentQueryH2Test extends AbstractH2TestTruncate {
 		commit(snapshot("my snapshot", mine));
 		commit(snapshot("their snapshot", theirs));
 
-		Map<String, Object> answer = result(principal(mine), AgentTools.QUERY, Map.of("module", ADMIN, "query", "qSnapshots"));
+		Map<String, Object> answer = result(principal(mine), AgentToolNames.QUERY, Map.of("module", ADMIN, "query", "qSnapshots"));
 
 		List<Object> names = new ArrayList<>();
 		for (Map<String, Object> row : list(answer, "rows")) {
@@ -439,7 +439,7 @@ class AgentQueryH2Test extends AbstractH2TestTruncate {
 		commit(inOtherGroup);
 		commit(listAttributes("in no group", 3));
 
-		Map<String, Object> answer = result(principal(member), AgentTools.QUERY, listAttributes());
+		Map<String, Object> answer = result(principal(member), AgentToolNames.QUERY, listAttributes());
 
 		assertAll(() -> assertEquals(List.of("in group"), texts(answer)),
 					() -> assertEquals(Long.valueOf(1), answer.get("totalRows")));
@@ -452,7 +452,7 @@ class AgentQueryH2Test extends AbstractH2TestTruncate {
 		row.setMarkup("<b>bold</b><script>alert(1)</script>");
 		commit(row);
 
-		Map<String, Object> answer = result(dev, AgentTools.QUERY, listAttributes(filter("text", "equals", "sanitised")));
+		Map<String, Object> answer = result(dev, AgentToolNames.QUERY, listAttributes(filter("text", "equals", "sanitised")));
 
 		Object markup = ((Map<?, ?>) list(answer, "rows").get(0).get("values")).get("markup");
 		assertAll(() -> assertTrue(String.valueOf(markup).contains("bold"), String.valueOf(markup)),
@@ -522,8 +522,8 @@ class AgentQueryH2Test extends AbstractH2TestTruncate {
 		Map<String, Object> model = Map.of("module", KITCHENSINK, "document", CONVERTERS_FIXTURE, "model", CONVERTERS_NUMBERS_MODEL);
 		Map<String, Object> filtered = with(with(model, "filter", List.of(filter("name", "startsWith", "model"))), "sort", List.of(sort("name", "descending")));
 
-		Map<String, Object> answer = result(dev, AgentTools.QUERY, filtered);
-		Map<String, Object> page = result(dev, AgentTools.QUERY, with(with(filtered, "start", Long.valueOf(1)), "limit", Long.valueOf(1)));
+		Map<String, Object> answer = result(dev, AgentToolNames.QUERY, filtered);
+		Map<String, Object> page = result(dev, AgentToolNames.QUERY, with(with(filtered, "start", Long.valueOf(1)), "limit", Long.valueOf(1)));
 		List<Object> names = new ArrayList<>();
 		for (Map<String, Object> row : list(answer, "rows")) {
 			names.add(((Map<?, ?>) row.get("values")).get("name"));
@@ -538,10 +538,10 @@ class AgentQueryH2Test extends AbstractH2TestTruncate {
 					() -> assertEquals(Long.valueOf(3), page.get("totalRows")),
 					() -> assertEquals(Boolean.TRUE, page.get("more")),
 					() -> assertEquals(1, list(page, "rows").size()),
-					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentTools.QUERY, with(model, "filter", List.of(filter("bizKey", "equals", "x"))))),
-					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentTools.QUERY, Map.of("module", KITCHENSINK, "model", CONVERTERS_NUMBERS_MODEL))),
+					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentToolNames.QUERY, with(model, "filter", List.of(filter("bizKey", "equals", "x"))))),
+					() -> assertRefused(AgentRefusal.BAD_REQUEST, call(dev, AgentToolNames.QUERY, Map.of("module", KITCHENSINK, "model", CONVERTERS_NUMBERS_MODEL))),
 					() -> assertRefused(AgentRefusal.BAD_REQUEST,
-											call(dev, AgentTools.QUERY, Map.of("module", KITCHENSINK, "query", "qConvertersNumbers", "model", CONVERTERS_NUMBERS_MODEL))));
+											call(dev, AgentToolNames.QUERY, Map.of("module", KITCHENSINK, "query", "qConvertersNumbers", "model", CONVERTERS_NUMBERS_MODEL))));
 	}
 
 	/**
@@ -560,16 +560,16 @@ class AgentQueryH2Test extends AbstractH2TestTruncate {
 		doReturn(Boolean.FALSE).when(unread).canReadDocument(argThat(d -> CONVERTERS_FIXTURE.equals(d.getName())));
 		String notFound = "There is no model ConvertersNumbersModel of document ConvertersFixture in module kitchensink";
 
-		assertAll(() -> assertNotFound(notFound, call(basic, AgentTools.QUERY, model)),
-					() -> assertNotFound(notFound, call(new AgentPrincipal(desktopOnly, dev.key(), dev.actedBy(), dev.scopes()), AgentTools.QUERY, model)),
-					() -> assertNotFound(notFound, call(new AgentPrincipal(unread, dev.key(), dev.actedBy(), dev.scopes()), AgentTools.QUERY, model)),
+		assertAll(() -> assertNotFound(notFound, call(basic, AgentToolNames.QUERY, model)),
+					() -> assertNotFound(notFound, call(new AgentPrincipal(desktopOnly, dev.key(), dev.actedBy(), dev.scopes()), AgentToolNames.QUERY, model)),
+					() -> assertNotFound(notFound, call(new AgentPrincipal(unread, dev.key(), dev.actedBy(), dev.scopes()), AgentToolNames.QUERY, model)),
 					() -> assertNotFound("There is no model NoSuchModel of document ConvertersFixture in module kitchensink",
-											call(dev, AgentTools.QUERY, with(model, "model", "NoSuchModel"))),
+											call(dev, AgentToolNames.QUERY, with(model, "model", "NoSuchModel"))),
 					() -> assertNotFound("There is no model ConvertersNumbersModel of document ConvertersFixture in module admin",
-											call(dev, AgentTools.QUERY, with(model, "module", ADMIN))),
+											call(dev, AgentToolNames.QUERY, with(model, "module", ADMIN))),
 					() -> assertNotFound("There is no model ConvertersNumbersModel of document ConvertersFixture in module nosuchmodule",
-											call(dev, AgentTools.QUERY, with(model, "module", "nosuchmodule"))),
-					() -> assertEquals(CONVERTERS_NUMBERS_MODEL, result(dev, AgentTools.QUERY, model).get("model"), "the developer reaches it"));
+											call(dev, AgentToolNames.QUERY, with(model, "module", "nosuchmodule"))),
+					() -> assertEquals(CONVERTERS_NUMBERS_MODEL, result(dev, AgentToolNames.QUERY, model).get("model"), "the developer reaches it"));
 	}
 
 	/**
@@ -680,7 +680,7 @@ class AgentQueryH2Test extends AbstractH2TestTruncate {
 	private static List<Object> texts(AgentPrincipal principal, Object... terms) {
 		Map<String, Object> arguments = listAttributes(terms);
 		arguments.put("sort", List.of(sort("text", null)));
-		return texts(result(principal, AgentTools.QUERY, arguments));
+		return texts(result(principal, AgentToolNames.QUERY, arguments));
 	}
 
 	/**
@@ -690,7 +690,7 @@ class AgentQueryH2Test extends AbstractH2TestTruncate {
 		Map<String, Object> arguments = listAttributes();
 		arguments.put("filter", terms);
 		arguments.put("sort", List.of(sort("text", null)));
-		return texts(result(principal, AgentTools.QUERY, arguments));
+		return texts(result(principal, AgentToolNames.QUERY, arguments));
 	}
 
 	/**
@@ -721,7 +721,7 @@ class AgentQueryH2Test extends AbstractH2TestTruncate {
 	private static void assertRefusedFilter(AgentPrincipal principal, String code, Object term) {
 		Map<String, Object> arguments = listAttributes();
 		arguments.put("filter", Collections.singletonList(term));
-		assertRefused(code, call(principal, AgentTools.QUERY, arguments));
+		assertRefused(code, call(principal, AgentToolNames.QUERY, arguments));
 	}
 
 	/**

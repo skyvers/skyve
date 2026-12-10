@@ -391,6 +391,21 @@ class SailEngineExecutorH2Test extends AbstractEngineSail {
 					() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED), outcomes(run)));
 	}
 
+	/**
+	 * Under None a tab's testWidget and a testGridRows do nothing, as in a browser: a tab's state, which the engine cannot
+	 * check, and a grid the view does not have pass, where under Verify each fails the step.
+	 */
+	@Test
+	void noneChecksNoTabAndNoGridRows() {
+		String tab = "<testWidget tab=\"Bound Content\" />";
+		String rows = "<testGridRows binding=\"noSuchGrid\" minRows=\"1\" />";
+		EngineRun none = engineString("strategy", automation(TestStrategy.None, LOGIN, NEW_UPLOAD_FIXTURE, tab, rows));
+		EngineRun verify = engineString("strategy", automation(TestStrategy.Verify, LOGIN, NEW_UPLOAD_FIXTURE, tab, rows));
+		assertAll(() -> assertNull(none.failure(), none.table()),
+					() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED), outcomes(none), none.table()),
+					() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.NOT_SUPPORTED, Outcome.FAILED), outcomes(verify), verify.table()));
+	}
+
 	@Test
 	void testFailureFailsWhenTheEngineAccepted() {
 		EngineRun run = engineString("failure", automation(TestStrategy.Verify,

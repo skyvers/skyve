@@ -88,21 +88,21 @@ class AgentFrameH2Test extends AbstractSkyveTest {
 	@Test
 	@SuppressWarnings("java:S5961") // four holds, each checked
 	void aHandlerHeldAsAFrameClosesIsAskedAboutTheRecordBelow() {
-		String saved = c(ok(client.call(AgentTools.SAVE, args(client.setOk(client.conversation(FRAME_FIXTURE), NAME, "Stored")))));
+		String saved = c(ok(client.call(AgentToolNames.SAVE, args(client.setOk(client.conversation(FRAME_FIXTURE), NAME, "Stored")))));
 		String renamed = client.setOk(saved, NAME, "Renamed");
 		String zoomed = client.setOk(c(ok(add(renamed, ROWS))), AgentFrameFixtureRow.namePropertyName, "Row");
-		AgentAnswer heldOut = client.call(AgentTools.ZOOM_OUT, args(zoomed));
-		Map<String, Object> out = ok(client.confirm(confirmation(heldOut).id(), AgentTools.ZOOM_OUT, args(zoomed)));
-		String row = (String) list(grid(out, ROWS), AgentTools.ROWS_KEY).get(0).get(Bean.DOCUMENT_ID);
+		AgentAnswer heldOut = client.call(AgentToolNames.ZOOM_OUT, args(zoomed));
+		Map<String, Object> out = ok(client.confirm(confirmation(heldOut).id(), AgentToolNames.ZOOM_OUT, args(zoomed)));
+		String row = (String) list(grid(out, ROWS), AgentToolNames.ROWS_KEY).get(0).get(Bean.DOCUMENT_ID);
 		String inRow = c(ok(zoomIn(c(out), ROWS, row)));
-		AgentAnswer heldRemove = client.call(AgentTools.REMOVE, args(inRow));
-		Map<String, Object> removed = ok(client.confirm(confirmation(heldRemove).id(), AgentTools.REMOVE, args(inRow)));
+		AgentAnswer heldRemove = client.call(AgentToolNames.REMOVE, args(inRow));
+		Map<String, Object> removed = ok(client.confirm(confirmation(heldRemove).id(), AgentToolNames.REMOVE, args(inRow)));
 		String newItem = client.setOk(c(ok(add(c(removed), ITEM))), AgentFrameFixtureItem.namePropertyName, "Item");
-		AgentAnswer heldAdded = client.call(AgentTools.ZOOM_OUT, args(newItem));
-		Map<String, Object> added = ok(client.confirm(confirmation(heldAdded).id(), AgentTools.ZOOM_OUT, args(newItem)));
+		AgentAnswer heldAdded = client.call(AgentToolNames.ZOOM_OUT, args(newItem));
+		Map<String, Object> added = ok(client.confirm(confirmation(heldAdded).id(), AgentToolNames.ZOOM_OUT, args(newItem)));
 		String editedItem = c(ok(zoomIn(c(added), ITEM, null)));
-		AgentAnswer heldEdited = client.call(AgentTools.ZOOM_OUT, args(editedItem));
-		Map<String, Object> edited = ok(client.confirm(confirmation(heldEdited).id(), AgentTools.ZOOM_OUT, args(editedItem)));
+		AgentAnswer heldEdited = client.call(AgentToolNames.ZOOM_OUT, args(editedItem));
+		Map<String, Object> edited = ok(client.confirm(confirmation(heldEdited).id(), AgentToolNames.ZOOM_OUT, args(editedItem)));
 
 		AgentConfirmation askedOut = confirmation(heldOut);
 		assertAll(() -> assertEquals(TITLE, askedOut.title()),
@@ -112,7 +112,7 @@ class AgentFrameH2Test extends AbstractSkyveTest {
 					() -> assertEquals(TITLE, confirmation(heldEdited).title()),
 					() -> assertEquals(Integer.valueOf(1), value(out, HUMAN_COUNT)),
 					() -> assertEquals(Integer.valueOf(2), value(removed, HUMAN_COUNT)),
-					() -> assertEquals(List.of(), list(grid(removed, ROWS), AgentTools.ROWS_KEY)),
+					() -> assertEquals(List.of(), list(grid(removed, ROWS), AgentToolNames.ROWS_KEY)),
 					() -> assertEquals(Integer.valueOf(3), value(added, HUMAN_COUNT)),
 					() -> assertEquals(Integer.valueOf(4), value(edited, HUMAN_COUNT)),
 					() -> assertEquals("Renamed", value(edited, NAME)));
@@ -131,21 +131,21 @@ class AgentFrameH2Test extends AbstractSkyveTest {
 											AgentFrameFixture.replaceBeansPropertyName, Boolean.TRUE);
 		Map<String, Object> added = ok(add(conversation, ROWS));
 		String named = client.setOk(c(added), AgentFrameFixtureRow.namePropertyName, "Copied row");
-		Map<String, Object> out = confirmed(AgentTools.ZOOM_OUT, args(named));
-		String row = (String) list(grid(out, ROWS), AgentTools.ROWS_KEY).get(0).get(Bean.DOCUMENT_ID);
+		Map<String, Object> out = confirmed(AgentToolNames.ZOOM_OUT, args(named));
+		String row = (String) list(grid(out, ROWS), AgentToolNames.ROWS_KEY).get(0).get(Bean.DOCUMENT_ID);
 		Map<String, Object> in = ok(zoomIn(c(out), ROWS, row));
-		Map<String, Object> outAgain = confirmed(AgentTools.ZOOM_OUT, args(c(in)));
+		Map<String, Object> outAgain = confirmed(AgentToolNames.ZOOM_OUT, args(c(in)));
 		Map<String, Object> newItem = ok(add(c(outAgain), ITEM));
 		String flagged = client.setOk(client.setOk(c(newItem), AgentFrameFixtureItem.namePropertyName, "Copied item"),
 										AgentFrameFixtureItem.replaceBeansPropertyName, Boolean.TRUE);
-		Map<String, Object> itemOut = confirmed(AgentTools.ZOOM_OUT, args(flagged));
+		Map<String, Object> itemOut = confirmed(AgentToolNames.ZOOM_OUT, args(flagged));
 		Map<String, Object> itemIn = ok(zoomIn(c(itemOut), ITEM, null));
-		Map<String, Object> itemOutAgain = confirmed(AgentTools.ZOOM_OUT, args(c(itemIn)));
-		Map<String, Object> saved = ok(client.call(AgentTools.SAVE, args(c(itemOutAgain))));
+		Map<String, Object> itemOutAgain = confirmed(AgentToolNames.ZOOM_OUT, args(c(itemIn)));
+		Map<String, Object> saved = ok(client.call(AgentToolNames.SAVE, args(c(itemOutAgain))));
 
-		Map<String, Object> savedRow = list(grid(saved, ROWS), AgentTools.ROWS_KEY).get(0);
+		Map<String, Object> savedRow = list(grid(saved, ROWS), AgentToolNames.ROWS_KEY).get(0);
 		@SuppressWarnings("unchecked")
-		Map<String, Object> savedRowValues = (Map<String, Object>) savedRow.get(AgentTools.VALUES_KEY);
+		Map<String, Object> savedRowValues = (Map<String, Object>) savedRow.get(AgentToolNames.VALUES_KEY);
 		assertAll(() -> assertEquals(Integer.valueOf(1), value(added, AgentFrameFixtureRow.copyCountPropertyName), "Add's copy zoomed into"),
 					() -> assertEquals(Integer.valueOf(3), value(in, AgentFrameFixtureRow.copyCountPropertyName), "Edit's copy zoomed into"),
 					() -> assertEquals(row, bizId(in)),
@@ -154,7 +154,7 @@ class AgentFrameH2Test extends AbstractSkyveTest {
 					() -> assertEquals(row, savedRow.get(Bean.DOCUMENT_ID)),
 					() -> assertEquals(Integer.valueOf(4), savedRowValues.get(AgentFrameFixtureRow.copyCountPropertyName), "ZoomOut's copy kept"),
 					() -> assertEquals(Integer.valueOf(1), value(saved, COPY_COUNT), "Save's copy"),
-					() -> assertEquals(Boolean.TRUE, saved.get(AgentTools.PERSISTED_KEY)));
+					() -> assertEquals(Boolean.TRUE, saved.get(AgentToolNames.PERSISTED_KEY)));
 	}
 
 	/**
@@ -167,10 +167,10 @@ class AgentFrameH2Test extends AbstractSkyveTest {
 		String conversation = client.setOk(client.conversation(FRAME_FIXTURE), NAME, "Noted");
 		conversation = client.setOk(conversation, AgentFrameFixture.kindPropertyName, "Travel");
 		conversation = client.setOk(conversation, AgentFrameFixture.categoryPropertyName, category);
-		Map<String, Object> saved = ok(client.call(AgentTools.SAVE, args(conversation)));
+		Map<String, Object> saved = ok(client.call(AgentToolNames.SAVE, args(conversation)));
 		Map<String, Object> note = ok(add(c(saved), NOTES));
 
-		assertAll(() -> assertEquals(AgentFrameFixtureNote.DOCUMENT_NAME, note.get(AgentTools.DOCUMENT_KEY)),
+		assertAll(() -> assertEquals(AgentFrameFixtureNote.DOCUMENT_NAME, note.get(AgentToolNames.DOCUMENT_KEY)),
 					() -> assertEquals(bizId(saved), value(note, AgentFrameFixtureNote.fixturePropertyName)),
 					() -> assertEquals("Travel", value(note, AgentFrameFixtureNote.kindPropertyName)),
 					() -> assertEquals(category, value(note, AgentFrameFixtureNote.categoryPropertyName)));
@@ -180,16 +180,16 @@ class AgentFrameH2Test extends AbstractSkyveTest {
 
 	/** Adds a row through a grid or a lookup. */
 	private AgentAnswer add(String conversation, String binding) {
-		return client.call(AgentTools.ADD, args(conversation, AgentTools.BINDING_KEY, binding));
+		return client.call(AgentToolNames.ADD, args(conversation, AgentToolNames.BINDING_KEY, binding));
 	}
 
 	/** Zooms into a grid's row, or an association with no row. */
 	private AgentAnswer zoomIn(String conversation, String binding, String row) {
-		Map<String, Object> arguments = args(conversation, AgentTools.BINDING_KEY, binding);
+		Map<String, Object> arguments = args(conversation, AgentToolNames.BINDING_KEY, binding);
 		if (row != null) {
-			arguments.put(AgentTools.ROW_KEY, row);
+			arguments.put(AgentToolNames.ROW_KEY, row);
 		}
-		return client.call(AgentTools.ZOOM_IN, arguments);
+		return client.call(AgentToolNames.ZOOM_IN, arguments);
 	}
 
 	/** Calls a tool that a human handler holds, and confirms it as the person, returning the replay's observation. */
@@ -205,8 +205,8 @@ class AgentFrameH2Test extends AbstractSkyveTest {
 
 	/** Returns an observation's grid by name, which it must show. */
 	private static Map<String, Object> grid(Map<String, Object> observation, String name) {
-		for (Map<String, Object> grid : list(observation, AgentTools.GRIDS_KEY)) {
-			if (name.equals(grid.get(AgentTools.NAME_KEY))) {
+		for (Map<String, Object> grid : list(observation, AgentToolNames.GRIDS_KEY)) {
+			if (name.equals(grid.get(AgentToolNames.NAME_KEY))) {
 				assertNotNull(grid);
 				return grid;
 			}

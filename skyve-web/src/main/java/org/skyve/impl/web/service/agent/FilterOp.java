@@ -7,7 +7,7 @@ import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 
 /**
- * The filter operators of the {@value AgentTools#QUERY} tool, each with the code its input schema lists and a call
+ * The filter operators of the {@value AgentToolNames#QUERY} tool, each with the code its input schema lists and a call
  * names, so that the schema and the parsing of a call cannot disagree.
  *
  * <p>On a date-time or timestamp column, a date value ({@code yyyy-MM-dd}) makes equals, notEquals and the four
@@ -16,7 +16,7 @@ import jakarta.annotation.Nullable;
  *
  * <p>Threading: immutable.
  */
-enum FilterOp {
+public enum FilterOp {
 	/** The column equals the value. */
 	EQUALS("equals"),
 	/**
@@ -62,7 +62,7 @@ enum FilterOp {
 	 *
 	 * @return the code; never {@code null}
 	 */
-	@Nonnull String code() {
+	public @Nonnull String code() {
 		return code;
 	}
 

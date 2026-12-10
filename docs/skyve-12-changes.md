@@ -108,7 +108,9 @@ Work through this list. Each item links to the detail.
    `UtilImpl.CSRF_TOKEN_CACHE` and the `StateUtil` token-set methods are gone, and
    `StateUtil.createToken()` returns a `String`. See [Java API](#java-api).
 4. **Tidy `skyve.json`** (optional). The `state.csrfTokens` block is ignored and can be
-   deleted. So can the old `tokens` disk store in the cache directory.
+   deleted. So can the old `tokens` disk store in the cache directory. A new optional `agent`
+   block sets the agent service's rate limit (`requestsPerMinute`, 120 by default; see
+   "Limits" under [The agent service](#the-agent-service)).
 5. **Update (re-copy) the PrimeFaces templates.** Your project's copies of the templates'
    `view.xhtml` load `vue/skyve.js` and `vue/skyve.css`, so the Vue list grid does not load
    until they are updated. See [The Vue list grid's tags](#the-vue-list-grids-tags).
@@ -1706,7 +1708,10 @@ more. Four tools read, with any token:
   model's document). Values are written as the conversation engine writes them (`AgentValues`): a decimal at its
   type's scale (`20.00`), a date as `2026-12-09`, an enumeration as its code and an association as the related
   record's id. A date filter value on a date-time or timestamp column compares with that whole day, as both
-  browsers' list grids filter a date-time shown as a date (`notEquals` is outside the day, or no value).
+  browsers' list grids filter a date-time shown as a date (`notEquals` is outside the day, or no value). A
+  `notEquals` term lists the rows with no value too, as a negated filter does in both browsers' list grids; add a
+  `notNull` term for the rows with a value alone. The `query` and `rows` descriptions, and their filter's operator,
+  tell the agent so.
 
 A document or list the user cannot see is answered as one that does not exist. A read changes no data: its
 request ends in a rollback.
@@ -1872,7 +1877,7 @@ conversation tool ends the request's own transaction first and runs on the conve
 its last use, at most every 5 minutes, briefly on a second connection. Size the connection pool for the agent requests
 you expect at once, on top of the browser's.
 
-**Limits.** A user's agents may make 120 requests a minute, all of the user's tokens together, of any kind (a tool call,
+**Limits.** By default a user's agents may make 120 requests a minute, all of the user's tokens together, of any kind (a tool call,
 a tool list, a ping), on each server; more are refused with status 429 and `Retry-After`, the seconds until the minute
 is over (a JSON-RPC error with the code `rateLimited` and `retryAfterSeconds`). Set the number in `skyve.json`'s
 optional `agent` block (Skyve's sample has it):
@@ -1893,7 +1898,9 @@ so in a cluster each node counts apart. Behind a proxy or load balancer the remo
 servlet container is set to trust forwarding headers (for WildFly, `proxy-address-forwarding="true"` on the HTTP
 listener, set only when every request comes through a proxy you trust): otherwise one client's failures throttle every
 client behind that proxy. Each call is logged at `INFO` (tool, token, user, document or list, conversation, rows and
-time), never with its values.
+time), never with its values. An agent's request is not a sign in, so it writes no Sign In History row (admin's
+`UserLoginRecord`, which `SecurityListener` writes for a Spring Security sign in, as a browser's); the token's last use is
+written on the token instead.
 
 The token is checked before the request's body is read, so a request without a good token is answered without its
 body being read; such refusals (401, 403, 429) carry no JSON-RPC id. A request with a `read` token may be at most
@@ -1901,7 +1908,7 @@ body being read; such refusals (401, 403, 429) carry no JSON-RPC id. A request w
 64 KiB (14,920,365 bytes with the default 10 MB); a larger request is answered status 400 "The request is larger than
 N bytes", unread when its `Content-Length` says so. A file larger than the content limit, such as a video within a
 larger `UPLOADS_VIDEO_MAXIMUM_SIZE_IN_MB`, cannot be attached by an agent. A malformed request with a good token counts
-toward its user's requests a minute.
+toward its user's rate limit.
 
 The application server's own limit on a request comes first. WildFly's HTTP listener refuses a body over its
 `max-post-size`, 10,485,760 bytes by default, with an HTML status 413 before Skyve reads it, so with the defaults an
@@ -2189,9 +2196,6 @@ then answer `conversationEnded`. Size `heapSizeEntries` (or the off-heap and dis
 
 #### Lists and typed values in SAIL scripts run by the agent engine
 
-- **`notEquals` lists the rows with no value.** An agent's `notEquals` filter term, in `query` and `rows`, now
-  also lists the rows whose column has no value, as a negated filter does in both browsers' list grids (it was the
-  rows with a value only). Add a `notNull` term for those alone.
 - **SAIL list steps through the engine.** `SailEngineExecutor` runs `listGridFilter`, `listGridClearFilter`,
   `listGridSort`, `listGridTool` and `captureCell` of a list, through `query` for a list view and `rows` for a list
   grid on an edit view, and keeps each list's filter and sort for its later reads, as a browser's list keeps them

@@ -62,7 +62,7 @@ import router.DefaultUxUiSelector;
  * it in a UX/UI the list names; an item that names {@code agent}, or names no UX/UI, does. The five checks: opening a
  * record (the conversation engine), describing a document (its singular access, or its list's), listing a query, and
  * listing a document's default list. A module with nothing an agent can open or list is left out of
- * {@value AgentTools#DESCRIBE_SYSTEM}. The router names the UX/UI, and no person is ever put in it.
+ * {@value AgentToolNames#DESCRIBE_SYSTEM}. The router names the UX/UI, and no person is ever put in it.
  */
 @SuppressWarnings("java:S5960") // assertions are test-only
 class AgentAccessH2Test extends AbstractSkyveTest {
@@ -93,7 +93,7 @@ class AgentAccessH2Test extends AbstractSkyveTest {
 
 	/**
 	 * Tags and Snapshots are desktop-only admin menu items, and Report Schedules a desktop-only list: an agent can
-	 * neither open, describe nor list them, nor sees them in {@value AgentTools#DESCRIBE_SYSTEM}, though the person
+	 * neither open, describe nor list them, nor sees them in {@value AgentToolNames#DESCRIBE_SYSTEM}, though the person
 	 * reaches them on the desktop.
 	 */
 	@Test
@@ -102,10 +102,10 @@ class AgentAccessH2Test extends AbstractSkyveTest {
 		AgentConversationClient administrator = new AgentConversationClient(u, agentUser(AGENT_USER, SECURITY_ADMINISTRATOR));
 		AgentAnswer openTag = basic.open(open(ADMIN, "Tag", null));
 		AgentAnswer openSnapshots = basic.open(open(ADMIN, "Snapshots", null));
-		AgentAnswer describeTag = basic.call(AgentTools.DESCRIBE_DOCUMENT, Map.of(AgentTools.MODULE_KEY, ADMIN, AgentTools.DOCUMENT_KEY, "Tag"));
-		AgentAnswer listTags = basic.call(AgentTools.QUERY, Map.of(AgentTools.MODULE_KEY, ADMIN, AgentTools.DOCUMENT_KEY, "Tag"));
-		AgentAnswer schedules = administrator.call(AgentTools.QUERY, Map.of(AgentTools.MODULE_KEY, ADMIN, AgentTools.QUERY_KEY, "qReportSchedules"));
-		List<Object> shown = shown(result(basic.call(AgentTools.DESCRIBE_SYSTEM, Map.of())), ADMIN);
+		AgentAnswer describeTag = basic.call(AgentToolNames.DESCRIBE_DOCUMENT, Map.of(AgentToolNames.MODULE_KEY, ADMIN, AgentToolNames.DOCUMENT_KEY, "Tag"));
+		AgentAnswer listTags = basic.call(AgentToolNames.QUERY, Map.of(AgentToolNames.MODULE_KEY, ADMIN, AgentToolNames.DOCUMENT_KEY, "Tag"));
+		AgentAnswer schedules = administrator.call(AgentToolNames.QUERY, Map.of(AgentToolNames.MODULE_KEY, ADMIN, AgentToolNames.QUERY_KEY, "qReportSchedules"));
+		List<Object> shown = shown(result(basic.call(AgentToolNames.DESCRIBE_SYSTEM, Map.of())), ADMIN);
 
 		UserImpl person = (UserImpl) basic.principal().user();
 		UserImpl administratorPerson = (UserImpl) administrator.principal().user();
@@ -130,13 +130,13 @@ class AgentAccessH2Test extends AbstractSkyveTest {
 	void anItemThatNamesAgentOrNoUxUiIsAnAgents() {
 		AgentConversationClient basic = new AgentConversationClient(u, agentUser(AGENT_USER, BASIC_USER));
 		AgentConversationClient administrator = new AgentConversationClient(u, agentUser(AGENT_USER, SECURITY_ADMINISTRATOR));
-		AgentAnswer reports = basic.call(AgentTools.QUERY, Map.of(AgentTools.MODULE_KEY, ADMIN, AgentTools.QUERY_KEY, "qEnabledReports"));
-		AgentAnswer numbers = administrator.call(AgentTools.QUERY, Map.of(AgentTools.MODULE_KEY, ADMIN, AgentTools.DOCUMENT_KEY, "DocumentNumber"));
-		AgentAnswer describeNumbers = administrator.call(AgentTools.DESCRIBE_DOCUMENT, Map.of(AgentTools.MODULE_KEY, ADMIN, AgentTools.DOCUMENT_KEY, "DocumentNumber"));
+		AgentAnswer reports = basic.call(AgentToolNames.QUERY, Map.of(AgentToolNames.MODULE_KEY, ADMIN, AgentToolNames.QUERY_KEY, "qEnabledReports"));
+		AgentAnswer numbers = administrator.call(AgentToolNames.QUERY, Map.of(AgentToolNames.MODULE_KEY, ADMIN, AgentToolNames.DOCUMENT_KEY, "DocumentNumber"));
+		AgentAnswer describeNumbers = administrator.call(AgentToolNames.DESCRIBE_DOCUMENT, Map.of(AgentToolNames.MODULE_KEY, ADMIN, AgentToolNames.DOCUMENT_KEY, "DocumentNumber"));
 		AgentAnswer openNumber = administrator.open(open(ADMIN, "DocumentNumber", null));
-		AgentAnswer dataGroups = administrator.call(AgentTools.QUERY, Map.of(AgentTools.MODULE_KEY, ADMIN, AgentTools.DOCUMENT_KEY, "DataGroup"));
-		List<Object> shown = shown(result(basic.call(AgentTools.DESCRIBE_SYSTEM, Map.of())), ADMIN);
-		List<Object> administratorShown = shown(result(administrator.call(AgentTools.DESCRIBE_SYSTEM, Map.of())), ADMIN);
+		AgentAnswer dataGroups = administrator.call(AgentToolNames.QUERY, Map.of(AgentToolNames.MODULE_KEY, ADMIN, AgentToolNames.DOCUMENT_KEY, "DataGroup"));
+		List<Object> shown = shown(result(basic.call(AgentToolNames.DESCRIBE_SYSTEM, Map.of())), ADMIN);
+		List<Object> administratorShown = shown(result(administrator.call(AgentToolNames.DESCRIBE_SYSTEM, Map.of())), ADMIN);
 		assertAll(() -> assertAnswered(reports),
 					() -> assertAnswered(numbers),
 					() -> assertAnswered(describeNumbers),
@@ -150,14 +150,14 @@ class AgentAccessH2Test extends AbstractSkyveTest {
 	/**
 	 * A module whose menu reaches an agent nothing it can open or list (as a downstream module whose every item lists
 	 * only {@code desktop}; the H2 customer has none, so the kitchen sink stands in, its user's accesses refused in the
-	 * agent UX/UI) is left out of {@value AgentTools#DESCRIBE_SYSTEM}, and its documents are not found, while the person
+	 * agent UX/UI) is left out of {@value AgentToolNames#DESCRIBE_SYSTEM}, and its documents are not found, while the person
 	 * keeps them on the desktop.
 	 */
 	@Test
 	void aModuleWithNothingForAnAgentIsLeftOut() {
 		AgentConversationClient dev = new AgentConversationClient(u, agentUser(AGENT_USER, DEV));
 		AgentPrincipal agent = dev.principal();
-		List<Object> before = names(result(dev.call(AgentTools.DESCRIBE_SYSTEM, Map.of())));
+		List<Object> before = names(result(dev.call(AgentToolNames.DESCRIBE_SYSTEM, Map.of())));
 		UserImpl desktopOnly = spy((UserImpl) agent.user());
 		doAnswer(invocation -> {
 			UserAccess access = invocation.getArgument(0);
@@ -167,9 +167,9 @@ class AgentAccessH2Test extends AbstractSkyveTest {
 			return invocation.callRealMethod();
 		}).when(desktopOnly).canAccess(any(UserAccess.class), anyString());
 		dev.actAs(new AgentPrincipal(desktopOnly, agent.key(), agent.actedBy(), agent.scopes()));
-		List<Object> after = names(result(dev.call(AgentTools.DESCRIBE_SYSTEM, Map.of())));
-		AgentAnswer described = dev.call(AgentTools.DESCRIBE_DOCUMENT, Map.of(AgentTools.MODULE_KEY, KITCHEN_SINK, AgentTools.DOCUMENT_KEY, "ListAttributes"));
-		AgentAnswer listed = dev.call(AgentTools.QUERY, Map.of(AgentTools.MODULE_KEY, KITCHEN_SINK, AgentTools.DOCUMENT_KEY, "ListAttributes"));
+		List<Object> after = names(result(dev.call(AgentToolNames.DESCRIBE_SYSTEM, Map.of())));
+		AgentAnswer described = dev.call(AgentToolNames.DESCRIBE_DOCUMENT, Map.of(AgentToolNames.MODULE_KEY, KITCHEN_SINK, AgentToolNames.DOCUMENT_KEY, "ListAttributes"));
+		AgentAnswer listed = dev.call(AgentToolNames.QUERY, Map.of(AgentToolNames.MODULE_KEY, KITCHEN_SINK, AgentToolNames.DOCUMENT_KEY, "ListAttributes"));
 		assertAll(() -> assertTrue(before.contains(KITCHEN_SINK), before.toString()),
 					() -> assertFalse(after.contains(KITCHEN_SINK), after.toString()),
 					() -> assertTrue(after.contains(ADMIN), after.toString()),
@@ -181,7 +181,7 @@ class AgentAccessH2Test extends AbstractSkyveTest {
 
 	/**
 	 * A module whose menu reaches an agent only lists of its own queries (here the kitchen sink, its user's document
-	 * accesses refused in the agent UX/UI but not its queries') is kept in {@value AgentTools#DESCRIBE_SYSTEM}, with
+	 * accesses refused in the agent UX/UI but not its queries') is kept in {@value AgentToolNames#DESCRIBE_SYSTEM}, with
 	 * no document to open and no list but of a query.
 	 */
 	@Test
@@ -197,19 +197,19 @@ class AgentAccessH2Test extends AbstractSkyveTest {
 			return invocation.callRealMethod();
 		}).when(queriesOnly).canAccess(any(UserAccess.class), anyString());
 		dev.actAs(new AgentPrincipal(queriesOnly, agent.key(), agent.actedBy(), agent.scopes()));
-		Map<String, Object> system = result(dev.call(AgentTools.DESCRIBE_SYSTEM, Map.of()));
+		Map<String, Object> system = result(dev.call(AgentToolNames.DESCRIBE_SYSTEM, Map.of()));
 		List<Object> modules = names(system);
 		List<Map<String, Object>> lists = new ArrayList<>();
 		List<Map<String, Object>> documents = new ArrayList<>();
-		for (Map<String, Object> module : list(system, AgentTools.MODULES_KEY)) {
-			if (KITCHEN_SINK.equals(module.get(AgentTools.NAME_KEY))) {
-				lists.addAll(list(module, AgentTools.LISTS_KEY));
-				documents.addAll(list(module, AgentTools.DOCUMENTS_KEY));
+		for (Map<String, Object> module : list(system, AgentToolNames.MODULES_KEY)) {
+			if (KITCHEN_SINK.equals(module.get(AgentToolNames.NAME_KEY))) {
+				lists.addAll(list(module, AgentToolNames.LISTS_KEY));
+				documents.addAll(list(module, AgentToolNames.DOCUMENTS_KEY));
 			}
 		}
-		AgentAnswer described = dev.call(AgentTools.DESCRIBE_DOCUMENT, Map.of(AgentTools.MODULE_KEY, KITCHEN_SINK, AgentTools.DOCUMENT_KEY, "ListAttributes"));
+		AgentAnswer described = dev.call(AgentToolNames.DESCRIBE_DOCUMENT, Map.of(AgentToolNames.MODULE_KEY, KITCHEN_SINK, AgentToolNames.DOCUMENT_KEY, "ListAttributes"));
 		assertAll(() -> assertTrue(modules.contains(KITCHEN_SINK), modules.toString()),
-					() -> assertTrue(lists.stream().allMatch(entry -> entry.containsKey(AgentTools.QUERY_KEY)), lists.toString()),
+					() -> assertTrue(lists.stream().allMatch(entry -> entry.containsKey(AgentToolNames.QUERY_KEY)), lists.toString()),
 					() -> assertEquals(List.of(), documents, "no document of its own to open"),
 					() -> assertRefused(described, AgentRefusal.NOT_FOUND));
 	}
@@ -271,29 +271,29 @@ class AgentAccessH2Test extends AbstractSkyveTest {
 		result(answer);
 	}
 
-	/** Returns the names of the modules {@value AgentTools#DESCRIBE_SYSTEM} shows. */
+	/** Returns the names of the modules {@value AgentToolNames#DESCRIBE_SYSTEM} shows. */
 	private static List<Object> names(Map<String, Object> system) {
 		List<Object> result = new ArrayList<>();
-		for (Map<String, Object> module : list(system, AgentTools.MODULES_KEY)) {
-			result.add(module.get(AgentTools.NAME_KEY));
+		for (Map<String, Object> module : list(system, AgentToolNames.MODULES_KEY)) {
+			result.add(module.get(AgentToolNames.NAME_KEY));
 		}
 		return result;
 	}
 
 	/**
-	 * Returns the documents and queries {@value AgentTools#DESCRIBE_SYSTEM} shows of a module: its lists' documents and
+	 * Returns the documents and queries {@value AgentToolNames#DESCRIBE_SYSTEM} shows of a module: its lists' documents and
 	 * queries, and its documents' names.
 	 */
 	private static List<Object> shown(Map<String, Object> system, String moduleName) {
 		List<Object> result = new ArrayList<>();
-		for (Map<String, Object> module : list(system, AgentTools.MODULES_KEY)) {
-			if (moduleName.equals(module.get(AgentTools.NAME_KEY))) {
-				for (Map<String, Object> entry : list(module, AgentTools.LISTS_KEY)) {
-					result.add(entry.get(AgentTools.DOCUMENT_KEY));
-					result.add(entry.get(AgentTools.QUERY_KEY));
+		for (Map<String, Object> module : list(system, AgentToolNames.MODULES_KEY)) {
+			if (moduleName.equals(module.get(AgentToolNames.NAME_KEY))) {
+				for (Map<String, Object> entry : list(module, AgentToolNames.LISTS_KEY)) {
+					result.add(entry.get(AgentToolNames.DOCUMENT_KEY));
+					result.add(entry.get(AgentToolNames.QUERY_KEY));
 				}
-				for (Map<String, Object> document : list(module, AgentTools.DOCUMENTS_KEY)) {
-					result.add(document.get(AgentTools.NAME_KEY));
+				for (Map<String, Object> document : list(module, AgentToolNames.DOCUMENTS_KEY)) {
+					result.add(document.get(AgentToolNames.NAME_KEY));
 				}
 			}
 		}

@@ -21,7 +21,6 @@ import org.skyve.content.ContentManager;
 import org.skyve.domain.Bean;
 import org.skyve.domain.HierarchicalBean;
 import org.skyve.domain.PersistentBean;
-import org.skyve.domain.app.AppConstants;
 import org.skyve.domain.messages.ActionUnavailableException;
 import org.skyve.domain.messages.Message;
 import org.skyve.domain.messages.NoResultsException;
@@ -31,7 +30,6 @@ import org.skyve.domain.messages.SecurityException;
 import org.skyve.domain.messages.ValidationException;
 import org.skyve.domain.types.Decimal;
 import org.skyve.domain.types.OptimisticLock;
-import org.skyve.impl.agent.AgentTokens;
 import org.skyve.impl.bind.BindUtil;
 import org.skyve.impl.dialog.DialogsProtocol;
 import org.skyve.impl.metadata.customer.CustomerImpl;
@@ -181,7 +179,7 @@ final class ConversationEngine {
 
 	/**
 	 * The most rows of a list that cannot be filtered (a list model with no filter) read to find a row: 10,000 rows,
-	 * 50 pages of {@value AgentTools#MAX_ROWS_LIMIT}, which bounds the work of a {@code select} or {@code zoomIn} of a
+	 * 50 pages of {@value AgentToolNames#MAX_ROWS_LIMIT}, which bounds the work of a {@code select} or {@code zoomIn} of a
 	 * row the list does not hold, while being far more rows than a person scrolls through in a list grid.
 	 */
 	static final int MAX_SCAN_ROWS = 10_000;
@@ -542,7 +540,7 @@ final class ConversationEngine {
 
 	/**
 	 * Reads the members a membership widget ({@code listMembership} or {@code checkMembership}) is set to: a list of
-	 * distinct bizIds, given as {@value AgentTools#MEMBERS_KEY}, or {@code null} for none.
+	 * distinct bizIds, given as {@value AgentToolNames#MEMBERS_KEY}, or {@code null} for none.
 	 *
 	 * @param binding the membership's binding, for the refusal's message; must not be {@code null}
 	 * @param json the value as read: a list of strings, or {@code null}
@@ -564,7 +562,7 @@ final class ConversationEngine {
 			return result;
 		}
 		throw new AgentRefusal(AgentRefusal.TYPE_MISMATCH,
-								binding + " is a membership: give its members, a list of bizIds, as " + AgentTools.MEMBERS_KEY);
+								binding + " is a membership: give its members, a list of bizIds, as " + AgentToolNames.MEMBERS_KEY);
 	}
 
 	/**
@@ -916,7 +914,7 @@ final class ConversationEngine {
 		AttributeType type = attribute.getAttributeType();
 		if ((type == AttributeType.collection) || (type == AttributeType.inverseMany)) {
 			throw new AgentRefusal(AgentRefusal.UNSUPPORTED, binding + " is a " + type + ": observe it, whose field lists its " +
-										AgentTools.MEMBERS_KEY + " when a membership shows it");
+										AgentToolNames.MEMBERS_KEY + " when a membership shows it");
 		}
 		Object value = BindUtil.get(bean, binding);
 		if (AgentValues.isContent(type)) {
@@ -933,7 +931,7 @@ final class ConversationEngine {
 			throw new AgentRefusal(AgentRefusal.UNSUPPORTED, binding + " is a " + type + ", which a conversation cannot read yet");
 		}
 		Map<String, Object> result = observation(bean, document, view);
-		result.put(AgentTools.VALUE_KEY, value);
+		result.put(AgentToolNames.VALUE_KEY, value);
 		return result;
 	}
 
@@ -1040,7 +1038,7 @@ final class ConversationEngine {
 										AgentContent.DOWNLOAD_MAXIMUM_BYTES + " bytes");
 		}
 		Map<String, Object> result = new LinkedHashMap<>();
-		result.put(AgentTools.BINDING_KEY, binding);
+		result.put(AgentToolNames.BINDING_KEY, binding);
 		result.putAll(AgentContent.describe(content));
 		result.put(AgentContent.DATA_KEY, Base64.getEncoder().encodeToString(content.getContentBytes()));
 		return result;
@@ -1222,13 +1220,13 @@ final class ConversationEngine {
 		List<Map<String, Object>> rows = foundRows(page.rows(), columns, described ? descriptionBinding : null);
 		long totalRows = page.totalRows();
 		Map<String, Object> result = new LinkedHashMap<>(8);
-		result.put(AgentTools.BINDING_KEY, binding);
-		result.put(AgentTools.COLUMNS_KEY, foundColumns(columns));
-		result.put(AgentTools.ROWS_KEY, rows);
-		result.put(AgentTools.START_KEY, Integer.valueOf(start));
-		result.put(AgentTools.LIMIT_KEY, Integer.valueOf(limit));
-		result.put(AgentTools.TOTAL_ROWS_KEY, Long.valueOf(totalRows));
-		result.put(AgentTools.MORE_KEY, Boolean.valueOf(start + (long) rows.size() < totalRows));
+		result.put(AgentToolNames.BINDING_KEY, binding);
+		result.put(AgentToolNames.COLUMNS_KEY, foundColumns(columns));
+		result.put(AgentToolNames.ROWS_KEY, rows);
+		result.put(AgentToolNames.START_KEY, Integer.valueOf(start));
+		result.put(AgentToolNames.LIMIT_KEY, Integer.valueOf(limit));
+		result.put(AgentToolNames.TOTAL_ROWS_KEY, Long.valueOf(totalRows));
+		result.put(AgentToolNames.MORE_KEY, Boolean.valueOf(start + (long) rows.size() < totalRows));
 		return result;
 	}
 
@@ -1249,9 +1247,9 @@ final class ConversationEngine {
 			Map<String, Object> entry = new LinkedHashMap<>(4);
 			entry.put(Bean.DOCUMENT_ID, row.getBizId());
 			if (descriptionBinding != null) {
-				entry.put(AgentTools.DESCRIPTION_KEY, OWASP.messageText(BindUtil.getDisplay(customer, row, descriptionBinding)));
+				entry.put(AgentToolNames.DESCRIPTION_KEY, OWASP.messageText(BindUtil.getDisplay(customer, row, descriptionBinding)));
 			}
-			entry.put(AgentTools.VALUES_KEY, AgentQuery.values(row, columns));
+			entry.put(AgentToolNames.VALUES_KEY, AgentQuery.values(row, columns));
 			result.add(entry);
 		}
 		return result;
@@ -1266,7 +1264,7 @@ final class ConversationEngine {
 	private static @Nonnull List<Map<String, Object>> foundColumns(@Nonnull List<Column> columns) {
 		List<Map<String, Object>> result = new ArrayList<>(columns.size());
 		for (Column column : columns) {
-			result.add(AgentQuery.entry(column, AgentTools.NAME_KEY, AgentTools.TITLE_KEY));
+			result.add(AgentQuery.entry(column, AgentToolNames.NAME_KEY, AgentToolNames.TITLE_KEY));
 		}
 		return result;
 	}
@@ -1971,13 +1969,13 @@ final class ConversationEngine {
 	/**
 	 * Answers the observation with a page of a grid's rows, changing nothing: a data grid's rows in the collection's
 	 * order; a list grid's from its list as {@link #listedRow} reads it, filtered and sorted by the agent on the list's
-	 * filterable and sortable columns, as {@value AgentTools#QUERY} takes them.
+	 * filterable and sortable columns, as {@value AgentToolNames#QUERY} takes them.
 	 *
 	 * @param binding a data grid's binding or a list grid's name; must not be {@code null}
 	 * @param filter the filter terms, or {@code null} for none; a data grid takes none
 	 * @param sort the sort terms, or {@code null} for the list's order; a data grid takes none
 	 * @param offset the first row, from 0
-	 * @param limit the most rows, at most {@value AgentTools#MAX_ROWS_LIMIT}
+	 * @param limit the most rows, at most {@value AgentToolNames#MAX_ROWS_LIMIT}
 	 * @return the observation, whose grid has the page; never {@code null}
 	 * @throws AgentRefusal {@code notOnView} for a grid the view does not show; {@value AgentRefusal#BAD_REQUEST} for a
 	 * 			data grid's filter or sort, or a term the list does not take
@@ -2294,7 +2292,7 @@ final class ConversationEngine {
 	private @Nonnull Bean listedRow(@Nonnull Here here, @Nonnull Grid grid, @Nonnull String row) throws Exception {
 		ListModel<Bean> model = gridList(here, grid).model();
 		Filter filter = model.getFilter();
-		int pageSize = (filter == null) ? AgentTools.MAX_ROWS_LIMIT : 1;
+		int pageSize = (filter == null) ? AgentToolNames.MAX_ROWS_LIMIT : 1;
 		if (filter != null) {
 			filter.addEquals(Bean.DOCUMENT_ID, row);
 		}
@@ -2331,7 +2329,7 @@ final class ConversationEngine {
 
 	/**
 	 * Lists the grids of the observation, in view order: each visible grid with its columns, at most
-	 * {@value AgentTools#MAX_GRID_ROWS} rows (or the page a {@code rows} call asks for) and what it offers.
+	 * {@value AgentToolNames#MAX_GRID_ROWS} rows (or the page a {@code rows} call asks for) and what it offers.
 	 *
 	 * @param here the view; must not be {@code null}
 	 * @param pagedName the name of the grid a {@code rows} call pages, or {@code null} for none
@@ -2362,7 +2360,7 @@ final class ConversationEngine {
 	 *
 	 * @param here the view; must not be {@code null}
 	 * @param grid the grid; must not be {@code null}
-	 * @param page the page a {@code rows} call asks for, or {@code null} for the first {@value AgentTools#MAX_GRID_ROWS}
+	 * @param page the page a {@code rows} call asks for, or {@code null} for the first {@value AgentToolNames#MAX_GRID_ROWS}
 	 * @return a new map, or {@code null} to leave the grid out
 	 */
 	private @Nullable Map<String, Object> gridEntry(@Nonnull Here here, @Nonnull Grid grid, @Nullable RowsPage page) {
@@ -2370,21 +2368,21 @@ final class ConversationEngine {
 			return null;
 		}
 		Map<String, Object> result = new LinkedHashMap<>(16);
-		AgentDiscovery.putIfNotNull(result, AgentTools.BINDING_KEY, grid.getBinding());
+		AgentDiscovery.putIfNotNull(result, AgentToolNames.BINDING_KEY, grid.getBinding());
 		String name = grid.getName();
-		result.put(AgentTools.NAME_KEY, name);
+		result.put(AgentToolNames.NAME_KEY, name);
 		Grid.Kind kind = grid.getKind();
-		result.put(AgentTools.KIND_KEY, kind.getCode());
+		result.put(AgentToolNames.KIND_KEY, kind.getCode());
 		String title = grid.getTitle();
 		if (title != null) {
-			result.put(AgentTools.LABEL_KEY, OWASP.messageText(title));
+			result.put(AgentToolNames.LABEL_KEY, OWASP.messageText(title));
 		}
-		AgentDiscovery.putIfNotNull(result, AgentTools.QUERY_KEY, grid.getQueryName());
-		AgentDiscovery.putIfNotNull(result, AgentTools.MODEL_KEY, grid.getModelName());
-		result.put(AgentTools.INLINE_KEY, Boolean.valueOf(grid.isInline()));
-		result.put(AgentTools.CAN_SELECT_KEY, Boolean.valueOf(grid.refuse(Operation.SELECT) == null));
+		AgentDiscovery.putIfNotNull(result, AgentToolNames.QUERY_KEY, grid.getQueryName());
+		AgentDiscovery.putIfNotNull(result, AgentToolNames.MODEL_KEY, grid.getModelName());
+		result.put(AgentToolNames.INLINE_KEY, Boolean.valueOf(grid.isInline()));
+		result.put(AgentToolNames.CAN_SELECT_KEY, Boolean.valueOf(grid.refuse(Operation.SELECT) == null));
 		int offset = (page == null) ? 0 : page.offset();
-		int limit = (page == null) ? AgentTools.MAX_GRID_ROWS : page.limit();
+		int limit = (page == null) ? AgentToolNames.MAX_GRID_ROWS : page.limit();
 		if (isList(kind)) {
 			try {
 				// a list the user cannot read is not shown to the agent, rather than failing every observation of the
@@ -2406,7 +2404,7 @@ final class ConversationEngine {
 			putDataRows(result, here, grid, offset, limit);
 		}
 		if (page != null) {
-			result.put(AgentTools.OFFSET_KEY, Integer.valueOf(offset));
+			result.put(AgentToolNames.OFFSET_KEY, Integer.valueOf(offset));
 		}
 		return result;
 	}
@@ -2428,9 +2426,9 @@ final class ConversationEngine {
 		List<Map<String, Object>> columns = dataColumns(grid, rowDocument, types);
 		// a zoom the agent could not leave is not offered, nor an add that zooms
 		boolean leavable = gate.neverAction(document, here.view(), grid.getEditedActions()) == null;
-		result.put(AgentTools.CAN_ADD_KEY, Boolean.valueOf((grid.refuse(Operation.ADD) == null) && user.canCreateDocument(rowDocument) &&
+		result.put(AgentToolNames.CAN_ADD_KEY, Boolean.valueOf((grid.refuse(Operation.ADD) == null) && user.canCreateDocument(rowDocument) &&
 															(leavable || grid.isInline())));
-		result.put(AgentTools.COLUMNS_KEY, columns);
+		result.put(AgentToolNames.COLUMNS_KEY, columns);
 
 		@SuppressWarnings("unchecked")
 		List<Bean> elements = (List<Bean>) BindUtil.get(here.bean(), gridBinding);
@@ -2451,15 +2449,15 @@ final class ConversationEngine {
 					String binding = type.getKey();
 					values.put(binding, AgentValues.encode(type.getValue(), BindUtil.get(element, binding)));
 				}
-				row.put(AgentTools.VALUES_KEY, values);
-				row.put(AgentTools.CAN_ZOOM_KEY, Boolean.valueOf(zoomable && user.canReadDocument(elementDocument)));
-				row.put(AgentTools.CAN_REMOVE_KEY, Boolean.valueOf(removable));
+				row.put(AgentToolNames.VALUES_KEY, values);
+				row.put(AgentToolNames.CAN_ZOOM_KEY, Boolean.valueOf(zoomable && user.canReadDocument(elementDocument)));
+				row.put(AgentToolNames.CAN_REMOVE_KEY, Boolean.valueOf(removable));
 				rows.add(row);
 			}
 		}
-		result.put(AgentTools.ROWS_KEY, rows);
-		result.put(AgentTools.TOTAL_KEY, Integer.valueOf(total));
-		result.put(AgentTools.TRUNCATED_KEY, Boolean.valueOf((long) offset + rows.size() < total));
+		result.put(AgentToolNames.ROWS_KEY, rows);
+		result.put(AgentToolNames.TOTAL_KEY, Integer.valueOf(total));
+		result.put(AgentToolNames.TRUNCATED_KEY, Boolean.valueOf((long) offset + rows.size() < total));
 	}
 
 	/**
@@ -2511,12 +2509,12 @@ final class ConversationEngine {
 													@Nonnull Attribute attribute,
 													boolean updatable) {
 		Map<String, Object> result = new LinkedHashMap<>(8);
-		result.put(AgentTools.BINDING_KEY, binding);
+		result.put(AgentToolNames.BINDING_KEY, binding);
 		String title = column.getTitle();
-		result.put(AgentTools.LABEL_KEY, OWASP.messageText((title == null) ? attribute.getLocalisedDisplayName() : title));
-		result.put(AgentTools.TYPE_KEY, attribute.getAttributeType().name());
+		result.put(AgentToolNames.LABEL_KEY, OWASP.messageText((title == null) ? attribute.getLocalisedDisplayName() : title));
+		result.put(AgentToolNames.TYPE_KEY, attribute.getAttributeType().name());
 		Field field = column.getField();
-		result.put(AgentTools.EDITABLE_KEY, Boolean.valueOf(updatable && (field != null) && (field.refuseSet(false) == null)));
+		result.put(AgentToolNames.EDITABLE_KEY, Boolean.valueOf(updatable && (field != null) && (field.refuseSet(false) == null)));
 		InputWidget widget = (field == null) ? null : field.getWidget();
 		if (((widget instanceof Combo) || (widget instanceof Radio)) && (attribute.getDomainType() != DomainType.dynamic)) {
 			List<DomainValue> domainValues = domainValues(customer, (DocumentImpl) target.getDocument(), attribute, null);
@@ -2553,17 +2551,17 @@ final class ConversationEngine {
 			AgentQuery.addFilter(model, columns, page.filter());
 			model.setSortParameters(AgentQuery.sorts(columns, page.sort()));
 		}
-		result.put(AgentTools.CAN_ADD_KEY, Boolean.valueOf((grid.refuse(Operation.ADD) == null) && user.canCreateDocument(drivingDocument)));
+		result.put(AgentToolNames.CAN_ADD_KEY, Boolean.valueOf((grid.refuse(Operation.ADD) == null) && user.canCreateDocument(drivingDocument)));
 		List<Map<String, Object>> columnEntries = new ArrayList<>(columns.size());
 		for (Column column : columns) {
-			Map<String, Object> entry = AgentQuery.entry(column, AgentTools.BINDING_KEY, AgentTools.LABEL_KEY);
-			entry.put(AgentTools.LABEL_KEY, OWASP.messageText(column.title()));
-			entry.put(AgentTools.EDITABLE_KEY, Boolean.FALSE);
-			entry.put(AgentTools.SORTABLE_KEY, Boolean.valueOf(column.sortable()));
-			entry.put(AgentTools.FILTERABLE_KEY, Boolean.valueOf(column.filterable()));
+			Map<String, Object> entry = AgentQuery.entry(column, AgentToolNames.BINDING_KEY, AgentToolNames.LABEL_KEY);
+			entry.put(AgentToolNames.LABEL_KEY, OWASP.messageText(column.title()));
+			entry.put(AgentToolNames.EDITABLE_KEY, Boolean.FALSE);
+			entry.put(AgentToolNames.SORTABLE_KEY, Boolean.valueOf(column.sortable()));
+			entry.put(AgentToolNames.FILTERABLE_KEY, Boolean.valueOf(column.filterable()));
 			columnEntries.add(entry);
 		}
-		result.put(AgentTools.COLUMNS_KEY, columnEntries);
+		result.put(AgentToolNames.COLUMNS_KEY, columnEntries);
 
 		AgentQuery.Fetched fetched = AgentQuery.fetch(model, offset, limit);
 		List<Bean> beans = fetched.rows();
@@ -2574,20 +2572,20 @@ final class ConversationEngine {
 			String bizId = bean.getBizId();
 			Map<String, Object> row = new LinkedHashMap<>(8);
 			row.put(Bean.DOCUMENT_ID, bizId);
-			row.put(AgentTools.MODULE_KEY, bean.getBizModule());
-			row.put(AgentTools.DOCUMENT_KEY, bean.getBizDocument());
+			row.put(AgentToolNames.MODULE_KEY, bean.getBizModule());
+			row.put(AgentToolNames.DOCUMENT_KEY, bean.getBizDocument());
 			if (parentIds != null) {
-				AgentDiscovery.putIfNotNull(row, AgentTools.PARENT_ID_KEY, parentIds.get(bizId));
+				AgentDiscovery.putIfNotNull(row, AgentToolNames.PARENT_ID_KEY, parentIds.get(bizId));
 			}
-			row.put(AgentTools.VALUES_KEY, AgentQuery.values(bean, columns));
-			row.put(AgentTools.CAN_ZOOM_KEY, Boolean.valueOf(zoomable));
-			row.put(AgentTools.CAN_REMOVE_KEY, Boolean.FALSE);
+			row.put(AgentToolNames.VALUES_KEY, AgentQuery.values(bean, columns));
+			row.put(AgentToolNames.CAN_ZOOM_KEY, Boolean.valueOf(zoomable));
+			row.put(AgentToolNames.CAN_REMOVE_KEY, Boolean.FALSE);
 			rows.add(row);
 		}
-		result.put(AgentTools.ROWS_KEY, rows);
+		result.put(AgentToolNames.ROWS_KEY, rows);
 		long total = fetched.totalRows();
-		result.put(AgentTools.TOTAL_KEY, Long.valueOf(total));
-		result.put(AgentTools.TRUNCATED_KEY, Boolean.valueOf(offset + (long) rows.size() < total));
+		result.put(AgentToolNames.TOTAL_KEY, Long.valueOf(total));
+		result.put(AgentToolNames.TRUNCATED_KEY, Boolean.valueOf(offset + (long) rows.size() < total));
 	}
 
 	/**
@@ -2631,10 +2629,10 @@ final class ConversationEngine {
 			bean = FrameStack.frameBean(bean, frame);
 			Document document = document(bean);
 			Map<String, Object> entry = new LinkedHashMap<>(8);
-			entry.put(AgentTools.BINDING_KEY, frame.binding());
-			AgentDiscovery.putIfNotNull(entry, AgentTools.ROW_KEY, frame.row());
-			entry.put(AgentTools.DOCUMENT_KEY, document.getOwningModuleName() + '.' + document.getName());
-			entry.put(AgentTools.TITLE_KEY, title(document, view(document, bean), bean));
+			entry.put(AgentToolNames.BINDING_KEY, frame.binding());
+			AgentDiscovery.putIfNotNull(entry, AgentToolNames.ROW_KEY, frame.row());
+			entry.put(AgentToolNames.DOCUMENT_KEY, document.getOwningModuleName() + '.' + document.getName());
+			entry.put(AgentToolNames.TITLE_KEY, title(document, view(document, bean), bean));
 			result.add(entry);
 		}
 		return result;
@@ -2674,7 +2672,7 @@ final class ConversationEngine {
 		DialogsProtocol.markAskable();
 		Bean saved = persist(ImplicitActionName.OK, confirmed);
 		Map<String, Object> result = new LinkedHashMap<>(4);
-		result.put(AgentTools.SAVED_KEY, Boolean.TRUE);
+		result.put(AgentToolNames.SAVED_KEY, Boolean.TRUE);
 		result.put(Bean.DOCUMENT_ID, saved.getBizId());
 		postRender(accessibleDocument(saved), saved);
 		close(result);
@@ -2691,7 +2689,7 @@ final class ConversationEngine {
 	 */
 	@Nonnull Map<String, Object> cancel() {
 		Map<String, Object> result = new LinkedHashMap<>(4);
-		result.put(AgentTools.CANCELLED_KEY, Boolean.TRUE);
+		result.put(AgentToolNames.CANCELLED_KEY, Boolean.TRUE);
 		if (frames.isZoomed()) {
 			// the whole conversation is cancelled, as no zoomed-in view offers Cancel
 			frames.clear();
@@ -2719,7 +2717,7 @@ final class ConversationEngine {
 		}
 		else {
 			frames.pop();
-			result.put(AgentTools.CONVERSATION_KEY, webContext.getWebId());
+			result.put(AgentToolNames.CONVERSATION_KEY, webContext.getWebId());
 		}
 		changed = true;
 	}
@@ -2802,7 +2800,7 @@ final class ConversationEngine {
 		}
 		postRender(document, beanToDelete);
 		Map<String, Object> result = new LinkedHashMap<>(4);
-		result.put(AgentTools.DELETED_KEY, Boolean.TRUE);
+		result.put(AgentToolNames.DELETED_KEY, Boolean.TRUE);
 		close(result);
 		if (listed) {
 			// nothing the record reached stays in the session for a later save of the record below to write
@@ -2824,9 +2822,10 @@ final class ConversationEngine {
 
 	/**
 	 * Checks that the user may open a document, as the edit servlet does on every request, in the agent UX/UI
-	 * ({@value UxUi#AGENT_NAME}): a menu item or role access with a {@code <uxui>} list reaches agents only when it
+	 * ({@value UxUi#AGENT_NAME}), by the rule {@code describeSystem}'s edit items also apply
+	 * ({@link AgentDiscovery#canOpen}): a menu item or role access with a {@code <uxui>} list reaches agents only when it
 	 * names {@code agent}; one with no list reaches every UX/UI. {@code admin.AgentToken} is refused as a document that
-	 * does not exist, so that an agent can neither issue a token nor read one.
+	 * does not exist.
 	 *
 	 * @param document the document; must not be {@code null}
 	 * @throws AgentRefusal {@value AgentRefusal#NOT_FOUND} for {@code admin.AgentToken}
@@ -2835,12 +2834,11 @@ final class ConversationEngine {
 	private void checkAccess(@Nonnull Document document) {
 		String moduleName = document.getOwningModuleName();
 		String documentName = document.getName();
-		if (AppConstants.ADMIN_MODULE_NAME.equals(moduleName) && AgentTokens.AGENT_TOKEN_DOCUMENT_NAME.equals(documentName)) {
+		if (AgentDiscovery.isAgentToken(document)) {
 			throw notFound(moduleName, documentName);
 		}
-		String resource = documentName + " in module " + moduleName;
-		if ((! user.canAccess(UserAccess.singular(moduleName, documentName), UxUi.AGENT_NAME)) || (! user.canAccessDocument(document))) {
-			throw new SecurityException(resource, user.getName());
+		if (! AgentDiscovery.canOpen(user, document)) {
+			throw new SecurityException(documentName + " in module " + moduleName, user.getName());
 		}
 	}
 
@@ -3561,7 +3559,7 @@ final class ConversationEngine {
 	 * and a lookup's query or model and the description it shows for its value. A field bound to a {@code secret} attribute is left out.
 	 *
 	 * <p>A field's visibility and {@code disabled} take in what SmartClient's client-only event actions changed on the view
-	 * since its last server answer, which {@value AgentTools#CLIENT_OVERRIDES_KEY} lists when there is any.
+	 * since its last server answer, which {@value AgentToolNames#CLIENT_OVERRIDES_KEY} lists when there is any.
 	 *
 	 * <p>{@code created} is {@link Bean#isCreated()}: true for any bean made through {@code newInstance}, saved or not,
 	 * which is what selects the edit view rather than the create view; {@code persisted} tells a saved bean from a new
@@ -3595,16 +3593,16 @@ final class ConversationEngine {
 		Document document = here.document();
 		View view = here.view();
 		Map<String, Object> result = new LinkedHashMap<>();
-		result.put(AgentTools.CONVERSATION_KEY, webContext.getWebId());
-		result.put(AgentTools.TITLE_KEY, title(document, view, bean));
+		result.put(AgentToolNames.CONVERSATION_KEY, webContext.getWebId());
+		result.put(AgentToolNames.TITLE_KEY, title(document, view, bean));
 		String moduleName = document.getOwningModuleName();
-		result.put(AgentTools.MODULE_KEY, moduleName);
-		result.put(AgentTools.DOCUMENT_KEY, document.getName());
+		result.put(AgentToolNames.MODULE_KEY, moduleName);
+		result.put(AgentToolNames.DOCUMENT_KEY, document.getName());
 		result.put(Bean.DOCUMENT_ID, bean.getBizId());
-		result.put(AgentTools.CREATED_KEY, Boolean.valueOf(bean.isCreated()));
-		result.put(AgentTools.PERSISTED_KEY, Boolean.valueOf(bean.isPersisted()));
+		result.put(AgentToolNames.CREATED_KEY, Boolean.valueOf(bean.isCreated()));
+		result.put(AgentToolNames.PERSISTED_KEY, Boolean.valueOf(bean.isPersisted()));
 		if (! frames.isEmpty()) {
-			result.put(AgentTools.ZOOM_KEY, zoomPath());
+			result.put(AgentToolNames.ZOOM_KEY, zoomPath());
 		}
 
 		List<Field> visibleFields = here.guard().getVisibleFields();
@@ -3616,21 +3614,21 @@ final class ConversationEngine {
 				fields.add(field(bean, document, field, target));
 			}
 		}
-		result.put(AgentTools.FIELDS_KEY, fields);
+		result.put(AgentToolNames.FIELDS_KEY, fields);
 		List<Map<String, Object>> displays = displays(here);
 		if (! displays.isEmpty()) {
-			result.put(AgentTools.DISPLAY_KEY, displays);
+			result.put(AgentToolNames.DISPLAY_KEY, displays);
 		}
-		result.put(AgentTools.ACTIONS_KEY, availableActions(here));
+		result.put(AgentToolNames.ACTIONS_KEY, availableActions(here));
 
 		List<Map<String, String>> messages = new ArrayList<>();
 		addTexts(messages, webContext.getGrowls());
 		addTexts(messages, webContext.getMessages());
-		result.put(AgentTools.MESSAGES_KEY, messages);
-		result.put(AgentTools.GRIDS_KEY, grids(here, pagedName, page));
+		result.put(AgentToolNames.MESSAGES_KEY, messages);
+		result.put(AgentToolNames.GRIDS_KEY, grids(here, pagedName, page));
 		ClientOverrides overrides = frames.overrides();
 		if (! overrides.isEmpty()) {
-			result.put(AgentTools.CLIENT_OVERRIDES_KEY, clientOverrides(document, overrides));
+			result.put(AgentToolNames.CLIENT_OVERRIDES_KEY, clientOverrides(document, overrides));
 		}
 		PendingQuestion waiting = webContext.getWaitingQuestion();
 		if (waiting != null) {
@@ -3656,16 +3654,16 @@ final class ConversationEngine {
 			String text = display.isVisible() ? displayText(document, bean, display) : null;
 			if (text != null) {
 				Map<String, Object> entry = new LinkedHashMap<>(8);
-				entry.put(AgentTools.KIND_KEY, display.getKind().getName());
-				AgentDiscovery.putIfNotNull(entry, AgentTools.BINDING_KEY, display.getBinding());
-				entry.put(AgentTools.TEXT_KEY, text);
+				entry.put(AgentToolNames.KIND_KEY, display.getKind().getName());
+				AgentDiscovery.putIfNotNull(entry, AgentToolNames.BINDING_KEY, display.getBinding());
+				entry.put(AgentToolNames.TEXT_KEY, text);
 				List<String> groups = display.getGroup();
 				if (! groups.isEmpty()) {
 					List<String> group = new ArrayList<>(groups.size());
 					for (String title : groups) {
 						group.add(OWASP.messageText(title));
 					}
-					entry.put(AgentTools.GROUP_KEY, group);
+					entry.put(AgentToolNames.GROUP_KEY, group);
 				}
 				result.add(entry);
 			}
@@ -3723,9 +3721,9 @@ final class ConversationEngine {
 		for (String binding : bindings) {
 			if (! isSecret(binding(document, binding))) {
 				Map<String, Object> entry = new LinkedHashMap<>(4);
-				entry.put(AgentTools.BINDING_KEY, binding);
-				AgentDiscovery.putIfNotNull(entry, AgentTools.DISABLED_KEY, overrides.getDisabled(binding));
-				AgentDiscovery.putIfNotNull(entry, AgentTools.INVISIBLE_KEY, overrides.getInvisible(binding));
+				entry.put(AgentToolNames.BINDING_KEY, binding);
+				AgentDiscovery.putIfNotNull(entry, AgentToolNames.DISABLED_KEY, overrides.getDisabled(binding));
+				AgentDiscovery.putIfNotNull(entry, AgentToolNames.INVISIBLE_KEY, overrides.getInvisible(binding));
 				result.add(entry);
 			}
 		}
@@ -3766,35 +3764,35 @@ final class ConversationEngine {
 		Attribute attribute = target.getAttribute();
 		Object value = BindUtil.get(bean, binding);
 		Map<String, Object> result = new LinkedHashMap<>();
-		result.put(AgentTools.BINDING_KEY, binding);
+		result.put(AgentToolNames.BINDING_KEY, binding);
 		putLabels(result, field, attribute, target.getDocument());
 		if (attribute == null) {
 			// an implicit attribute (bizKey, bizId...), which the browser shows as text and never posts back
-			result.put(AgentTools.TYPE_KEY, IMPLICIT);
+			result.put(AgentToolNames.TYPE_KEY, IMPLICIT);
 			// a bizKey that reads what an agent may not see is left out, as from a query
 			String step = binding.substring(binding.lastIndexOf('.') + 1);
 			if ((! Bean.BIZ_KEY.equals(step)) || AgentDiscovery.isBizKeyDescribed(customer, target.getDocument())) {
-				result.put(AgentTools.VALUE_KEY, (value == null) ? null : value.toString());
+				result.put(AgentToolNames.VALUE_KEY, (value == null) ? null : value.toString());
 			}
-			result.put(AgentTools.REQUIRED_KEY, Boolean.FALSE);
-			result.put(AgentTools.DISABLED_KEY, Boolean.TRUE);
+			result.put(AgentToolNames.REQUIRED_KEY, Boolean.FALSE);
+			result.put(AgentToolNames.DISABLED_KEY, Boolean.TRUE);
 			return result;
 		}
 		AttributeType type = attribute.getAttributeType();
-		result.put(AgentTools.TYPE_KEY, type.name());
+		result.put(AgentToolNames.TYPE_KEY, type.name());
 		if (AgentValues.isContent(type)) {
 			// a file's name, type and size, never its bytes; a file the user may not access is left out, as the
 			// browser would not serve it
 			AttachmentContent content = storedContent(value);
 			if ((content == null) || canAccessContent(content, attribute)) {
-				result.put(AgentTools.VALUE_KEY, (content == null) ? null : AgentContent.describe(content));
+				result.put(AgentToolNames.VALUE_KEY, (content == null) ? null : AgentContent.describe(content));
 			}
 		}
 		else if (AgentValues.isSupported(type)) {
-			result.put(AgentTools.VALUE_KEY, AgentValues.encode(type, value));
+			result.put(AgentToolNames.VALUE_KEY, AgentValues.encode(type, value));
 		}
-		result.put(AgentTools.REQUIRED_KEY, Boolean.valueOf(attribute.isRequired()));
-		result.put(AgentTools.DISABLED_KEY, Boolean.valueOf(! field.isEnabled()));
+		result.put(AgentToolNames.REQUIRED_KEY, Boolean.valueOf(attribute.isRequired()));
+		result.put(AgentToolNames.DISABLED_KEY, Boolean.valueOf(! field.isEnabled()));
 		InputWidget widget = field.getWidget();
 		if ((widget instanceof Combo) || (widget instanceof Radio)) {
 			putOptions(result, document, bean, binding);
@@ -3804,7 +3802,7 @@ final class ConversationEngine {
 			for (Object member : beans) {
 				members.add(((Bean) member).getBizId());
 			}
-			result.put(AgentTools.MEMBERS_KEY, members);
+			result.put(AgentToolNames.MEMBERS_KEY, members);
 			// the candidates, none when the user cannot read them, as a set refuses them
 			if (user.canReadDocument(target.getDocument().getRelatedDocument(customer, attribute.getName()))) {
 				putOptions(result, document, bean, binding);
@@ -3846,7 +3844,7 @@ final class ConversationEngine {
 				label = bizKey ? targetDocument.getLocalisedSingularAlias() : binding;
 			}
 		}
-		result.put(AgentTools.LABEL_KEY, OWASP.messageText(label));
+		result.put(AgentToolNames.LABEL_KEY, OWASP.messageText(label));
 		String help = field.getHelp();
 		if (help == null) {
 			if (described != null) {
@@ -3857,7 +3855,7 @@ final class ConversationEngine {
 			}
 		}
 		if (help != null) {
-			result.put(AgentTools.HELP_KEY, OWASP.messageText(help));
+			result.put(AgentToolNames.HELP_KEY, OWASP.messageText(help));
 		}
 		List<String> groups = field.getGroup();
 		if (! groups.isEmpty()) {
@@ -3865,7 +3863,7 @@ final class ConversationEngine {
 			for (String title : groups) {
 				group.add(OWASP.messageText(title));
 			}
-			result.put(AgentTools.GROUP_KEY, group);
+			result.put(AgentToolNames.GROUP_KEY, group);
 		}
 	}
 
@@ -3884,12 +3882,12 @@ final class ConversationEngine {
 							@Nonnull String binding,
 							@Nullable Object value) {
 		String modelName = lookup.getModelName();
-		result.put(AgentTools.LOOKUP_KEY, (modelName == null) ? lookupQuery(lookup, document, binding).getName() : modelName);
+		result.put(AgentToolNames.LOOKUP_KEY, (modelName == null) ? lookupQuery(lookup, document, binding).getName() : modelName);
 		if (value instanceof Bean related) {
 			String descriptionBinding = lookup.getDescriptionBinding();
 			Document relatedDocument = customer.getModule(related.getBizModule()).getDocument(customer, related.getBizDocument());
 			if (isDescribed(relatedDocument, descriptionBinding)) {
-				result.put(AgentTools.DESCRIPTION_KEY, OWASP.messageText(BindUtil.getDisplay(customer, related, descriptionBinding)));
+				result.put(AgentToolNames.DESCRIPTION_KEY, OWASP.messageText(BindUtil.getDisplay(customer, related, descriptionBinding)));
 			}
 		}
 	}
@@ -3939,13 +3937,13 @@ final class ConversationEngine {
 		List<Map<String, Object>> options = new ArrayList<>(Math.min(size, MAX_OPTIONS));
 		for (DomainValue domainValue : domainValues.subList(0, Math.min(size, MAX_OPTIONS))) {
 			Map<String, Object> option = new LinkedHashMap<>(4);
-			option.put(AgentTools.CODE_KEY, domainValue.getCode());
-			option.put(AgentTools.DESCRIPTION_KEY, OWASP.messageText(domainValue.getLocalisedDescription()));
+			option.put(AgentToolNames.CODE_KEY, domainValue.getCode());
+			option.put(AgentToolNames.DESCRIPTION_KEY, OWASP.messageText(domainValue.getLocalisedDescription()));
 			options.add(option);
 		}
-		result.put(AgentTools.OPTIONS_KEY, options);
+		result.put(AgentToolNames.OPTIONS_KEY, options);
 		if (size > MAX_OPTIONS) {
-			result.put(AgentTools.OPTIONS_TRUNCATED_KEY, Boolean.TRUE);
+			result.put(AgentToolNames.OPTIONS_TRUNCATED_KEY, Boolean.TRUE);
 		}
 	}
 
@@ -3963,9 +3961,9 @@ final class ConversationEngine {
 		if (markup != null) {
 			for (Map<String, String> message : markup) {
 				Map<String, String> text = new LinkedHashMap<>(message);
-				String summary = message.get(AgentTools.SUMMARY_KEY);
+				String summary = message.get(AgentToolNames.SUMMARY_KEY);
 				if (summary != null) {
-					text.put(AgentTools.SUMMARY_KEY, OWASP.messageText(summary));
+					text.put(AgentToolNames.SUMMARY_KEY, OWASP.messageText(summary));
 				}
 				result.add(text);
 			}
@@ -4055,7 +4053,7 @@ final class ConversationEngine {
 	 */
 	private static void putDisabled(@Nonnull Map<String, Object> entry, @Nonnull Offer offer) {
 		if (offer == Offer.DISABLED) {
-			entry.put(AgentTools.DISABLED_KEY, Boolean.TRUE);
+			entry.put(AgentToolNames.DISABLED_KEY, Boolean.TRUE);
 		}
 	}
 
@@ -4083,7 +4081,7 @@ final class ConversationEngine {
 					Map<String, Object> entry = action(className, (displayName == null) ? className : displayName, PolicyGate.confirmation(action));
 					AgentPolicy policy = gate.policy(document, className);
 					if (policy != AgentPolicy.allow) {
-						entry.put(AgentTools.POLICY_KEY, policy.name());
+						entry.put(AgentToolNames.POLICY_KEY, policy.name());
 					}
 					putDisabled(entry, offer);
 					result.add(entry);
@@ -4136,8 +4134,8 @@ final class ConversationEngine {
 	 */
 	private static @Nonnull Map<String, Object> action(@Nonnull String name, @Nonnull String label, @Nullable String confirm) {
 		Map<String, Object> result = new LinkedHashMap<>(4);
-		result.put(AgentTools.NAME_KEY, name);
-		result.put(AgentTools.LABEL_KEY, OWASP.messageText(label));
+		result.put(AgentToolNames.NAME_KEY, name);
+		result.put(AgentToolNames.LABEL_KEY, OWASP.messageText(label));
 		if (confirm != null) {
 			result.put(AgentRefusal.CONFIRM_KEY, confirm);
 		}

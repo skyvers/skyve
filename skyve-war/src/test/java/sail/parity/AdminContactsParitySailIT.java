@@ -44,8 +44,8 @@ class AdminContactsParitySailIT extends AbstractParitySail {
 								18);
 
 	/**
-	 * The differences accepted, each with its kind and the reason found in the oracle code (2026-12-10, on agent-2
-	 * {@code 06410ce738}).
+	 * The differences accepted, each with its kind and the reason found in the oracle code; the engine leg also meets
+	 * the member's layer 1 table ({@code AdminSuiteEngineH2Test}).
 	 * <table>
 	 * <caption>Known differences</caption>
 	 * <tr><th>Kind</th><th>Difference</th><th>Reason</th></tr>
