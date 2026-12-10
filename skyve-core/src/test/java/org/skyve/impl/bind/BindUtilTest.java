@@ -3,6 +3,7 @@ package org.skyve.impl.bind;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.nullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -379,6 +380,43 @@ class BindUtilTest {
 
 			assertTrue(exception.getMessage().contains("Expression {unknown:abc} cannot be evaluated against bean"));
 			assertNull(exception.getCause());
+		}
+
+		@Test
+		@SuppressWarnings("static-method")
+		void formatMessageDataRefusesExpressionsAndShowsFieldValuesAsText() {
+			Bean firstBean = mock(Bean.class);
+			Bean secondBean = mock(Bean.class);
+			doReturn("{el:bean.getBizKey()}").when(firstBean).getBizKey();
+			User user = mock(User.class);
+			Customer customer = mock(Customer.class);
+			doReturn(customer).when(user).getCustomer();
+
+			withThreadLocalUser(user, () -> assertAll(
+				// a value typed into a field is shown as it is, never evaluated
+				() -> assertEquals("Name {el:bean.getBizKey()}", BindUtil.formatMessageData("Name {bizKey}", firstBean)),
+				() -> assertEquals("{el:bean.getBizKey()}", BindUtil.formatMessage("{el:bean.getBizKey()}", firstBean)),
+				// the refusal, not the generic failure to evaluate against any bean, reaches the caller
+				() -> assertThat(assertThrows(DomainException.class,
+												() -> BindUtil.formatMessageData("Hello {el:bean.getBizKey()}", firstBean, secondBean)).getMessage(),
+									is(RefusedExpressionException.message("bean.getBizKey()", "the method getBizKey on " + secondBean.getClass().getName())))));
+		}
+
+		@Test
+		@SuppressWarnings("static-method")
+		void validateMessageExpressionsDataRefusesWithAndWithoutDocuments() {
+			Customer customer = mock(Customer.class);
+			Document document = mock(Document.class);
+			Module module = mock(Module.class);
+			doReturn("admin").when(document).getOwningModuleName();
+			doReturn(module).when(customer).getModule("admin");
+
+			assertAll(() -> assertEquals(RefusedExpressionException.message("bean.getClass()", "the method getClass"),
+											BindUtil.validateMessageExpressionsData("Hello {el:bean.getClass()}", customer)),
+						() -> assertNull(BindUtil.validateMessageExpressionsData("Hello {bizKey} {el:bean.bizKey}", customer)),
+						() -> assertEquals(RefusedExpressionException.message("class", "the binding segment class"),
+											BindUtil.validateMessageExpressionsData("Hello {class}", customer, document)),
+						() -> assertNull(BindUtil.validateMessageExpressionsData("Hello {USER}", customer, document)));
 		}
 
 		@Test

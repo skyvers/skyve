@@ -35,7 +35,10 @@ import jakarta.annotation.Nullable;
  * <ul>
  * <li><code>bean</code>: The bean which the attribute to format belongs to
  * <li><code>binding</code>: The attribute name to format, can be a compound binding
- * <li><code>expression</code>: The expression to format, must supply either expression or <code>binding</code>, not both
+ * <li><code>expression</code>: The expression to format, must supply either expression or <code>binding</code>, not both.
+ * The directive cannot tell a template stored as data from one in the code, so the expression is always formatted with
+ * {@link org.skyve.util.Binder#formatMessageData(String, org.skyve.domain.Bean...)}, which refuses method calls and
+ * reflection in <code>el:</code> and <code>rtel:</code> expressions and the binding segment <code>class</code>.
  * <li><code>escape</code>: Boolean (Optional), to explicitly turn off HTML escaping on (on by default)
  * </ul>
  * <p>
@@ -54,6 +57,11 @@ public class FormatDirective implements TemplateDirectiveModel {
 	private static final String PARAM_NAME_EXPRESSION = "expression";
 	private static final String PARAM_ESCAPE = "escape";
 
+	/**
+	 * Writes the bean's display value of the binding, or the bean formatted with the expression (in the data mode).
+	 *
+	 * @throws org.skyve.domain.messages.DomainException	when the expression is refused in text from data
+	 */
 	@SuppressWarnings({"rawtypes", "java:S3776"}) // Complexity OK
 	@Override
 	public void execute(@SuppressWarnings("null") @Nonnull Environment env,
@@ -134,7 +142,7 @@ public class FormatDirective implements TemplateDirectiveModel {
 					display = Binder.getDisplay(CORE.getCustomer(), beanParam, bindingParam);
 				} else if (expressionParam != null) {
 					// format message based on expression
-					display = Binder.formatMessage(expressionParam, beanParam);
+					display = Binder.formatMessageData(expressionParam, beanParam);
 				}
 
 				if (display != null) {

@@ -8,6 +8,7 @@ import org.skyve.CORE;
 import org.skyve.EXT;
 import org.skyve.domain.Bean;
 import org.skyve.domain.PersistentBean;
+import org.skyve.domain.messages.DomainException;
 import org.skyve.domain.messages.MessageSeverity;
 import org.skyve.domain.messages.NoResultsException;
 import org.skyve.impl.metadata.customer.CustomerImpl;
@@ -62,8 +63,10 @@ public class PerformDocumentActionForTagJob extends Job {
 	}
 
 	/**
-	 * Executes the configured action against each tagged bean in scope.
+	 * Executes the configured action against each tagged bean in scope that meets the tag's condition.
+	 * The condition must be one the action document declares.
 	 *
+	 * @throws DomainException If the condition is not one of the document's conditions.
 	 * @throws Exception If metadata lookup or action execution fails.
 	 */
 	@Override
@@ -83,6 +86,14 @@ public class PerformDocumentActionForTagJob extends Job {
 			Customer customer = user.getCustomer();
 			Module module = customer.getModule(tag.getActionModuleName());
 			Document document = module.getDocument(customer, tag.getActionDocumentName());
+
+			// The condition is chosen from the document's conditions, but the server does not check a dynamic domain,
+			// so refuse any other text: an inline expression would run with the full expression language
+			String condition = tag.getDocumentCondition();
+			if ((condition != null) && (document.getCondition(condition) == null)) {
+				throw new DomainException("The condition " + condition + " is not a condition of " + module.getName() + '.' +
+											document.getName() + ", so the tag action cannot run", false);
+			}
 
 			// get action from actionname
 			ServerSideAction<Bean> act = null;
@@ -106,8 +117,8 @@ public class PerformDocumentActionForTagJob extends Job {
 				StringBuilder sb = new StringBuilder();
 				sb.append("Action request for [").append(tag.getDocumentAction());
 				sb.append("] for document [").append(tag.getActionDocumentName()).append("] - ");
-				if (tag.getDocumentCondition() != null) {
-					sb.append(" with condition [").append(tag.getDocumentCondition()).append("] - ");
+				if (condition != null) {
+					sb.append(" with condition [").append(condition).append("] - ");
 				} else {
 					sb.append(" unconditionally ");
 				}
@@ -118,8 +129,8 @@ public class PerformDocumentActionForTagJob extends Job {
 					// Inside the try, since a bizKey can lazy load
 					sb.append("'").append(pb.getBizKey()).append("'");
 					boolean conditionSatisfied = true;
-					if (tag.getDocumentCondition() != null) {
-						conditionSatisfied = conditionSatisfied && pb.evaluateCondition(tag.getDocumentCondition());
+					if (condition != null) {
+						conditionSatisfied = pb.evaluateCondition(condition);
 					}
 					if (conditionSatisfied) {
 						if (act != null) {

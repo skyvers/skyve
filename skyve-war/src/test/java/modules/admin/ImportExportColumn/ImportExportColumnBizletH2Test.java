@@ -164,4 +164,23 @@ class ImportExportColumnBizletH2Test extends AbstractH2Test {
 		Assertions.assertEquals("The binding '&lt;b&gt;nope&lt;/b&gt;' is invalid or can't be processed", binding);
 		Assertions.assertEquals("The expression '&lt;b&gt;{nope&lt;/b&gt;' is invalid or can't be processed", expression);
 	}
+
+	/** An export expression is data, so a method call is refused and the message says why. */
+	@Test
+	void aMethodCallInAnExportExpressionIsRefusedWithTheReason() throws Exception {
+		parentBean.setMode(ImportExport.Mode.exportData);
+		columnBean.setBindingName(modules.admin.ImportExport.ImportExportUtil.EXPRESSION);
+		columnBean.setBindingExpression("Name {el:bean.getClass().getName()}");
+		String refused = Assertions.assertThrows(ValidationException.class,
+													() -> bizlet.preExecute(ImplicitActionName.OK, columnBean, parentBean, webContext))
+									.getMessages().get(0).getText();
+
+		columnBean.setBindingExpression("Name {el:bean.userName}");
+		ImportExportColumn result = bizlet.preExecute(ImplicitActionName.OK, columnBean, parentBean, webContext);
+
+		Assertions.assertEquals("The expression 'Name {el:bean.getClass().getName()}' is invalid or can't be processed: " +
+									"Expression bean.getClass().getName() is refused in text from data: it uses the method getClass",
+								refused);
+		assertNotNull(result);
+	}
 }

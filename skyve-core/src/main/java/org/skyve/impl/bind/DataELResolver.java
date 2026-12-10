@@ -1,0 +1,286 @@
+package org.skyve.impl.bind;
+
+import java.util.Collection;
+import java.util.Date;
+import java.util.Map;
+import java.util.Set;
+
+import org.skyve.domain.Bean;
+import org.skyve.domain.types.Decimal10;
+import org.skyve.domain.types.Decimal2;
+import org.skyve.domain.types.Decimal5;
+import org.skyve.impl.metadata.model.document.DocumentImpl;
+
+import jakarta.annotation.Nonnull;
+import jakarta.annotation.Nullable;
+import jakarta.el.ELClass;
+import jakarta.el.ELContext;
+import jakarta.el.ELResolver;
+
+/**
+ * Restricts the resolution of an EL expression whose text comes from data, such as a template stored in a
+ * database row, and delegates what it allows to the resolver of the processor it wraps.
+ *
+ * <p>It refuses, with a {@link RefusedExpressionException} naming the expression and what was refused:
+ * <ul>
+ * <li>a method called {@code getClass}, {@code getDeclaringClass}, {@code wait}, {@code notify} or
+ * 		{@code notifyAll}, or whose name starts with {@code set}, whatever the receiver;</li>
+ * <li>any other method call, except on a value ({@code String}, {@code Boolean}, {@code Character}, a
+ * 		{@code Number}, a {@code java.util.Date} or a {@code java.time} type), and {@code size},
+ * 		{@code isEmpty}, {@code contains} and {@code containsKey} on a {@code Collection} or {@code Map};</li>
+ * <li>a static method, static field or constructor of a class, except the constructors and static fields
+ * 		of the imported {@code Decimal2}, {@code Decimal5} and {@code Decimal10}, and the constants of an
+ * 		enumeration;</li>
+ * <li>reading the property {@code class} or {@code declaringClass} of anything, and any property of a
+ * 		{@code Class}, a {@code ClassLoader} or a type from {@code java.lang.reflect} or {@code java.lang.invoke};</li>
+ * <li>assignment.</li>
+ * </ul>
+ * The functions of {@link ELFunctions} are not resolved here and stay allowed.
+ *
+ * <p>When validating, the processor evaluates the expression against typed placeholders (see
+ * {@link ValidationELResolver}): a {@code Class} stands for an instance of that class, a {@link DocumentImpl}
+ * for a bean of that document, {@code Bean.class} for a bean of unknown document and {@code Object.class} for a
+ * value of unknown type, on which a call is allowed, as it is checked when the expression is evaluated.
+ *
+ * <p>Threading: not thread-safe; one instance belongs to one evaluation of one expression.
+ */
+final class DataELResolver extends ELResolver {
+	private static final Set<String> REFUSED_METHODS = Set.of("getClass", "getDeclaringClass", "wait", "notify", "notifyAll");
+	private static final String SETTER_PREFIX = "set";
+	private static final Set<String> REFUSED_PROPERTIES = Set.of("class", "declaringClass");
+	private static final Set<String> COLLECTION_METHODS = Set.of("size", "isEmpty", "contains", "containsKey");
+	private static final Set<Class<?>> DECIMAL_TYPES = Set.of(Decimal2.class, Decimal5.class, Decimal10.class);
+	private static final String CONSTRUCTOR = "<init>";
+	private static final String OF_INFIX = " of ";
+
+	private final ELResolver resolver;
+	private final String expression;
+	private final boolean validation;
+
+	/**
+	 * Creates a resolver that restricts the given one.
+	 *
+	 * @param resolver	the processor's resolver, which resolves what is allowed
+	 * @param expression	the expression being evaluated, for the refusal message
+	 * @param validation	{@code true} when the processor evaluates against typed placeholders to validate
+	 */
+	DataELResolver(@Nonnull ELResolver resolver, @Nonnull String expression, boolean validation) {
+		this.resolver = resolver;
+		this.expression = expression;
+		this.validation = validation;
+	}
+
+	/**
+	 * Resolves a property, unless it is {@code class} or {@code declaringClass}, a property of a reflective
+	 * type, or a static field other than a {@code Decimal} one or an enumeration constant. When validating, a
+	 * property of the {@code Bean} placeholder, a bean of unknown document, is of unknown type ({@code Object.class}).
+	 *
+	 * @throws RefusedExpressionException	when the property is refused
+	 */
+	@Override
+	public @Nullable Object getValue(@SuppressWarnings("null") @Nonnull ELContext context, @Nullable Object base, @Nullable Object property) {
+		if (base != null) {
+			String name = String.valueOf(property);
+			if (REFUSED_PROPERTIES.contains(name)) {
+				throw new RefusedExpressionException(expression, "the property " + name);
+			}
+			if (base instanceof ELClass elClass) {
+				Class<?> type = elClass.getKlass();
+				if (! isAllowedStaticField(type, name)) {
+					throw new RefusedExpressionException(expression, "the static field " + name + OF_INFIX + type.getName());
+				}
+			}
+			else if (validation && Bean.class.equals(base)) {
+				// a bean of unknown document: its properties are of unknown type
+				context.setPropertyResolved(base, property);
+				return Object.class;
+			}
+			else {
+				Class<?> type = typeOf(base);
+				if (isReflective(type)) {
+					throw new RefusedExpressionException(expression, "the property " + name + OF_INFIX + type.getName());
+				}
+			}
+		}
+		return resolver.getValue(context, base, property);
+	}
+
+	/**
+	 * Invokes a method, if the receiver and the method name are allowed.
+	 *
+	 * @throws RefusedExpressionException	when the call is refused
+	 */
+	@Override
+	public @Nullable Object invoke(@SuppressWarnings("null") @Nonnull ELContext context,
+									@Nullable Object base,
+									@Nullable Object method,
+									@Nullable Class<?>[] paramTypes,
+									@Nullable Object[] params) {
+		String name = String.valueOf(method);
+		if (REFUSED_METHODS.contains(name) || name.startsWith(SETTER_PREFIX)) {
+			throw new RefusedExpressionException(expression, "the method " + name);
+		}
+		if (base instanceof ELClass elClass) {
+			Class<?> type = elClass.getKlass();
+			boolean constructor = CONSTRUCTOR.equals(name);
+			if (! (constructor && DECIMAL_TYPES.contains(type))) {
+				throw new RefusedExpressionException(expression,
+														constructor ?
+															"a constructor of " + type.getName() :
+															"the static method " + name + OF_INFIX + type.getName());
+			}
+		}
+		else if (! isAllowedCall(base, name)) {
+			throw new RefusedExpressionException(expression, "the method " + name + " on " + receiver(base));
+		}
+		return resolver.invoke(context, base, method, paramTypes, params);
+	}
+
+	/**
+	 * Refuses every assignment.
+	 *
+	 * @throws RefusedExpressionException	always
+	 */
+	@Override
+	public void setValue(@SuppressWarnings("null") @Nonnull ELContext context,
+							@Nullable Object base,
+							@Nullable Object property,
+							@Nullable Object value) {
+		throw new RefusedExpressionException(expression, "an assignment to " + property);
+	}
+
+	/**
+	 * Refuses, as the evaluation of an expression asks for a property's type only to assign to it.
+	 *
+	 * @throws RefusedExpressionException	always
+	 */
+	@Override
+	public @Nullable Class<?> getType(@SuppressWarnings("null") @Nonnull ELContext context, @Nullable Object base, @Nullable Object property) {
+		throw new RefusedExpressionException(expression, "an assignment to " + property);
+	}
+
+	/**
+	 * Delegates.
+	 */
+	@Override
+	public boolean isReadOnly(@SuppressWarnings("null") @Nonnull ELContext context, @Nullable Object base, @Nullable Object property) {
+		return resolver.isReadOnly(context, base, property);
+	}
+
+	/**
+	 * Delegates.
+	 */
+	@Override
+	public @Nullable Class<?> getCommonPropertyType(@SuppressWarnings("null") @Nonnull ELContext context, @Nullable Object base) {
+		return resolver.getCommonPropertyType(context, base);
+	}
+
+	/**
+	 * Delegates.
+	 */
+	@Override
+	public @Nullable <T> T convertToType(@SuppressWarnings("null") @Nonnull ELContext context, @Nullable Object obj, @Nullable Class<T> targetType) {
+		return resolver.convertToType(context, obj, targetType);
+	}
+
+	/**
+	 * Returns the type of the value that the base is or stands for.
+	 *
+	 * @param base	a value, or when validating, a typed placeholder
+	 * @return	the class a validation placeholder stands for, otherwise the base's class
+	 */
+	private @Nonnull Class<?> typeOf(@Nonnull Object base) {
+		return (validation && (base instanceof Class<?> type)) ? type : base.getClass();
+	}
+
+	/**
+	 * Determines whether a method of the given name may be called on the base.
+	 *
+	 * @param base	the receiver, or when validating, a typed placeholder
+	 * @param name	the method name, already checked against the names refused on any receiver
+	 * @return	{@code true} for a value type, a collection's size and membership methods,
+	 * 			and when validating, a receiver of unknown type
+	 */
+	private boolean isAllowedCall(@Nullable Object base, @Nonnull String name) {
+		if (base == null) {
+			return false;
+		}
+		if (validation) {
+			if (base instanceof DocumentImpl) {
+				return false;
+			}
+			if (Object.class.equals(base)) {
+				return true;
+			}
+		}
+		Class<?> type = typeOf(base);
+		if (Collection.class.isAssignableFrom(type) || Map.class.isAssignableFrom(type)) {
+			return COLLECTION_METHODS.contains(name);
+		}
+		return String.class.equals(type) ||
+				Boolean.class.equals(type) ||
+				Character.class.equals(type) ||
+				Number.class.isAssignableFrom(type) ||
+				Date.class.isAssignableFrom(type) ||
+				"java.time".equals(type.getPackageName());
+	}
+
+	/**
+	 * Describes a refused receiver for the refusal message.
+	 *
+	 * @param base	the receiver
+	 * @return	{@code "a bean"} (of the document, when known) for a validation bean placeholder, otherwise the
+	 * 			receiver's type name
+	 */
+	private @Nonnull String receiver(@Nullable Object base) {
+		if (base == null) {
+			return "nothing";
+		}
+		if (validation) {
+			if (base instanceof DocumentImpl document) {
+				return "a bean of " + document.getOwningModuleName() + '.' + document.getName();
+			}
+			if (Bean.class.equals(base)) {
+				return "a bean";
+			}
+		}
+		return typeOf(base).getName();
+	}
+
+	/**
+	 * Determines whether reading a property of the type could reach reflection or class loading.
+	 *
+	 * @param type	the type of the value whose property is read
+	 * @return	{@code true} for {@code Class}, a {@code ClassLoader} and the {@code java.lang.reflect} and
+	 * 			{@code java.lang.invoke} types
+	 */
+	private static boolean isReflective(@Nonnull Class<?> type) {
+		String packageName = type.getPackageName();
+		return Class.class.equals(type) ||
+				ClassLoader.class.isAssignableFrom(type) ||
+				"java.lang.reflect".equals(packageName) ||
+				"java.lang.invoke".equals(packageName);
+	}
+
+	/**
+	 * Determines whether a static field of the type may be read.
+	 *
+	 * @param type	the class named in the expression
+	 * @param name	the field name
+	 * @return	{@code true} for a field of {@code Decimal2}, {@code Decimal5} or {@code Decimal10}
+	 * 			(the delegate reads only public static fields), or a constant of an enumeration
+	 */
+	private static boolean isAllowedStaticField(@Nonnull Class<?> type, @Nonnull String name) {
+		if (DECIMAL_TYPES.contains(type)) {
+			return true;
+		}
+		if (type.isEnum()) {
+			for (Object constant : type.getEnumConstants()) {
+				if (((Enum<?>) constant).name().equals(name)) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+}

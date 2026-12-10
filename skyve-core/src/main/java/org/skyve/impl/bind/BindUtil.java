@@ -153,15 +153,55 @@ public final class BindUtil {
 		return formatMessage(message, unaryOperator, beans);
 	}
 	
+	/**
+	 * Formats a message written by developers, such as metadata, evaluating each expression with
+	 * {@link ExpressionEvaluator#format(String, Bean)}; use {@link #formatMessageData(String, Bean...)} for text from data.
+	 *
+	 * @param message	the message text that may contain {@code {...}} expressions
+	 * @param postEvaluateDisplayValue	optional callback to transform each display value
+	 * @param beans	the beans to evaluate each expression against, in order, until one succeeds
+	 * @return	the formatted message
+	 * @throws MetaDataException	when an expression cannot be evaluated against any of the beans
+	 */
 	public static @Nonnull String formatMessage(@Nonnull String message, 
 													@Nullable UnaryOperator<String> postEvaluateDisplayValue,
+													@Nonnull Bean... beans) {
+		return formatMessage(message, postEvaluateDisplayValue, false, beans);
+	}
+
+	/**
+	 * Formats a message whose text comes from data, such as a stored template, evaluating each expression with
+	 * {@link ExpressionEvaluator#formatData(String, Bean)}, so that the forms it refuses throw.
+	 *
+	 * @param message	the message text that may contain {@code {...}} expressions
+	 * @param beans	the beans to evaluate each expression against, in order, until one succeeds
+	 * @return	the formatted message
+	 * @throws org.skyve.domain.messages.DomainException	when an expression uses a refused form; the message names it
+	 * @throws MetaDataException	when an expression cannot be evaluated against any of the beans
+	 */
+	public static @Nonnull String formatMessageData(@Nonnull String message, @Nonnull Bean... beans) {
+		return formatMessage(message, null, true, beans);
+	}
+
+	/**
+	 * Formats a message, substituting each expression's display value; a value is not scanned for expressions.
+	 *
+	 * @param message	the message text that may contain {@code {...}} expressions
+	 * @param postEvaluateDisplayValue	optional callback to transform each display value
+	 * @param data	{@code true} when the message text comes from data
+	 * @param beans	the beans to evaluate each expression against, in order, until one succeeds
+	 * @return	the formatted message
+	 */
+	private static @Nonnull String formatMessage(@Nonnull String message, 
+													@Nullable UnaryOperator<String> postEvaluateDisplayValue,
+													boolean data,
 													@Nonnull Bean... beans) {
 		StringBuilder result = new StringBuilder(message);
 		int openCurlyBraceIndex = nextMessageExpressionStart(result, 0);
 		while (openCurlyBraceIndex >= 0) {
 			int closedCurlyBraceIndex = findClosingBrace(message, result, openCurlyBraceIndex);
 			String expression = result.substring(openCurlyBraceIndex, closedCurlyBraceIndex + 1);
-			String displayValue = formatExpression(expression, postEvaluateDisplayValue, beans);
+			String displayValue = formatExpression(expression, postEvaluateDisplayValue, data, beans);
 			result.replace(openCurlyBraceIndex, closedCurlyBraceIndex + 1, displayValue);
 			openCurlyBraceIndex = nextMessageExpressionStart(result, openCurlyBraceIndex + displayValue.length());
 		}
@@ -208,9 +248,53 @@ public final class BindUtil {
 					(condition.charAt(length - 1) == '}'));
 	}
 	
+	/**
+	 * Validates the expressions of a message written by developers, such as metadata, with
+	 * {@link ExpressionEvaluator#validate(String, Class, Customer, Module, Document)}; use
+	 * {@link #validateMessageExpressionsData(String, Customer, Document...)} for text from data.
+	 *
+	 * @param message	the message text that may contain {@code {...}} expressions
+	 * @param customer	the customer to validate for
+	 * @param documents	the documents the message can be formatted against; each expression must be valid against one
+	 * @return	{@code null} when valid, otherwise the first error
+	 */
 	public static @Nullable String validateMessageExpressions(@Nonnull String message, 
 																// NB Binding Expression evaluators require a customer
 																@Nonnull Customer customer,
+																@Nonnull Document... documents) {
+		return validateMessageExpressions(message, customer, false, documents);
+	}
+
+	/**
+	 * Validates the expressions of a message whose text comes from data, such as a stored template, with
+	 * {@link ExpressionEvaluator#validateData}, so that a form it refuses is an error.
+	 *
+	 * <p>Each expression is valid when it is valid against one of the documents. Without documents, each expression
+	 * is checked without types: its prefix, its format suffix and the refused forms, but not its bindings.
+	 *
+	 * @param message	the message text that may contain {@code {...}} expressions
+	 * @param customer	the customer to validate for
+	 * @param documents	the documents the message can be formatted against; none to validate without types
+	 * @return	{@code null} when valid, otherwise the first error
+	 */
+	public static @Nullable String validateMessageExpressionsData(@Nonnull String message,
+																	@Nonnull Customer customer,
+																	@Nonnull Document... documents) {
+		return validateMessageExpressions(message, customer, true, documents);
+	}
+
+	/**
+	 * Validates the expressions of a message.
+	 *
+	 * @param message	the message text that may contain {@code {...}} expressions
+	 * @param customer	the customer to validate for
+	 * @param data	{@code true} when the message text comes from data
+	 * @param documents	the documents the message can be formatted against
+	 * @return	{@code null} when valid, otherwise the first error
+	 */
+	private static @Nullable String validateMessageExpressions(@Nonnull String message,
+																@Nonnull Customer customer,
+																boolean data,
 																@Nonnull Document... documents) {
 		String error = null;
 		
@@ -223,7 +307,7 @@ public final class BindUtil {
 			}
 			else {
 				String expression = result.substring(openCurlyBraceIndex, closedCurlyBraceIndex + 1);
-				error = validateMessageExpression(expression, customer, documents);
+				error = validateMessageExpression(expression, customer, data, documents);
 				openCurlyBraceIndex = nextMessageExpressionStart(result, openCurlyBraceIndex + 1);
 			}
 		}
@@ -275,20 +359,40 @@ public final class BindUtil {
 		return closedCurlyBraceIndex;
 	}
 
+	/**
+	 * Formats one expression of a message against the first bean it can be evaluated against.
+	 *
+	 * @param expression	the expression, with its braces
+	 * @param postEvaluateDisplayValue	optional callback to transform the display value
+	 * @param data	{@code true} when the expression text comes from data
+	 * @param beans	the beans to try, in order
+	 * @return	the display value
+	 * @throws RefusedExpressionException	when the expression text comes from data, it cannot be evaluated against any
+	 * 										bean, and it was refused against one, as the refusal is its reason
+	 * @throws MetaDataException	when the expression cannot be evaluated against any bean otherwise
+	 */
 	private static @Nonnull String formatExpression(@Nonnull String expression,
 											   @Nullable UnaryOperator<String> postEvaluateDisplayValue,
+											   boolean data,
 											   @Nonnull Bean... beans) {
 		Exception cause = null;
+		RefusedExpressionException refusal = null;
 		for (Bean bean : beans) {
 			try {
-				String displayValue = ExpressionEvaluator.format(expression, bean);
+				String displayValue = data ? ExpressionEvaluator.formatData(expression, bean) : ExpressionEvaluator.format(expression, bean);
 				return (postEvaluateDisplayValue == null) ? displayValue : postEvaluateDisplayValue.apply(displayValue);
+			}
+			catch (RefusedExpressionException e) {
+				refusal = e;
 			}
 			catch (Exception e) {
 				cause = e;
 			}
 		}
 
+		if (refusal != null) {
+			throw refusal;
+		}
 		throw expressionEvaluationException(expression, cause, beans);
 	}
 
@@ -313,11 +417,17 @@ public final class BindUtil {
 
 	private static @Nullable String validateMessageExpression(@Nonnull String expression,
 											  @Nonnull Customer customer,
+											  boolean data,
 											  @Nonnull Document... documents) {
+		if (data && (documents.length == 0)) {
+			return ExpressionEvaluator.validateData(expression, null, customer, null, null);
+		}
 		StringBuilder errors = new StringBuilder(128);
 		for (Document document : documents) {
 			Module module = customer.getModule(document.getOwningModuleName());
-			String error = ExpressionEvaluator.validate(expression, null, customer, module, document);
+			String error = data ?
+							ExpressionEvaluator.validateData(expression, null, customer, module, document) :
+							ExpressionEvaluator.validate(expression, null, customer, module, document);
 			if (error == null) {
 				return null;
 			}

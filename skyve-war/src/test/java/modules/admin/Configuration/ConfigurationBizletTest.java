@@ -106,6 +106,26 @@ class ConfigurationBizletTest extends AbstractH2Test {
 		}
 	}
 
+	/** The reset templates are data, so a method call in an expression is refused, while a plain binding is valid. */
+	@Test
+	void aMethodCallInAResetTemplateIsRefused() throws Exception {
+		configuration.setPasswordResetEmailSubject("Reset {el:bean.getClass().getName()}");
+		configuration.setPasswordResetEmailBody("Hi {el:bean.contact.name}, {el:bean.getClass().getName()}");
+		ValidationException e = new ValidationException();
+		bizlet.validate(configuration, e);
+
+		assertEquals(2, e.getMessages().size());
+		for (org.skyve.domain.messages.Message message : e.getMessages()) {
+			assertEquals("Expression bean.getClass().getName() is refused in text from data: it uses the method getClass", message.getText());
+		}
+
+		configuration.setPasswordResetEmailSubject("Reset for {el:bean.userName}");
+		configuration.setPasswordResetEmailBody("Hi {contact.name}, {el:bean.contact.name}");
+		ValidationException valid = new ValidationException();
+		bizlet.validate(configuration, valid);
+		assertTrue(valid.getMessages().isEmpty());
+	}
+
 	@Test
 	void testValidateWithNullFieldsProducesNoErrors() throws Exception {
 		configuration.setPasswordResetEmailSubject(null);

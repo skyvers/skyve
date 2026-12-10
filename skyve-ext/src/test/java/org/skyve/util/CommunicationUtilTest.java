@@ -185,6 +185,16 @@ class CommunicationUtilTest {
 
 	@SuppressWarnings("static-method")
 	@Test
+	void testFormatCommunicationMessageRefusesAnExpressionThatReadsTheClass() {
+		Bean bean = mock(Bean.class);
+
+		DomainException e = assertThrows(DomainException.class, () -> CommunicationUtil.formatCommunicationMessage(null, "Dear {class.name}", bean));
+
+		assertThat(e.getMessage(), is("Expression class.name is refused in text from data: it uses the binding segment class"));
+	}
+
+	@SuppressWarnings("static-method")
+	@Test
 	void testFormatCommunicationMessageLeavesBeanPlaceholdersWhenFirstBeanIsNull() {
 		String expression = "No bindings here";
 
@@ -546,6 +556,21 @@ class CommunicationUtilTest {
 		assertThat(mailService.getLastSent().getRecipientEmailAddresses(), is(java.util.Set.of("override@example.com")));
 		assertThat(mailService.getLastSent().getCcEmailAddresses(), is(java.util.Set.of("override-cc@example.com")));
 		assertThat(mailService.getLastSent().getBody(), is("<main>Body</main>"));
+	}
+
+	@Test
+	void testSendActionRefusesASenderThatReadsTheClass() throws Exception {
+		CaptureMailService mailService = new CaptureMailService();
+		MailServiceStaticSingleton.set(mailService);
+		AbstractContentManager.IMPLEMENTATION_CLASS = NoOpContentManager.class;
+		configureExecutableCommunication("{class.name}", "to@example.com", null, false);
+		Bean bean = mock(Bean.class);
+
+		DomainException e = assertThrows(DomainException.class,
+											() -> CommunicationUtil.send(communication, CommunicationUtil.RunMode.ACTION, ResponseMode.EXPLICIT, null, bean));
+
+		assertThat(e.getMessage(), is("Expression class.name is refused in text from data: it uses the binding segment class"));
+		assertTrue(mailService.getSent().isEmpty());
 	}
 
 	@Test

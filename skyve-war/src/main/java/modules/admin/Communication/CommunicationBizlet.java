@@ -3,6 +3,7 @@ package modules.admin.Communication;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Objects;
 import java.util.stream.Collectors;
 
 import org.skyve.CORE;
@@ -18,8 +19,12 @@ import org.skyve.metadata.module.Module;
 import org.skyve.metadata.user.User;
 import org.skyve.persistence.DocumentQuery;
 import org.skyve.persistence.Persistence;
+import org.skyve.util.Binder;
+import org.skyve.util.OWASP;
 import org.skyve.web.WebContext;
 
+import jakarta.annotation.Nonnull;
+import jakarta.annotation.Nullable;
 import jakarta.inject.Inject;
 import modules.admin.Jobs.JobsBizlet;
 import modules.admin.domain.AdminDocument;
@@ -161,6 +166,44 @@ public class CommunicationBizlet extends Bizlet<Communication> {
 		}
 
 		return result;
+	}
+
+	/**
+	 * Validates the expressions in the communication's templates: the sender, addressees, subject, body and calendar
+	 * texts. They are data, so a method call, a class or an assignment in an expression is an error. The beans a
+	 * communication is sent with are known only when it is sent, so the bindings are not checked.
+	 *
+	 * @param bean the communication
+	 * @param e collects an error per refused template
+	 * @throws Exception if the operation fails
+	 */
+	@Override
+	public void validate(Communication bean, ValidationException e) throws Exception {
+		validateTemplate(Communication.sendFromPropertyName, bean.getSendFrom(), e);
+		validateTemplate(Communication.sendToPropertyName, bean.getSendTo(), e);
+		validateTemplate(Communication.ccToPropertyName, bean.getCcTo(), e);
+		validateTemplate(Communication.subjectPropertyName, bean.getSubject(), e);
+		validateTemplate(Communication.bodyPropertyName, bean.getBody(), e);
+		validateTemplate(Communication.calendarTitleExpressionPropertyName, bean.getCalendarTitleExpression(), e);
+		validateTemplate(Communication.calendarDescriptionExpressionPropertyName, bean.getCalendarDescriptionExpression(), e);
+		super.validate(bean, e);
+	}
+
+	/**
+	 * Adds an error against the property when its template has an invalid or refused expression.
+	 *
+	 * @param propertyName the template's property
+	 * @param template the template, or null
+	 * @param e collects the error
+	 */
+	private static void validateTemplate(@Nonnull String propertyName, @Nullable String template, @Nonnull ValidationException e) {
+		if (template != null) {
+			String error = Binder.validateMessageData(template);
+			if (error != null) {
+				// the error quotes the expression the user typed
+				e.getMessages().add(new Message(propertyName, Objects.requireNonNull(OWASP.escapeHtml(error))));
+			}
+		}
 	}
 
 	/**

@@ -5,6 +5,7 @@ import java.util.List;
 
 import org.skyve.CORE;
 import org.skyve.domain.Bean;
+import org.skyve.domain.messages.DomainException;
 import org.skyve.domain.messages.Message;
 import org.skyve.domain.messages.ValidationException;
 import org.skyve.metadata.controller.ImplicitActionName;
@@ -135,7 +136,9 @@ public class ImportExportColumnBizlet extends Bizlet<ImportExportColumn> {
 	}
 
 	/**
-	 * Validates binding or expression syntax before saving the inline row.
+	 * Validates binding or expression syntax before saving the inline row. An export expression is formatted against a
+	 * new instance with {@link Binder#formatMessageData(String, Bean...)}, as it is data, and a refused expression's
+	 * message gives the reason.
 	 *
 	 * @param actionName
 	 *        the pending implicit action
@@ -196,13 +199,17 @@ public class ImportExportColumnBizlet extends Bizlet<ImportExportColumn> {
 						// validate the compound Expression
 						Bean b = document.newInstance(CORE.getUser());
 						@SuppressWarnings("unused")
-						String attempt = Binder.formatMessage(bean.getBindingExpression(), b);
+						String attempt = Binder.formatMessageData(bean.getBindingExpression(), b);
 
-					} catch (@SuppressWarnings("unused") Exception e2) {
+					} catch (Exception e2) {
 						StringBuilder sb = new StringBuilder(64);
 						sb.append("The expression '")
 								.append(OWASP.escapeHtml(bean.getBindingExpression()))
 								.append("' is invalid or can't be processed");
+						// a refusal says which method or member the expression may not use
+						if (e2 instanceof DomainException) {
+							sb.append(": ").append(OWASP.escapeHtml(e2.getMessage()));
+						}
 
 						throw new ValidationException(new Message(sb.toString()));
 					}

@@ -3,6 +3,7 @@ package org.skyve.impl.bizport;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -18,6 +19,7 @@ import org.junit.jupiter.api.Test;
 import org.skyve.content.MimeType;
 import org.skyve.domain.Bean;
 import org.skyve.domain.DynamicBean;
+import org.skyve.domain.messages.DomainException;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.metadata.controller.Download;
 import org.skyve.metadata.customer.Customer;
@@ -188,6 +190,20 @@ class POISheetGeneratorTest {
 		try (XSSFWorkbook workbook = new XSSFWorkbook(new ByteArrayInputStream(download.getBytes()))) {
 			assertEquals("Widget", workbook.getSheetAt(0).getRow(1).getCell(0).getStringCellValue());
 		}
+	}
+
+	@Test
+	void getDownloadRefusesAnExpressionThatReadsTheClass() throws Exception {
+		Bean bean = new DynamicBean("sales", "Order",
+				new java.util.HashMap<>(java.util.Map.of(Bean.DOCUMENT_ID, "order-1")));
+		bindPersistenceWithCustomer(customer(), List.of(bean));
+		POISheetGenerator gen = new POISheetGenerator("sales", "Order");
+		gen.setDownloadName("orders");
+		gen.addField("Identifier", "Order {class.name}");
+
+		DomainException e = assertThrows(DomainException.class, gen::getDownload);
+
+		assertEquals("Expression class.name is refused in text from data: it uses the binding segment class", e.getMessage());
 	}
 
 	private static Customer customer() {

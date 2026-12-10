@@ -276,6 +276,11 @@ Work through this list. Each item links to the detail.
     items your users' agents should reach, and a project with its own copy of admin's `router.xml` takes the new
     `agent` entry. A `views/agent/` folder is now the agent's view, validated by `generateDomain`: rename one that
     means something else. See [The agent UX/UI](#the-agent-uxui).
+41. **Expressions in templates stored as data may no longer call methods on beans, name classes or assign.** A
+    communication, the password reset email, a report template's `<@format expression="...">`, an export column's
+    expression or a tag's condition that does is refused when it is sent or run, and when it is saved. Metadata is
+    unchanged. Run the SQL in [Expressions in stored templates](#expressions-in-stored-templates) to find the rows to
+    fix before you upgrade.
 
 `skyve:assemble` does items 5 and 6 and most of 11, but it does not merge: it deletes and
 replaces the Skyve files in your project, among them everything under `WEB-INF/pages` (your own
@@ -1308,6 +1313,90 @@ failing. An `Error` thrown there is not caught. The original is also logged unsa
 and its causes and suppressed exceptions number more than 1,000. A call at a level that is not
 logged, such as `debug("...", e)` with DEBUG off, now returns before it looks at its arguments
 or the exception.
+
+### Expressions in stored templates
+
+Skyve expressions (`{binding}`, `{el:...}`, `{rtel:...}`, `{bean:...}` and the others) in text that a user saves in a
+database row are now evaluated in a restricted mode, as such text can be written by people who should not run code on
+the server. Text in metadata (documents, views, the module and customer XML, the Java code and the reports in your
+project) keeps the full expression language: nothing changes there.
+
+**Which templates.** The texts that are now data:
+
+- a communication's sender, recipients (and their overrides), CC, subject, body, and calendar title and description
+  (`admin.Communication`);
+- the password reset email's subject and body (`admin.Configuration`);
+- the `expression` of a `<@format>` directive in a FreeMarker report template. The directive cannot tell a template
+  stored in `admin.ReportTemplate` from one in your project, so it is restricted in both;
+- an export column's expression (`admin.ImportExportColumn`), and the bindings of a spreadsheet export;
+- a tag's condition (`admin.Tag`), which must now be one of the conditions that the action's document declares, as
+  its drop-down lists them. Any other text, an inline expression or a `not` form included, stops the tag action with
+  the reason.
+
+**What is refused** in an `{el:...}` or `{rtel:...}` expression of these texts:
+
+- a method call, except on a value (a `String`, `Boolean`, `Character`, number, `Decimal`, `java.util.Date` or
+  subclass such as `DateOnly`, or a `java.time` type) and `size()`, `isEmpty()`, `contains()` and `containsKey()` on a
+  collection or map. So `{el:bean.name.toUpperCase()}` and `{el:bean.roles.size()}` work, but a call on `bean`, `user`,
+  `stash` or another bean does not;
+- `getClass`, `getDeclaringClass`, `wait`, `notify`, `notifyAll` and any method whose name starts with `set`, on
+  anything;
+- a static method, static field or constructor, except the constructors and constants of `Decimal2`, `Decimal5` and
+  `Decimal10` and the constants of an enumeration;
+- the property `class` (or `declaringClass`) of anything, and any property of a class, class loader or reflection
+  type;
+- assignment.
+
+Skyve's functions (`newDateOnly()`, `newDecimal2(...)` and the others), properties, operators, `bean`, `user`, `stash`
+and the enumerations stay. In a plain binding and in `{bean:...}`, `{disp:...}` and `{desc:...}`, a binding segment
+named `class` is refused. Prefixes that your application registers keep working as before.
+
+A refusal names the expression and what it uses, for example `Expression bean.getClass().getName() is refused in text
+from data: it uses the method getClass`. Saving such a text fails validation with that message, and sending or
+running it fails with it. A communication's templates are checked when it is saved for refusals and syntax only, as
+the beans it is sent with are known only when it is sent. Values that users type into fields are still shown as they
+are, never evaluated.
+
+**Finding the affected rows.** Run this before upgrading and fix what it finds (it also lists some harmless rows, such
+as a call on a `String`):
+
+```sql
+select 'ADM_Communication' as tableName, bizId from ADM_Communication
+where concat_ws(' ', sendFrom, sendTo, ccTo, subject, body, calendarTitleExpression, calendarDescriptionExpression) like '%{%el:%'
+  and (concat_ws(' ', sendFrom, sendTo, ccTo, subject, body, calendarTitleExpression, calendarDescriptionExpression) like '%(%'
+    or concat_ws(' ', sendFrom, sendTo, ccTo, subject, body, calendarTitleExpression, calendarDescriptionExpression) like '%class%')
+union all
+select 'ADM_Configuration', bizId from ADM_Configuration
+where concat_ws(' ', passwordResetEmailSubject, passwordResetEmailBody) like '%{%el:%'
+  and (concat_ws(' ', passwordResetEmailSubject, passwordResetEmailBody) like '%(%'
+    or concat_ws(' ', passwordResetEmailSubject, passwordResetEmailBody) like '%class%')
+union all
+select 'ADM_ReportTemplate', bizId from ADM_ReportTemplate
+where template like '%{%el:%' and (template like '%(%' or template like '%class%')
+union all
+select 'ADM_ImportExportColumn', bizId from ADM_ImportExportColumn
+where bindingExpression like '%{%el:%' and (bindingExpression like '%(%' or bindingExpression like '%class%')
+union all
+select 'ADM_Tag', bizId from ADM_Tag
+where documentCondition like '%{%' or documentCondition like 'not%';
+```
+
+`'%{%el:%'` matches both `{el:` and `{rtel:`. On SQL Server before 2017 replace `concat_ws(' ', a, b)` with
+`concat(a, ' ', b)`. A tag condition starting with `not` is listed for you to check: it is refused unless the document
+declares a condition of that very name.
+
+**New API.** Code that formats or evaluates text from data must say so at the call site:
+
+- `Binder.formatMessageData(message, beans...)` instead of `Binder.formatMessage(...)`, and
+  `Binder.validateMessageData(message, documents...)` (or with a `ModuleDocument`) to validate it on save; with no
+  documents it checks only the syntax and the refusals;
+- `ExpressionEvaluator.formatData(...)`, `evaluateData(...)` and `validateData(...)` instead of `format`, `evaluate`
+  and `validate`;
+- `BindUtil.formatMessageData(...)` and `BindUtil.validateMessageExpressionsData(...)` underneath.
+
+An `ExpressionEvaluator` subclass may override `formatDataWithoutPrefixOrSuffix`, `evaluateDataWithoutPrefixOrSuffix`
+and `validateDataWithoutPrefixOrSuffix`; by default they do what the metadata methods do. If your code formats text
+that users save (your own templates, say), switch it to these methods.
 
 ### Error messages are markup
 

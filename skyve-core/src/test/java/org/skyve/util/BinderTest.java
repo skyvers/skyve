@@ -1,8 +1,10 @@
 package org.skyve.util;
 
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.instanceOf;
 import static org.hamcrest.Matchers.is;
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -24,6 +26,7 @@ import java.util.TreeMap;
 
 import org.junit.jupiter.api.Test;
 import org.skyve.domain.Bean;
+import org.skyve.domain.messages.DomainException;
 import org.skyve.impl.domain.AbstractBean;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.metadata.customer.Customer;
@@ -378,6 +381,30 @@ class BinderTest {
 			assertThat(plain, is("Hello Record 1"));
 			assertThat(upper, is("Hello RECORD 1"));
 		});
+	}
+
+	@Test
+	void dataMessageMethodsRefuseMethodCalls() {
+		User user = mock(User.class);
+		Customer customer = mock(Customer.class);
+		Module module = mock(Module.class);
+		Document document = mock(Document.class);
+		Bean bean = mock(Bean.class);
+		when(user.getCustomer()).thenReturn(customer);
+		when(customer.getModule("admin")).thenReturn(module);
+		when(module.getDocument(customer, "Contact")).thenReturn(document);
+		when(document.getOwningModuleName()).thenReturn("admin");
+		when(bean.getBizKey()).thenReturn("Record 1");
+
+		withThreadLocalUser(user, () -> assertAll(
+			() -> assertThat(Binder.formatMessageData("Hello {bizKey}", bean), is("Hello Record 1")),
+			() -> assertThat(assertThrows(DomainException.class, () -> Binder.formatMessageData("Hello {el:bean.getBizKey()}", bean)).getMessage(),
+								containsString("it uses the method getBizKey on")),
+			() -> assertThat(Binder.validateMessageData("Hello {el:bean.getClass()}"), containsString("it uses the method getClass")),
+			() -> assertNull(Binder.validateMessageData("Hello {bizKey}")),
+			() -> assertThat(Binder.validateMessageData("Hello {class}", document), containsString("it uses the binding segment class")),
+			() -> assertThat(Binder.validateMessageData("Hello {class}", TestDocument.CONTACT), containsString("it uses the binding segment class")),
+			() -> assertNull(Binder.validateMessageData("plain text", TestDocument.CONTACT))));
 	}
 
 	@Test

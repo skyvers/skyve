@@ -117,6 +117,14 @@ public class POISheetGenerator {
 	}
 
 	@SuppressWarnings("java:S3776") // Complexity OK
+	/**
+	 * Builds the spreadsheet of the document's instances, one column per field. Text-like fields and compound
+	 * expressions are formatted with {@link Binder#formatMessageData(String, Bean...)}, as the
+	 * fields' bindings can come from data (an import/export definition).
+	 *
+	 * @return	the spreadsheet download
+	 * @throws Exception	when the instances cannot be read or a field's expression is refused
+	 */
 	public @Nullable Download getDownload() throws Exception {
 
 		Download result= null;
@@ -182,7 +190,7 @@ public class POISheetGenerator {
 										case text:
 										case time:
 										case timestamp:
-											value = Binder.formatMessage(String.format("{%s}", resolvedBinding), b);
+											value = Binder.formatMessageData(String.format("{%s}", resolvedBinding), b);
 											POIWorkbook.putPOICellValue(sheet, rowNum, colNum, CellType.STRING, value);
 											break;
 										case decimal10:
@@ -199,7 +207,7 @@ public class POISheetGenerator {
 									}
 								} catch (@SuppressWarnings("unused") Exception e) {
 //									Util.LOGGER.info("Putting compound expression {} with value {}", f.getBindingExpression(), Binder.formatMessage(customer, f.getBindingExpression(), b));
-									POIWorkbook.putPOICellValue(sheet, rowNum, colNum, CellType.STRING, Binder.formatMessage(bindingExpression, b));
+									POIWorkbook.putPOICellValue(sheet, rowNum, colNum, CellType.STRING, Binder.formatMessageData(bindingExpression, b));
 								}
 							}
 	

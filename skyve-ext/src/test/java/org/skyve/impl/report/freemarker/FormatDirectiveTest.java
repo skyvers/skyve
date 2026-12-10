@@ -2,6 +2,7 @@ package org.skyve.impl.report.freemarker;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -11,10 +12,13 @@ import java.lang.reflect.Field;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.skyve.domain.DynamicBean;
+import org.skyve.domain.messages.DomainException;
 import org.skyve.impl.metadata.model.document.DocumentImpl;
 import org.skyve.impl.metadata.model.document.field.Text;
 import org.skyve.impl.persistence.AbstractPersistence;
@@ -159,6 +163,22 @@ class FormatDirectiveTest {
 				Map.of("bean", bean, "format", new FormatDirective()));
 
 		assertEquals("Hello <Ada>", output);
+	}
+
+	@Test
+	void templateRefusesAnExpressionThatReadsTheClass() throws Exception {
+		bindPersistenceWithCustomer(fixtureCustomer());
+		Map<String, Object> values = new HashMap<>();
+		values.put("name", "Ada");
+		DynamicBean bean = new DynamicBean("sales", "Order", values);
+		Map<String, Object> model = Map.of("bean", bean, "format", new FormatDirective());
+
+		Exception e = assertThrows(Exception.class, () -> process("<@format bean=bean expression=\"Hello {class.name}\" />", model));
+
+		assertTrue(Stream.iterate((Throwable) e, Objects::nonNull, Throwable::getCause)
+							.anyMatch(t -> (t instanceof DomainException) &&
+											"Expression class.name is refused in text from data: it uses the binding segment class".equals(t.getMessage())),
+					e::toString);
 	}
 
 	private static TemplateScalarModel scalar(String value) {
