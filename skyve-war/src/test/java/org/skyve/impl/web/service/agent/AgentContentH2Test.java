@@ -3,7 +3,10 @@ package org.skyve.impl.web.service.agent;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
@@ -37,6 +40,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.skyve.agent.AgentAnswer;
 import org.skyve.agent.AgentConfirmation;
+import org.skyve.content.AttachmentContent;
 import org.skyve.domain.Bean;
 import org.skyve.impl.content.AbstractContentManager;
 import org.skyve.impl.content.FileSystemContentManager;
@@ -112,6 +116,33 @@ class AgentContentH2Test extends AbstractSkyveTest {
 	private int originalContentLimit;
 	private int originalImageLimit;
 	private ProvidedRepository repository;
+
+	/** A content store that has lost every file: a field's id points to nothing. */
+	public static final class EmptyContentManager extends FileSystemContentManager {
+		@Override
+		public AttachmentContent getAttachment(String contentId) {
+			return null;
+		}
+	}
+
+	/** A content store whose disk fails when a file is read. */
+	public static final class FailingContentManager extends FileSystemContentManager {
+		@Override
+		public AttachmentContent getAttachment(String contentId) throws IOException {
+			throw new IOException("the disk failed");
+		}
+	}
+
+	/** A content store that fails with a runtime exception when a file is read. */
+	public static final class BrokenContentManager extends FileSystemContentManager {
+		/** The failure every read throws. */
+		static final UnsupportedOperationException FAILURE = new UnsupportedOperationException("the store is down");
+
+		@Override
+		public AttachmentContent getAttachment(String contentId) {
+			throw FAILURE;
+		}
+	}
 
 	/**
 	 * A content upload with changed handlers, which view metadata does not give a content widget, so that a test can
@@ -301,6 +332,41 @@ class AgentContentH2Test extends AbstractSkyveTest {
 
 		assertAll(() -> assertRefused(attached, AgentRefusal.UNSUPPORTED),
 					() -> assertEquals(before, storedFiles(), "nothing stored"));
+	}
+
+	/**
+	 * A field whose file the content store no longer has shows null, as there is nothing to show, and download refuses
+	 * it notFound.
+	 */
+	@Test
+	void aFileMissingFromTheStoreShowsNullAndIsNotFound() {
+		String conversation = c(ok(client.attach(client.conversation(UPLOAD), LINK, "receipt.pdf", PDF, bytes(10))));
+		AbstractContentManager.IMPLEMENTATION_CLASS = EmptyContentManager.class;
+
+		Map<String, Object> observed = Objects.requireNonNull(field(ok(client.observe(conversation)), LINK));
+		AgentAnswer downloaded = client.download(conversation, LINK);
+
+		assertAll(() -> assertTrue(observed.containsKey(AgentTools.VALUE_KEY), observed.toString()),
+					() -> assertNull(observed.get(AgentTools.VALUE_KEY)),
+					() -> assertRefused(downloaded, AgentRefusal.NOT_FOUND),
+					() -> assertEquals("The file of " + LINK + " is not in the content store", downloaded.message()));
+	}
+
+	/**
+	 * A content store that fails is a failure, never a missing file: a checked failure is wrapped in an
+	 * IllegalStateException with it as the cause, and a runtime one is thrown as it is.
+	 */
+	@Test
+	void aContentStoreThatFailsIsAFailure() {
+		String conversation = c(ok(client.attach(client.conversation(UPLOAD), LINK, "receipt.pdf", PDF, bytes(10))));
+		AbstractContentManager.IMPLEMENTATION_CLASS = FailingContentManager.class;
+		IllegalStateException checked = assertThrows(IllegalStateException.class, () -> client.observe(conversation));
+		AbstractContentManager.IMPLEMENTATION_CLASS = BrokenContentManager.class;
+		UnsupportedOperationException runtime = assertThrows(UnsupportedOperationException.class, () -> client.download(conversation, LINK));
+
+		assertAll(() -> assertEquals("The content store failed reading a file", checked.getMessage()),
+					() -> assertInstanceOf(IOException.class, checked.getCause()),
+					() -> assertSame(BrokenContentManager.FAILURE, runtime));
 	}
 
 	/**
