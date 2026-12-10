@@ -423,6 +423,54 @@ class AgentClientOnlyH2Test extends AbstractSkyveTest {
 			</actions>
 			""";
 
+	/**
+	 * The agent grid fixture's view: Name's change handler sets Run Never's disabled state (enabled, while the fixture is
+	 * not saved), an override unrelated to Run Human, which is shown only while Lock Rows is set and runs Note Selection, its only
+	 * trigger, when changed.
+	 */
+	private static final String LIVE_VIEW = """
+			<form>
+				<column />
+				<row>
+					<item>
+						<textField binding="name">
+							<onChangedHandlers>
+								<setDisabled binding="runNever" disabled="persisted" />
+							</onChangedHandlers>
+						</textField>
+					</item>
+				</row>
+				<row>
+					<item>
+						<checkBox binding="lockRows" triState="false" />
+					</item>
+				</row>
+				<row>
+					<item>
+						<checkBox binding="runHuman" triState="false" visible="rowsLocked">
+							<onChangedHandlers>
+								<server action="NoteSelection" />
+							</onChangedHandlers>
+						</checkBox>
+					</item>
+				</row>
+				<row>
+					<item>
+						<checkBox binding="runNever" triState="false" />
+					</item>
+				</row>
+				<row>
+					<item>
+						<spinner binding="selectedCount" enabled="false" />
+					</item>
+				</row>
+			</form>
+			<actions>
+				<defaults />
+				<action className="NoteSelection" displayName="Note Selection" inActionPanel="false" />
+			</actions>
+			""";
+
 	/** A conditions fixture row's view: Text disables Flag while the row is not saved. */
 	private static final String ROW_SNAPSHOT_VIEW = """
 			<form>
@@ -889,6 +937,30 @@ class AgentClientOnlyH2Test extends AbstractSkyveTest {
 			AgentAnswer set = client.set(conversation, AgentGridFixture.runHumanPropertyName, Boolean.TRUE);
 			assertAll(() -> assertRefused(set, AgentRefusal.ACTION_NOT_OFFERED),
 						() -> assertEquals(0, noted[0], "Note Selection did not run"));
+		}
+		finally {
+			ProvidedRepositoryFactory.set(original);
+		}
+	}
+
+	/**
+	 * One {@code set} of Lock Rows and then Run Human, which Lock Rows shows by Run Human's own condition, runs Run
+	 * Human's server handler, with or without an unrelated override in the record: the up-front check looks only at
+	 * widgets an override shows, and the check as the action runs sees Run Human shown by the value set before it.
+	 */
+	@Test
+	void aWidgetAnEarlierValueShowsRunsItsHandlerWhateverTheRecordHolds() {
+		ProvidedRepository original = AgentFixtures.spyRepository();
+		try {
+			AgentFixtures.substituteView(c, KITCHEN_SINK, GRID_FIXTURE, LIVE_VIEW);
+			List<Map<String, Object>> values = List.of(Map.of(AgentTools.BINDING_KEY, AgentGridFixture.lockRowsPropertyName, AgentTools.VALUE_KEY, Boolean.TRUE),
+														Map.of(AgentTools.BINDING_KEY, AgentGridFixture.runHumanPropertyName, AgentTools.VALUE_KEY, Boolean.TRUE));
+			AgentAnswer plain = client.call(AgentTools.SET, args(client.conversation(GRID_FIXTURE), AgentTools.VALUES_KEY, values));
+			Map<String, Object> unrelated = ok(client.set(client.conversation(GRID_FIXTURE), AgentGridFixture.namePropertyName, "Unrelated"));
+			AgentAnswer overridden = client.call(AgentTools.SET, args(c(unrelated), AgentTools.VALUES_KEY, values));
+			assertAll(() -> assertEquals(Integer.valueOf(1), value(ok(plain), AgentGridFixture.selectedCountPropertyName), "no override"),
+						() -> assertEquals(List.of(entry(AgentGridFixture.runNeverPropertyName, Boolean.FALSE, null)), unrelated.get(AgentTools.CLIENT_OVERRIDES_KEY)),
+						() -> assertEquals(Integer.valueOf(1), value(ok(overridden), AgentGridFixture.selectedCountPropertyName), "an unrelated override"));
 		}
 		finally {
 			ProvidedRepositoryFactory.set(original);

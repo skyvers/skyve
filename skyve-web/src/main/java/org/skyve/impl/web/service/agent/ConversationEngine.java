@@ -434,7 +434,7 @@ final class ConversationEngine {
 			}
 			if (field != null) {
 				List<EventAction> reached = reached(field, value.getValue() == null);
-				checkOffered(document, view, bean, reached);
+				checkOffered(binding, document, view, bean, reached);
 				gate.refuseHandlers(binding, document, view, reached, human);
 			}
 		}
@@ -510,7 +510,7 @@ final class ConversationEngine {
 		if (handlers) {
 			// both lists before anything runs, so that the person is never asked about a call one of them refuses
 			List<EventAction> reached = reached(field, clearing);
-			checkOffered(document, view, bean, reached);
+			checkOffered(binding, document, view, bean, reached);
 			gate.checkHandlers(binding, document, bean, view, reached);
 			focusActions = field.getFocusActions();
 			setActions = field.getSetActions(clearing);
@@ -521,7 +521,7 @@ final class ConversationEngine {
 			view = view(document, bean);
 			field = settableField(guard(document, view, bean), document, bean, binding, clearing);
 			setActions = field.getSetActions(clearing);
-			checkOffered(document, view, bean, setActions);
+			checkOffered(binding, document, view, bean, setActions);
 			gate.checkHandlers(binding, document, bean, view, setActions);
 		}
 		if (bizIds != null) {
@@ -783,17 +783,26 @@ final class ConversationEngine {
 	 * Refuses, before anything runs, a handler list whose server action SmartClient's server would refuse
 	 * ({@link #checkOffered(Document, View, Bean, String)} for each), as SmartClient's server checks the action a request
 	 * names before it applies the request's values: so that the person is never asked about, and no earlier handler
-	 * runs for, a call that is then refused. Called with the up-front checks of the current frame's handlers; the check
-	 * as each action runs stays, for a widget that the call's own client-only actions show.
+	 * runs for, a call that is then refused. Only the handlers of a widget whose binding the current frame's record
+	 * forces shown are checked: only an override can show a widget the server's conditions hide (a client-only action's
+	 * target is a boolean field). Any other widget is shown by the server's own conditions, which an earlier value of the
+	 * same call can change, so it is left to the check as each action runs. Called with the up-front checks of the
+	 * current frame's handlers; the check as each action runs stays, for a widget that the call's own client-only
+	 * actions show.
 	 *
+	 * @param binding the widget's binding as the view declares it; must not be {@code null}
 	 * @param document the document of the view whose widget's handlers hold the actions; must not be {@code null}
 	 * @param view that view; must not be {@code null}
 	 * @param bean the bean the handlers will run against, as it is before the call's values; must not be {@code null}
 	 * @param actions the handlers' event actions; must not be {@code null}
 	 * @throws AgentRefusal {@value AgentRefusal#ACTION_NOT_OFFERED} if the view offers no reachable trigger for one
 	 */
-	private void checkOffered(@Nonnull Document document, @Nonnull View view, @Nonnull Bean bean, @Nonnull List<EventAction> actions) {
-		if (! frames.overrides().isEmpty()) {
+	private void checkOffered(@Nonnull String binding,
+								@Nonnull Document document,
+								@Nonnull View view,
+								@Nonnull Bean bean,
+								@Nonnull List<EventAction> actions) {
+		if (Boolean.FALSE.equals(frames.overrides().getInvisible(binding))) {
 			for (EventAction action : actions) {
 				if (action instanceof ServerSideActionEventAction server) {
 					String className = Objects.requireNonNull(PolicyGate.viewAction(view, server).getResourceName(), PolicyGate.EVENT_ACTION_CLASS);
