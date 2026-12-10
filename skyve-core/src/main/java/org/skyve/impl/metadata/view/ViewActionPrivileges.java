@@ -53,6 +53,26 @@ public final class ViewActionPrivileges {
 		}
 		return switch (implicitName) {
 			case BizExport, BizImport, Download, Upload -> user.canExecuteAction(document, className(action));
+			default -> permitted(user, document, implicitName);
+		};
+	}
+
+	/**
+	 * Decides whether the user's privileges let a view of {@code document} show a built-in action that names no class,
+	 * by the rules of {@link #permitted(User, Document, ImplicitActionName, Action)}: Add and New when the user can
+	 * create the document; Delete and Remove when the user can delete it; Edit when the user can read it; OK and Save
+	 * when the user can create or update it; any other (such as Cancel, ZoomOut, Report or Print) always.
+	 *
+	 * @param user the user the view is shown to; must not be {@code null}
+	 * @param document the document whose view shows the action; must not be {@code null}
+	 * @param implicitName the built-in action; must not be {@code null}
+	 * @return {@code true} if the user's privileges let the view show the action
+	 * @throws IllegalArgumentException for BizExport, BizImport, Download or Upload, which are decided by their class
+	 */
+	public static boolean permitted(@Nonnull User user, @Nonnull Document document, @Nonnull ImplicitActionName implicitName) {
+		return switch (implicitName) {
+			case BizExport, BizImport, Download, Upload ->
+				throw new IllegalArgumentException(implicitName + " is decided by its class: pass the action");
 			case Add, New -> user.canCreateDocument(document);
 			case Delete, Remove -> user.canDeleteDocument(document);
 			case Edit -> user.canReadDocument(document);

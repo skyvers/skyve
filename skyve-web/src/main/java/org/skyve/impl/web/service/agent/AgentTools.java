@@ -771,7 +771,7 @@ final class AgentTools {
 							"End the conversation",
 							"Ends the conversation, discarding what was not saved. In a list grid's record opened in " +
 								"this conversation, closes that record unsaved, goes back to the record below and " +
-								"answers c.",
+								"answers c. Always runs, whatever the view's Cancel shows.",
 							object(c, CONVERSATION_KEY),
 							object(map(CANCELLED_KEY, bool(), CONVERSATION_KEY, string()), CANCELLED_KEY)));
 		result.add(write(DELETE,
@@ -810,7 +810,8 @@ final class AgentTools {
 							"Zoom out",
 							"Leaves the zoomed-in row or record as the view's ZoomOut does: checks it (refused invalid " +
 								"with its messages, still zoomed in), keeps it in the record below, runs that view's " +
-								"handlers, and answers its observation. Refused notZoomedIn at the record itself.",
+								"handlers, and answers its observation. Refused notZoomedIn at the record itself, and " +
+								"disabled when the observation lists ZoomOut disabled.",
 							object(map(CONVERSATION_KEY, string()), CONVERSATION_KEY),
 							observation));
 		result.add(write(ADD,

@@ -38,6 +38,7 @@ import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.model.document.DocumentImpl;
 import org.skyve.impl.metadata.view.ActionAvailability;
 import org.skyve.impl.metadata.view.ActionAvailability.Offer;
+import org.skyve.impl.metadata.view.ViewActionPrivileges;
 import org.skyve.impl.metadata.view.ViewGuard;
 import org.skyve.impl.metadata.view.ViewGuard.Cell;
 import org.skyve.impl.metadata.view.ViewGuard.ClientOverrides;
@@ -1151,7 +1152,9 @@ final class ConversationEngine {
 	 * 			name, as an action that moves a file or runs a report ({@link PolicyGate#transferKind}), offered or not;
 	 * 			{@value AgentRefusal#NOT_FOR_AGENTS} if the view declares it and it is tagged {@code never}, offered or
 	 * 			not; {@value AgentRefusal#ACTION_NOT_OFFERED} if no toolbar action,
-	 * 			button or link offers it; {@code disabled} if the view shows such a trigger but disables it;
+	 * 			button or link offers it; {@code disabled} if the view shows such a trigger but disables it (checked after
+	 * 			the user's right to run an action the view declares, so that the person is never asked about one the user
+	 * 			cannot run);
 	 * 			{@value AgentRefusal#CONFIRMATION_REQUIRED} with its text if it is not
 	 * 			confirmed; or {@value AgentRefusal#HUMAN_CONFIRMATION_REQUIRED} with the hold set if it is tagged
 	 * 			{@code human} and the person has not confirmed it
@@ -1167,6 +1170,10 @@ final class ConversationEngine {
 		// an action the view declares is refused to agents as such when it is tagged never, whether offered or not
 		AgentPolicy policy = (viewAction == null) ? AgentPolicy.allow : gate.policy(document, className);
 		PolicyGate.refuseNever(policy, className);
+		// as the browsers show no trigger for it; and before the hold below, so that the person is never asked about it
+		if ((viewAction != null) && (! user.canExecuteAction(document, className))) {
+			throw new SecurityException(className, user.getName());
+		}
 		refuseUnlessEnabled(ActionAvailability.directOffer(user, document, view, UxUi.AGENT_NAME, bean, className), className);
 		refuseUnconfirmed(className, PolicyGate.confirmation(viewAction), confirmed);
 		if (policy == AgentPolicy.human) {
@@ -2008,7 +2015,8 @@ final class ConversationEngine {
 	 * which {@link #ok}, {@link #delete} or {@link #cancel} closes.
 	 *
 	 * @return the observation of the view below; never {@code null}
-	 * @throws AgentRefusal {@value AgentRefusal#NOT_ZOOMED_IN} at the record itself, or a list grid's record
+	 * @throws AgentRefusal {@value AgentRefusal#NOT_ZOOMED_IN} at the record itself, or a list grid's record;
+	 * 			{@code disabled} if the zoomed-in view shows its ZoomOut disabled
 	 * @throws ValidationException if the bean does not validate
 	 * @throws Exception if application code fails
 	 */
@@ -2017,11 +2025,15 @@ final class ConversationEngine {
 		if (! frames.isZoomed()) {
 			throw new AgentRefusal(AgentRefusal.NOT_ZOOMED_IN, "Nothing is zoomed into: save, ok, cancel or delete the record");
 		}
+		Bean child = frames.currentBean();
+		Document childDocument = accessibleDocument(child);
+		// as the browsers grey it; a ZoomOut the view hides still leaves, as it always has
+		if (ActionAvailability.frameOffer(user, childDocument, view(childDocument, child), UxUi.AGENT_NAME, child, ImplicitActionName.ZoomOut, true) == Offer.DISABLED) {
+			throw new AgentRefusal(Refusal.DISABLED.getCode(), ImplicitActionName.ZoomOut.name() + " is disabled");
+		}
 		audit(null);
 		Frame frame = frames.top();
 		FrameKind kind = frame.kind();
-		Bean child = frames.currentBean();
-		Document childDocument = accessibleDocument(child);
 		Bean parent = Objects.requireNonNull(frames.parentBean(), FrameStack.FRAME_PARENT);
 		Document parentDocument = accessibleDocument(parent);
 		View parentView = view(parentDocument, parent);
@@ -2684,7 +2696,8 @@ final class ConversationEngine {
 	/**
 	 * Cancels the conversation, as the view's Cancel does: ends it, and the caller rolls back and forgets it; in a list
 	 * grid's record opened in the conversation, closes that record unsaved and goes back to the record below, as its
-	 * window's Cancel does, discarding its changes and all they reached ({@link #leaveListed}).
+	 * window's Cancel does, discarding its changes and all they reached ({@link #leaveListed}). It runs whatever the
+	 * view's Cancel shows, disabled or hidden: it is the agent's only way out of a conversation.
 	 *
 	 * @return {@code cancelled}, and the conversation when it goes on; never {@code null}
 	 * @throws AgentRefusal as {@link #leaveListed} refuses
@@ -2987,18 +3000,23 @@ final class ConversationEngine {
 	}
 
 	/**
-	 * Refuses a built-in action unless a toolbar action, button or link of the bean's view offers it to the user enabled.
+	 * Refuses a built-in action unless the user's privileges let the view show it ({@link ViewActionPrivileges}), and
+	 * a toolbar action, button or link of the bean's view offers it to the user enabled.
 	 *
 	 * @param document the bean's document; must not be {@code null}
 	 * @param view the bean's view; must not be {@code null}
 	 * @param bean the conversation's bean; must not be {@code null}
 	 * @param implicitName the built-in action; must not be {@code null}
+	 * @throws SecurityException if the user's privileges do not let the view show it
 	 * @throws AgentRefusal as {@link #refuseUnlessEnabled} refuses
 	 */
 	private void refuseUnoffered(@Nonnull Document document,
 									@Nonnull View view,
 									@Nonnull Bean bean,
 									@Nonnull ImplicitActionName implicitName) {
+		if (! ViewActionPrivileges.permitted(user, document, implicitName)) {
+			throw new SecurityException(implicitName.name(), user.getName());
+		}
 		refuseUnlessEnabled(ActionAvailability.directOffer(user, document, view, UxUi.AGENT_NAME, bean, implicitName), implicitName.name());
 	}
 
@@ -3981,8 +3999,9 @@ final class ConversationEngine {
 	 * in below it ({@link ActionAvailability#frameOffer}) and {@code Remove} when the row zoomed into can be
 	 * removed there ({@link #frameRemoveRefusal}); each with its name, its label (its localised display name, else the
 	 * built-in action's, else its class) and its confirmation text, if it has one (Delete always has). An action the view
-	 * shows but disables is listed with {@code disabled: true}, as a disabled field is (Remove only when it can run);
-	 * one it hides, or does not offer, is left out.
+	 * shows but disables is listed with {@code disabled: true}, as a disabled field is (Remove only when it can run, and
+	 * Cancel never disabled, as {@link #cancel} always runs); one it hides, does not offer, or the user's privileges do
+	 * not let it show ({@link ViewActionPrivileges}, as the browsers decide), is left out.
 	 *
 	 * @param here the view; must not be {@code null}
 	 * @return a new mutable list; never {@code null}
@@ -4008,7 +4027,8 @@ final class ConversationEngine {
 
 	/**
 	 * Adds the built-in actions offered at the record, as {@link #availableActions} lists them: Save and Delete when
-	 * the view offers them directly, then OK and Cancel when it offers them at the root, each disabled or not.
+	 * the view offers them directly, then OK and Cancel when it offers them at the root, each disabled or not (Cancel
+	 * never disabled).
 	 *
 	 * @param result the actions, which this adds to; must not be {@code null}
 	 * @param document the record's document; must not be {@code null}
@@ -4019,14 +4039,16 @@ final class ConversationEngine {
 		for (ImplicitActionName implicitName : new ImplicitActionName[] {ImplicitActionName.Save, ImplicitActionName.Delete}) {
 			addOffered(result, document, view, implicitName, ActionAvailability.directOffer(user, document, view, UxUi.AGENT_NAME, bean, implicitName));
 		}
-		for (ImplicitActionName implicitName : new ImplicitActionName[] {ImplicitActionName.OK, ImplicitActionName.Cancel}) {
-			addOffered(result, document, view, implicitName, ActionAvailability.frameOffer(user, document, view, UxUi.AGENT_NAME, bean, implicitName, false));
-		}
+		addOffered(result, document, view, ImplicitActionName.OK,
+					ActionAvailability.frameOffer(user, document, view, UxUi.AGENT_NAME, bean, ImplicitActionName.OK, false));
+		Offer cancel = ActionAvailability.frameOffer(user, document, view, UxUi.AGENT_NAME, bean, ImplicitActionName.Cancel, false);
+		// cancel always runs, so it is never listed disabled
+		addOffered(result, document, view, ImplicitActionName.Cancel, (cancel == Offer.DISABLED) ? Offer.ENABLED : cancel);
 	}
 
 	/**
-	 * Adds a built-in action as {@link #availableActions} lists it: when the view offers it, marked disabled when it
-	 * shows it disabled.
+	 * Adds a built-in action as {@link #availableActions} lists it: when the view offers it and the user's privileges
+	 * let it show ({@link ViewActionPrivileges}), marked disabled when the view shows it disabled.
 	 *
 	 * @param result the actions, which this adds to; must not be {@code null}
 	 * @param document the record's document; must not be {@code null}
@@ -4034,12 +4056,12 @@ final class ConversationEngine {
 	 * @param implicitName the built-in action; must not be {@code null}
 	 * @param offer how the view offers it; must not be {@code null}
 	 */
-	private static void addOffered(@Nonnull List<Map<String, Object>> result,
-									@Nonnull Document document,
-									@Nonnull View view,
-									@Nonnull ImplicitActionName implicitName,
-									@Nonnull Offer offer) {
-		if (offer != Offer.NONE) {
+	private void addOffered(@Nonnull List<Map<String, Object>> result,
+							@Nonnull Document document,
+							@Nonnull View view,
+							@Nonnull ImplicitActionName implicitName,
+							@Nonnull Offer offer) {
+		if ((offer != Offer.NONE) && ViewActionPrivileges.permitted(user, document, implicitName)) {
 			Map<String, Object> entry = implicitActionEntry(document, view, implicitName);
 			putDisabled(entry, offer);
 			result.add(entry);
@@ -4063,7 +4085,8 @@ final class ConversationEngine {
 	 * Lists the custom actions the view offers the user directly for the bean, by class, in view order and once each,
 	 * each with its label, its confirmation text if it has one, its {@link AgentPolicy} if it is not {@code allow}, and
 	 * {@code disabled} if the view shows it but disables it, as {@link #availableActions} lists them. A class two actions
-	 * share is offered as the more available of them: enabled if either is.
+	 * share is offered as the more available of them: enabled if either is. A class the user may not execute is left
+	 * out, as the browsers show no trigger for it ({@link ViewActionPrivileges}).
 	 *
 	 * @param document the bean's document; must not be {@code null}
 	 * @param view the view; must not be {@code null}
@@ -4076,7 +4099,8 @@ final class ConversationEngine {
 		Set<String> names = new LinkedHashSet<>();
 		for (Action action : view.getActions()) {
 			String className = action.getResourceName();
-			if ((action.getImplicitName() == null) && (className != null) && names.add(className)) {
+			if ((action.getImplicitName() == null) && (className != null) && names.add(className) &&
+					ViewActionPrivileges.permitted(user, document, null, action)) {
 				Offer offer = ActionAvailability.directOffer(user, document, view, UxUi.AGENT_NAME, bean, className);
 				if (offer != Offer.NONE) {
 					String displayName = action.getLocalisedDisplayName();
