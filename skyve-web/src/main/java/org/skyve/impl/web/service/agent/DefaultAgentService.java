@@ -1224,6 +1224,18 @@ public class DefaultAgentService implements AgentService {
 					AgentTools.refuseOtherArguments(arguments, AgentTools.CONVERSATION_KEY, AgentTools.CONFIRMED_KEY);
 					yield engine.ok(AgentTools.optionalBoolean(arguments, AgentTools.CONFIRMED_KEY));
 				}
+				case AgentTools.ATTACH -> {
+					AgentTools.refuseOtherArguments(arguments, AgentTools.CONVERSATION_KEY, AgentTools.BINDING_KEY, AgentContent.FILE_NAME_KEY,
+														AgentContent.CONTENT_TYPE_KEY, AgentTools.BASE64_KEY);
+					yield engine.attach(AgentTools.requiredString(arguments, AgentTools.BINDING_KEY),
+										AgentTools.requiredString(arguments, AgentContent.FILE_NAME_KEY),
+										AgentTools.requiredString(arguments, AgentContent.CONTENT_TYPE_KEY),
+										AgentTools.requiredString(arguments, AgentTools.BASE64_KEY));
+				}
+				case AgentTools.DOWNLOAD -> {
+					AgentTools.refuseOtherArguments(arguments, AgentTools.CONVERSATION_KEY, AgentTools.BINDING_KEY);
+					yield engine.download(AgentTools.requiredString(arguments, AgentTools.BINDING_KEY));
+				}
 				default -> throw new IllegalStateException("The conversation tool " + tool + " has no operation");
 			};
 		}

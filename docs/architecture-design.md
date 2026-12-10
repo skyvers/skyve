@@ -1271,8 +1271,9 @@ flowchart LR
   and answer a document or list the user cannot see as one that does not exist. Values are typed JSON by attribute
   type (`AgentValues`), never display text. A read's transaction is the caller's, which rolls it back.
 - **The conversation tools** (`write` scope) — `open`, `observe`, `set` (one binding or an ordered list, all or nothing;
-  a cell of an inline grid by `grid` and `row`), `get`, `action`, `find`, `save`, `ok`, `cancel` and `delete`, and the
-  grid and zoom tools `rows`, `select`, `add`, `remove`, `zoomIn` and `zoomOut`, and `answer`, defined with their JSON schemas in
+  a cell of an inline grid by `grid` and `row`), `get`, `action`, `find`, `save`, `ok`, `cancel` and `delete`, the
+  grid and zoom tools `rows`, `select`, `add`, `remove`, `zoomIn` and `zoomOut`, `answer`, and the file tools `attach`
+  and `download`, defined with their JSON schemas in
   `AgentTools` and run by `ConversationEngine` (skyve-web, package-private). The engine drives a view as a browser
   would, with the view as the guard: `ViewGuard` (skyve-core) records what the view shows, hides and disables, with each
   field's label, help and group titles; `ActionAvailability.isDirectlyReachable` decides which actions the view offers;
@@ -1326,6 +1327,18 @@ flowchart LR
   zoom, update to edit through a lookup or to set an inline cell, create to add, delete to remove a row from its grid
   or a saved row from its zoom), and not the record's: the right to update the record is what `save` checks, as for
   a field's `set`.
+- **Files** — a content or image field's value in an observation is the stored file's description (`AgentContent`:
+  name, media type, size; never its bytes or content id), left out for a file the user may not access
+  (`canAccessContent`); each observation looks each shown file up in the content store. `attach` checks the view guard (a `contentSignature` is refused `notForAgents`; a `content`
+  widget with `editable="false"` is disabled), the shared upload checks (`UploadChecks` in
+  `org.skyve.impl.web.content`, which the Faces upload pages also call: the size limit, file-name whitelist and media
+  kind of the category the upload page opens with for the widget), `UserAccess.content` and `canAccessContent` on the
+  owner, then the handlers' agent policy and hold, and only then stores the file (`FacesContentUtil.handleFileUpload`)
+  and sets its id through `set` (`AgentValues.ContentId`, which no JSON decodes to), so the file is never stored for a
+  held call. A refusal or rollback after the store leaves a file that nothing references, for the content clean-up.
+  `download` checks the same access, then the stored length against 1 MiB (`AgentContent.DOWNLOAD_MAXIMUM_BYTES`)
+  before reading the bytes. Download, upload, BizPort, report and print actions are refused `unsupported` by kind
+  (`PolicyGate.transferKind`), as a button and as a handler's action, and a background task names its class.
 - **Agent policy** — `AgentPolicy` (skyve-core, `org.skyve.metadata.controller`) is an enum, `allow`, `human` or
   `never`, that `ServerSideAction.getAgentPolicy()` returns (a default method returning `allow`; a Java action
   overrides it with a constant). A metadata action declares it in its behaviour `<action>`'s `agentPolicy` attribute
@@ -1405,9 +1418,11 @@ flowchart LR
   the servlet authenticates the `Authorization: Bearer` token itself (never one in the URL).
   `RequestLoggingAndStatisticsFilter` neither reads the session nor counts a hit for it, and its HTTP trace masks
   credential headers and token parameters. It checks, in order, the `Origin` (a browser page of another site is
-  refused), the body (one JSON-RPC message of at most 64 KiB, read as typed JSON so no class is instantiated), the
-  remote address (20 failed authentications a minute, then 429 before the token is looked up; a 401 or 403 counts), the
-  token, then the request metadata headers (`MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name`, checked in
+  refused), the remote address (20 failed authentications a minute, then 429 before the token is looked up; a 401 or
+  403 counts), the token, so that no body is read without a good token and those refusals carry no id, then the body
+  (one JSON-RPC message, read as typed JSON so no class is instantiated, of at most 64 KiB for a `read` principal and,
+  for a `write` one, 64 KiB plus a file at the content upload limit in base64 with a sixteenth for escaped slashes,
+  `McpServlet.bodyLimit`; a declared `Content-Length` over it is refused unread), then the request metadata headers (`MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name`, checked in
   `McpHeaders`), even for a notification. A refusal is a tool error whose JSON carries the code, the message and the
   detail's members. A held call is asked of the person through MCP's multi round-trip form elicitation when the request
   is of revision 2026-07-28 and declares form elicitation: `input_required` with one boolean field and the
@@ -1415,7 +1430,10 @@ flowchart LR
   calls `confirm`, any other answer is refused `humanDeclined` without calling the service. A question is asked the same
   way: `input_required` with one string field whose `enum` is the buttons that go on, titled with the record, and the
   question's id as `requestState`; the retry's choice calls `AgentService.answer`, and a decline, cancel or acceptance
-  without a choice uses the question up through it and is refused `humanDeclined`. The request's own
+  without a choice uses the question up through it and is refused `humanDeclined`. A `download` result's base64
+  `data` is taken out of the structured content and sent as a second content block: an `image` block for PNG, JPEG,
+  GIF and WebP, otherwise an embedded `resource` with a `skyve:content/<binding>/<file name>` URI and a `blob` (the
+  server declares no `resources` capability: the URI names the file and cannot be read). The request's own
   transaction ends in a rollback (a conversation tool has already ended it); only the token's last use and a
   conversation's own work are written. An unexpected failure answers a logged reference, never its message.
 - **Tokens** — `admin.AgentToken` rows, issued by the user (`admin.AgentUser`) with the scope `read` or `write`, shown

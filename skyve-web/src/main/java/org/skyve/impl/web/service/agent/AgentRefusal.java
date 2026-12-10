@@ -70,6 +70,11 @@ public final class AgentRefusal extends RuntimeException {
 	/** The code of an action whose agent policy is {@code never}: no agent may run it, confirmed or not. */
 	public static final String NOT_FOR_AGENTS = "notForAgents";
 	/**
+	 * The code of a file too large to take or give: an {@code attach} over its upload category's limit, or a
+	 * {@code download} over {@link AgentContent#DOWNLOAD_MAXIMUM_BYTES}.
+	 */
+	public static final String TOO_LARGE = "tooLarge";
+	/**
 	 * The code of a call that asked a question, which waits for its answer, and of a call that would change the
 	 * conversation while a question waits: {@value #PENDING_QUESTION_KEY} and {@value #ASKED_KEY} in the detail.
 	 */

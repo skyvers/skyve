@@ -35,7 +35,9 @@ import jakarta.annotation.Nullable;
  * the type holds (never rounded); boolean is a JSON boolean; date is {@code yyyy-MM-dd}, date-time and timestamp
  * {@code yyyy-MM-ddTHH:mm:ss} (Skyve's date-times and timestamps hold whole seconds: they clear the milliseconds when
  * made), and time {@code HH:mm:ss}, as strings; an enumeration is its code; an association is the related bean's
- * bizId. JSON {@code null} clears any of them. Collections, inverses, content, images and geometry are not supported.
+ * bizId. JSON {@code null} clears any of them. Collections, inverses and geometry are not supported. Content and images
+ * are not set from JSON: JSON {@code null} clears them, and only the engine's {@code attach} sets one, to the
+ * {@link ContentId} of the file it stored.
  *
  * <p>Threading: thread-safe; stateless.
  */
@@ -53,9 +55,29 @@ public final class AgentValues {
 																	.withResolverStyle(ResolverStyle.STRICT);
 
 	/**
+	 * The id of a file the engine's {@code attach} has stored, as the value it sets a content or image field to. JSON
+	 * never decodes to one, so that only {@code attach} sets such a field to anything but {@code null}.
+	 *
+	 * @param id the stored content's id; never {@code null}
+	 */
+	record ContentId(@Nonnull String id) {
+		// a value only
+	}
+
+	/**
 	 * Prevents instances: the conversions are static.
 	 */
 	private AgentValues() {
+	}
+
+	/**
+	 * Indicates whether an attribute type holds a file, by its content id: content or image.
+	 *
+	 * @param type the attribute type; must not be {@code null}
+	 * @return {@code true} for content and image
+	 */
+	public static boolean isContent(@Nonnull AttributeType type) {
+		return (type == AttributeType.content) || (type == AttributeType.image);
 	}
 
 	/**
@@ -77,14 +99,26 @@ public final class AgentValues {
 	 * @param attribute the attribute the binding resolves to; must not be {@code null}
 	 * @param binding the binding, for the refusal's message; must not be {@code null}
 	 * @param json the JSON value as read: a {@link String}, {@link Long}, {@link BigDecimal}, {@link Boolean} or
-	 * 			{@code null}
-	 * @return the typed value, a bizId {@link String} for an association, or {@code null} to clear
-	 * @throws AgentRefusal {@value AgentRefusal#UNSUPPORTED} for an unsupported type, or
+	 * 			{@code null}; or for content or an image, the {@link ContentId} of a file {@code attach} stored
+	 * @return the typed value, a bizId {@link String} for an association, a content id {@link String} for content or
+	 * 			an image, or {@code null} to clear
+	 * @throws AgentRefusal {@value AgentRefusal#UNSUPPORTED} for an unsupported type, or for content or an image set to
+	 * 			anything but {@code null} or a stored file's id, or
 	 * 			{@value AgentRefusal#TYPE_MISMATCH} for a value of the wrong JSON type or format, or a decimal with more
 	 * 			places or significant digits than its type holds; its message quotes the value
 	 */
 	public static @Nullable Object decode(@Nonnull Attribute attribute, @Nonnull String binding, @Nullable Object json) {
 		AttributeType type = attribute.getAttributeType();
+		if (isContent(type)) {
+			if (json instanceof ContentId contentId) {
+				return contentId.id();
+			}
+			if (json == null) {
+				return null;
+			}
+			throw new AgentRefusal(AgentRefusal.UNSUPPORTED,
+									binding + " is a " + type + " field: attach a file to it, or set it to null to clear it");
+		}
 		if (! isSupported(type)) {
 			// phase 0's conversation endpoint answered this message, which its clients may match
 			throw new AgentRefusal(AgentRefusal.UNSUPPORTED, binding + " is a " + type + ", which a conversation cannot set yet");

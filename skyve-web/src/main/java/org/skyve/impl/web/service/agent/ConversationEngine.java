@@ -1,7 +1,9 @@
 package org.skyve.impl.web.service.agent;
 
+import java.io.IOException;
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -14,6 +16,8 @@ import java.util.SortedMap;
 import java.util.TreeMap;
 
 import org.skyve.EXT;
+import org.skyve.content.AttachmentContent;
+import org.skyve.content.ContentManager;
 import org.skyve.domain.Bean;
 import org.skyve.domain.HierarchicalBean;
 import org.skyve.domain.PersistentBean;
@@ -43,6 +47,8 @@ import org.skyve.impl.metadata.view.event.EventAction;
 import org.skyve.impl.metadata.view.event.RerenderEventAction;
 import org.skyve.impl.metadata.view.event.ServerSideActionEventAction;
 import org.skyve.impl.metadata.view.widget.bound.input.Combo;
+import org.skyve.impl.metadata.view.widget.bound.input.ContentSignature;
+import org.skyve.impl.metadata.view.widget.bound.input.ContentUpload;
 import org.skyve.impl.metadata.view.widget.bound.input.InputWidget;
 import org.skyve.impl.metadata.view.widget.bound.input.LookupDescription;
 import org.skyve.impl.metadata.view.widget.bound.input.LookupDescriptionColumn;
@@ -53,6 +59,9 @@ import org.skyve.impl.metadata.view.widget.bound.tabular.AbstractListWidget;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.ValidationUtil;
 import org.skyve.impl.web.WebUtil;
+import org.skyve.impl.web.content.UploadChecks;
+import org.skyve.impl.web.faces.views.FacesContentUtil;
+import org.skyve.impl.web.faces.views.UnifiedUploadState.UploadCategory;
 import org.skyve.impl.web.service.agent.AgentQuery.Column;
 import org.skyve.impl.web.service.agent.AgentWebContext.Frame;
 import org.skyve.impl.web.service.agent.AgentWebContext.FrameKind;
@@ -455,7 +464,8 @@ final class ConversationEngine {
 	 * view, as the browser shows it before the user types.
 	 *
 	 * <p>Refused before anything is assigned when the binding is to a {@code secret} attribute (as not on the view), the
-	 * guard refuses the binding, the value is of the wrong type, a handler holds a client-only event action, or the
+	 * guard refuses the binding, the widget is a signature (a person's act), the value is of the wrong type (a content
+	 * or image field takes only {@code null}, or the file {@link #attach} stored), a handler holds a client-only event action, or the
 	 * value is not one the widget offers: an association's record its lookup would not list (or whose list the user
 	 * cannot read), a combo's or radio group's value outside its domain values for the bean, or a spinner's or slider's
 	 * number outside its declared minimum and maximum. A refusal after focus handlers ran rolls them back with the
@@ -477,6 +487,7 @@ final class ConversationEngine {
 		refuseSecret(document, binding);
 		boolean clearing = (json == null);
 		Field field = settableField(ViewGuard.guard(user, document, view, AGENT_UX_UI, bean), document, bean, binding, clearing);
+		refuseSignature(field, binding);
 
 		Attribute attribute = attribute(document, binding);
 		Object value = AgentValues.decode(attribute, binding, json);
@@ -568,13 +579,222 @@ final class ConversationEngine {
 		if (refusal != null) {
 			throw refusal(refusal, binding);
 		}
-		AttributeType type = attribute(document, binding).getAttributeType();
-		if (! AgentValues.isSupported(type)) {
+		Attribute attribute = attribute(document, binding);
+		AttributeType type = attribute.getAttributeType();
+		Object value = BindUtil.get(bean, binding);
+		if (AgentValues.isContent(type)) {
+			AttachmentContent content = storedContent(value);
+			if ((content != null) && (! canAccessContent(content, attribute))) {
+				throw new SecurityException(binding, user.getName());
+			}
+			value = (content == null) ? null : AgentContent.describe(content);
+		}
+		else if (AgentValues.isSupported(type)) {
+			value = AgentValues.encode(type, value);
+		}
+		else {
 			throw new AgentRefusal(AgentRefusal.UNSUPPORTED, binding + " is a " + type + ", which a conversation cannot read yet");
 		}
 		Map<String, Object> result = observation(bean, document, view);
-		result.put(AgentTools.VALUE_KEY, AgentValues.encode(type, BindUtil.get(bean, binding)));
+		result.put(AgentTools.VALUE_KEY, value);
 		return result;
+	}
+
+	/**
+	 * Stores a file and sets a content or image field to it, as the browser's upload page stores one and then sets the
+	 * field: checked first as the page checks it ({@link AgentContent#checkedFile}), for the upload category the
+	 * field's widget selects ({@link UploadChecks#boundCategory}), then stored at once in the content store, outside
+	 * the call's transaction, as a new file owned by the field's bean, and then set through {@link #set}, so that its
+	 * handlers run as for any value.
+	 *
+	 * <p>Nothing is stored when anything refuses first: the binding is to a {@code secret} attribute (as not on the
+	 * view), the guard refuses setting the field, its widget is not a content upload (a signature is a person's act),
+	 * the file is refused by its checks, the user may not access the field's content ({@link UserAccess#content} and
+	 * {@link User#canAccessContent}), or the field's handlers would be refused or held for the person (as {@link #set}
+	 * would hold them, the hold titled from the record as it is). A call that is refused or rolled back after the file
+	 * is stored, and a confirmation's or question's replay, which stores it again, leave a file no record points to,
+	 * which the content garbage collector removes.
+	 *
+	 * @param binding the field's binding as the view declares it; must not be {@code null}
+	 * @param fileName the file's name; must not be {@code null}
+	 * @param contentType the file's media type; must not be {@code null}
+	 * @param base64 the file's bytes in base64; must not be {@code null}
+	 * @return the observation; never {@code null}
+	 * @throws AgentRefusal as the checks above refuse, or as {@link #set} refuses
+	 * @throws SecurityException if the user may not access the field's content
+	 * @throws Exception if application code or the content store fails
+	 */
+	@Nonnull Map<String, Object> attach(@Nonnull String binding,
+										@Nonnull String fileName,
+										@Nonnull String contentType,
+										@Nonnull String base64)
+	throws Exception {
+		Bean bean = frames.currentBean();
+		Document document = accessibleDocument(bean);
+		View view = view(document, bean);
+		refuseSecret(document, binding);
+		Field field = settableField(ViewGuard.guard(user, document, view, AGENT_UX_UI, bean), document, bean, binding, false);
+		refuseSignature(field, binding);
+		Attribute attribute = attribute(document, binding);
+		if ((! AgentValues.isContent(attribute.getAttributeType())) || (! (field.getWidget() instanceof ContentUpload upload))) {
+			throw new AgentRefusal(AgentRefusal.UNSUPPORTED, binding + " is not a content field: attach takes a file only for one");
+		}
+		UploadCategory category = UploadChecks.boundCategory(upload.getResolvedDisplay(), upload.getResolvedCapture());
+		byte[] bytes = AgentContent.checkedFile(binding, fileName, contentType, base64, category);
+		checkContentAccess(document, binding);
+		refuseInaccessibleOwner(bean, binding, attribute);
+		// held before the file is stored, so that a held call stores nothing and its confirmed replay stores it once
+		gate.checkHandlers(binding, document, bean, view, reached(field, false));
+		AttachmentContent content = FacesContentUtil.handleFileUpload(fileName, bytes, contentType, bean, binding);
+		String contentId = Objects.requireNonNull(content.getContentId(), "A stored file's content id");
+		return set(List.of(Map.entry(binding, new AgentValues.ContentId(contentId))));
+	}
+
+	/**
+	 * Answers the file of a content or image field the view shows, enabled or not, with the checks the content servlet
+	 * makes before it serves one to the browser: the user may access the field's content ({@link UserAccess#content},
+	 * in any UX/UI, with no exception for a user who can search text) and the file itself
+	 * ({@link User#canAccessContent}, on the bean that owns it). Changes nothing.
+	 *
+	 * @param binding the field's binding as the view declares it; must not be {@code null}
+	 * @return the file's binding, name, media type and size, and its bytes in base64 under {@value AgentContent#DATA_KEY};
+	 * 			never {@code null}
+	 * @throws AgentRefusal if the binding is to a {@code secret} attribute (as not on the view), the guard refuses it,
+	 * 			{@value AgentRefusal#UNSUPPORTED} if it is not a content or image field, {@value AgentRefusal#NOT_FOUND}
+	 * 			if it has no file or its file is not in the content store, or {@value AgentRefusal#TOO_LARGE} if the
+	 * 			file is over {@value AgentContent#DOWNLOAD_MAXIMUM_BYTES} bytes
+	 * @throws SecurityException if the user may not access the field's content or the file
+	 * @throws IOException if the file's bytes cannot be read
+	 */
+	@Nonnull Map<String, Object> download(@Nonnull String binding) throws IOException {
+		Bean bean = frames.currentBean();
+		Document document = accessibleDocument(bean);
+		View view = view(document, bean);
+		refuseSecret(document, binding);
+		Refusal refusal = ViewGuard.guard(user, document, view, AGENT_UX_UI, bean).refuseGet(binding);
+		if (refusal != null) {
+			throw refusal(refusal, binding);
+		}
+		Attribute attribute = attribute(document, binding);
+		if (! AgentValues.isContent(attribute.getAttributeType())) {
+			throw new AgentRefusal(AgentRefusal.UNSUPPORTED, binding + " is not a content field: download gives only a content field's file");
+		}
+		checkContentAccess(document, binding);
+		Object contentId = BindUtil.get(bean, binding);
+		if (contentId == null) {
+			throw new AgentRefusal(AgentRefusal.NOT_FOUND, binding + " has no file");
+		}
+		AttachmentContent content = storedContent(contentId);
+		if (content == null) {
+			throw new AgentRefusal(AgentRefusal.NOT_FOUND, "The file of " + binding + " is not in the content store");
+		}
+		if (! canAccessContent(content, attribute)) {
+			throw new SecurityException(binding, user.getName());
+		}
+		long size = content.getContentLength();
+		if (size > AgentContent.DOWNLOAD_MAXIMUM_BYTES) {
+			throw new AgentRefusal(AgentRefusal.TOO_LARGE,
+									"The file of " + binding + " is " + size + " bytes, over the download limit of " +
+										AgentContent.DOWNLOAD_MAXIMUM_BYTES + " bytes");
+		}
+		Map<String, Object> result = new LinkedHashMap<>();
+		result.put(AgentTools.BINDING_KEY, binding);
+		result.putAll(AgentContent.describe(content));
+		result.put(AgentContent.DATA_KEY, Base64.getEncoder().encodeToString(content.getContentBytes()));
+		return result;
+	}
+
+	/**
+	 * Refuses setting a signature: signing is a person's act, which no agent does for them, and nor does it clear one.
+	 *
+	 * @param field the field being set; must not be {@code null}
+	 * @param binding the field's binding, for the message; must not be {@code null}
+	 * @throws AgentRefusal {@value AgentRefusal#NOT_FOR_AGENTS} if the field's widget is a signature
+	 */
+	private static void refuseSignature(@Nonnull Field field, @Nonnull String binding) {
+		if (field.getWidget() instanceof ContentSignature) {
+			throw new AgentRefusal(AgentRefusal.NOT_FOR_AGENTS, binding + " is a signature, which only a person can give in Skyve");
+		}
+	}
+
+	/**
+	 * Checks that the user may access a content field of a document, as the content servlet and the browser's upload
+	 * page do, but in any UX/UI, as for documents ({@link #checkAccess}).
+	 *
+	 * @param document the view's document; must not be {@code null}
+	 * @param binding the field's binding as the view declares it; must not be {@code null}
+	 * @throws SecurityException if the user may not
+	 */
+	private void checkContentAccess(@Nonnull Document document, @Nonnull String binding) {
+		if (! user.canAccess(UserAccess.content(document.getOwningModuleName(), document.getName(), binding))) {
+			throw new SecurityException("this content", user.getName());
+		}
+	}
+
+	/**
+	 * Refuses a file the user may not access on the bean that will own it, as storing it would
+	 * ({@link FacesContentUtil#handleFileUpload(String, byte[], String, Bean, String)}), but before the call's handlers
+	 * are checked and before anything is stored. A compound binding whose owner does not exist yet is checked when the
+	 * file is stored, on the owner made for it.
+	 *
+	 * @param bean the view's bean; must not be {@code null}
+	 * @param binding the field's binding; must not be {@code null}
+	 * @param attribute the field's attribute; must not be {@code null}
+	 * @throws SecurityException if the user may not access the file
+	 */
+	private void refuseInaccessibleOwner(@Nonnull Bean bean, @Nonnull String binding, @Nonnull Attribute attribute) {
+		int dot = binding.lastIndexOf('.');
+		Bean owner = (dot < 0) ? bean : (Bean) BindUtil.get(bean, binding.substring(0, dot));
+		if ((owner != null) &&
+				(! user.canAccessContent(owner.getBizId(),
+											owner.getBizModule(),
+											owner.getBizDocument(),
+											owner.getBizCustomer(),
+											owner.getBizDataGroupId(),
+											owner.getBizUserId(),
+											attribute.getName()))) {
+			throw new SecurityException("upload this content", user.getName());
+		}
+	}
+
+	/**
+	 * Decides whether the user may access a stored file, as the content servlet decides: on the bean the file records
+	 * as its owner, and the field's attribute.
+	 *
+	 * @param content the stored file; must not be {@code null}
+	 * @param attribute the field's attribute; must not be {@code null}
+	 * @return {@code true} if the user may access it
+	 */
+	private boolean canAccessContent(@Nonnull AttachmentContent content, @Nonnull Attribute attribute) {
+		return user.canAccessContent(content.getBizId(),
+										content.getBizModule(),
+										content.getBizDocument(),
+										content.getBizCustomer(),
+										content.getBizDataGroupId(),
+										content.getBizUserId(),
+										attribute.getName());
+	}
+
+	/**
+	 * Reads a stored file's details, without its bytes.
+	 *
+	 * @param contentId the content id a field holds, or {@code null} for none
+	 * @return the file, or {@code null} if there is no id or the content store has no such file
+	 * @throws IllegalStateException if the content store fails
+	 */
+	private static @Nullable AttachmentContent storedContent(@Nullable Object contentId) {
+		if (contentId == null) {
+			return null;
+		}
+		try (ContentManager contentManager = EXT.newContentManager()) {
+			return contentManager.getAttachment(contentId.toString());
+		}
+		catch (RuntimeException e) {
+			throw e;
+		}
+		catch (Exception e) {
+			throw new IllegalStateException("The content store failed reading a file", e);
+		}
 	}
 
 	/**
@@ -585,8 +805,10 @@ final class ConversationEngine {
 	 * @param className the action's class (resource) name, as the browser requests it; must not be {@code null}
 	 * @param confirmed whether the agent confirms the action's confirmation text
 	 * @return the observation; never {@code null}
-	 * @throws AgentRefusal {@value AgentRefusal#NOT_FOR_AGENTS} if the view declares it and it is tagged
-	 * 			{@code never}, offered or not; {@value AgentRefusal#ACTION_NOT_OFFERED} if no toolbar action,
+	 * @throws AgentRefusal {@value AgentRefusal#UNSUPPORTED} naming its kind if the view declares it, by class or
+	 * 			name, as an action that moves a file or runs a report ({@link PolicyGate#transferKind}), offered or not;
+	 * 			{@value AgentRefusal#NOT_FOR_AGENTS} if the view declares it and it is tagged {@code never}, offered or
+	 * 			not; {@value AgentRefusal#ACTION_NOT_OFFERED} if no toolbar action,
 	 * 			button or link offers it; {@value AgentRefusal#CONFIRMATION_REQUIRED} with its text if it is not
 	 * 			confirmed; or {@value AgentRefusal#HUMAN_CONFIRMATION_REQUIRED} with the hold set if it is tagged
 	 * 			{@code human} and the person has not confirmed it
@@ -597,6 +819,7 @@ final class ConversationEngine {
 		Bean bean = frames.currentBean();
 		Document document = accessibleDocument(bean);
 		View view = view(document, bean);
+		refuseTransfer(view, className);
 		Action viewAction = customAction(view, className);
 		// an action the view declares is refused to agents as such when it is tagged never, whether offered or not
 		AgentPolicy policy = (viewAction == null) ? AgentPolicy.allow : gate.policy(document, className);
@@ -2418,6 +2641,23 @@ final class ConversationEngine {
 	}
 
 	/**
+	 * Refuses an action of the view that moves a file or runs a report, named by its class or its name, before anything
+	 * runs: agents cannot run them yet.
+	 *
+	 * @param view the bean's view; must not be {@code null}
+	 * @param name the class or name the agent asked for; must not be {@code null}
+	 * @throws AgentRefusal {@value AgentRefusal#UNSUPPORTED} naming the action's kind and saying that nothing ran
+	 */
+	private static void refuseTransfer(@Nonnull View view, @Nonnull String name) {
+		for (Action action : view.getActions()) {
+			String kind = PolicyGate.transferKind(action);
+			if ((kind != null) && (name.equals(action.getResourceName()) || name.equals(action.getName()))) {
+				throw PolicyGate.transferRefusal(name, kind);
+			}
+		}
+	}
+
+	/**
 	 * Returns the first of the view's custom actions of a class.
 	 *
 	 * @param view the view; must not be {@code null}
@@ -3040,7 +3280,15 @@ final class ConversationEngine {
 		}
 		AttributeType type = attribute.getAttributeType();
 		result.put(AgentTools.TYPE_KEY, type.name());
-		if (AgentValues.isSupported(type)) {
+		if (AgentValues.isContent(type)) {
+			// a file's name, type and size, never its bytes; a file the user may not access is left out, as the
+			// browser would not serve it
+			AttachmentContent content = storedContent(value);
+			if ((content == null) || canAccessContent(content, attribute)) {
+				result.put(AgentTools.VALUE_KEY, (content == null) ? null : AgentContent.describe(content));
+			}
+		}
+		else if (AgentValues.isSupported(type)) {
 			result.put(AgentTools.VALUE_KEY, AgentValues.encode(type, value));
 		}
 		result.put(AgentTools.REQUIRED_KEY, Boolean.valueOf(attribute.isRequired()));

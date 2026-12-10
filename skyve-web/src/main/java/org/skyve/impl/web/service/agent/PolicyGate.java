@@ -17,6 +17,7 @@ import org.skyve.impl.metadata.view.event.RerenderEventAction;
 import org.skyve.impl.metadata.view.event.ServerSideActionEventAction;
 import org.skyve.metadata.MetaDataException;
 import org.skyve.metadata.controller.AgentPolicy;
+import org.skyve.metadata.controller.ImplicitActionName;
 import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.user.User;
@@ -472,15 +473,17 @@ final class PolicyGate {
 	}
 
 	/**
-	 * Refuses, before anything runs, a set whose handlers hold event actions the engine cannot run: ones that run only
-	 * in the browser, and server actions that name a built-in action (such as Save or Delete), which the browser runs
-	 * by name and the engine does not.
+	 * Refuses, before anything runs, a set whose handlers hold event actions the engine cannot run: one that moves a
+	 * file or runs a report ({@link #transferKind}), ones that run only in the browser, and server actions that name
+	 * another built-in action (such as Save or Delete), which the browser runs by name and the engine does not.
 	 *
 	 * @param binding the binding being set; must not be {@code null}
 	 * @param view the view whose widget's handlers hold the event actions; must not be {@code null}
 	 * @param actions the handlers' event actions; must not be {@code null}
-	 * @throws AgentRefusal {@value AgentRefusal#CLIENT_ONLY_HANDLER} naming the client-only event actions, if there are
-	 * 			any; else {@value AgentRefusal#UNSUPPORTED} naming the built-in actions, if there are any
+	 * @throws AgentRefusal {@value AgentRefusal#UNSUPPORTED} naming the first action that moves a file or runs a
+	 * 			report, and its kind, if there is one; else {@value AgentRefusal#CLIENT_ONLY_HANDLER} naming the
+	 * 			client-only event actions, if there are any; else {@value AgentRefusal#UNSUPPORTED} naming the built-in
+	 * 			actions, if there are any
 	 */
 	static void refuseUnrunnable(@Nonnull String binding, @Nonnull View view, @Nonnull List<EventAction> actions) {
 		Set<String> clientOnly = new LinkedHashSet<>();
@@ -488,7 +491,12 @@ final class PolicyGate {
 		for (EventAction action : actions) {
 			if (action instanceof ServerSideActionEventAction server) {
 				String actionName = server.getActionName();
-				if (viewAction(view, server).getResourceName() == null) {
+				Action viewAction = viewAction(view, server);
+				String kind = transferKind(viewAction);
+				if (kind != null) {
+					throw transferRefusal(binding + "'s event action " + actionName, kind);
+				}
+				if (viewAction.getResourceName() == null) {
 					implicit.add(actionName);
 				}
 			}
@@ -500,6 +508,42 @@ final class PolicyGate {
 		if (! implicit.isEmpty()) {
 			throw new AgentRefusal(AgentRefusal.UNSUPPORTED, binding + " has event actions that run built-in actions: " + implicit);
 		}
+	}
+
+	/**
+	 * Names the kind of a view action that moves a file or runs a report, which agents cannot run yet: a download,
+	 * upload, BizPort export or import, report or print action.
+	 *
+	 * @param action the view action; must not be {@code null}
+	 * @return the kind, as a refusal names it, or {@code null} for any other action
+	 */
+	static @Nullable String transferKind(@Nonnull Action action) {
+		ImplicitActionName implicitName = action.getImplicitName();
+		if (implicitName == null) {
+			return null;
+		}
+		return switch (implicitName) {
+			case Download -> "download";
+			case Upload -> "upload";
+			case BizExport -> "BizPort export";
+			case BizImport -> "BizPort import";
+			case Report -> "report";
+			case Print -> "print";
+			default -> null;
+		};
+	}
+
+	/**
+	 * Builds the refusal of an action that moves a file or runs a report, naming its kind and saying that nothing ran.
+	 *
+	 * @param what the action, as the agent asked for it or as a handler names it; must not be {@code null}
+	 * @param kind the action's kind ({@link #transferKind}); must not be {@code null}
+	 * @return the {@value AgentRefusal#UNSUPPORTED} refusal to throw; never {@code null}
+	 */
+	static @Nonnull AgentRefusal transferRefusal(@Nonnull String what, @Nonnull String kind) {
+		String article = (kind.charAt(0) == 'u') ? " is an " : " is a ";
+		return new AgentRefusal(AgentRefusal.UNSUPPORTED,
+								what + article + kind + " action, which agents cannot run yet: nothing ran");
 	}
 
 	/**

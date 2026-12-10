@@ -72,18 +72,18 @@ class AgentGateTest {
 	}
 
 	/**
-	 * A principal with the write scope, as a write token's holds read too, has the read tools then the seventeen
-	 * conversation tools, {@value AgentTools#ANSWER} last.
+	 * A principal with the write scope, as a write token's holds read too, has the read tools then the nineteen
+	 * conversation tools, {@value AgentTools#ATTACH} and {@value AgentTools#DOWNLOAD} after {@value AgentTools#ANSWER}.
 	 */
 	@Test
-	void aPrincipalWithTheWriteScopeHasTheTwentyOneToolsInOrder() {
+	void aPrincipalWithTheWriteScopeHasTheTwentyThreeToolsInOrder() {
 		List<String> names = new ArrayList<>();
 		for (AgentTool tool : service.tools(principal("a", AgentScope.read, AgentScope.write))) {
 			names.add(tool.name());
 		}
 		assertEquals(List.of("describeSystem", "describeDocument", "searchMetadata", "query",
 								"open", "observe", "set", "get", "action", "find", "save", "cancel", "delete",
-								"zoomIn", "zoomOut", "add", "remove", "select", "rows", "ok", "answer"),
+								"zoomIn", "zoomOut", "add", "remove", "select", "rows", "ok", "answer", "attach", "download"),
 						names);
 	}
 

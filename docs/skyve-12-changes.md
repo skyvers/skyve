@@ -1699,7 +1699,7 @@ more. Four tools read, with any token:
 A document or list the user cannot see is answered as one that does not exist. A read changes no data: its
 request ends in a rollback.
 
-Seventeen more tools work on records, with a `write` token only (a `read` token does not list them, and calling one
+Nineteen more tools work on records, with a `write` token only (a `read` token does not list them, and calling one
 answers "Unknown tool"). Each works through the record's view, which is the guard: an agent sees and changes only
 what the view shows the user and lets the user change, and runs only the actions the view offers.
 
@@ -1752,6 +1752,21 @@ what the view shows the user and lets the user change, and runs only the actions
   `invalid` with its messages, still zoomed in), and runs the grid's edited handlers, or the lookup's edited or added
   handlers. Below the record, `save`, `ok` and `delete` are refused `zoomedIn`; at the record `zoomOut` is refused
   `notZoomedIn`. An empty association cannot be zoomed into.
+- Files: the observation shows a content or image field's file as its name, media type and size (never its bytes),
+  or null when it has none; a file the user may not access (`canAccessContent`) is shown without a value, and `get`
+  refuses it `security`. `attach` puts a file (its name, media type and the bytes in base64) into a content field the
+  view shows enabled, with the same checks as the browser's upload: the size limit, the file-name whitelist and, for an
+  image or video field, the media kind, of the category the browser's upload page would open with for the widget
+  (`UPLOADS_IMAGE_*` for an image field, say); then the user's access to the field's content and `canAccessContent`, as
+  the browser's upload checks them. Too large is refused `tooLarge`, a name or media type not allowed `badRequest`, an
+  image field given a file that is not an image `typeMismatch`; nothing is stored then. The file is stored and the
+  field set as a `set` sets it, with its handlers. A call refused after the file is stored (a handler's validation, a
+  question for the person) leaves a file no record points to, which Skyve's content clean-up removes later, as it does
+  for a browser upload that is never saved. `set` of a content field takes only null, to clear it. `download` answers a
+  content field's file, up to 1 MiB, for a user with access to the field's content and the file (`UserAccess.content`
+  and `canAccessContent`; unlike the content servlet, a user who may search content is not let through without access
+  to the field). A signature (`contentSignature`) is refused `notForAgents`, to attach and to clear: only a person
+  signs. A content field marked `editable="false"` is now disabled for agents, as both browsers render it.
 
 Values are written as `query` writes them. A conversation keeps the record's unsaved changes between calls, as a
 browser's does; work that application code does during a call (a bizlet that saves another record, say) is committed
@@ -1764,8 +1779,10 @@ Views are chosen for the UX/UI name `agent`: until Skyve has that UX/UI, an agen
 application's own `views/agent/` view, if it has one: rename any such folder that means something else), and the
 user's access to a document is checked in any UX/UI. An agent never sees or sets an attribute marked `secret` (such
 as a password), which is answered as a field the view does not show, nor a grid column bound to one, and cannot open
-`admin.AgentToken`. Content, background tasks, client-only event actions and a list grid's remove are not available to
-agents yet: they are refused, and the agent is told why.
+`admin.AgentToken`. Background tasks, download, upload, BizPort export and import, report and print actions, client-only
+event actions and a list grid's remove are not available to agents yet: they are refused, by name and also when a
+field's or grid's handler would run one, and the agent is told what it is (as "Download1 is a download action, which
+agents cannot run yet: nothing ran").
 
 **Confirmations.** An action or a save whose view asks the user to confirm it (`confirm="..."`, which the observation
 shows with the action) is refused `confirmationRequired`, with the text, until the agent calls it again with `confirmed:
@@ -1840,6 +1857,14 @@ servlet container is set to trust forwarding headers (for WildFly, `proxy-addres
 listener, set only when every request comes through a proxy you trust): otherwise one client's failures throttle every
 client behind that proxy. Each call is logged at `INFO` (tool, token, user, document or list, conversation, rows and
 time), never with its values.
+
+The token is checked before the request's body is read, so a request without a good token is answered without its
+body being read; such refusals (401, 403, 429) carry no JSON-RPC id. A request with a `read` token may be at most
+64 KiB, and one with a `write` token as large as a file at `UPLOADS_CONTENT_MAXIMUM_SIZE_IN_MB` in base64, plus
+64 KiB (14,920,365 bytes with the default 10 MB); a larger request is answered status 400 "The request is larger than
+N bytes", unread when its `Content-Length` says so. A file larger than the content limit, such as a video within a
+larger `UPLOADS_VIDEO_MAXIMUM_SIZE_IN_MB`, cannot be attached by an agent. A malformed request with a good token counts
+toward its user's 120 a minute.
 
 **Tokens.** A user needs two things to use an agent: a role that the customer lists in `<agentRoles>`, and the privilege
 to issue tokens, which in Skyve's metadata is `admin.AgentUser` (any role with create and the Issue action on

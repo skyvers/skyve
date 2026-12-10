@@ -389,7 +389,7 @@ class McpServletH2Test extends AbstractH2TestTruncate {
 
 	/**
 	 * A failure while authenticating, such as a database that has gone, answers 500 with a JSON-RPC error and a
-	 * reference, never a page or the failure's message.
+	 * reference, never a page or the failure's message; and no id, as the body is read only after the token.
 	 */
 	@Test
 	void aFailureWhileAuthenticatingAnswersAReference() throws Exception {
@@ -401,16 +401,17 @@ class McpServletH2Test extends AbstractH2TestTruncate {
 		Map<String, Object> error = error(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, McpError.INTERNAL_ERROR);
 		String message = (String) error.get("message");
 		assertAll(() -> assertTrue(message.startsWith("The request failed. Reference: "), message),
-					() -> assertEquals(Long.valueOf(1), McpClient.body(response).get("id")),
+					() -> assertFalse(McpClient.body(response).containsKey("id"), "the body is not read before the token"),
 					() -> assertFalse(McpClient.text(response).contains(FailingService.SECRET), "the failure's message"));
 	}
 
 	/**
 	 * A body that cannot be read, as when the client has gone, is logged: nothing is thrown to the container and
-	 * nothing is answered.
+	 * nothing is answered. The body is read once the token is good.
 	 */
 	@Test
 	void aBodyThatCannotBeReadIsLoggedAndNotAnswered() {
+		String token = issue(user("aliceAgent", AGENT_USER, BASIC_USER));
 		MockHttpServletRequest unreadable = new MockHttpServletRequest("POST", "/mcp") {
 			@Override
 			@SuppressWarnings("resource") // the servlet closes the stream it reads
@@ -423,6 +424,7 @@ class McpServletH2Test extends AbstractH2TestTruncate {
 				});
 			}
 		};
+		unreadable.addHeader("Authorization", "Bearer " + token);
 
 		MockHttpServletResponse response = client.post(unreadable);
 
@@ -473,7 +475,7 @@ class McpServletH2Test extends AbstractH2TestTruncate {
 					() -> assertEquals(13, authenticated, "the seven without a bearer token never reach the service"),
 					() -> assertEquals(authenticated, afterRefusal, "the 21st is refused before the token is looked up"),
 					() -> assertEquals(AgentRefusal.RATE_LIMITED, dataCode(error)),
-					() -> assertEquals(Long.valueOf(21), McpClient.body(refused).get("id"), "the 21st request's id"),
+					() -> assertFalse(McpClient.body(refused).containsKey("id"), "refused before the body is read"),
 					() -> assertTrue((retryAfter >= 1) && (retryAfter <= 60), "Retry-After " + retryAfter),
 					() -> assertEquals(Long.valueOf(retryAfter), ((Map<?, ?>) error.get("data")).get("retryAfterSeconds")),
 					() -> assertEquals(HttpServletResponse.SC_OK, other.getStatus(), "another address"));
