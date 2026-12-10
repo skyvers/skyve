@@ -90,32 +90,6 @@ class ListGridStepsEngineH2Test extends AbstractEngineSail {
 	}
 
 	/**
-	 * Builds an automation of one interaction.
-	 *
-	 * @param steps the steps
-	 * @return the automation's XML
-	 */
-	private static String automation(String... steps) {
-		return "<automation uxui=\"desktop\" userAgentType=\"desktop\" testStrategy=\"Verify\" xmlns=\"http://www.skyve.org/xml/sail\">" +
-				"<interaction name=\"Test\"><method>" + String.join("", steps) + "</method></interaction></automation>";
-	}
-
-	/**
-	 * Builds an automation of an interaction for each step list, so a step that ends its interaction does not end the
-	 * others.
-	 *
-	 * @param each each interaction's steps
-	 * @return the automation's XML
-	 */
-	private static String interactions(String... each) {
-		StringBuilder result = new StringBuilder("<automation uxui=\"desktop\" userAgentType=\"desktop\" testStrategy=\"Verify\" xmlns=\"http://www.skyve.org/xml/sail\">");
-		for (int i = 0; i < each.length; i++) {
-			result.append("<interaction name=\"Test ").append(i).append("\"><method>").append(each[i]).append("</method></interaction>");
-		}
-		return result.append("</automation>").toString();
-	}
-
-	/**
 	 * Builds a filter step.
 	 *
 	 * @param grid the attributes that name a list grid on an edit view, or empty for the list view's list
@@ -176,7 +150,7 @@ class ListGridStepsEngineH2Test extends AbstractEngineSail {
 	 */
 	@Test
 	void eachOperatorFiltersAListViewsList() {
-		assertPassed(engineString("operators", automation(LOGIN, LIST_VIEW,
+		assertPassed(engineString("operators", automation(TestStrategy.Verify, LOGIN, LIST_VIEW,
 																rows("", 3, null),
 																filter("", "text", null, "AIL b"), rows("", 1, "SAIL b"),
 																filter("", "text", "equals", "SAIL b"), rows("", 1, "SAIL b"),
@@ -198,7 +172,7 @@ class ListGridStepsEngineH2Test extends AbstractEngineSail {
 	 */
 	@Test
 	void eachOperatorFiltersAListGridOnAnEditView() {
-		assertPassed(engineString("operators", automation(LOGIN, EDIT_VIEW,
+		assertPassed(engineString("operators", automation(TestStrategy.Verify, LOGIN, EDIT_VIEW,
 																rows(GRID, 3, null),
 																filter(GRID, "text", null, "AIL b"), rows(GRID, 1, "SAIL b"),
 																filter(GRID, "text", "equals", "SAIL b"), rows(GRID, 1, "SAIL b"),
@@ -222,7 +196,7 @@ class ListGridStepsEngineH2Test extends AbstractEngineSail {
 	 */
 	@Test
 	void daysOptionsAndVariantDomainsAreFilteredAsTheBrowsersFilterThem() {
-		assertPassed(engineString("columns", automation(LOGIN, LIST_VIEW,
+		assertPassed(engineString("columns", automation(TestStrategy.Verify, LOGIN, LIST_VIEW,
 																filter("", "dateTimeAsDate", "equals", "06/15/2021"), rows("", 1, "SAIL b"),
 																filter("", "dateTimeAsDate", "lessThan", "06/15/2021"), rows("", 1, "SAIL a"),
 																filter("", "dateTimeAsDate", "greaterThan", "06/15/2021"), rows("", 1, "SAIL c"),
@@ -246,7 +220,7 @@ class ListGridStepsEngineH2Test extends AbstractEngineSail {
 	 */
 	@Test
 	void aFilterAndASortApplyToEveryLaterReadOfAListView() {
-		assertPassed(engineString("later reads", automation(LOGIN, LIST_VIEW,
+		assertPassed(engineString("later reads", automation(TestStrategy.Verify, LOGIN, LIST_VIEW,
 																"<listGridSort column=\"text\" descending=\"true\" />",
 																"<listGridZoom row=\"0\" />", "<testValue binding=\"text\" value=\"SAIL c\" />", "<cancel />",
 																"<captureCell row=\"0\" column=\"text\" variable=\"top\" />",
@@ -267,7 +241,7 @@ class ListGridStepsEngineH2Test extends AbstractEngineSail {
 	 */
 	@Test
 	void aFilterAndASortApplyToEveryLaterReadOfAListGridOnAnEditView() {
-		assertPassed(engineString("later reads", automation(LOGIN, EDIT_VIEW,
+		assertPassed(engineString("later reads", automation(TestStrategy.Verify, LOGIN, EDIT_VIEW,
 																filter(GRID, "text", "notEquals", "SAIL b"), rows(GRID, 2, null),
 																"<listGridSort " + GRID + "column=\"text\" descending=\"true\" />",
 																"<captureCell " + GRID + "row=\"0\" column=\"text\" variable=\"top\" />",
@@ -291,7 +265,7 @@ class ListGridStepsEngineH2Test extends AbstractEngineSail {
 		p.commit(false);
 		p.begin();
 		String vue = "module=\"kitchensink\" query=\"qListGridFixtureVue\" ";
-		assertPassed(engineString("tools", interactions(LOGIN + LIST_VIEW + filter("", "text", "equals", "SAIL b") +
+		assertPassed(engineString("tools", interactions("desktop", LOGIN + LIST_VIEW + filter("", "text", "equals", "SAIL b") +
 																"<listGridTool tool=\"refresh\" />" + "<listGridTool tool=\"clearSelection\" />" + rows("", 1, null),
 														LOGIN + EDIT_VIEW + "<listGridTool " + GRID + "tool=\"refresh\" />" +
 																"<listGridTool " + GRID + "tool=\"clearSelection\" />" +
@@ -310,7 +284,7 @@ class ListGridStepsEngineH2Test extends AbstractEngineSail {
 	 */
 	@Test
 	void eachListStepFailsAsABrowsersStepDoes() {
-		EngineRun run = engineString("failures", interactions(LOGIN + LIST_VIEW + filter("", "memo", null, "x"),
+		EngineRun run = engineString("failures", interactions("desktop", LOGIN + LIST_VIEW + filter("", "memo", null, "x"),
 																LOGIN + LIST_VIEW + "<listGridSort column=\"memo\" />",
 																LOGIN + LIST_VIEW + filter("", "date", "equals", "5 June"),
 																LOGIN + LIST_VIEW + filter("", "constantEnum", "equals", "Four"),
@@ -367,7 +341,7 @@ class ListGridStepsEngineH2Test extends AbstractEngineSail {
 				.append(filter(numbers, TwentyTerms.FIRST_COLUMN, null, null))
 				.append(filter(numbers, "name", null, "SAIL"))
 				.append(rows(numbers, 0, null));
-		EngineRun run = engineString("terms", automation(steps.toString()));
+		EngineRun run = engineString("terms", automation(TestStrategy.Verify, steps.toString()));
 		// the check after the filter that did nothing is vacuous; the filter of the same column after the clear puts it back
 		assertEquals(Map.of("Test #23", "NOT_SUPPORTED not yet supported: listGridFilter on [name] would filter the list by 21 terms, and the query and rows tools take at most 20",
 							"Test #24", "VACUOUS step 23 did nothing"),
