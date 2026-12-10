@@ -29,6 +29,7 @@ import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.locationtech.jts.io.ParseException;
 import org.locationtech.jts.io.WKTReader;
 import org.skyve.agent.AgentAnswer;
@@ -570,6 +571,37 @@ class AgentQueryH2Test extends AbstractH2TestTruncate {
 					() -> assertNotFound("There is no model ConvertersNumbersModel of document ConvertersFixture in module nosuchmodule",
 											call(dev, AgentToolNames.QUERY, with(model, "module", "nosuchmodule"))),
 					() -> assertEquals(CONVERTERS_NUMBERS_MODEL, result(dev, AgentToolNames.QUERY, model).get("model"), "the developer reaches it"));
+	}
+
+	/**
+	 * A list model that only a view's list grid lists is not found, as a model that does not exist is, though the
+	 * grid grants its access: such a model may read the view's bean (BatchesModel reads its Communication), which a
+	 * query does not give it. The menu's model is still read.
+	 */
+	@Test
+	void aListModelOnlyAViewListsIsNotFound() {
+		AgentPrincipal admin = principal(commit(user("viewModelUser", BASIC_USER, SECURITY_ADMINISTRATOR, "admin.DevOps", "admin.MessageAuditor")));
+		AgentPrincipal dev = principal(commit(user("devUser", DEV)));
+		List<List<String>> viewModels = List.of(List.of(ADMIN, "Communication", "BatchesModel"),
+												List.of(ADMIN, "HeapDumpList", "HeapDumpsModel"),
+												List.of(ADMIN, "DataMaintenance", "BackupsModel"),
+												List.of(ADMIN, "MessageAudit", "MessageAuditSearchModel"),
+												List.of(ADMIN, "MonitoringDashboard", "RequestListModel"),
+												List.of(ADMIN, "SystemDashboard", "RecentSecurityLogModel"),
+												List.of(KITCHENSINK, "ModelLookupFixture", "LookupValuesModel"));
+		List<Executable> checks = new ArrayList<>();
+		for (List<String> named : viewModels) {
+			String moduleName = named.get(0);
+			String documentName = named.get(1);
+			String modelName = named.get(2);
+			AgentPrincipal principal = KITCHENSINK.equals(moduleName) ? dev : admin;
+			checks.add(() -> assertNotFound("There is no model " + modelName + " of document " + documentName + " in module " + moduleName,
+											call(principal, AgentToolNames.QUERY, Map.of("module", moduleName, "document", documentName, "model", modelName))));
+		}
+		checks.add(() -> assertEquals(CONVERTERS_NUMBERS_MODEL,
+										result(dev, AgentToolNames.QUERY, Map.of("module", KITCHENSINK, "document", CONVERTERS_FIXTURE, "model", CONVERTERS_NUMBERS_MODEL)).get("model"),
+										"the menu's model is read"));
+		assertAll(checks);
 	}
 
 	/**

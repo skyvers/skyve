@@ -399,12 +399,16 @@ class McpAgentEndpointTest {
 		int port = server.getAddress().getPort();
 		IllegalArgumentException network = assertThrows(IllegalArgumentException.class,
 															() -> new McpAgentEndpoint(URI.create("http://skyve.example/mcp"), "demo", timeout));
+		IllegalArgumentException named127 = assertThrows(IllegalArgumentException.class,
+															() -> new McpAgentEndpoint(URI.create("http://127.example.com/mcp"), "demo", timeout));
 		IllegalArgumentException relative = assertThrows(IllegalArgumentException.class,
 															() -> new McpAgentEndpoint(URI.create("localhost:8750/skyve/mcp"), "demo", timeout));
 
 		assertAll(() -> assertEquals("The tokens would cross a network in clear to http://skyve.example/mcp: give an https URL, or an http one to localhost, 127.x.x.x or [::1]",
 										network.getMessage()),
+					() -> assertTrue(named127.getMessage().startsWith("The tokens would cross a network in clear"), named127.getMessage()),
 					() -> assertTrue(relative.getMessage().startsWith("The tokens would cross a network in clear"), relative.getMessage()),
+					() -> new McpAgentEndpoint(URI.create("http://127.0.0.1:" + port + "/mcp"), "demo", timeout).close(),
 					() -> new McpAgentEndpoint(URI.create("https://skyve.example/mcp"), "demo", timeout).close(),
 					() -> new McpAgentEndpoint(URI.create("http://localhost:" + port + "/mcp"), "demo", timeout).close(),
 					() -> new McpAgentEndpoint(URI.create("http://[::1]:" + port + "/mcp"), "demo", timeout).close());

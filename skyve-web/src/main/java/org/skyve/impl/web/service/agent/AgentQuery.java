@@ -435,19 +435,20 @@ final class AgentQuery {
 	}
 
 	/**
-	 * Returns a document's list model, ready to read, if the user can reach it, as a menu's list of it is served
-	 * ({@link AgentDiscovery#listModel}).
+	 * Returns a document's list model, ready to read, if the module's menu offers the user a list of it, as the menu's
+	 * list is served ({@link AgentDiscovery#menuListModel}).
 	 *
 	 * @param moduleName the module, as the menu names it; never {@code null}
 	 * @param documentName the model's document, as the module refers to it; never {@code null}
 	 * @param modelName the model; never {@code null}
 	 * @return the list; never {@code null}
-	 * @throws AgentRefusal {@value AgentRefusal#NOT_FOUND} if the user cannot reach it, or it does not exist
+	 * @throws AgentRefusal {@value AgentRefusal#NOT_FOUND} if the menu offers the user no list of it, the user cannot
+	 * 			reach it, or it does not exist
 	 * @throws NullPointerException if the model has no driving document
 	 */
 	private @Nonnull Listed modelList(@Nonnull String moduleName, @Nonnull String documentName, @Nonnull String modelName) {
 		Module module = module(moduleName);
-		ListModel<Bean> model = (module == null) ? null : discovery.listModel(module, documentName, modelName);
+		ListModel<Bean> model = (module == null) ? null : discovery.menuListModel(module, documentName, modelName);
 		if (model == null) {
 			throw new AgentRefusal(AgentRefusal.NOT_FOUND, "There is no model " + modelName + " of document " + documentName + " in module " + moduleName);
 		}

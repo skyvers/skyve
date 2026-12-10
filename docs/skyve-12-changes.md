@@ -1704,8 +1704,9 @@ more. Four tools read, with any token:
 - `searchMetadata`: text search over the names, titles and descriptions of what the first two show.
 - `query`: a page of rows of a list the user can reach, with filters and sorts, as the user's list shows them: a
   query, a document's default list, or a document's list model named as a menu names it (`document` and `model`),
-  which the user reaches as a browser's menu list does (the model's access in the agent UX/UI, and read on the
-  model's document). Values are written as the conversation engine writes them (`AgentValues`): a decimal at its
+  which the user reaches as a browser's menu list does (a list item of the module's menu, the model's access in the
+  agent UX/UI, and read on the model's document). A model that only a view's list grid shows is read with `rows` in
+  a conversation of that view. Values are written as the conversation engine writes them (`AgentValues`): a decimal at its
   type's scale (`20.00`), a date as `2026-12-09`, an enumeration as its code and an association as the related
   record's id. A date filter value on a date-time or timestamp column compares with that whole day, as both
   browsers' list grids filter a date-time shown as a date (`notEquals` is outside the day, or no value). A

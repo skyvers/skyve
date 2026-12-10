@@ -356,8 +356,9 @@ final class AgentTools {
 								"Query a list",
 								"Reads a page of rows of a list you can reach: a query by its name, a document's " +
 									"default list by the document's name, or a document's list model by the document's " +
-									"and the model's names, as a menu names it (give one of query and document; model " +
-									"only with document). Filters (all must match) and sorts may name only the list's " +
+									"and the model's names, as a list item of the module's menu names it (give one of " +
+									"query and document; model only with document); a model only a view's grid lists is " +
+									"read with rows in a conversation. Filters (all must match) and sorts may name only the list's " +
 									"filterable and sortable columns; a date (yyyy-MM-dd) on a dateTime or timestamp " +
 									"column compares with that whole day; " + NOT_EQUALS_NOTE + " Rows come as the list shows them, with your " +
 									"data permissions applied, in a total order: the list's sort, then bizId; a model's " +
