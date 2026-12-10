@@ -36,6 +36,8 @@ import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.web.WebContainer;
+import org.skyve.metadata.controller.ServerSideAction;
+import org.skyve.metadata.controller.ServerSideActionResult;
 import org.skyve.metadata.repository.ProvidedRepository;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
@@ -340,6 +342,84 @@ class AgentClientOnlyH2Test extends AbstractSkyveTest {
 			<actions>
 				<defaults />
 				<action className="NoteSelection" displayName="Note Selection" inActionPanel="false" />
+			</actions>
+			""";
+
+	/**
+	 * The agent grid fixture's view: Run Human is hidden while the fixture is not saved and runs Human Action (tagged
+	 * {@code human}) when changed; Name's change handler shows it while the fixture is not saved.
+	 */
+	private static final String SHOWN_HUMAN_VIEW = """
+			<form>
+				<column />
+				<row>
+					<item>
+						<textField binding="name">
+							<onChangedHandlers>
+								<setInvisible binding="runHuman" invisible="persisted" />
+							</onChangedHandlers>
+						</textField>
+					</item>
+				</row>
+				<row>
+					<item>
+						<checkBox binding="runHuman" triState="false" invisible="notPersisted">
+							<onChangedHandlers>
+								<server action="HumanAction" />
+							</onChangedHandlers>
+						</checkBox>
+					</item>
+				</row>
+				<row>
+					<item>
+						<spinner binding="humanCount" enabled="false" />
+					</item>
+				</row>
+			</form>
+			<actions>
+				<defaults />
+				<action className="HumanAction" displayName="Human Action" inActionPanel="false" />
+			</actions>
+			""";
+
+	/**
+	 * As {@link #SHOWN_HANDLER_VIEW}, but Run Human's change runs Note Selection, which a visible button also offers, and
+	 * its blur runs Lookup Edited, which nothing else offers.
+	 */
+	private static final String SHOWN_TWO_LISTS_VIEW = """
+			<form>
+				<column />
+				<row>
+					<item>
+						<textField binding="name">
+							<onChangedHandlers>
+								<setInvisible binding="runHuman" invisible="persisted" />
+							</onChangedHandlers>
+						</textField>
+					</item>
+				</row>
+				<row>
+					<item>
+						<checkBox binding="runHuman" triState="false" invisible="notPersisted">
+							<onBlurHandlers>
+								<server action="LookupEdited" />
+							</onBlurHandlers>
+							<onChangedHandlers>
+								<server action="NoteSelection" />
+							</onChangedHandlers>
+						</checkBox>
+					</item>
+				</row>
+				<row>
+					<item>
+						<button action="NoteSelection" />
+					</item>
+				</row>
+			</form>
+			<actions>
+				<defaults />
+				<action className="NoteSelection" displayName="Note Selection" inActionPanel="false" />
+				<action className="LookupEdited" displayName="Lookup Edited" inActionPanel="false" />
 			</actions>
 			""";
 
@@ -762,6 +842,53 @@ class AgentClientOnlyH2Test extends AbstractSkyveTest {
 											"no server answer"),
 						() -> assertNull(value(last, runHuman), "the value is not kept"),
 						() -> assertEquals(Integer.valueOf(0), value(last, AgentGridFixture.selectedCountPropertyName), "Note Selection did not run"));
+		}
+		finally {
+			ProvidedRepositoryFactory.set(original);
+		}
+	}
+
+	/**
+	 * A {@code human} server handler on a widget only an override shows is refused before the person is asked, as
+	 * SmartClient's server refuses the action before it applies anything: the person is never asked about a call the
+	 * engine would then refuse, and Human Action does not run.
+	 */
+	@Test
+	void aHumanHandlerOfAFieldAnActionShowsIsRefusedBeforeThePersonIsAsked() {
+		ProvidedRepository original = AgentFixtures.spyRepository();
+		try {
+			AgentFixtures.substituteView(c, KITCHEN_SINK, GRID_FIXTURE, SHOWN_HUMAN_VIEW);
+			String conversation = c(ok(client.set(client.conversation(GRID_FIXTURE), AgentGridFixture.namePropertyName, "Shown")));
+			AgentAnswer set = client.set(conversation, AgentGridFixture.runHumanPropertyName, Boolean.TRUE);
+			Map<String, Object> last = ok(client.observe(conversation));
+			assertAll(() -> assertRefused(set, AgentRefusal.ACTION_NOT_OFFERED),
+						() -> assertNull(set.confirmation(), "the person is not asked"),
+						() -> assertEquals(Integer.valueOf(0), value(last, AgentGridFixture.humanCountPropertyName), "Human Action did not run"));
+		}
+		finally {
+			ProvidedRepositoryFactory.set(original);
+		}
+	}
+
+	/**
+	 * A widget only an override shows, whose change handler runs an action the view also offers on a button and whose
+	 * blur handler runs one it offers nowhere: the set is refused before either runs, so the offered action's
+	 * application code does not run for a call that is then refused.
+	 */
+	@Test
+	void anOfferedHandlerDoesNotRunBeforeAnUnofferedOneIsRefused() {
+		ProvidedRepository original = AgentFixtures.spyRepository();
+		try {
+			AgentFixtures.substituteView(c, KITCHEN_SINK, GRID_FIXTURE, SHOWN_TWO_LISTS_VIEW);
+			int[] noted = new int[1];
+			AgentFixtures.substituteAction(GRID_FIXTURE, "NoteSelection", (ServerSideAction<Bean>) (bean, webContext) -> {
+				noted[0]++;
+				return new ServerSideActionResult<>(bean);
+			});
+			String conversation = c(ok(client.set(client.conversation(GRID_FIXTURE), AgentGridFixture.namePropertyName, "Shown")));
+			AgentAnswer set = client.set(conversation, AgentGridFixture.runHumanPropertyName, Boolean.TRUE);
+			assertAll(() -> assertRefused(set, AgentRefusal.ACTION_NOT_OFFERED),
+						() -> assertEquals(0, noted[0], "Note Selection did not run"));
 		}
 		finally {
 			ProvidedRepositoryFactory.set(original);

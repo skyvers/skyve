@@ -1456,7 +1456,8 @@ flowchart LR
   it and is refused `humanDeclined`. A `download` result's base64 `data` is taken out of the structured content and sent
   as a second content block: an `image` block for PNG, JPEG, GIF and WebP whose bytes start with that format's
   signature, otherwise an embedded `resource` with a `skyve:content/<binding>/<file name>` URI and the file's `text` for
-  a text, JSON, XML or CSV type whose bytes decode strictly as UTF-8, else its `blob` (the server declares no
+  a text, JSON, XML or CSV type whose bytes decode strictly in the charset its type names (UTF-8 when it names none
+  or one Java does not support), else its `blob` (the server declares no
   `resources` capability: the URI names the file and cannot be read). The request's own transaction ends in a rollback
   (a conversation tool has already ended it); only the token's last use and a conversation's own work are written. An
   unexpected failure answers a logged reference, never its message.

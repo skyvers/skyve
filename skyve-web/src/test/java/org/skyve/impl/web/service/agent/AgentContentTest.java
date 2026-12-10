@@ -89,16 +89,24 @@ class AgentContentTest {
 	}
 
 	/**
-	 * A text, JSON, XML or CSV type's bytes are its text when they are valid UTF-8 (whatever charset the type names);
-	 * other bytes, and any other type, are not text.
+	 * A text, JSON, XML or CSV type's bytes are its text when they decode cleanly in the charset the type names, or in
+	 * UTF-8 when it names none, or one Java does not know or that is not a charset name; other bytes, and any other
+	 * type, are not text.
 	 */
 	@Test
 	@SuppressWarnings("static-method") // JUnit test methods are instance methods
-	void textIsStrictUtf8OfATextType() {
+	void textIsStrictlyDecodedInTheTypesCharset() {
 		byte[] words = "h\u00e9llo".getBytes(StandardCharsets.UTF_8);
 		byte[] latin = "caf\u00e9".getBytes(StandardCharsets.ISO_8859_1);
+		byte[] utf16 = "hi".getBytes(StandardCharsets.UTF_16LE);
 		assertAll(() -> assertEquals("h\u00e9llo", AgentContent.text("text/plain", words)),
-					() -> assertEquals("h\u00e9llo", AgentContent.text("text/csv; charset=ISO-8859-1", words)),
+					() -> assertEquals("caf\u00e9", AgentContent.text("text/csv; charset=ISO-8859-1", latin)),
+					() -> assertEquals("hi", AgentContent.text("text/plain; charset=UTF-16LE", utf16), "not h\\0i\\0"),
+					() -> assertEquals("hi", AgentContent.text("text/plain;Charset=\"utf-16le\"", utf16), "quoted, any case"),
+					() -> assertNull(AgentContent.text("text/plain; charset=UTF-16LE", new byte[] {'h', 0, 'i'}), "an odd byte"),
+					() -> assertNull(AgentContent.text("text/plain; charset=US-ASCII", latin), "not ASCII"),
+					() -> assertEquals("h\u00e9llo", AgentContent.text("text/plain; charset=no-such-charset", words), "unknown: UTF-8"),
+					() -> assertEquals("h\u00e9llo", AgentContent.text("text/plain; charset=not!a!name", words), "illegal: UTF-8"),
 					() -> assertEquals("h\u00e9llo", AgentContent.text("application/json", words)),
 					() -> assertEquals("h\u00e9llo", AgentContent.text("application/xml", words)),
 					() -> assertEquals("h\u00e9llo", AgentContent.text("application/csv", words)),

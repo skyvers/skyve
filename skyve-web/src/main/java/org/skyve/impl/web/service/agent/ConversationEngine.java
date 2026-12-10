@@ -433,7 +433,9 @@ final class ConversationEngine {
 				field = (cell == null) ? null : cell.field();
 			}
 			if (field != null) {
-				gate.refuseHandlers(binding, document, view, reached(field, value.getValue() == null), human);
+				List<EventAction> reached = reached(field, value.getValue() == null);
+				checkOffered(document, view, bean, reached);
+				gate.refuseHandlers(binding, document, view, reached, human);
 			}
 		}
 		Map<String, Held> unconfirmed = gate.unconfirmed(human);
@@ -501,12 +503,15 @@ final class ConversationEngine {
 
 		Attribute attribute = attribute(document, binding);
 		boolean membership = (field.getWidget() instanceof MembershipWidget);
-		Object value = membership ? members(binding, json) : AgentValues.decode(attribute, binding, json);
+		List<String> bizIds = membership ? members(binding, json) : null;
+		Object value = membership ? null : AgentValues.decode(attribute, binding, json);
 		List<EventAction> focusActions = List.of();
 		List<EventAction> setActions = List.of();
 		if (handlers) {
 			// both lists before anything runs, so that the person is never asked about a call one of them refuses
-			gate.checkHandlers(binding, document, bean, view, reached(field, clearing));
+			List<EventAction> reached = reached(field, clearing);
+			checkOffered(document, view, bean, reached);
+			gate.checkHandlers(binding, document, bean, view, reached);
 			focusActions = field.getFocusActions();
 			setActions = field.getSetActions(clearing);
 		}
@@ -516,11 +521,10 @@ final class ConversationEngine {
 			view = view(document, bean);
 			field = settableField(guard(document, view, bean), document, bean, binding, clearing);
 			setActions = field.getSetActions(clearing);
+			checkOffered(document, view, bean, setActions);
 			gate.checkHandlers(binding, document, bean, view, setActions);
 		}
-		if (membership) {
-			@SuppressWarnings("unchecked")
-			List<String> bizIds = (List<String>) Objects.requireNonNull(value, "The members");
+		if (bizIds != null) {
 			setMembers(attribute, bean, binding, offeredMembers(document, attribute, bean, binding, bizIds));
 		}
 		else {
@@ -773,6 +777,30 @@ final class ConversationEngine {
 			answered(result);
 		}
 		return result;
+	}
+
+	/**
+	 * Refuses, before anything runs, a handler list whose server action SmartClient's server would refuse
+	 * ({@link #checkOffered(Document, View, Bean, String)} for each), as SmartClient's server checks the action a request
+	 * names before it applies the request's values: so that the person is never asked about, and no earlier handler
+	 * runs for, a call that is then refused. Called with the up-front checks of the current frame's handlers; the check
+	 * as each action runs stays, for a widget that the call's own client-only actions show.
+	 *
+	 * @param document the document of the view whose widget's handlers hold the actions; must not be {@code null}
+	 * @param view that view; must not be {@code null}
+	 * @param bean the bean the handlers will run against, as it is before the call's values; must not be {@code null}
+	 * @param actions the handlers' event actions; must not be {@code null}
+	 * @throws AgentRefusal {@value AgentRefusal#ACTION_NOT_OFFERED} if the view offers no reachable trigger for one
+	 */
+	private void checkOffered(@Nonnull Document document, @Nonnull View view, @Nonnull Bean bean, @Nonnull List<EventAction> actions) {
+		if (! frames.overrides().isEmpty()) {
+			for (EventAction action : actions) {
+				if (action instanceof ServerSideActionEventAction server) {
+					String className = Objects.requireNonNull(PolicyGate.viewAction(view, server).getResourceName(), PolicyGate.EVENT_ACTION_CLASS);
+					checkOffered(document, view, bean, className);
+				}
+			}
+		}
 	}
 
 	/**
@@ -3641,8 +3669,8 @@ final class ConversationEngine {
 		else if (widget instanceof Link link) {
 			expression = link.getLocalisedValue();
 		}
-		if ((expression == null) || AgentDiscovery.isExpressionDescribed(customer, document, expression)) {
-			return (expression == null) ? null : OWASP.messageText(BindUtil.formatMessage(expression, bean));
+		if ((expression != null) && AgentDiscovery.isExpressionDescribed(customer, document, expression)) {
+			return OWASP.messageText(BindUtil.formatMessage(expression, bean));
 		}
 		return null;
 	}
