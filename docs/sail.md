@@ -4441,7 +4441,8 @@ The ITs are in skyve-war's `src/test/java/sail/parity`, one per script:
 |---|---|---|
 | `ConvertersDatesParitySailIT` | `sail/kitchenSink/pf/pf-converters-dates.xml` | every date converter typed in fields and an inline grid row (PrimeFaces) |
 | `KitchenSinkScenarioParitySailIT` | `sail/kitchenSink/scenario/kitchensink-scenario.xml` | an insert in PrimeFaces and a delete in SmartClient, with a document number |
-| `AdminContactsParitySailIT` | `sail/admin/pf/02-contacts-communications.xml` | admin documents inserted, updated and deleted, uploads, generated data |
+| `AdminContactsParitySailIT` | `sail/admin/pf/02-contacts-communications.xml` | admin documents inserted, updated and deleted, uploads, generated data (PrimeFaces) |
+| `AdminContactsScParitySailIT` | `sail/admin/sc/02-contacts-communications.xml` | the same in SmartClient, which shows that SmartClient saves untouched two-state check boxes as null, as the engine does |
 
 Scripts that sign in as a user they make during the run (admin 03 and 11)
 are left out: the engine leg signs in with tokens issued before the run.
@@ -4470,15 +4471,18 @@ Do not set `sail.failureDir`, `sail.snapshotDir`, `sail.videoDir` or
 `sail.evidence` for a parity run: the token's page must never be recorded,
 and the IT refuses to start the token's scripts if a setting would keep
 evidence. A run takes about three minutes for the converters script, most of
-it the backup and the two restores.
+it the backup and the two restores. A SmartClient leg needs the desktop
+`skyve-min.js` built in the server's war.
 
 ### What a run does
 
 1. Checks that the customer audits its writes.
 2. Backs up the data (`parity-backup.xml`, PrimeFaces: Data Maintenance, with
    the content and the audit log, no redaction).
-3. **The browser leg**: runs the script through the SAIL harness, unchanged,
-   then reads the audit rows written after the newest row before it.
+3. **The browser leg**: runs `parity-run-token-<device>.xml` (its call,
+   `TakeRunToken`, notes the run token) and then the script, unchanged, as
+   one run of the SAIL harness; then reads the audit rows written after the
+   newest row before it.
 4. Restores the backup (`parity-restore.xml`, SmartClient), so that the
    engine leg starts from the same data and the same document numbers.
 5. Issues a one day write token for admin through the UI
@@ -4486,15 +4490,30 @@ it the backup and the two restores.
 6. **The engine leg**: runs the same script through `SailEngineExecutor` with
    `McpAgentEndpoint`, so that every step is a call of `/mcp` as admin's agent,
    under Verify, so that a step it cannot do does not stop the saves after
-   it; then reads its audit rows.
-7. Revokes the token through the UI (`parity-revoke-token.xml`), in a
-   `finally`, and checks that it answers 401.
-8. Restores the backup again and deletes it (`parity-delete-backup.xml`), in a
-   `finally`: the server is left as it was found.
+   it; then reads its audit rows. The executor reads the metadata as a user
+   of the server's customer (`parity.customer`), not the test's H2 customer
+   (`bizhub`), whose modules and roles differ, so a per-customer difference
+   is the server's. The browser leg's harness builds its views as a user of
+   the server's customer too.
+7. Revokes the token through the UI (`parity-revoke-token.xml`), whether or
+   not the leg failed, and checks that it answers 401.
+8. Restores the backup again, whether or not a leg failed, and deletes it
+   (`parity-delete-backup.xml`) only once it is restored, so the server's
+   data is left as it was found. A restore that fails leaves the backup on
+   the server, to restore by hand from Data Maintenance. A failure of a leg
+   is the one reported, with any failure of the clean-up after it added as
+   suppressed. (A backup that fails midway can leave a partial backup, and
+   the completed jobs it deletes first are gone for good.)
 9. Normalises both legs' rows, compares them, writes the report to
-   `target/sail/parity/<script>.txt` (with the engine's step table), and fails
-   on any difference that the IT's table of known differences does not
-   accept, and on any engine row that the agent did not write.
+   `target/sail/parity/<script path>.txt`, such as
+   `admin-sc-02-contacts-communications.txt` (with the normalisations and the
+   engine's step table), and fails on any difference that the IT's table of
+   known differences does not accept, on engine leg outcome counts other
+   than the IT's (those of the member's layer 1 run, so a leg cut short is
+   never green), on any engine step that failed for the transport (a `429`,
+   a request not answered), on any engine row whose `actedBy` is
+   not this run's token (`agent token SAIL parity <time> (<id>)`), and on any
+   browser row with an `actedBy`.
 
 A leg that wrote no audit rows fails the run, as does a customer without the
 interceptor: a run never passes by comparing nothing.
@@ -4514,7 +4533,9 @@ browser only: browser #1 U kitchensink.ConvertersFixture U kitchensink.Converter
 ```
 
 An IT accepts a difference with an entry of its table, `KnownDifference(kind,
-reason, regex)`; the regex is found in the line. The kinds are **executor
+reason, regex, most)`; the regex is found in the line, and the entry accepts
+at most `most` lines, in the order of the rows, so a broad regex cannot hide
+more of them: any more are unexpected. The kinds are **executor
 gap** (a step the executor cannot do yet, so the engine did not save what the
 browser did), **engine difference** (the engine saves something else than the
 renderers), **renderer difference** (a renderer saves something else than the
@@ -4523,6 +4544,12 @@ legitimately differs and is not normalised yet). An entry that accepts
 nothing is listed as "no longer met", so that the table can shrink as the
 executor improves; it does not fail the run.
 
+**What it cannot see.** The audit detail (`AuditJSONGenerator`) leaves out
+relations, so an association's target (a wrong lookup, a wrong contact) is
+not compared; and content is audited as its id, a UUID that `RECORD_IDS`
+normalises, so the bytes of an upload are not compared. A difference in
+either passes layer 2.
+
 ### The normalisation table
 
 `AuditNormaliser.Normalisation`, applied in this order:
@@ -4530,15 +4557,15 @@ executor improves; it does not fail the run.
 | Entry | What | Why, and what is done |
 |---|---|---|
 | `AUDIT_ROW` | the audit row's own `bizId` and `millis` | never the same in two legs; dropped |
-| `AGENT_COLUMNS` | `actedBy`, `actionName`, `conversationId` | filled for an agent's changes only; dropped (the IT checks that every engine row has `actedBy`) |
+| `AGENT_COLUMNS` | `actedBy`, `actionName`, `conversationId` | filled for an agent's changes only; dropped (the IT checks that every engine row's `actedBy` names this run's token, and that no browser row has one) |
 | `RECORD_IDS` | every record id, in the columns and the detail | made afresh for each insert; each becomes `{id}` |
-| `RUN_TOKEN` | the run token in any text | each run has its own; an 8 character base-36 word whose time is within the leg (60 s slack) becomes `{run}` |
-| `BIZ_KEYS` | the record's `bizKey` and each bean's | computed from fields that are compared themselves, and may hold an id, a time or the run token; dropped |
-| `NOW_TIMES` | a date-time or timestamp within the leg | stamped at the save (a created time, a default of now); becomes `{now}`. A typed date-time is far from the run and stays |
+| `RUN_TOKEN` | the leg's run token in any text | each run has its own; the exact token the leg ran with becomes `{run}` (the engine leg's from its `RunState`, the browser leg's from `TakeRunToken`); any other word stays and is compared |
+| `NOW_TIMES` | a date-time or timestamp within the leg, a minute either side | stamped when the record is made or saved (a created time, a default of now); becomes `{now}`. A typed date-time is far from the run and stays. The limit: two times within the leg compare equal, so a wrong time of the run's own is not seen. The window cannot be the row's own time, as a default of now is stamped when the record is made, which can be long before its save |
 | `ROW_ORDER` | rows written in the same millisecond | one save writes its rows in the flush order; they are sorted by operation, document and values |
 
-Versions and optimistic locks are not in the audit detail, so there is
-nothing to normalise for them.
+Business keys are compared, after the replacements above. Versions and
+optimistic locks are not in the audit detail, so there is nothing to
+normalise for them.
 
 ### Token hygiene
 
@@ -4550,9 +4577,10 @@ nothing to normalise for them.
   `toString` and its refusals do not include it.
 - The token is named `SAIL parity <base-36 time>`, which the audit's `actedBy`
   shows and the revoke finds it by.
-- The token is revoked in a `finally`, and the run checks that it then
-  answers 401. If the issue failed after the token was issued, the revoke
-  still runs.
+- The token is revoked whether or not the leg failed, and the run checks
+  that it then answers 401. If the issue failed after the token was issued,
+  the revoke still runs. The call's static holder is emptied even when the
+  issue script fails.
 - After a run, a token found in `target/sail`, the surefire reports or the
   server log is a bug: grep for `skyve_[A-Za-z0-9_-]{43}`.
 
@@ -4568,7 +4596,9 @@ declined) the same way with the `answer` form. A question's form carries
 only the buttons that go on, so the endpoint reads the whole question
 (`pendingQuestion`, with its aborts) with `observe`. A refusal becomes an
 answer with its code, message and detail; a JSON-RPC error (an unknown tool)
-throws. A `429` is retried after the server's `Retry-After`, three times.
+throws. A `429` fails the call at once with the server's reason and its
+`Retry-After`: the endpoint never waits to send it again (SAIL has no fixed
+waits), so a script over the user's rate limit must make fewer calls.
 `signIn` selects the token registered for the user and password, refuses
 others with the engine's text ("The user name or password is not correct"),
 and answers `HTTP 401: ...` for a token the server refuses.
@@ -4625,13 +4655,17 @@ script, or a suite member under its suite strategy, on H2.
 
 Each step's result is one of PASSED, FAILED, NOT_SUPPORTED (the executor does not
 map it: "not yet supported: ..."), NOT_RUN (an earlier step of its procedure
-threw) and VACUOUS. A check of the state the steps before it left (`testValue`,
-`testGridRows`, `testWidget`) that holds after a step of its procedure that did
-nothing is VACUOUS, not a pass: it may hold only because that step did nothing.
-Its reason names the step ("step 5 did nothing"). A step that only reads (a
-check, a capture, a comment, a pause) does not count as doing nothing, and a
-list filter that did nothing stops counting once a later filter of the same
-column of that list, or a clear of it, leaves the list as a browser's.
+threw, or the step skipped the test) and VACUOUS. A check of the state the steps
+before it left (`testValue`, `testGridRows`, `testWidget`) that holds after a
+step that did nothing, with no navigate, login or logout step since, is VACUOUS,
+not a pass: it may hold only because that step did nothing. This reaches into an
+interaction's `<after>` and the next interaction, whose contexts carry on. Its
+reason names the step ("step 5 did nothing", or "step 5 of Interaction did
+nothing" in another procedure). A step that only reads (a check, a capture, a
+comment, a pause), or a `tabSelect` (which changes nothing the engine answers),
+does not count as doing nothing, and a list filter that did
+nothing stops counting once a later filter of the same column of that list, or a
+clear of it, leaves the list as a browser's.
 
 What each step does without a browser:
 
@@ -4641,11 +4675,12 @@ What each step does without a browser:
 | `switchMode` | Nothing, and passes: the engine has one UX/UI (`agent`). |
 | `navigateMenu` | A list or edit item the agent's menu offers (`describeSystem`'s lists and edits) pushes its list or opens a new record. An item the agent's menu does not offer fails. A tree, map, calendar or link item, or a group (which a browser only opens), is not supported. |
 | `testMenu` | Checks the agent's menu (`describeSystem`): the module, a list item by its title, groups and query, document or model, an edit item by its title, groups and document, and a group by whether an item in it is shown. As in a browser, a module or item the menu metadata does not have fails the step, even with `present="false"`. A tree, map, calendar or link item is not supported. |
-| `tabSelect` | Checks the agent view has the tab, and does nothing else: the engine shows every tab's fields at once. |
-| `testWidget` | A binding is visible when the observation shows its field, grid or display widget, and enabled when its field is not disabled. An action is visible and enabled when the engine offers it: the engine offers only actions that are both, so a hidden and a disabled action cannot be told apart. A tab's state is not supported. |
-| `testMessage` | Checks the messages of the step before it (an error message matches `type="error"` or a fatal one), or the view's when that step made no call. |
-| `captureTitle`, `captureCell` | Keep the view's title, or a data grid's or a list's cell as the engine shows it (a list's as its filter and sort leave it; see the Engine executor details under list grids), through the step's pattern. |
-| `call` | Runs a `SailCall` that does not need a browser with this executor. A call that casts its executor to a browser's is not supported; an `AssertionError` from it is a failed check. |
+| `tabSelect` | Checks the agent view has the tab, as the automation's renderer finds it, and does nothing else: the engine shows every tab's fields at once. A `desktop` automation reads a `::` path, each title a tab's localised title, as SmartClient does; any other takes the path as one localised title, as PrimeFaces does. The engine does not observe a tab's state, so a tab a condition may stop the renderer selecting (disabled or hidden for SmartClient, hidden for PrimeFaces) is not supported. |
+| `testWidget` | A binding must be bound by a widget of the agent view, or the step fails as the browsers fail it ("is not in the view"). It is visible when the observation shows its field, grid or display widget, and enabled when its field is not disabled; a `secret` attribute's widget, or a kind the observation does not list (a zoom in), is not supported. An action is visible and enabled when the engine offers it: the engine offers only actions that are both, so a hidden and a disabled action cannot be told apart. A tab's state is not supported. |
+| `testMessage` | Checks the messages of the step before it (an error message matches `type="error"` or a fatal one, a `warn` one `type="warning"`), or the view's when that step made no call. |
+| `captureTitle`, `captureCell` | Keep the view's title, or a data grid's or a list's cell as the engine shows it (a list's as its filter and sort leave it; see the Engine executor details under list grids), through the step's pattern. A blank value fails, as in the browsers. |
+| `remove` | Removes the zoomed-in row. With `confirm="false"` it calls nothing and passes: both browsers ask before every Remove, so the step is the person declining. |
+| `call` | Runs a `SailCall` that does not need a browser with this executor. A call that extends `AbstractSailCall`, which refuses any executor but a browser's, is not supported; an `AssertionError` from a call is a failed check, a `TestAbortedException` skips the test as in the browser, and anything else fails the step. |
 | `testDataEnter` | Fills the agent view with generated data (`TestDataEnterViewVisitor`, `DataBuilder`), as `dataEnter` steps. The values are random. |
 | `upload` | With `binding`, attaches the file (`attach`). With `action`, not supported. |
 
@@ -4661,6 +4696,16 @@ agent's menu, and agents never see or set a `secret` attribute. The
 kitchen-sink and admin suite tests in `skyve-war/src/test/java/sail/engine`
 (`KitchenSinkEngineH2Test`, `AdminSuiteEngineH2Test`) name every step that does
 not pass, with its kind and reason (`KnownDifferences`).
+
+Admin's member 08 (tags and communications) deletes the rows it makes in its
+clean-up interactions. When those do not run, as under the engine, where the Tags
+list is not in the agent's menu, its rows stay: a later run of 08 in the same
+database (the SmartClient member after the PrimeFaces one) fails its guard that
+no earlier run left contacts. The engine tests empty H2 between members, so their
+tables hold; an engine run of the admin suite against a server needs the suite's
+backup and restore bracket around it (see
+[Admin: application suite](#admin-application-suite)), or it leaves rows that
+fail the next run.
 
 ## Adding an Op-code
 

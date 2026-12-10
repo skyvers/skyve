@@ -1870,7 +1870,17 @@ its last use, at most every 5 minutes, briefly on a second connection. Size the 
 you expect at once, on top of the browser's.
 
 **Limits.** A user's agents may make 120 requests a minute, all of the user's tokens together, of any kind (a tool call,
-a tool list, a ping), on each server; more are refused with status 429 and `Retry-After`. A remote address that fails
+a tool list, a ping), on each server; more are refused with status 429 and `Retry-After`, the seconds until the minute
+is over (a JSON-RPC error with the code `rateLimited` and `retryAfterSeconds`). Set the number in `skyve.json`'s
+optional `agent` block (Skyve's sample has it):
+
+```json
+"agent": {
+	"requestsPerMinute": 120
+},
+```
+
+It must be at least 1, or startup fails; a missing block or setting keeps 120. A remote address that fails
 authentication 20 times in a minute (no bearer token, a token that is unknown, expired or revoked, or a user who may not
 use agents or must change their password) is refused with status 429 and `Retry-After` until the minute is over, before
 its token is looked up, whatever token it sends. It keeps at most 50,000 addresses at once (while it is full, a new
@@ -1888,7 +1898,7 @@ body being read; such refusals (401, 403, 429) carry no JSON-RPC id. A request w
 64 KiB (14,920,365 bytes with the default 10 MB); a larger request is answered status 400 "The request is larger than
 N bytes", unread when its `Content-Length` says so. A file larger than the content limit, such as a video within a
 larger `UPLOADS_VIDEO_MAXIMUM_SIZE_IN_MB`, cannot be attached by an agent. A malformed request with a good token counts
-toward its user's 120 a minute.
+toward its user's requests a minute.
 
 The application server's own limit on a request comes first. WildFly's HTTP listener refuses a body over its
 `max-post-size`, 10,485,760 bytes by default, with an HTML status 413 before Skyve reads it, so with the defaults an
@@ -2251,10 +2261,13 @@ and set `UtilImpl.AGENT_CONVERSATION_CACHE` before the caches start if the test 
 
 A SAIL script can now run through the agent engine against a deployed server: `org.skyve.sail.engine.McpAgentEndpoint`
 (in the `skyve-sail` jar) is the SAIL engine executor's endpoint over `/mcp`, with a token per user that the test
-registers. Skyve's parity ITs (`sail.parity.*ParitySailIT`, tagged `sail`) use it to run a script in a browser and
-then through the engine, from the same backed-up data, and compare what each run saved, as the audit rows show it,
-after normalising what legitimately differs (ids, the run token, business keys, times of the run, the agent's audit
-columns). They issue the token through the UI and revoke it in a `finally`. See "Parity layer 2" in `docs/sail.md`.
+registers. A request over the user's rate limit (429) fails at once with the server's reason; the endpoint never
+waits to send it again. Skyve's parity ITs (`sail.parity.*ParitySailIT`, tagged `sail`) use it to run a script in a
+browser and then through the engine, from the same backed-up data, and compare what each run saved, as the audit rows
+show it, after normalising what legitimately differs (ids, each leg's run token, times of the run, the agent's audit
+columns). The audit leaves out associations and audits content as its id, so neither an association's target nor an
+upload's bytes is compared. They issue the token through the UI and revoke it whether or not the run failed. See
+"Parity layer 2" in `docs/sail.md`.
 Nothing changes for an application: the ITs and their helpers are in Skyve's own test tree.
 
 #### Running SAIL scripts through the agent engine
@@ -2268,9 +2281,15 @@ see [The agent engine executor](sail.md#the-agent-engine-executor). What changed
   `navigateMenu` item kind (through `describeSystem`, so the agent's menu), `captureTitle`, `captureCell` of a data
   grid, `call` of a call that needs no browser, and `testDataEnter`. The steps that need a browser fail as "not yet
   supported".
-- A new outcome, VACUOUS (`EngineStepResult.Outcome`): a check that held after a step of its interaction that did
-  nothing, which is not a pass (a list filter that did nothing stops counting once a later filter of its column, or
-  a clear, puts the list back). Code that counts outcomes by position gets one more.
+- A new outcome, VACUOUS (`EngineStepResult.Outcome`): a check that held after a step that did nothing, with no
+  navigate, login or logout step since (into an interaction's `<after>` and the next interaction too), which is not
+  a pass (a list filter that did nothing stops counting once a later filter of its column, or a clear, puts the list
+  back). Code that counts outcomes by position gets one more.
+- Where the engine cannot tell what a browser would show, the step is not supported rather than passed: a tab a
+  condition may disable or hide (`tabSelect`), and a secret attribute's widget (`testWidget`). A `testWidget` of a
+  binding no widget of the view binds fails, as in the browsers. A `<call/>` of an `AbstractSailCall` is not supported; a call's
+  `TestAbortedException` skips the test, as in the browser. `<remove confirm="false"/>` passes without a call, as
+  both browsers always ask before a Remove.
 - The kitchen-sink and admin suite members run through it on H2 in `KitchenSinkEngineH2Test` and
   `AdminSuiteEngineH2Test`, against tables of the differences from a browser run; `AbstractEngineSail.engineMember`
   runs a suite member under its suite strategy.

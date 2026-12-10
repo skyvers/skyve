@@ -3,6 +3,7 @@ package sail.parity;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static sail.parity.AuditFixtures.BROWSER;
 import static sail.parity.AuditFixtures.BROWSER_MILLIS;
@@ -71,8 +72,8 @@ class AuditComparisonTest {
 	 */
 	@Test
 	void aKnownDifferenceAcceptsOnlyWhatItsPatternMatches() {
-		KnownDifference rowDates = new KnownDifference(Kind.EXECUTOR_GAP, "the inline row's dates", "value dateRows\\[0\\]\\.ddMmYyyy: ");
-		KnownDifference unmet = new KnownDifference(Kind.RENDERER, "a renderer's difference not met", "value plainDecimal2: ");
+		KnownDifference rowDates = new KnownDifference(Kind.EXECUTOR_GAP, "the inline row's dates", "value dateRows\\[0\\]\\.ddMmYyyy: ", 1);
+		KnownDifference unmet = new KnownDifference(Kind.RENDERER, "a renderer's difference not met", "value plainDecimal2: ", 1);
 		AuditRow changed = with(with(engineRow("I", ENGINE_MILLIS), "dateRows[0]", "ddMmYyyy", "2026-05-07"), "", "ddMmmYyyy", "2026-06-06");
 		Report report = compare(List.of(changed, engineRow("U", ENGINE_MILLIS + 230L)), List.of(rowDates, unmet));
 		List<Difference> differences = report.differences();
@@ -84,7 +85,33 @@ class AuditComparisonTest {
 					() -> assertTrue(unexpected.get(0).text().endsWith("value ddMmmYyyy: browser \"2026-06-05\" engine \"2026-06-06\""), text),
 					() -> assertEquals(List.of(unmet), report.unmet()),
 					() -> assertTrue(text.contains("accepted (executor gap: the inline row's dates) " + ROW_DATE), text),
-					() -> assertTrue(text.contains("no longer met (renderer difference: a renderer's difference not met) /value plainDecimal2: /"), text));
+					() -> assertTrue(text.contains("no longer met (renderer difference: a renderer's difference not met) /value plainDecimal2: / at most 1"), text));
+	}
+
+	/**
+	 * A known difference accepts no more differences than it says, in the order of the rows: one more that its pattern
+	 * matches is unexpected, so that a broad pattern cannot hide what the IT did not expect.
+	 */
+	@Test
+	void aKnownDifferenceAcceptsNoMoreThanItsMost() {
+		KnownDifference oneDate = new KnownDifference(Kind.EXECUTOR_GAP, "one of the inline row's dates", "value dateRows\\[0\\]\\.", 1);
+		AuditRow changed = with(with(engineRow("I", ENGINE_MILLIS), "dateRows[0]", "ddMmYyyy", "2026-05-07"), "dateRows[0]", "ddMmmYyyy", "2026-05-08");
+		Report report = compare(List.of(changed, engineRow("U", ENGINE_MILLIS + 230L)), List.of(oneDate));
+		List<Difference> differences = report.differences();
+		List<Difference> unexpected = report.unexpected();
+		String text = report.text();
+		assertAll(() -> assertEquals(2, differences.size(), text),
+					() -> assertSame(oneDate, differences.get(0).accepted(), text),
+					() -> assertEquals(List.of(differences.get(1)), unexpected, text),
+					() -> assertEquals(List.of(), report.unmet(), text));
+	}
+
+	/**
+	 * A known difference that would accept none is refused when it is made.
+	 */
+	@Test
+	void aKnownDifferenceAcceptsAtLeastOne() {
+		assertThrows(IllegalArgumentException.class, () -> new KnownDifference(Kind.ENGINE, "none", "x", 0));
 	}
 
 	/**

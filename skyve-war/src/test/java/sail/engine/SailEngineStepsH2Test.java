@@ -2,10 +2,12 @@ package sail.engine;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -13,11 +15,16 @@ import java.util.Objects;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
+import org.opentest4j.TestAbortedException;
+import org.skyve.agent.AgentAnswer;
 import org.skyve.metadata.sail.execution.Executor;
 import org.skyve.metadata.sail.execution.SailCall;
 import org.skyve.metadata.sail.language.step.TestValue;
+import org.skyve.sail.InterpretedWebDriverExecutor;
+import org.skyve.sail.engine.AgentEndpoint;
 import org.skyve.sail.engine.EngineStepResult;
 import org.skyve.sail.engine.EngineStepResult.Outcome;
+import org.skyve.sail.engine.InProcessAgentEndpoint;
 
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
@@ -49,7 +56,19 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 	 * @return the SAIL
 	 */
 	private static String interactions(String... each) {
-		StringBuilder result = new StringBuilder("<automation uxui=\"desktop\" userAgentType=\"desktop\" testStrategy=\"Verify\" xmlns=\"http://www.skyve.org/xml/sail\">");
+		return interactionsIn("desktop", each);
+	}
+
+	/**
+	 * Wraps interactions in an automation of a UX/UI under Verify, each signing admin in first: {@code desktop} runs as
+	 * SmartClient's, any other as PrimeFaces'.
+	 *
+	 * @param uxui the UX/UI
+	 * @param each each interaction's steps, after the login
+	 * @return the SAIL
+	 */
+	private static String interactionsIn(String uxui, String... each) {
+		StringBuilder result = new StringBuilder("<automation uxui=\"").append(uxui).append("\" userAgentType=\"desktop\" testStrategy=\"Verify\" xmlns=\"http://www.skyve.org/xml/sail\">");
 		for (int i = 0; i < each.length; i++) {
 			result.append("<interaction name=\"Case ").append(i).append("\"><method>").append(LOGIN).append(each[i]).append("</method></interaction>");
 		}
@@ -88,13 +107,27 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 	}
 
 	@Test
-	void tabSelectPassesForATabOfTheAgentViewAndFailsForAnother() {
-		EngineRun run = engineString("tabSelect", interactions(ACTIONS + "<tabSelect path=\"Tab button\" />",
-																ACTIONS + "<tabSelect path=\"No such tab\" />"));
+	void tabSelectFindsATabAsTheRendererDoesAndDoesNotSelectOneAConditionMayStop() {
+		// SmartClient fails a disabled tab, and the Tab button tab has a disabled condition, which the engine does not
+		// observe; PrimeFaces selects a disabled tab, but finds a tab by its title only, never by a path. A tab select
+		// changes nothing the engine answers, so a check after one that did nothing is not vacuous
+		String conditions = "<navigateEdit module=\"kitchensink\" document=\"ConditionsFixture\" />";
+		EngineRun desktop = engineString("tabSelect desktop", interactions(ACTIONS + "<tabSelect path=\"Rows\" />",
+																			ACTIONS + "<tabSelect path=\"Tab button\" /><action name=\"RunFromTabButton\" />" +
+																				"<testValue binding=\"outcome\" value=\"Run From Tab Button ran\" />",
+																			ACTIONS + "<tabSelect path=\"No such tab\" />"));
+		EngineRun tablet = engineString("tabSelect tablet", interactionsIn("tablet", ACTIONS + "<tabSelect path=\"Tab button\" />",
+																			conditions + "<tabSelect path=\"Positive attributes, condition names::tab\" />"));
 		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED,
+												Outcome.PASSED, Outcome.PASSED, Outcome.NOT_SUPPORTED, Outcome.PASSED, Outcome.PASSED,
 												Outcome.PASSED, Outcome.PASSED, Outcome.FAILED),
-										outcomes(run), run.table()),
-					reasonHas(run, 5, "The agent view of kitchensink.ActionsFixture has no tab No such tab"));
+										outcomes(desktop), desktop.table()),
+					reasonHas(desktop, 5, "not yet supported: tabSelect of tab [Tab button], which a condition may disable or hide"),
+					reasonHas(desktop, 10, "<tabSelect /> with path [No such tab] is not valid or is not on the agent view of kitchensink.ActionsFixture (no tab [No such tab])"),
+					() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED,
+												Outcome.PASSED, Outcome.PASSED, Outcome.FAILED),
+										outcomes(tablet), tablet.table()),
+					reasonHas(tablet, 5, "(no tab [Positive attributes, condition names::tab])"));
 	}
 
 	@Test
@@ -121,15 +154,18 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 																				"<testWidget action=\"RunWithoutTrigger\" visible=\"false\" />",
 																			ACTIONS + "<testWidget action=\"RunWithoutTrigger\" visible=\"true\" />",
 																			ACTIONS + "<testWidget action=\"NoSuchAction\" visible=\"false\" />",
-																			ACTIONS + "<testWidget tab=\"Tab button\" enabled=\"true\" />"));
+																			ACTIONS + "<testWidget tab=\"Tab button\" enabled=\"true\" />",
+																			ACTIONS + "<testWidget action=\"RunFromToolbar\" visible=\"false\" />"));
 		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED,
 												Outcome.PASSED, Outcome.PASSED, Outcome.FAILED,
 												Outcome.PASSED, Outcome.PASSED, Outcome.FAILED,
-												Outcome.PASSED, Outcome.PASSED, Outcome.NOT_SUPPORTED),
+												Outcome.PASSED, Outcome.PASSED, Outcome.NOT_SUPPORTED,
+												Outcome.PASSED, Outcome.PASSED, Outcome.FAILED),
 										outcomes(run), run.table()),
 					reasonHas(run, 8, "RunWithoutTrigger"),
 					reasonHas(run, 11, "The agent view has no action NoSuchAction"),
-					reasonHas(run, 14, "not yet supported: testWidget of a tab's state"));
+					reasonHas(run, 14, "not yet supported: testWidget of a tab's state"),
+					reasonHas(run, 17, "expected the action RunFromToolbar to be hidden but the engine offers it"));
 	}
 
 	@Test
@@ -225,11 +261,15 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 		EngineRun run = engineString("captureTitle", interactions(ACTIONS + "<captureTitle variable=\"fixture\" pattern=\"(\\w+) Fixture\" />" +
 																		"<dataEnter binding=\"eventText\" value=\"{var:fixture}\" />" +
 																		"<testValue binding=\"eventText\" value=\"Actions\" />",
-																	ACTIONS + "<captureTitle variable=\"number\" pattern=\"(\\d+)\" />"));
+																	ACTIONS + "<captureTitle variable=\"number\" pattern=\"(\\d+)\" />",
+																	ACTIONS + "<captureTitle variable=\"digits\" pattern=\"(\\d*)\" />"));
 		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED,
+												Outcome.PASSED, Outcome.PASSED, Outcome.FAILED,
 												Outcome.PASSED, Outcome.PASSED, Outcome.FAILED),
 										outcomes(run), run.table()),
-					reasonHas(run, 7, "which the pattern (\\d+) does not match"));
+					reasonHas(run, 7, "which the pattern (\\d+) does not match"),
+					// as in the browser: a blank variable would match anything
+					reasonHas(run, 10, "The title shows 'Actions Fixture', in which the pattern (\\d*) finds no value to keep in {var:digits}"));
 	}
 
 	@Test
@@ -257,17 +297,27 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 															echo + "<parameter name=\"fail\" value=\"assert\" /></call>",
 															echo + "<parameter name=\"fail\" value=\"error\" /></call>",
 															"<call className=\"java.lang.String\" />",
-															"<call className=\"sail.engine.BrowserOnlyCall\" />"));
+															"<call className=\"sail.engine.BrowserOnlyCall\" />",
+															"<call className=\"org.skyve.sail.call.Online\" />",
+															"<call className=\"sail.engine.SailEngineStepsH2Test$CastingCall\" />",
+															"<call className=\"sail.engine.SailEngineStepsH2Test$LookAlikeCall\" />"));
+		// only an AbstractSailCall's own refusal needs the browser: a call's own bug fails, as it does in the browser
 		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED,
 												Outcome.PASSED, Outcome.FAILED,
 												Outcome.PASSED, Outcome.FAILED,
 												Outcome.PASSED, Outcome.FAILED,
-												Outcome.PASSED, Outcome.NOT_SUPPORTED),
+												Outcome.PASSED, Outcome.NOT_SUPPORTED,
+												Outcome.PASSED, Outcome.NOT_SUPPORTED,
+												Outcome.PASSED, Outcome.FAILED,
+												Outcome.PASSED, Outcome.FAILED),
 										outcomes(run), run.table()),
 					reasonHas(run, 6, "EchoCall was asked to fail an assertion on echoed"),
 					reasonHas(run, 8, "EchoCall was asked to throw on echoed"),
 					reasonHas(run, 10, "java.lang.String"),
-					reasonHas(run, 12, "not yet supported: call of sail.engine.BrowserOnlyCall"));
+					reasonHas(run, 12, "not yet supported: call of sail.engine.BrowserOnlyCall, which needs the browser (BrowserOnlyCall needs a browser, but runs under SailEngineExecutor)"),
+					reasonHas(run, 14, "not yet supported: call of org.skyve.sail.call.Online, which needs the browser"),
+					reasonHas(run, 16, "<call className=\"sail.engine.SailEngineStepsH2Test$CastingCall\" /> threw ClassCastException"),
+					reasonHas(run, 18, "<call className=\"sail.engine.SailEngineStepsH2Test$LookAlikeCall\" /> threw IllegalStateException"));
 	}
 
 	@Test
@@ -321,13 +371,17 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 
 	@Test
 	void tabSelectFindsANestedTabByItsPath() {
+		// the inner tab and its tab pane have conditions, which may hide the tab or disable it
 		String conditions = "<navigateEdit module=\"kitchensink\" document=\"ConditionsFixture\" />";
-		EngineRun run = engineString("nested tab", interactions(conditions + "<tabSelect path=\"Positive attributes, condition names::tab\" />",
+		EngineRun run = engineString("nested tab", interactions(conditions + "<tabSelect path=\"Positive attributes, condition names\" />",
+																conditions + "<tabSelect path=\"Positive attributes, condition names::tab\" />",
 																conditions + "<tabSelect path=\"No such tab::tab\" />"));
 		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED,
+												Outcome.PASSED, Outcome.PASSED, Outcome.NOT_SUPPORTED,
 												Outcome.PASSED, Outcome.PASSED, Outcome.FAILED),
 										outcomes(run), run.table()),
-					reasonHas(run, 5, "has no tab No such tab::tab"));
+					reasonHas(run, 5, "tabSelect of tab [Positive attributes, condition names::tab], which a condition may disable or hide"),
+					reasonHas(run, 8, "(no tab [No such tab])"));
 	}
 
 	@Test
@@ -512,5 +566,200 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 		List<EngineStepResult> steps = run.steps();
 		assertAll(() -> assertEquals(expected, outcomes(run), run.table()),
 					() -> assertEquals("step 13 did nothing", steps.get(steps.size() - 1).reason(), run.table()));
+	}
+
+	@Test
+	void testWidgetOfABindingNotOnTheViewFailsAndOneTheObservationCannotShowIsNotSupported() {
+		// as in the browsers, a binding no widget of the view binds is not in the view; a zoom in is not observed, and
+		// a secret attribute, which the browser shows, never is (decision 73); a default widget is a field
+		EngineRun run = engineString("testWidget unknown", interactions(ACTIONS + "<testWidget binding=\"noSuchBinding\" visible=\"false\" />",
+																			"<navigateEdit module=\"kitchensink\" document=\"OrderedGridFixture\" />" +
+																				"<testWidget binding=\"name\" />",
+																			"<navigateEdit module=\"kitchensink\" document=\"ConditionsFixture\" />" +
+																				"<testWidget binding=\"zoomIn1\" />",
+																			"<navigateEdit module=\"admin\" document=\"ChangePassword\" />" +
+																				"<testWidget binding=\"newPassword\" visible=\"false\" />"));
+		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.FAILED,
+												Outcome.PASSED, Outcome.PASSED, Outcome.PASSED,
+												Outcome.PASSED, Outcome.PASSED, Outcome.NOT_SUPPORTED,
+												Outcome.PASSED, Outcome.PASSED, Outcome.NOT_SUPPORTED),
+										outcomes(run), run.table()),
+					reasonHas(run, 2, "<testWidget /> [noSuchBinding] is not in the view"),
+					reasonHas(run, 8, "testWidget of [zoomIn1], whose kind of widget the observation does not list"),
+					reasonHas(run, 11, "testWidget of [newPassword], a secret attribute, which agents never observe (decision 73)"));
+	}
+
+	/**
+	 * An endpoint that gives every action's answer one warning, as the engine names its severity.
+	 */
+	private static final class WarningEndpoint implements AgentEndpoint {
+		/** The endpoint called. */
+		private final AgentEndpoint delegate = new InProcessAgentEndpoint();
+
+		@Override
+		public @Nullable String signIn(@Nullable String customerName, @Nonnull String userName, @Nonnull String password, @Nullable List<String> roleNames) {
+			return delegate.signIn(customerName, userName, password, roleNames);
+		}
+
+		@Override
+		public void signOut() {
+			delegate.signOut();
+		}
+
+		@Override
+		public void endAutomation() {
+			delegate.endAutomation();
+		}
+
+		/**
+		 * Calls the tool, and puts one warning in an action's answer instead of its messages.
+		 *
+		 * @param tool the tool
+		 * @param arguments the arguments
+		 * @return the answer
+		 */
+		@Override
+		public @Nonnull AgentAnswer call(@Nonnull String tool, @Nonnull Map<String, Object> arguments) {
+			AgentAnswer answer = delegate.call(tool, arguments);
+			Map<String, Object> result = answer.result();
+			if ((! "action".equals(tool)) || (result == null)) {
+				return answer;
+			}
+			Map<String, Object> warned = new LinkedHashMap<>(result);
+			warned.put("messages", List.of(Map.of("severity", "warn", "summary", "SAIL warning")));
+			return new AgentAnswer(warned, null, null);
+		}
+
+		@Override
+		public @Nonnull AgentAnswer confirm(@Nonnull String id, @Nonnull String tool, @Nonnull Map<String, Object> arguments) {
+			return delegate.confirm(id, tool, arguments);
+		}
+
+		@Override
+		public @Nonnull AgentAnswer answer(@Nonnull String id, @Nullable String code, @Nonnull String tool, @Nonnull Map<String, Object> arguments) {
+			return delegate.answer(id, code, tool, arguments);
+		}
+	}
+
+	@Test
+	void testMessageOfAWarningMatchesTheEnginesWarn() {
+		String warned = ACTIONS + "<action name=\"RunFromToolbar\" />";
+		EngineRun run = engineString("warning", interactions(warned + "<testMessage contains=\"SAIL warning\" type=\"warning\" />",
+																warned + "<testMessage contains=\"SAIL warning\" type=\"info\" />"),
+										new WarningEndpoint());
+		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED,
+												Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.FAILED),
+										outcomes(run), run.table()),
+					reasonHas(run, 7, "expected an info message containing 'SAIL warning'"));
+	}
+
+	/**
+	 * A SAIL call with a bug: it takes the executor for a browser's, which no harness call does.
+	 */
+	public static final class CastingCall implements SailCall {
+		/**
+		 * Takes the executor for a browser's.
+		 *
+		 * @param parameters not used
+		 * @param executor the executor
+		 * @return the executor's class name, which it never reaches with the engine executor
+		 */
+		@Override
+		public @Nullable String call(@Nonnull Map<String, String> parameters, @Nonnull Executor executor) {
+			InterpretedWebDriverExecutor<?, ?> browser = (InterpretedWebDriverExecutor<?, ?>) executor;
+			return browser.getClass().getName();
+		}
+	}
+
+	/**
+	 * A SAIL call that is not an AbstractSailCall, but throws what one throws without a browser.
+	 */
+	public static final class LookAlikeCall implements SailCall {
+		/**
+		 * Throws as an AbstractSailCall does without a browser.
+		 *
+		 * @param parameters not used
+		 * @param executor the executor
+		 * @return never returns
+		 */
+		@Override
+		public @Nullable String call(@Nonnull Map<String, String> parameters, @Nonnull Executor executor) {
+			throw new IllegalStateException("LookAlikeCall needs a browser, but runs under " + executor.getClass().getSimpleName());
+		}
+	}
+
+	/**
+	 * A SAIL call that skips the test, as a call does when the browser lacks what it needs.
+	 */
+	public static final class SkippingCall implements SailCall {
+		/**
+		 * Skips the test.
+		 *
+		 * @param parameters not used
+		 * @param executor not used
+		 * @return never returns
+		 */
+		@Override
+		public @Nullable String call(@Nonnull Map<String, String> parameters, @Nonnull Executor executor) {
+			throw new TestAbortedException("SkippingCall: this browser cannot do it");
+		}
+	}
+
+	@Test
+	void aCallThatSkipsTheTestSkipsItAsInTheBrowserUnlessAFailureCameFirst() {
+		String skip = "<call className=\"sail.engine.SailEngineStepsH2Test$SkippingCall\" />";
+		TestAbortedException skipped = assertThrows(TestAbortedException.class,
+														() -> engineString("skipped", interactions(skip + "<comment>never</comment>", ACTIONS)));
+		EngineRun failed = engineString("failed, then skipped", interactions(ACTIONS + "<testValue binding=\"outcome\" value=\"not the outcome\" />" +
+																					skip + "<comment>never</comment>",
+																				ACTIONS));
+		AssertionError failure = failed.failure();
+		assertAll(() -> assertEquals("SkippingCall: this browser cannot do it", skipped.getMessage()),
+					() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.FAILED, Outcome.NOT_RUN, Outcome.NOT_RUN),
+										outcomes(failed), failed.table()),
+					reasonHas(failed, 3, "skipped the test: SkippingCall: this browser cannot do it"),
+					() -> assertTrue((failure != null) &&
+										Objects.requireNonNull(failure.getMessage()).contains("Then a step skipped the test, so no later step ran: SkippingCall"),
+										String.valueOf(failure)));
+	}
+
+	@Test
+	void aCheckStaysVacuousAfterAStepThatDidNothingUntilANavigation() {
+		// the upload does nothing here, and the conversation carries on into the after procedure and the next
+		// interaction, so the checks there may hold only because of it; a navigation starts afresh (as does a sign in,
+		// with which each interaction of the other tests starts)
+		String nothing = "<upload action=\"ActionsUpload\" file=\"sail/files/sail-upload.txt\" />";
+		String check = "<testValue binding=\"outcome\" value=\"\" />";
+		EngineRun run = engineString("vacuous across", "<automation uxui=\"desktop\" userAgentType=\"desktop\" testStrategy=\"Verify\" xmlns=\"http://www.skyve.org/xml/sail\">" +
+															"<interaction name=\"A\"><method>" + LOGIN + ACTIONS + nothing + check + "</method>" +
+																"<after>" + check + "</after></interaction>" +
+															"<interaction name=\"B\"><method>" + check + ACTIONS + check + "</method></interaction>" +
+
+														"</automation>");
+		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.NOT_SUPPORTED, Outcome.VACUOUS,
+												Outcome.VACUOUS,
+												Outcome.VACUOUS, Outcome.PASSED, Outcome.PASSED),
+										outcomes(run), run.table()),
+					() -> assertEquals("step 3 did nothing", run.steps().get(3).reason(), run.table()),
+					() -> assertEquals("step 3 of A did nothing", run.steps().get(4).reason(), run.table()),
+					() -> assertEquals("step 3 of A did nothing", run.steps().get(5).reason(), run.table()));
+	}
+
+	@Test
+	void aRemoveDeclinedRemovesNothingAndPasses() {
+		// both browsers ask before a Remove, so confirm="false" is the person declining: the row stays zoomed in
+		String row = "<navigateEdit module=\"kitchensink\" document=\"OrderedGridFixture\" />" +
+						"<dataEnter binding=\"name\" value=\"SAIL declined\" />" +
+						"<dataGridNew binding=\"rows\" /><dataEnter binding=\"name\" value=\"Kept row\" />";
+		EngineRun run = engineString("remove declined", interactions(row + "<remove confirm=\"false\" />" +
+																			"<testValue binding=\"name\" value=\"Kept row\" />" +
+																			"<remove />" +
+																			"<testValue binding=\"name\" value=\"SAIL declined\" />"));
+		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED,
+												Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED),
+										outcomes(run), run.table()),
+					() -> assertEquals(List.of(new EngineStepResult.Hold(EngineStepResult.HoldKind.VIEW_CONFIRMATION, "remove", "Remove",
+																			"the browsers ask before every Remove", EngineStepResult.HoldAnswer.DECLINED)),
+										run.steps().get(5).holds(), run.table()));
 	}
 }

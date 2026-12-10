@@ -55,6 +55,8 @@ import util.AbstractH2TestTruncate;
 class AgentAuthenticateH2Test extends AbstractH2TestTruncate {
 	private static final String AGENT_USER = "admin.AgentUser";
 	private static final String TOKEN_NAME = "Claude Desktop";
+	/** The rate limit's default, {@code agent.requestsPerMinute} when {@code skyve.json} does not set it. */
+	private static final int REQUESTS_PER_MINUTE = 120;
 
 	private User superUser;
 	private Set<String> agentRoles;
@@ -215,7 +217,7 @@ class AgentAuthenticateH2Test extends AbstractH2TestTruncate {
 		String token = issue(alice);
 		String otherToken = issue(alice);
 		String bobsToken = issue(bob);
-		for (int i = 1; i < DefaultAgentService.REQUESTS_PER_MINUTE; i++) {
+		for (int i = 1; i < REQUESTS_PER_MINUTE; i++) {
 			assertNotNull(authenticate((i % 2 == 0) ? token : otherToken));
 		}
 
@@ -228,7 +230,7 @@ class AgentAuthenticateH2Test extends AbstractH2TestTruncate {
 		int retryAfterSeconds = e.getRetryAfterSeconds();
 		assertAll(() -> assertNotNull(called.get("user"), "the call answered"),
 					() -> assertTrue((retryAfterSeconds >= 1) && (retryAfterSeconds <= 60), "retry after " + retryAfterSeconds),
-					() -> assertEquals("More than " + DefaultAgentService.REQUESTS_PER_MINUTE + " requests a minute; try again in " +
+					() -> assertEquals("More than " + REQUESTS_PER_MINUTE + " requests a minute; try again in " +
 										retryAfterSeconds + " seconds", e.getMessage()),
 					() -> assertNotNull(bobs, "another user's token"));
 	}

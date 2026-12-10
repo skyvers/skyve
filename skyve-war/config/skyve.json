@@ -513,6 +513,13 @@
 		// The most steps one recording keeps: the recorder then asks the user to stop and download it.
 		"maximumSteps": 5000
 	},
+	// Agent settings: AI agents that use the agent endpoint (/mcp) with an agent token
+	"agent": {
+		// The requests one user's agents may make in a minute, all of the user's agent tokens together, on each server.
+		// A request over it is answered 429 (Too Many Requests) with Retry-After, the seconds until the minute is over.
+		// At least 1, or startup fails. Defaults to 120.
+		"requestsPerMinute": 120
+	},
 	// bootstrap user settings - creates a user with all customer roles assigned, if the user does not already exist
 	// NOTE: the user will NOT be created for production environments (where the environment identifier above is null)
 	"bootstrap": {

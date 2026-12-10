@@ -30,8 +30,8 @@ import util.AbstractEngineSail.EngineRun;
  * <ul>
  * <li>a FAILED step by its interaction and number ({@link Table#step});</li>
  * <li>a NOT_SUPPORTED step by its op-code ({@link Table#opCode}), or by its interaction and number;</li>
- * <li>a VACUOUS step (a check that held after a step of its procedure that did nothing) by the op-code of the step
- * that did nothing ({@link Table#after}), or by its interaction and number;</li>
+ * <li>a VACUOUS step (a check that held after a step that did nothing, with no navigation, login or logout since) by
+ * the op-code of the step that did nothing ({@link Table#after}), or by its interaction and number;</li>
  * <li>a NOT_RUN step by the step that threw and ended its procedure ({@link Table#end}), with the number of steps
  * after it that did not run.</li>
  * </ul>
@@ -112,17 +112,19 @@ final class KnownDifferences {
 	static final Why OUT_UPLOAD_ACTION_BY_ACTION = new Why(Kind.OUT_OF_SCOPE, "an upload action pressed as an action: the engine refuses it as unsupported",
 															"not yet supported: by the engine \\(unsupported: \\w+ is an upload action");
 	/** A check after an out-of-scope step that did nothing. */
-	static final Why AFTER_OUT_OF_SCOPE = new Why(Kind.OUT_OF_SCOPE, "a check after an out-of-scope step that did nothing", "^step \\d+ did nothing$");
+	static final Why AFTER_OUT_OF_SCOPE = new Why(Kind.OUT_OF_SCOPE, "a check after an out-of-scope step that did nothing", "^step \\d+( of .+)? did nothing$");
 	/** A check of the step before it, an out-of-scope step that did nothing. */
 	static final Why AFTER_UNSUPPORTED = new Why(Kind.OUT_OF_SCOPE, "checks the step before it, an out-of-scope step that did nothing",
 													"the step before did not run: not yet supported: (upload|navigateTree|navigateCalendar|navigateMap|navigateLink|dataGridLink|execute)");
 	/** A check of what an upload action did. */
-	static final Why AFTER_UPLOAD = new Why(Kind.OUT_OF_SCOPE, "checks what the upload action before it did, which no tool runs", "<test\\w+ .*: expected");
+	static final Why AFTER_UPLOAD = new Why(Kind.OUT_OF_SCOPE, "checks what the upload action before it did, which no tool runs",
+											"expected \\[outcome\\] to show 'Actions Upload ran'");
 	/** A step in a context pushed after a link. */
 	static final Why AFTER_A_LINK = new Why(Kind.OUT_OF_SCOPE, "its context was pushed after a navigateLink, which the engine does not follow",
 											"was pushed without one");
 	/** A check of what a row link did. */
-	static final Why AFTER_A_ROW_LINK = new Why(Kind.OUT_OF_SCOPE, "checks what the dataGridLink before it did", "Run From Row ran|shows no text to keep");
+	static final Why AFTER_A_ROW_LINK = new Why(Kind.OUT_OF_SCOPE, "checks what the dataGridLink before it did",
+												"rows containing 'Run From Row ran' but found 0$|\\[rows\\] column \\[outcome\\] shows no value to keep in \\{var:outcome\\}$");
 	/** A step after a row move. */
 	static final Why AFTER_A_MOVE = new Why(Kind.OUT_OF_SCOPE, "names or checks a row by the order the dataGridMove before it makes",
 											"has no row containing|which the pattern \\^Third does not match");
@@ -133,7 +135,8 @@ final class KnownDifferences {
 	static final Why AFTER_A_SCRIPT = new Why(Kind.OUT_OF_SCOPE, "uses a variable the execute step before it keeps", "\\{var:executed\\} is not defined");
 	/** What a job does: jobs do not run in H2. */
 	static final Why NO_JOBS = new Why(Kind.OUT_OF_SCOPE, "the H2 rig runs no jobs, so the Create Users job's users and its completed-job row are not there",
-										"qCompletedJobs|Create Users|bulk");
+										"\\[qCompletedJobs\\] has no row containing 'Create Users'$|rows containing 'Create Users' but found 0$|"
+											+ "rows containing 'bulk\\w+(a@example\\.com)?' but found 0$|\\[qUsers\\] has no row containing 'bulk\\w+a@example\\.com'$");
 	/** A Configuration save of startup values. */
 	static final Why NO_OVERRIDE_CONFIGURATION = new Why(Kind.OUT_OF_SCOPE,
 															"the H2 rig has no override configuration (UtilImpl.OVERRIDE_CONFIGURATION is null), which StartupExtension.saveConfiguration copies",
@@ -149,13 +152,10 @@ final class KnownDifferences {
 
 	/** A lookup in an inline grid cell. */
 	static final Why IN_A_CELL = new Why(Kind.ENGINE, "find searches a field's lookup, not a lookup in a grid cell (ConversationEngine.find), so a cell's lookup steps cannot run",
-											"in a grid cell|: expected|has no row containing|is not a association");
+											"in a grid cell$|expected \\[singleSelection\\] to show 'SAIL lookup \\w+' but it shows ''$|"
+												+ "rows containing 'SAIL lookup \\w+' but found 0$|\\[rows\\] has no row containing 'SAIL lookup \\w+'$");
 	/** A check after a lookup in a cell that did nothing. */
-	static final Why AFTER_IN_A_CELL = new Why(Kind.ENGINE, "a check after a lookup in a grid cell that did nothing", "^step \\d+ did nothing$");
-	/** A Remove declined. */
-	static final Why REMOVE_ASKS_NOTHING = new Why(Kind.ENGINE,
-													"a browser's Remove asks first and the engine's remove holds nothing (ConversationEngine.remove), so there is no confirmation to decline",
-													"Nothing was held or asked for <remove/> to decline");
+	static final Why AFTER_IN_A_CELL = new Why(Kind.ENGINE, "a check after a lookup in a grid cell that did nothing", "^step \\d+( of .+)? did nothing$");
 	/** A document no menu reaches. */
 	static final Why NOT_IN_A_MENU = new Why(Kind.ENGINE,
 												"the agent UX/UI gives no access to a document no agent menu item or role reaches (ConversationEngine.checkAccess), which a browser opens by URL",
@@ -169,19 +169,23 @@ final class KnownDifferences {
 	/** A secret attribute. */
 	static final Why SECRET = new Why(Kind.ENGINE, "agents never set a secret attribute (decision 73, ConversationEngine's ViewGuard): newPassword is notOnView",
 										"notOnView: newPassword is not on the view");
+	/** A tab a condition may stop the renderer selecting. */
+	static final Why TAB_SELECT_STATE = new Why(Kind.ENGINE,
+												"the observation has no tab state, so whether the renderer selects a tab a condition may disable or hide (SmartClient), or hide (PrimeFaces), is not known",
+												"^not yet supported: tabSelect of tab \\[.+\\], which a condition may (disable or hide|hide), a state the engine does not observe$");
 	/** A step after the user the secret password would have made. */
 	static final Why AFTER_SECRET = new Why(Kind.ENGINE, "needs the user the wizard would have made with its secret password, or its sign in",
 											"The user name or password is not correct|No one is signed in|has no context|has no row containing .sailgenpe1");
 	/** A sign in through the endpoint. */
 	static final Why NO_SIGN_IN_HISTORY = new Why(Kind.ENGINE, "a sign in through the endpoint is not a web sign in, so SecurityListener writes no Sign In History row",
-													"expected at least 1 rows|has no row 0");
+													"^expected at least 1 rows but found 0$|has no row 0$");
 
 	/** The reason the executor gives a step it does not map, before the op-code. */
 	static final String NOT_YET_SUPPORTED = "not yet supported: ";
 	/** The reason of a step that did not run, naming the step that threw. */
 	private static final Pattern THREW = Pattern.compile("^step (\\d+) threw$");
-	/** The reason of a vacuous check, naming the step that did nothing. */
-	private static final Pattern DID_NOTHING = Pattern.compile("^step (\\d+) did nothing$");
+	/** The reason of a vacuous check, naming the step that did nothing, and its procedure when it is another. */
+	private static final Pattern DID_NOTHING = Pattern.compile("^step (\\d+)(?: of (.+))? did nothing$");
 
 	/**
 	 * A script's table of known differences.
@@ -324,7 +328,11 @@ final class KnownDifferences {
 			}
 			else if (outcome == Outcome.VACUOUS) {
 				Matcher didNothing = DID_NOTHING.matcher(reason);
-				String opCode = didNothing.matches() ? opCodes.get(procedure + " #" + didNothing.group(1)) : null;
+				String opCode = null;
+				if (didNothing.matches()) {
+					String other = didNothing.group(2);
+					opCode = opCodes.get(((other == null) ? procedure : other) + " #" + didNothing.group(1));
+				}
 				why = (opCode == null) ? null : table.afterOpCode.get(opCode);
 				if (why != null) {
 					afterMet.add(opCode);

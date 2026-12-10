@@ -1,7 +1,7 @@
 package sail.parity;
 
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -58,22 +58,35 @@ public final class AuditComparison {
 	}
 
 	/**
-	 * A difference the IT accepts, with why: an entry of its table of known differences.
+	 * A difference the IT accepts, with why: an entry of its table of known differences. It accepts at most as many
+	 * differences as the IT expects, in the order of the rows, so that a pattern cannot hide more of them: any more are
+	 * unexpected.
 	 *
 	 * @param kind what kind of difference it is; never {@code null}
 	 * @param reason why it is accepted, with the oracle code read; never {@code null}
 	 * @param pattern found in the text of each difference it accepts; never {@code null}
+	 * @param most the most differences it accepts, at least 1
 	 */
-	public record KnownDifference(@Nonnull Kind kind, @Nonnull String reason, @Nonnull Pattern pattern) {
+	public record KnownDifference(@Nonnull Kind kind, @Nonnull String reason, @Nonnull Pattern pattern, int most) {
+		/**
+		 * Checks it accepts at least one difference.
+		 */
+		public KnownDifference {
+			if (most < 1) {
+				throw new IllegalArgumentException("A known difference accepts at least one difference, not " + most);
+			}
+		}
+
 		/**
 		 * Creates a known difference from a regular expression.
 		 *
 		 * @param kind what kind of difference it is; never {@code null}
 		 * @param reason why it is accepted; never {@code null}
 		 * @param regex the regular expression found in the text of each difference it accepts; never {@code null}
+		 * @param most the most differences it accepts, at least 1
 		 */
-		public KnownDifference(@Nonnull Kind kind, @Nonnull String reason, @Nonnull String regex) {
-			this(kind, reason, Pattern.compile(regex));
+		public KnownDifference(@Nonnull Kind kind, @Nonnull String reason, @Nonnull String regex, int most) {
+			this(kind, reason, Pattern.compile(regex), most);
 		}
 	}
 
@@ -146,7 +159,7 @@ public final class AuditComparison {
 			}
 			for (KnownDifference known : unmet) {
 				result.append("no longer met (").append(known.kind()).append(": ").append(known.reason()).append(") /")
-						.append(known.pattern().pattern()).append("/\n");
+						.append(known.pattern().pattern()).append("/ at most ").append(known.most()).append('\n');
 			}
 			return result.toString();
 		}
@@ -196,15 +209,15 @@ public final class AuditComparison {
 			}
 		}
 		List<Difference> differences = new ArrayList<>(texts.size());
-		Set<KnownDifference> met = new LinkedHashSet<>();
+		Map<KnownDifference, Integer> met = new IdentityHashMap<>();
 		for (String text : texts) {
-			KnownDifference accepted = accepting(text, known);
+			KnownDifference accepted = accepting(text, known, met);
 			if (accepted != null) {
-				met.add(accepted);
+				met.merge(accepted, Integer.valueOf(1), (count, one) -> Integer.valueOf(count.intValue() + one.intValue()));
 			}
 			differences.add(new Difference(text, accepted));
 		}
-		List<KnownDifference> unmet = known.stream().filter(k -> ! met.contains(k)).toList();
+		List<KnownDifference> unmet = known.stream().filter(k -> ! met.containsKey(k)).toList();
 		return new Report(browserSize, engineSize, matched, differences, unmet);
 	}
 
@@ -307,15 +320,20 @@ public final class AuditComparison {
 	}
 
 	/**
-	 * Returns the first known difference whose pattern is found in a difference's text.
+	 * Returns the first known difference whose pattern is found in a difference's text and that has not yet accepted
+	 * as many as it may.
 	 *
 	 * @param text the difference's text; never {@code null}
 	 * @param known the known differences; never {@code null}
+	 * @param met how many differences each known difference has accepted so far; never {@code null}
 	 * @return the known difference, or {@code null} if none accepts it
 	 */
-	private static @Nullable KnownDifference accepting(@Nonnull String text, @Nonnull List<KnownDifference> known) {
+	private static @Nullable KnownDifference accepting(@Nonnull String text,
+														@Nonnull List<KnownDifference> known,
+														@Nonnull Map<KnownDifference, Integer> met) {
 		for (KnownDifference each : known) {
-			if (each.pattern().matcher(text).find()) {
+			Integer count = met.get(each);
+			if (((count == null) || (count.intValue() < each.most())) && each.pattern().matcher(text).find()) {
 				return each;
 			}
 		}

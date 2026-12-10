@@ -52,7 +52,7 @@ class McpProtocolH2Test extends AbstractH2TestTruncate {
 	private static final String DESCRIBE_SYSTEM = "describeSystem";
 	private static final String SEARCH_METADATA = "searchMetadata";
 	private static final String TOOLS_LIST = "tools/list";
-	/** DefaultAgentService's limit, which another package keeps to itself. */
+	/** The agent rate limit's default, {@code agent.requestsPerMinute} when {@code skyve.json} does not set it. */
 	private static final int REQUESTS_PER_MINUTE = 120;
 	private static final String TTL_MS = "ttlMs";
 	private static final String CACHE_SCOPE = "cacheScope";
@@ -307,6 +307,31 @@ class McpProtocolH2Test extends AbstractH2TestTruncate {
 					() -> assertTrue((seconds >= 1) && (seconds <= 60), retryAfter),
 					() -> assertFalse(McpClient.body(over).containsKey("id"), "refused before the body is read"),
 					() -> assertEquals(HttpServletResponse.SC_OK, otherResponse.getStatus(), "another token"));
+	}
+
+	/**
+	 * Under a higher {@code agent.requestsPerMinute} the request after the default's 120 is answered, and the one after
+	 * the setting's is refused 429: the limit is the setting's.
+	 */
+	@Test
+	void aHigherSettingLetsMoreRequestsThrough() {
+		int originalRequestsPerMinute = UtilImpl.AGENT_REQUESTS_PER_MINUTE;
+		UtilImpl.AGENT_REQUESTS_PER_MINUTE = REQUESTS_PER_MINUTE + 1;
+		try {
+			List<Integer> statuses = new ArrayList<>();
+			for (int i = 0; i <= REQUESTS_PER_MINUTE; i++) {
+				statuses.add(Integer.valueOf(client.post(client.modern(McpServlet.PING, Map.of())).getStatus()));
+			}
+			MockHttpServletResponse over = client.post(client.modern(McpServlet.PING, Map.of()));
+
+			assertAll(() -> assertEquals(REQUESTS_PER_MINUTE + 1, statuses.size()),
+						() -> assertEquals(List.of(Integer.valueOf(HttpServletResponse.SC_OK)), statuses.stream().distinct().toList(),
+											"the 121st request is answered"),
+						() -> assertEquals(429, over.getStatus(), "the 122nd is refused"));
+		}
+		finally {
+			UtilImpl.AGENT_REQUESTS_PER_MINUTE = originalRequestsPerMinute;
+		}
 	}
 
 	/**

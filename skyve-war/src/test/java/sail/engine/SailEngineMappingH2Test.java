@@ -542,8 +542,9 @@ class SailEngineMappingH2Test extends AbstractEngineSail {
 	}
 
 	@Test
-	void everyStepWithConfirmFailsWhenItDeclinesAndNothingIsHeld() {
-		// each step's tool, its steps, and the answers it takes after the open: a zoom's frame and the observation before
+	void everyStepWithConfirmButRemoveFailsWhenItDeclinesAndNothingIsHeld() {
+		// each step's tool, its steps, and the answers it takes after the open: a zoom's frame and the observation before;
+		// both browsers always ask before a Remove, so declining it calls nothing and passes
 		Map<String, List<String>> steps = new LinkedHashMap<>();
 		steps.put("action", List.of("<action name=\"Hold\" confirm=\"false\" />"));
 		steps.put("save", List.of("<save confirm=\"false\" />"));
@@ -570,7 +571,7 @@ class SailEngineMappingH2Test extends AbstractEngineSail {
 								nothing + "save/> to decline: it answered with the messages [] []",
 								nothing + "ok/> to decline: it answered with the messages [] []",
 								nothing + "zoomOut/> to decline: it answered with the messages [] []",
-								nothing + "remove/> to decline: it answered with the messages [] []"),
+								"PASSED null [Hold[kind=VIEW_CONFIRMATION, tool=remove, subject=Remove, message=the browsers ask before every Remove, answer=DECLINED]]"),
 						List.copyOf(reasons.values()), reasons.toString());
 	}
 

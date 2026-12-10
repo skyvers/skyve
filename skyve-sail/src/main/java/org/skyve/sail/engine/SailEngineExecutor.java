@@ -15,9 +15,9 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import java.util.TreeMap;
 import java.util.function.Supplier;
 
+import org.opentest4j.TestAbortedException;
 import org.skyve.CORE;
 import org.skyve.agent.AgentAnswer;
 import org.skyve.agent.AgentConfirmation;
@@ -38,18 +38,31 @@ import org.skyve.impl.metadata.module.menu.TreeItem;
 import org.skyve.impl.metadata.view.NoOpViewVisitor;
 import org.skyve.impl.metadata.view.ViewImpl;
 import org.skyve.impl.metadata.view.container.Tab;
+import org.skyve.impl.metadata.view.container.TabPane;
+import org.skyve.impl.metadata.view.container.form.FormItem;
+import org.skyve.impl.metadata.view.widget.bound.Label;
+import org.skyve.impl.metadata.view.widget.bound.ProgressBar;
+import org.skyve.impl.metadata.view.widget.bound.input.CheckMembership;
 import org.skyve.impl.metadata.view.widget.bound.input.Combo;
+import org.skyve.impl.metadata.view.widget.bound.input.Comparison;
+import org.skyve.impl.metadata.view.widget.bound.input.DefaultWidget;
+import org.skyve.impl.metadata.view.widget.bound.input.InputWidget;
+import org.skyve.impl.metadata.view.widget.bound.input.ListMembership;
+import org.skyve.impl.metadata.view.widget.bound.tabular.DataGrid;
+import org.skyve.impl.metadata.view.widget.bound.tabular.DataRepeater;
 import org.skyve.impl.sail.execution.ContextualExecutor;
 import org.skyve.impl.sail.execution.TestDataEnterViewVisitor;
 import org.skyve.impl.web.service.agent.AgentContent;
 import org.skyve.impl.web.service.agent.AgentRefusal;
 import org.skyve.impl.web.service.agent.AgentValues;
+import org.skyve.metadata.MetaData;
 import org.skyve.metadata.MetaDataException;
 import org.skyve.metadata.SortDirection;
 import org.skyve.metadata.controller.ImplicitActionName;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.model.Attribute;
 import org.skyve.metadata.model.Attribute.AttributeType;
+import org.skyve.metadata.model.Attribute.Sensitivity;
 import org.skyve.metadata.model.document.Collection;
 import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.model.document.DomainType;
@@ -136,10 +149,14 @@ import org.skyve.metadata.sail.language.step.interaction.navigation.TestMenu;
 import org.skyve.metadata.sail.language.step.interaction.session.Login;
 import org.skyve.metadata.sail.language.step.interaction.session.Logout;
 import org.skyve.metadata.sail.language.step.interaction.session.SwitchMode;
+import org.skyve.metadata.view.Disableable;
+import org.skyve.metadata.view.Invisible;
 import org.skyve.metadata.view.View.ViewType;
+import org.skyve.metadata.view.widget.bound.Bound;
 import org.skyve.metadata.view.model.list.ListModel;
 import org.skyve.sail.InterpretedWebDriverExecutor;
 import org.skyve.sail.SailViewRoles;
+import org.skyve.sail.call.AbstractSailCall;
 import org.skyve.sail.engine.EngineStepResult.HoldAnswer;
 import org.skyve.sail.engine.EngineStepResult.HoldKind;
 import org.skyve.util.Binder.TargetMetaData;
@@ -185,12 +202,13 @@ import jakarta.annotation.Nullable;
  * {@value #NOT_YET_SUPPORTED}{@code <opCode>}; under Verify the interaction then carries on with its next step, so that
  * a run shows every step that remains. The overrides that only throw {@link #notYetSupported} are those steps, and
  * carry no Javadoc of their own. {@link #getResults()} has what each step did. A check of the state the steps before it
- * left ({@code testValue}, {@code testGridRows}, {@code testWidget}) that holds after a step of its procedure that did
- * nothing (not supported) is recorded {@link EngineStepResult.Outcome#VACUOUS}, not passed, as it may hold only because
- * that step did nothing.
+ * left ({@code testValue}, {@code testGridRows}, {@code testWidget}) that holds after a step that did nothing (not
+ * supported), with no navigation, login or logout since, is recorded {@link EngineStepResult.Outcome#VACUOUS}, not
+ * passed, as it may hold only because that step did nothing.
  *
  * <p><b>Steps without a browser.</b> {@code <switchMode/>} does nothing (the engine has one UX/UI); {@code <tabSelect/>}
- * checks the tab is on the view; {@code <testMenu/>} and {@code <navigateMenu/>} read the agent's menu
+ * checks the tab is on the view, as the automation's renderer finds it, and is not supported where a condition may
+ * stop the renderer selecting it; {@code <testMenu/>} and {@code <navigateMenu/>} read the agent's menu
  * ({@value #DESCRIBE_SYSTEM}); {@code <call/>} runs a call that needs no browser; {@code <testDataEnter/>} enters
  * generated data. The steps that need a browser (a tree, map or calendar, the JavaScript steps, row and member moves,
  * row links, windows, history, pauses and upload actions) are not supported.
@@ -326,12 +344,31 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	private static final Set<String> ENGINE_GAPS = Set.of(AgentRefusal.UNSUPPORTED);
 	/** The severities of a message that is an error. */
 	private static final Set<String> ERRORS = Set.of("error", "fatal");
+	/** The severity of a warning message, as the engine names it. */
+	private static final String WARN = "warn";
+	/** The severity of an information message. */
+	private static final String INFO = "info";
 	/** The steps that check what the step before them did, so they keep its answer. */
 	private static final Set<Class<? extends Step>> CHECKS_THE_STEP_BEFORE = Set.of(TestSuccess.class, TestFailure.class, TestMessage.class, Comment.class);
+	/** The steps that start a context, after which no step before them left what the checks read. */
+	private static final Set<Class<? extends Step>> NEW_CONTEXT = Set.of(NavigateEdit.class, NavigateList.class, NavigateMenu.class, NavigateLink.class,
+																			Login.class, Logout.class);
+
 	/**
-	 * The steps that check the state the steps before them left, whose pass after a step of their procedure that did
-	 * nothing is vacuous. A check of the step before it alone (testSuccess, testFailure, testMessage) fails after a step
-	 * that did nothing instead, and testMenu reads the user's menu, which no step changes.
+	 * A step that did nothing: where it is, and what a later step can put back as a browser would have left it.
+	 *
+	 * @param procedure its procedure's name
+	 * @param number its number in its procedure, from 1
+	 * @param filter a list filter's list and column (see {@link #filterKey}), which a later filter of that column of
+	 * 			that list, or a clear of that list, replaces; else {@code null}
+	 */
+	private record DidNothing(@Nonnull String procedure, int number, @Nullable String filter) {}
+
+	/**
+	 * The steps that check the state the steps before them left, whose pass after a step that did nothing (since the
+	 * latest step that starts a context) is vacuous. A check of the step before it alone (testSuccess, testFailure,
+	 * testMessage) fails after a step that did nothing instead, and testMenu reads the user's menu, which no step
+	 * changes.
 	 */
 	private static final Set<Class<? extends Step>> CHECKS = Set.of(TestValue.class, TestGridRows.class, TestWidget.class);
 	/** The steps that keep addressing the cells of an inline grid row, as in PrimeFaces' executor. */
@@ -368,12 +405,11 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	/** Why the step before a check was not yet supported, or {@code null} if it ran. */
 	private @Nullable String unsupportedBefore;
 	/**
-	 * The steps of the procedure that did nothing (not supported) and do not only read (see {@link #readsOnly}), by
-	 * number, each with what a later step can put back as a browser would have left it: a list filter's list and
-	 * column (see {@link #filterKey}), which a later filter of that column of that list, or a clear of that list,
-	 * replaces; else {@code null}.
+	 * The steps that did nothing (not supported) and do not only read (see {@link #readsOnly}) since the latest step
+	 * that starts a context ({@link #NEW_CONTEXT}), oldest first. The taint outlives its procedure, as the contexts do:
+	 * an interaction's after procedure, and the next interaction, read the same view until a step opens another.
 	 */
-	private final TreeMap<Integer, String> didNothing = new TreeMap<>();
+	private final List<DidNothing> didNothing = new ArrayList<>();
 	/** What {@value #DESCRIBE_SYSTEM} answered the signed-in user, or {@code null} until a step asks for it. */
 	private @Nullable Map<String, Object> system;
 	/** The inline grid row whose cells the steps address, or {@code null} when they address the view's fields. */
@@ -456,6 +492,8 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 *
 	 * @param automation the automation; never {@code null}
 	 * @throws AssertionError at the first failure under Assert, or at the end under Verify when anything failed
+	 * @throws TestAbortedException when a step skips the test, such as a call that needs what is not there, and nothing
+	 * 			failed before it
 	 */
 	@Override
 	public void executeAutomation(@Nonnull Automation automation) {
@@ -465,6 +503,8 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		inlineRow = null;
 		lastAnswer = null;
 		unsupportedBefore = null;
+		didNothing.clear();
+		TestAbortedException skipped = null;
 		try {
 			Procedure before = automation.getBefore();
 			if (before != null) {
@@ -478,6 +518,13 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 				runSteps(AFTER_AUTOMATION, after.getSteps(), true);
 			}
 		}
+		catch (TestAbortedException e) {
+			// as in the browser: a failure recorded under Verify before the skip wins, and says it was then skipped
+			if (failures.isEmpty()) {
+				throw e;
+			}
+			skipped = e;
+		}
 		finally {
 			signOut();
 			clear();
@@ -488,9 +535,15 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 			for (String failure : failures) {
 				message.append("\n  - ").append(failure);
 			}
+			if (skipped != null) {
+				message.append("\nThen a step skipped the test, so no later step ran: ").append(skipped.getMessage());
+			}
 			AssertionError error = new AssertionError(message.toString());
 			for (Throwable t : thrown) {
 				error.addSuppressed(t);
+			}
+			if (skipped != null) {
+				error.addSuppressed(skipped);
 			}
 			throw error;
 		}
@@ -536,7 +589,6 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	private boolean runSteps(@Nonnull String name, @Nonnull List<Step> steps, boolean halt) {
 		procedureName = name;
 		previousStep = null;
-		didNothing.clear();
 		for (int i = 0, l = steps.size(); i < l; i++) {
 			Step step = steps.get(i);
 			stepNumber = i + 1;
@@ -552,6 +604,12 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 				notRun(steps, i + 1);
 				throw e;
 			}
+			catch (TestAbortedException e) {
+				// skipped under every strategy, as in the browser: no later step runs
+				recordStep(step, EngineStepResult.Outcome.NOT_RUN, "skipped the test: " + e.getMessage());
+				notRun(steps, i + 1);
+				throw e;
+			}
 			catch (NotYetSupportedException e) {
 				// nothing ran, so under Verify the next step can: carry on, to show every step that remains
 				unsupported(e, step, steps, i, halt);
@@ -564,6 +622,10 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 			}
 			putBack(step);
 			recordChecked(step, failuresBefore);
+			if (NEW_CONTEXT.contains(step.getClass())) {
+				// what the steps before it left behind is no longer what the checks read
+				didNothing.clear();
+			}
 			previousStep = step;
 		}
 		return true;
@@ -601,7 +663,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		recordStep(step, EngineStepResult.Outcome.NOT_SUPPORTED, reason);
 		unsupportedBefore = reason;
 		if (! readsOnly(step)) {
-			didNothing.put(Integer.valueOf(stepNumber), (step instanceof ListGridFilter filter) ? filterKey(filter) : null);
+			didNothing.add(new DidNothing(procedureName, stepNumber, (step instanceof ListGridFilter filter) ? filterKey(filter) : null));
 		}
 		String failure = failureMessage(reason);
 		if (carriesOn(halt)) {
@@ -614,8 +676,9 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	}
 
 	/**
-	 * Indicates whether a step only reads (a check, a capture, a comment or a pause), so that when it does nothing the
-	 * state the checks after it read is as a browser would leave it, and they are not vacuous.
+	 * Indicates whether a step only reads (a check, a capture, a comment or a pause), or changes nothing the engine
+	 * answers even when it runs (a tab select: the engine shows every tab's fields at once), so that when it does
+	 * nothing the state the checks after it read is as a browser would leave it, and they are not vacuous.
 	 *
 	 * @param step the step; never {@code null}
 	 * @return {@code true} if it only reads
@@ -623,7 +686,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	private static boolean readsOnly(@Nonnull Step step) {
 		Class<? extends Step> type = step.getClass();
 		return CHECKS_THE_STEP_BEFORE.contains(type) || CHECKS.contains(type) || (step instanceof CaptureStep) ||
-				(step instanceof TestMenu) || (step instanceof TestScript) || (step instanceof Pause);
+				(step instanceof TestMenu) || (step instanceof TestScript) || (step instanceof Pause) || (step instanceof TabSelect);
 	}
 
 	/**
@@ -636,11 +699,14 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	private void putBack(@Nonnull Step step) {
 		if (step instanceof ListGridFilter filter) {
 			String key = filterKey(filter);
-			didNothing.values().removeIf(key::equals);
+			didNothing.removeIf(nothing -> key.equals(nothing.filter()));
 		}
 		else if (step instanceof ListGridClearFilter clear) {
 			String list = filteredList(clear.getQueryName(), clear.getDocumentName(), clear.getModelName());
-			didNothing.values().removeIf(key -> (key != null) && key.startsWith(list));
+			didNothing.removeIf(nothing -> {
+				String filter = nothing.filter();
+				return (filter != null) && filter.startsWith(list);
+			});
 		}
 	}
 
@@ -703,8 +769,8 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 
 	/**
 	 * Records a step that ran to its end: failed if a check of it recorded a failure (under Verify); vacuous if it is a
-	 * check that held after a step of its procedure that did nothing, as it may hold only because that step did nothing;
-	 * else passed.
+	 * check that held after a step that did nothing (see {@link #didNothing}), as it may hold only because that step did
+	 * nothing; else passed.
 	 *
 	 * @param step the step; never {@code null}
 	 * @param failuresBefore how many failures were recorded before it
@@ -715,7 +781,9 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 			recordStep(step, EngineStepResult.Outcome.FAILED, failures.get(failuresAfter - 1));
 		}
 		else if ((! didNothing.isEmpty()) && CHECKS.contains(step.getClass())) {
-			recordStep(step, EngineStepResult.Outcome.VACUOUS, "step " + didNothing.lastKey() + " did nothing");
+			DidNothing latest = didNothing.get(didNothing.size() - 1);
+			String where = latest.procedure().equals(procedureName) ? "" : " of " + latest.procedure();
+			recordStep(step, EngineStepResult.Outcome.VACUOUS, "step " + latest.number() + where + " did nothing");
 		}
 		else {
 			recordStep(step, EngineStepResult.Outcome.PASSED, null);
@@ -1293,45 +1361,79 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	}
 
 	/**
-	 * Checks that the view the engine shows has the tab, and does nothing else: the engine shows the fields of every
-	 * tab at once, so selecting one changes nothing it answers, and no data. A tab the view does not have fails the
-	 * step, as a browser fails to find it.
+	 * Selects a tab as the automation's renderer would, and does nothing else: the engine shows the fields of every tab
+	 * at once, so selecting one changes nothing it answers, and no data. The path is read as that renderer's executor
+	 * reads it (see {@link #requireTab}). The engine does not observe a tab's state, so a tab that a condition may stop
+	 * the renderer selecting is not supported (SmartClient fails a disabled or hidden tab, PrimeFaces a hidden one).
 	 *
 	 * @param tabSelect the step; never {@code null}
-	 * @throws IllegalStateException if the view has no such tab
+	 * @throws MetaDataException if the renderer's executor would not find the tab
+	 * @throws NotYetSupportedException if a condition decides whether the renderer would select a tab it clicks
 	 */
 	@Override
 	public void executeTabSelect(@Nonnull TabSelect tabSelect) {
-		requireTab(editContext(tabSelect), tabSelect.getTabPath());
-	}
-
-	/**
-	 * Requires the {@code agent} UX/UI's edit view of a context to have a tab.
-	 *
-	 * @param context the context; never {@code null}
-	 * @param tabPath the tab's title, or its path of titles from an outer tab, separated by {@code ::}; never
-	 * 			{@code null}
-	 * @throws IllegalStateException if the view has no such tab
-	 */
-	private static void requireTab(@Nonnull EngineContext context, @Nonnull String tabPath) {
-		TabFinder finder = new TabFinder((CustomerImpl) customer(), (ModuleImpl) moduleOf(context), (DocumentImpl) documentOf(context), editView(context), tabPath);
-		finder.visit();
-		if (! finder.found) {
-			throw new IllegalStateException(String.format("The %s view of %s.%s has no tab %s", UxUi.AGENT_NAME, context.getModuleName(), context.getDocumentName(), tabPath));
+		boolean smartClient = UxUi.DESKTOP_NAME.equals(getCurrentUxUi());
+		String opCode = "tabSelect";
+		Map<String, Boolean> path = requireTab(editContext(tabSelect), tabSelect.getTabPath(), opCode, smartClient);
+		for (Map.Entry<String, Boolean> tab : path.entrySet()) {
+			if (tab.getValue().booleanValue()) {
+				throw new NotYetSupportedException(NOT_YET_SUPPORTED + opCode + " of tab [" + tab.getKey() + "], which a condition may " +
+													(smartClient ? "disable or hide" : "hide") + ", a state the engine does not observe");
+			}
 		}
 	}
 
 	/**
-	 * Finds whether a view has a tab, by its title (as written or localised), or by its path of titles from an outer
-	 * tab ({@code Outer::Inner}), as the browser executors find one.
+	 * Requires the {@code agent} UX/UI's edit view of a context to have a tab, as the automation's renderer finds it, and
+	 * returns whether the renderer could select each tab it clicks. SmartClient (a {@code desktop} automation) reads a
+	 * path of titles from an outer tab, separated by {@code ::}, finds each title as the localised title of a tab of the
+	 * view, and clicks each in turn; a disabled or hidden tab is not selected. PrimeFaces (any other) finds the path as
+	 * one localised title only, and clicks that tab; a hidden tab is not rendered, but a disabled one is still selected.
+	 * The engine does not observe a tab's state, so what may stop the renderer selecting a tab is whether it has a
+	 * condition that counts (see {@link TabFinder}).
+	 *
+	 * @param context the context; never {@code null}
+	 * @param tabPath the tab's path, as the step gives it; never {@code null}
+	 * @param opCode the step's name, for the failure; never {@code null}
+	 * @param smartClient {@code true} to find the tab as SmartClient does, {@code false} as PrimeFaces does
+	 * @return whether a condition may stop the renderer selecting each tab it clicks, by its path so far, in the order
+	 * 			it clicks them; never {@code null} or empty
+	 * @throws MetaDataException if the renderer's executor would not find the tab
+	 */
+	private static @Nonnull Map<String, Boolean> requireTab(@Nonnull EngineContext context, @Nonnull String tabPath, @Nonnull String opCode, boolean smartClient) {
+		TabFinder finder = new TabFinder((CustomerImpl) customer(), (ModuleImpl) moduleOf(context), (DocumentImpl) documentOf(context), editView(context), smartClient);
+		finder.visit();
+		String[] titles = smartClient ? tabPath.split("::") : new String[] {tabPath};
+		Map<String, Boolean> result = new LinkedHashMap<>();
+		StringBuilder prefix = new StringBuilder(tabPath.length());
+		for (String title : titles) {
+			if (! prefix.isEmpty()) {
+				prefix.append("::");
+			}
+			prefix.append(title);
+			Boolean conditional = finder.conditional.get(title);
+			if (conditional == null) {
+				throw new MetaDataException(String.format("<%s /> with path [%s] is not valid or is not on the %s view of %s.%s (no tab [%s])",
+															opCode, tabPath, UxUi.AGENT_NAME, context.getModuleName(), context.getDocumentName(), prefix));
+			}
+			result.put(prefix.toString(), conditional);
+		}
+		return result;
+	}
+
+	/**
+	 * Finds a view's tabs by their localised titles, as the browser executors register them, with whether a condition
+	 * may stop a renderer selecting each: one of its own, its tab pane's or an outer tab's or tab pane's, other than
+	 * {@code false}; for SmartClient, a disabled or invisible condition; for PrimeFaces, an invisible one. Of tabs that
+	 * share a title, one with no such condition stands for them, as the browser executors click the first they select.
 	 */
 	private static final class TabFinder extends NoOpViewVisitor {
-		/** The titles to find, the innermost last. */
-		private final List<String> path;
-		/** The tabs being visited, the innermost last. */
-		private final List<Tab> open = new ArrayList<>();
-		/** Whether the view has the tab. */
-		private boolean found;
+		/** Whether the disabled conditions count, as they do in SmartClient. */
+		private final boolean disabledCounts;
+		/** The tab panes and tabs being visited, the innermost last. */
+		private final List<Object> open = new ArrayList<>();
+		/** Whether a condition may stop each tab being selected, by its localised title. */
+		private final Map<String, Boolean> conditional = new HashMap<>();
 
 		/**
 		 * Creates a finder.
@@ -1340,23 +1442,44 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		 * @param module the module; never {@code null}
 		 * @param document the document; never {@code null}
 		 * @param view the view; never {@code null}
-		 * @param tabPath the tab's title or path; never {@code null}
+		 * @param disabledCounts {@code true} if a disabled tab cannot be selected
 		 */
 		TabFinder(@Nonnull CustomerImpl customer,
 					@Nonnull ModuleImpl module,
 					@Nonnull DocumentImpl document,
 					@Nonnull ViewImpl view,
-					@Nonnull String tabPath) {
+					boolean disabledCounts) {
 			super(customer, module, document, view, UxUi.AGENT_NAME);
-			List<String> titles = new ArrayList<>();
-			for (String title : tabPath.split("::")) {
-				titles.add(title.trim());
-			}
-			path = titles;
+			this.disabledCounts = disabledCounts;
 		}
 
 		/**
-		 * Enters a tab, and notes it if the tabs entered end with the path.
+		 * Enters a tab pane.
+		 *
+		 * @param tabPane the tab pane; never {@code null}
+		 * @param parentVisible not used
+		 * @param parentEnabled not used
+		 */
+		@Override
+		public void visitTabPane(@Nonnull TabPane tabPane, boolean parentVisible, boolean parentEnabled) {
+			open.add(tabPane);
+		}
+
+		/**
+		 * Leaves a tab pane.
+		 *
+		 * @param tabPane the tab pane; never {@code null}
+		 * @param parentVisible not used
+		 * @param parentEnabled not used
+		 */
+		@Override
+		public void visitedTabPane(@Nonnull TabPane tabPane, boolean parentVisible, boolean parentEnabled) {
+			open.remove(open.size() - 1);
+		}
+
+		/**
+		 * Enters a tab, and notes by its localised title whether a condition may stop it being selected; a title some tab
+		 * has with no such condition stays selectable.
 		 *
 		 * @param tab the tab; never {@code null}
 		 * @param parentVisible not used
@@ -1365,18 +1488,13 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		@Override
 		public void visitTab(@Nonnull Tab tab, boolean parentVisible, boolean parentEnabled) {
 			open.add(tab);
-			int offset = open.size() - path.size();
-			if (offset < 0) {
-				return;
+			boolean stoppable = false;
+			for (Object entered : open) {
+				stoppable = stoppable || counts(((Invisible) entered).getInvisibleCondition()) ||
+								(disabledCounts && counts(((Disableable) entered).getDisabledCondition()));
 			}
-			for (int i = 0, l = path.size(); i < l; i++) {
-				Tab entered = open.get(offset + i);
-				String title = path.get(i);
-				if ((! title.equals(entered.getTitle())) && (! title.equals(entered.getLocalisedTitle()))) {
-					return;
-				}
-			}
-			found = true;
+			conditional.merge(Objects.requireNonNullElse(tab.getLocalisedTitle(), tab.getTitle()), Boolean.valueOf(stoppable),
+								(was, is) -> Boolean.valueOf(was.booleanValue() && is.booleanValue()));
 		}
 
 		/**
@@ -1389,6 +1507,16 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		@Override
 		public void visitedTab(@Nonnull Tab tab, boolean parentVisible, boolean parentEnabled) {
 			open.remove(open.size() - 1);
+		}
+
+		/**
+		 * Indicates whether a disabled or invisible condition may hold.
+		 *
+		 * @param condition the condition, or {@code null} for none
+		 * @return {@code true} unless it is none or {@code false}
+		 */
+		private static boolean counts(@Nullable String condition) {
+			return (condition != null) && (! "false".equals(condition));
 		}
 	}
 
@@ -1741,24 +1869,13 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 * Keeps the text a field shows in a variable, trimmed, or the part the step's pattern picks.
 	 *
 	 * @param capture the step; never {@code null}
-	 * @throws IllegalStateException if the field shows no text, or the pattern does not match it
+	 * @throws IllegalStateException if the field shows no text, or the pattern does not match it or finds nothing in it
 	 */
 	@Override
 	public void executeCaptureValue(@Nonnull CaptureValue capture) {
 		String binding = capture.getBinding();
-		String variable = capture.getVariable();
-		List<String> shown = shown(capture, binding);
 		// a combo's or radio's label is what it shows; its position and code follow
-		String text = shown.get(0).trim();
-		if (text.isEmpty()) {
-			throw new IllegalStateException(String.format("[%s] shows no value to keep in {var:%s}", binding, variable));
-		}
-		String pattern = capture.getPattern();
-		String kept = CaptureStep.extract(pattern, text);
-		if (kept == null) {
-			throw new IllegalStateException(String.format("[%s] shows '%s', which the pattern %s does not match", binding, text, pattern));
-		}
-		putVariable(variable, kept.trim());
+		keepCapture(capture, "[" + binding + "]", shown(capture, binding).get(0));
 	}
 
 	/**
@@ -1992,8 +2109,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		if ((! (values instanceof Map<?, ?> cells)) || (! cells.containsKey(column))) {
 			throw new IllegalStateException(String.format("[%s] shows no column [%s] in its %s", binding, column, describeRow(capture)));
 		}
-		Object cell = cells.get(column);
-		keepCapture(capture, "[" + binding + "] column [" + column + "]", (cell == null) ? "" : cell.toString());
+		keepCapture(capture, "[" + binding + "] column [" + column + "]", cells.get(column));
 	}
 
 	/**
@@ -2011,30 +2127,34 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 			throw new NotYetSupportedException(NOT_YET_SUPPORTED + "captureTitle of a list view, whose title the engine does not answer");
 		}
 		Object title = conversation(context, capture).observation().get(TITLE);
-		keepCapture(capture, "The title", (title == null) ? "" : title.toString());
+		keepCapture(capture, "The title", title);
 	}
 
 	/**
-	 * Keeps captured text in the step's variable, trimmed, or the part its pattern picks, as {@code <captureValue/>}
-	 * keeps it.
+	 * Keeps captured text in the step's variable, trimmed, or the part its pattern picks, trimmed, as the browser
+	 * executors keep it: what is kept is never blank, as a blank variable would match anything.
 	 *
 	 * @param capture the step; never {@code null}
-	 * @param what what shows the text, for a failure; never {@code null}
-	 * @param shown the text shown; never {@code null}
-	 * @throws IllegalStateException if the text is empty, or the pattern does not match it
+	 * @param what what shows the text, for a failure, which starts with it; never {@code null}
+	 * @param shown what is shown, as text, or {@code null} for nothing
+	 * @throws IllegalStateException if the text is blank, or the pattern does not match it or finds a blank value in it
 	 */
-	private void keepCapture(@Nonnull CaptureStep capture, @Nonnull String what, @Nonnull String shown) {
+	private void keepCapture(@Nonnull CaptureStep capture, @Nonnull String what, @Nullable Object shown) {
 		String variable = capture.getVariable();
-		String text = shown.trim();
+		String text = (shown == null) ? "" : shown.toString().trim();
 		if (text.isEmpty()) {
-			throw new IllegalStateException(String.format("%s shows no text to keep in {var:%s}", what, variable));
+			throw new IllegalStateException(String.format("%s shows no value to keep in {var:%s}", what, variable));
 		}
 		String pattern = capture.getPattern();
 		String kept = CaptureStep.extract(pattern, text);
 		if (kept == null) {
 			throw new IllegalStateException(String.format("%s shows '%s', which the pattern %s does not match", what, text, pattern));
 		}
-		putVariable(variable, kept.trim());
+		String value = kept.trim();
+		if (value.isEmpty()) {
+			throw new IllegalStateException(String.format("%s shows '%s', in which the pattern %s finds no value to keep in {var:%s}", what, text, pattern, variable));
+		}
+		putVariable(variable, value);
 	}
 
 	/**
@@ -2189,15 +2309,26 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	}
 
 	/**
-	 * Removes the zoomed-in row from its grid, confirming any confirmation it meets or declining it
-	 * ({@code confirm="false"}, see {@link #confirming}), and pops the context if it did.
+	 * Removes the zoomed-in row from its grid, confirming any confirmation it meets (see {@link #confirming}), and pops
+	 * the context if it did. Both browsers always ask before a Remove, so {@code confirm="false"} is the person
+	 * declining: nothing is called, so nothing changes, and the step passes with the declined confirmation recorded,
+	 * with the view's confirmation text for Remove if it has one. This refines the rule that a step that declines when
+	 * nothing asks fails (see {@link #confirming}), for Remove only, as the browsers do ask there.
 	 *
 	 * @param remove the step; never {@code null}
 	 */
 	@Override
 	public void executeRemove(@Nonnull Remove remove) {
 		EngineContext.Conversation conversation = conversation(editContext(remove), remove);
-		AgentAnswer answer = confirming(remove.getConfirm(), conversation, "Remove", REMOVE, conversationArguments(conversation));
+		Boolean confirm = remove.getConfirm();
+		if (Boolean.FALSE.equals(confirm)) {
+			Map<String, Object> action = Observations.entry(conversation.observation(), Observations.ACTIONS, Observations.NAME, "Remove");
+			Object text = (action == null) ? null : action.get(Observations.CONFIRM);
+			holds.add(new EngineStepResult.Hold(HoldKind.VIEW_CONFIRMATION, REMOVE, "Remove",
+												(text == null) ? "the browsers ask before every Remove" : text.toString(), HoldAnswer.DECLINED));
+			return;
+		}
+		AgentAnswer answer = confirming(confirm, conversation, "Remove", REMOVE, conversationArguments(conversation));
 		if ((answer != null) && succeeded(remove, conversation, answer)) {
 			pop();
 		}
@@ -2800,7 +2931,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 *
 	 * @param capture the step; never {@code null}
 	 * @throws IllegalStateException if the list has no such row or column, the cell shows nothing, or the pattern does
-	 * 			not match it
+	 * 			not match it or finds nothing in it
 	 */
 	private void captureListCell(@Nonnull CaptureCell capture) {
 		EngineContext context = context(capture);
@@ -2811,18 +2942,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		if (! ((row.get(Observations.VALUES) instanceof Map<?, ?> values) && values.containsKey(column))) {
 			throw new IllegalStateException(String.format("The list has no column [%s] to keep in {var:%s}", column, variable));
 		}
-		Object value = values.get(column);
-		String text = (value == null) ? "" : value.toString().trim();
-		if (text.isEmpty()) {
-			throw new IllegalStateException(String.format("Column [%s] of the %s shows no value to keep in {var:%s}", column, describeRow(capture), variable));
-		}
-		String pattern = capture.getPattern();
-		String kept = CaptureStep.extract(pattern, text);
-		if (kept == null) {
-			throw new IllegalStateException(String.format("Column [%s] of the %s shows '%s', which the pattern %s does not match",
-															column, describeRow(capture), text, pattern));
-		}
-		putVariable(variable, kept.trim());
+		keepCapture(capture, "Column [" + column + "] of the " + describeRow(capture), values.get(column));
 	}
 
 	/**
@@ -3658,7 +3778,9 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	}
 
 	/**
-	 * Indicates whether a message has a severity: any, for none; for {@code error}, {@code error} or {@code fatal}.
+	 * Indicates whether a message has a severity, as the engine names it: any, for none; for {@code error},
+	 * {@code error} or {@code fatal}; for {@code warning}, {@code warn}, as PrimeFaces maps it; for {@code info},
+	 * {@code info}.
 	 *
 	 * @param message the message; never {@code null}
 	 * @param type the severity, or {@code null} for any
@@ -3669,13 +3791,20 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 			return true;
 		}
 		Object severity = message.get(Observations.SEVERITY);
-		return (type == TestMessage.MessageType.error) ? ERRORS.contains(severity) : type.name().equals(severity);
+		return switch (type) {
+			case error -> ERRORS.contains(severity);
+			case warning -> WARN.equals(severity);
+			case info -> INFO.equals(severity);
+		};
 	}
 
 	/**
 	 * Asserts what the view the engine shows has of a widget, from a fresh observation:
 	 * <ul>
-	 * <li>a binding is visible when the observation shows a field, a grid or a display widget with it, and enabled when
+	 * <li>a binding must be bound by a widget of the {@code agent} view, or the step fails as the browsers fail it
+	 * ({@code is not in the view}); a binding only a kind of widget the observation does not list binds (such as a zoom
+	 * in), or one of a {@code secret} attribute, which the observation never shows (decision 73), is not supported.
+	 * Otherwise it is visible when the observation shows a field, a grid or a display widget with it, and enabled when
 	 * its field is not {@code disabled} (the observation takes in the client-only overrides); a grid's or display
 	 * widget's enabled state is not observed, so asserting it fails as not supported;</li>
 	 * <li>an action, named as a script names it, is visible and enabled when the observation lists it, as it lists only
@@ -3687,18 +3816,23 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 * </ul>
 	 *
 	 * @param test the step; never {@code null}
+	 * @throws MetaDataException if the view has no widget with the binding, or no such tab
 	 */
 	@Override
 	public void executeTestWidget(@Nonnull TestWidget test) {
 		EngineContext context = editContext(test);
 		String tabPath = test.getTabPath();
 		if (tabPath != null) {
-			requireTab(context, tabPath);
+			requireTab(context, tabPath, "testWidget", UxUi.DESKTOP_NAME.equals(getCurrentUxUi()));
 			throw new NotYetSupportedException(NOT_YET_SUPPORTED + "testWidget of a tab's state, as the engine shows every tab's fields at once");
 		}
 		if (isNoneStrategy()) {
 			// as in the browser: under None a check does no work
 			return;
+		}
+		String binding = test.getBinding();
+		if (binding != null) {
+			requireBinding(context, binding);
 		}
 		EngineContext.Conversation conversation = conversation(context, test);
 		Map<String, Object> observation = observed(conversation, call(OBSERVE, conversationArguments(conversation)));
@@ -3707,7 +3841,6 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		}
 		boolean visible = test.isExpectedVisible();
 		Boolean enabled = test.getEnabled();
-		String binding = test.getBinding();
 		if (binding != null) {
 			testBindingWidget(observation, binding, visible, enabled);
 			return;
@@ -3724,6 +3857,228 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		}
 		else {
 			check(! listed, () -> String.format("expected the action %s to be %s but the engine offers it", actionName, visible ? DISABLED : "hidden"));
+		}
+	}
+
+	/**
+	 * Requires a widget of the {@code agent} view of a context to bind a binding, of a kind the observation lists, as
+	 * the browsers require the widget a {@code <testWidget/>} names to be in the view.
+	 *
+	 * @param context the context; never {@code null}
+	 * @param binding the binding; never {@code null}
+	 * @throws MetaDataException if no widget of the view binds it
+	 * @throws NotYetSupportedException if it is a {@code secret} attribute, or only kinds of widget the observation does
+	 * 			not list bind it
+	 */
+	private static void requireBinding(@Nonnull EngineContext context, @Nonnull String binding) {
+		Document document = documentOf(context);
+		BindingFinder finder = new BindingFinder((CustomerImpl) customer(), (ModuleImpl) moduleOf(context), (DocumentImpl) document, editView(context));
+		finder.visit();
+		Boolean listed = finder.bindings.get(binding);
+		if (listed == null) {
+			throw new MetaDataException(String.format("<testWidget /> [%s] is not in the view", binding));
+		}
+		if (isSecret(document, binding)) {
+			throw new NotYetSupportedException(NOT_YET_SUPPORTED + "testWidget of [" + binding + "], a secret attribute, which agents never observe (decision 73)");
+		}
+		if (! listed.booleanValue()) {
+			throw new NotYetSupportedException(NOT_YET_SUPPORTED + "testWidget of [" + binding + "], whose kind of widget the observation does not list");
+		}
+	}
+
+	/**
+	 * Indicates whether a binding of a document names a {@code secret} attribute, which the engine never shows an
+	 * agent.
+	 *
+	 * @param document the document; never {@code null}
+	 * @param binding the binding; never {@code null}
+	 * @return {@code true} if it does; {@code false} if not, or it names no attribute
+	 */
+	private static boolean isSecret(@Nonnull Document document, @Nonnull String binding) {
+		Customer customer = customer();
+		TargetMetaData target;
+		try {
+			target = BindUtil.getMetaDataForBinding(customer, customer.getModule(document.getOwningModuleName()), document, binding);
+		}
+		catch (@SuppressWarnings("unused") MetaDataException e) {
+			return false;
+		}
+		Attribute attribute = target.getAttribute();
+		return (attribute != null) && (attribute.getSensitivity() == Sensitivity.secret);
+	}
+
+	/**
+	 * Finds the bindings a view's widgets bind outside data widgets, as the browser executors register them, with
+	 * whether a widget of a kind the observation lists binds each: an input widget (a field), a data grid or repeater (a
+	 * grid), or a label or progress bar (a display widget).
+	 */
+	private static final class BindingFinder extends NoOpViewVisitor {
+		/** Whether a widget of a kind the observation lists binds each binding, by binding. */
+		private final Map<String, Boolean> bindings = new HashMap<>();
+		/** How many data widgets are being visited. */
+		private int inDataWidgets;
+
+		/**
+		 * Creates a finder.
+		 *
+		 * @param customer the customer; never {@code null}
+		 * @param module the module; never {@code null}
+		 * @param document the document; never {@code null}
+		 * @param view the view; never {@code null}
+		 */
+		BindingFinder(@Nonnull CustomerImpl customer, @Nonnull ModuleImpl module, @Nonnull DocumentImpl document, @Nonnull ViewImpl view) {
+			super(customer, module, document, view, UxUi.AGENT_NAME);
+		}
+
+		/**
+		 * Notes a widget's binding, unless it is in a data widget.
+		 *
+		 * @param binding its binding, or {@code null} for none
+		 * @param listed {@code true} if the observation lists its kind
+		 */
+		private void note(@Nullable String binding, boolean listed) {
+			if ((binding != null) && (inDataWidgets == 0)) {
+				bindings.merge(binding, Boolean.valueOf(listed), (was, is) -> Boolean.valueOf(was.booleanValue() || is.booleanValue()));
+			}
+		}
+
+		/**
+		 * Notes a form item's widget, if it is bound: an input widget, or a default widget (which is one), is listed as a
+		 * field, and a label or progress bar as a display widget.
+		 *
+		 * @param item the item; never {@code null}
+		 * @param parentVisible not used
+		 * @param parentEnabled not used
+		 */
+		@Override
+		public void visitFormItem(@Nonnull FormItem item, boolean parentVisible, boolean parentEnabled) {
+			MetaData widget = item.getWidget();
+			if (widget instanceof Bound bound) {
+				note(bound.getBinding(), (widget instanceof InputWidget) || (widget instanceof DefaultWidget) || (widget instanceof Label) ||
+											(widget instanceof ProgressBar));
+			}
+		}
+
+		/**
+		 * Notes a list membership, listed as a field.
+		 *
+		 * @param membership the widget; never {@code null}
+		 * @param parentVisible not used
+		 * @param parentEnabled not used
+		 */
+		@Override
+		public void visitListMembership(@Nonnull ListMembership membership, boolean parentVisible, boolean parentEnabled) {
+			note(membership.getBinding(), true);
+		}
+
+		/**
+		 * Notes a check membership, listed as a field.
+		 *
+		 * @param membership the widget; never {@code null}
+		 * @param parentVisible not used
+		 * @param parentEnabled not used
+		 */
+		@Override
+		public void visitCheckMembership(@Nonnull CheckMembership membership, boolean parentVisible, boolean parentEnabled) {
+			note(membership.getBinding(), true);
+		}
+
+		/**
+		 * Notes a comparison, listed as a field.
+		 *
+		 * @param comparison the widget; never {@code null}
+		 * @param parentVisible not used
+		 * @param parentEnabled not used
+		 */
+		@Override
+		public void visitComparison(@Nonnull Comparison comparison, boolean parentVisible, boolean parentEnabled) {
+			note(comparison.getBinding(), true);
+		}
+
+		/**
+		 * Notes a label, listed as a display widget when bound.
+		 *
+		 * @param label the widget; never {@code null}
+		 * @param parentVisible not used
+		 * @param parentEnabled not used
+		 */
+		@Override
+		public void visitLabel(@Nonnull Label label, boolean parentVisible, boolean parentEnabled) {
+			note(label.getBinding(), true);
+		}
+
+		/**
+		 * Notes a progress bar, listed as a display widget.
+		 *
+		 * @param progressBar the widget; never {@code null}
+		 * @param parentVisible not used
+		 * @param parentEnabled not used
+		 */
+		@Override
+		public void visitProgressBar(@Nonnull ProgressBar progressBar, boolean parentVisible, boolean parentEnabled) {
+			note(progressBar.getBinding(), true);
+		}
+
+		/**
+		 * Notes a zoom in, which the observation does not list.
+		 *
+		 * @param zoomIn the widget; never {@code null}
+		 * @param parentVisible not used
+		 * @param parentEnabled not used
+		 */
+		@Override
+		public void visitZoomIn(@Nonnull org.skyve.impl.metadata.view.widget.bound.ZoomIn zoomIn, boolean parentVisible, boolean parentEnabled) {
+			note(zoomIn.getBinding(), false);
+		}
+
+		/**
+		 * Notes a data grid, listed as a grid, and enters it.
+		 *
+		 * @param grid the widget; never {@code null}
+		 * @param parentVisible not used
+		 * @param parentEnabled not used
+		 */
+		@Override
+		public void visitDataGrid(@Nonnull DataGrid grid, boolean parentVisible, boolean parentEnabled) {
+			note(grid.getBinding(), true);
+			inDataWidgets++;
+		}
+
+		/**
+		 * Leaves a data grid.
+		 *
+		 * @param grid the widget; never {@code null}
+		 * @param parentVisible not used
+		 * @param parentEnabled not used
+		 */
+		@Override
+		public void visitedDataGrid(@Nonnull DataGrid grid, boolean parentVisible, boolean parentEnabled) {
+			inDataWidgets--;
+		}
+
+		/**
+		 * Notes a data repeater, listed as a grid, and enters it.
+		 *
+		 * @param repeater the widget; never {@code null}
+		 * @param parentVisible not used
+		 * @param parentEnabled not used
+		 */
+		@Override
+		public void visitDataRepeater(@Nonnull DataRepeater repeater, boolean parentVisible, boolean parentEnabled) {
+			note(repeater.getBinding(), true);
+			inDataWidgets++;
+		}
+
+		/**
+		 * Leaves a data repeater.
+		 *
+		 * @param repeater the widget; never {@code null}
+		 * @param parentVisible not used
+		 * @param parentEnabled not used
+		 */
+		@Override
+		public void visitedDataRepeater(@Nonnull DataRepeater repeater, boolean parentVisible, boolean parentEnabled) {
+			inDataWidgets--;
 		}
 	}
 
@@ -3750,8 +4105,9 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 				throw new NotYetSupportedException(NOT_YET_SUPPORTED + "testWidget of a grid's or display widget's enabled state, which the observation does not give");
 			}
 			boolean disabled = Boolean.TRUE.equals(field.get(DISABLED));
-			check(disabled != enabled.booleanValue(),
-					() -> String.format("expected [%s] to be %s but it is %s", binding, enabled.booleanValue() ? "enabled" : DISABLED, disabled ? DISABLED : "enabled"));
+			boolean enabledExpected = enabled.booleanValue();
+			check(disabled != enabledExpected,
+					() -> String.format("expected [%s] to be %s but it is %s", binding, enabledExpected ? "enabled" : DISABLED, disabled ? DISABLED : "enabled"));
 		}
 	}
 
@@ -3798,13 +4154,14 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	/**
 	 * Runs the step's {@link SailCall} in this JVM, as the browser executors do, with this executor as its executor: a
 	 * call that only computes (such as {@code EchoCall}) means the same without a browser. A call that needs the browser
-	 * casts its executor to the browser harness's class, which this is not, and fails as not yet supported. Its result
-	 * is kept in the step's variable, if it names one; an {@link AssertionError} it throws is a failed check, and
-	 * anything else it throws fails the step, as in the browser.
+	 * (an {@link AbstractSailCall}, which refuses any executor but a browser's) is not yet supported. Its result is kept
+	 * in the step's variable, if it names one; an {@link AssertionError} it throws is a failed check, a
+	 * {@link TestAbortedException} skips the test, and anything else it throws fails the step, as in the browser.
 	 *
 	 * @param call the step; never {@code null}
 	 * @throws MetaDataException if the class is missing, is not a {@link SailCall}, or cannot be made
 	 * @throws IllegalStateException if the call throws, or gives no value for the step's variable
+	 * @throws TestAbortedException what the call threw to skip the test
 	 */
 	@Override
 	@SuppressWarnings("java:S1181") // a call's AssertionError is a failed check, as the browser executors take it
@@ -3819,13 +4176,15 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		try {
 			result = handler.call(values, this);
 		}
-		catch (SailFailure e) {
-			// a step the call ran through this executor failed, and said so
+		catch (SailFailure | TestAbortedException e) {
+			// a step the call ran through this executor failed, and said so; or the call skips the test, as in the browser
 			throw e;
 		}
-		catch (ClassCastException e) {
-			// the call cast its executor to the browser harness's: it needs the browser
-			throw new NotYetSupportedException(NOT_YET_SUPPORTED + "call of " + className + ", which needs the browser (" + e.getMessage() + ")");
+		catch (IllegalStateException e) {
+			if (needsBrowser(handler, e)) {
+				throw new NotYetSupportedException(NOT_YET_SUPPORTED + "call of " + className + ", which needs the browser (" + e.getMessage() + ")");
+			}
+			throw new IllegalStateException(String.format("<call className=\"%s\" /> threw %s", className, reason(e)), e);
 		}
 		catch (AssertionError e) {
 			String message = e.getMessage();
@@ -3842,6 +4201,21 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 			}
 			putVariable(variable, result);
 		}
+	}
+
+	/**
+	 * Indicates whether what a call threw is the refusal of an {@link AbstractSailCall} to run without a browser, and
+	 * not a failure of the call itself: thrown by {@link AbstractSailCall} with its message.
+	 *
+	 * @param handler the call; never {@code null}
+	 * @param e what it threw; never {@code null}
+	 * @return {@code true} if the call needs the browser
+	 */
+	private boolean needsBrowser(@Nonnull SailCall handler, @Nonnull IllegalStateException e) {
+		StackTraceElement[] trace = e.getStackTrace();
+		return (handler instanceof AbstractSailCall) &&
+				(trace.length > 0) && AbstractSailCall.class.getName().equals(trace[0].getClassName()) &&
+				(handler.getClass().getSimpleName() + " needs a browser, but runs under " + getClass().getSimpleName()).equals(e.getMessage());
 	}
 
 	/**
