@@ -2077,14 +2077,13 @@ changing what the page shows until the server next answers the view. The agent s
 where it refused them before (`clientOnlyHandler` is gone):
 
 - a handler's client-only actions change the view the agent observes: a field they hide leaves the observation (and
-  is refused to `set` or `get` as `invisible`), one they disable is refused as `disabled`; the observation lists what
-  they changed under `clientOverrides` (`[{"binding": "...", "disabled": true, "invisible": false}]`, each state only
-  when an action set it), and leaves the key out when nothing is changed;
-- they can only take away: a field its own condition hides or disables stays so for the agent when an action shows
-  or enables it, as in PrimeFaces, which ignores the action. `clientOverrides` still says what SmartClient's browser
-  shows, so the agent can tell "shown by the browser, refused by the server", and the field's own change handlers do
-  not run (SmartClient's server refuses a `<server>` handler on a widget its conditions hide, though it takes the
-  value a person types there);
+  is refused to `set` or `get` as `invisible`), one they disable is refused as `disabled`, and one they show or enable
+  can be read and set whatever its own condition, as SmartClient's server sends and takes every client-only action's
+  target; the observation lists what they changed under `clientOverrides`
+  (`[{"binding": "...", "disabled": true, "invisible": false}]`, each state only when an action set it), and leaves
+  the key out when nothing is changed;
+- a `<server>` handler on a widget that only such an action shows is refused `actionNotOffered`, as SmartClient's
+  server refuses it (the view offers no trigger for it);
 - a condition they read is taken as it was at the view's last server answer, not as the record is now, as in the
   browser (a value set since, with no rerender, does not count yet);
 - a toggle flips what the widget shows now, whatever set it;
@@ -2094,8 +2093,7 @@ where it refused them before (`clientOnlyHandler` is gone):
   nothing, this included, until it is answered. A row's Remove from its zoom, a grid's remove, a select or set whose handlers are client-only,
   and a list grid's record opened in the conversation (and its OK, Cancel or delete) leave it;
 - each zoomed-in view keeps its own, and a list whose handlers end in a rerender or server action skips them, as the
-  answer would undo them at once; that server action's agent policy is checked as before, and it runs only from a
-  field the server's conditions show and enable (SmartClient's server refuses one on a widget its conditions hide).
+  answer would undo them at once; that server action's agent policy is checked as before.
 
 SmartClient never runs a data grid's added handlers, and runs a lookup's edited and added handlers only for the zoom
 out's answer to undo; the agent service does the same.

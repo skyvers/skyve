@@ -3,7 +3,6 @@ package org.skyve.impl.web.service.agent;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.AGENT_USER;
@@ -60,8 +59,11 @@ import util.TestDialogs;
  * conditions stood at the view's last server answer; a toggle flips its target's current state; the record of what they
  * did is the frame's own, kept until the view's next server answer, which forgets it (a rerender, an action, a save,
  * an inline grid's add, a select whose handler runs a server action, zooming in and zooming out); a list grid's record
- * opened in the conversation keeps the record below it, and its own across the re-read of the records below; and a
- * list whose server action follows client-only ones is still held for the person, or refused.
+ * opened in the conversation keeps the record below it, and its own across the re-read of the records below; a list
+ * whose server action follows client-only ones is still held for the person, or refused; a field an action shows or
+ * enables over its own condition is read and set, as SmartClient's server takes it, but a {@code <server>} handler on
+ * a widget only an action shows is refused, as SmartClient's server refuses it; and a new frame's actions read its
+ * first answer.
  *
  * <p>Not reached through the agent, as SmartClient does not run them either, or runs them only to be forgotten: a data
  * grid's added handlers (no caller in SmartClient); the list grid's and tree grid's edited and deleted handlers (their
@@ -286,6 +288,43 @@ class AgentClientOnlyH2Test extends AbstractSkyveTest {
 				<row>
 					<item>
 						<checkBox binding="runHuman" triState="false" invisible="notPersisted">
+							<onChangedHandlers>
+								<server action="NoteSelection" />
+							</onChangedHandlers>
+						</checkBox>
+					</item>
+				</row>
+				<row>
+					<item>
+						<spinner binding="selectedCount" enabled="false" />
+					</item>
+				</row>
+			</form>
+			<actions>
+				<defaults />
+				<action className="NoteSelection" displayName="Note Selection" inActionPanel="false" />
+			</actions>
+			""";
+
+	/**
+	 * The agent grid fixture's view: Run Human is disabled while the fixture is not saved and runs a server action when
+	 * changed; Name's change handler enables it while the fixture is not saved.
+	 */
+	private static final String ENABLED_HANDLER_VIEW = """
+			<form>
+				<column />
+				<row>
+					<item>
+						<textField binding="name">
+							<onChangedHandlers>
+								<setDisabled binding="runHuman" disabled="persisted" />
+							</onChangedHandlers>
+						</textField>
+					</item>
+				</row>
+				<row>
+					<item>
+						<checkBox binding="runHuman" triState="false" enabled="persisted">
 							<onChangedHandlers>
 								<server action="NoteSelection" />
 							</onChangedHandlers>
@@ -649,12 +688,12 @@ class AgentClientOnlyH2Test extends AbstractSkyveTest {
 	}
 
 	/**
-	 * A {@code toggleDisabled} or a {@code setDisabled} that enables a field its own condition disables changes what the
-	 * browser shows, which the observation lists, but not what the server takes: the field stays disabled, its set is
-	 * refused and the save stores nothing for it, as SmartClient's server drops the value the person typed.
+	 * A {@code toggleDisabled} or a {@code setDisabled} that enables a field its own condition disables lets the agent
+	 * set it, and the save stores it, as SmartClient's server takes every client-only action's target whatever its own
+	 * condition says ({@code ViewJSONManipulator}).
 	 */
 	@Test
-	void anActionNeverEnablesAFieldItsConditionDisables() {
+	void anActionEnablesAFieldItsConditionDisablesForASet() {
 		ProvidedRepository original = AgentFixtures.spyRepository();
 		try {
 			List<Executable> checks = new ArrayList<>();
@@ -668,12 +707,12 @@ class AgentClientOnlyH2Test extends AbstractSkyveTest {
 	}
 
 	/**
-	 * A {@code toggleVisibility} that shows a field its own condition hides changes what the browser shows, which the
-	 * observation lists, but the field stays out of the observation and its get and set are refused, as SmartClient's
-	 * server never sends or writes it.
+	 * A {@code toggleVisibility} that shows a field its own condition hides puts it in the observation with its value,
+	 * and lets the agent get and set it, as SmartClient's server sends and takes every client-only action's target
+	 * whatever its own condition says ({@code ViewJSONManipulator}).
 	 */
 	@Test
-	void anActionNeverShowsAFieldItsConditionHides() {
+	void anActionShowsAFieldItsConditionHidesForAGetAndASet() {
 		ProvidedRepository original = AgentFixtures.spyRepository();
 		try {
 			AgentFixtures.substituteView(c, KITCHEN_SINK, GRID_FIXTURE, TOGGLE_SHOWN_VIEW);
@@ -683,15 +722,16 @@ class AgentClientOnlyH2Test extends AbstractSkyveTest {
 			fixture.setLockRows(Boolean.TRUE);
 			String bizId = AgentFixtures.commit(fixture).getBizId();
 			Map<String, Object> opened = ok(client.open(AgentConversationClient.open(KITCHEN_SINK, GRID_FIXTURE, bizId)));
+			AgentAnswer before = client.get(c(opened), lockRows);
 			Map<String, Object> shown = ok(client.set(c(opened), AgentGridFixture.namePropertyName, "Shown"));
-			AgentAnswer got = client.get(c(shown), lockRows);
-			AgentAnswer set = client.set(c(shown), lockRows, Boolean.FALSE);
+			Map<String, Object> got = ok(client.get(c(shown), lockRows));
+			Map<String, Object> set = ok(client.set(c(shown), lockRows, Boolean.FALSE));
 			assertAll(() -> assertNull(field(opened, lockRows), "hidden by its condition"),
-						() -> assertEquals(List.of(entry(lockRows, null, Boolean.FALSE)), shown.get(AgentTools.CLIENT_OVERRIDES_KEY),
-											"shown by the browser"),
-						() -> assertNull(field(shown, lockRows), "still hidden from the agent"),
-						() -> assertRefused(got, "invisible"),
-						() -> assertRefused(set, "invisible"));
+						() -> assertRefused(before, "invisible"),
+						() -> assertEquals(List.of(entry(lockRows, null, Boolean.FALSE)), shown.get(AgentTools.CLIENT_OVERRIDES_KEY)),
+						() -> assertEquals(Boolean.TRUE, value(shown, lockRows), "shown, with its value"),
+						() -> assertEquals(Boolean.TRUE, got.get(AgentTools.VALUE_KEY)),
+						() -> assertEquals(Boolean.FALSE, value(set, lockRows), "set"));
 		}
 		finally {
 			ProvidedRepositoryFactory.set(original);
@@ -699,9 +739,10 @@ class AgentClientOnlyH2Test extends AbstractSkyveTest {
 	}
 
 	/**
-	 * A {@code setInvisible} that shows a field its own condition hides does not let the agent run the field's
-	 * {@code <server>} change handler, which SmartClient's server refuses ({@code ActionAvailability}): the set is
-	 * refused, and the action does not run.
+	 * A {@code setInvisible} that shows a field its own condition hides lets the agent see it, but not run its
+	 * {@code <server>} change handler, which SmartClient's server refuses ({@code ActionAvailability} counts a handler
+	 * only on a widget its own conditions show): the set is refused {@code actionNotOffered}, and neither the value nor
+	 * the action's change is kept.
 	 */
 	@Test
 	void aServerHandlerOfAFieldAnActionShowsDoesNotRun() {
@@ -715,12 +756,38 @@ class AgentClientOnlyH2Test extends AbstractSkyveTest {
 			AgentAnswer after = client.set(c(shown), runHuman, Boolean.TRUE);
 			Map<String, Object> last = ok(client.observe(c(shown)));
 			assertAll(() -> assertRefused(before, "invisible"),
-						() -> assertEquals(List.of(entry(runHuman, null, Boolean.FALSE)), shown.get(AgentTools.CLIENT_OVERRIDES_KEY),
-											"shown by the browser"),
-						() -> assertRefused(after, "invisible"),
+						() -> assertEquals(List.of(entry(runHuman, null, Boolean.FALSE)), shown.get(AgentTools.CLIENT_OVERRIDES_KEY)),
+						() -> assertRefused(after, AgentRefusal.ACTION_NOT_OFFERED),
 						() -> assertEquals(List.of(entry(runHuman, null, Boolean.FALSE)), last.get(AgentTools.CLIENT_OVERRIDES_KEY),
 											"no server answer"),
+						() -> assertNull(value(last, runHuman), "the value is not kept"),
 						() -> assertEquals(Integer.valueOf(0), value(last, AgentGridFixture.selectedCountPropertyName), "Note Selection did not run"));
+		}
+		finally {
+			ProvidedRepositoryFactory.set(original);
+		}
+	}
+
+	/**
+	 * A {@code setDisabled} that enables a field its own condition disables, on a widget the server shows, lets the
+	 * agent set it and run its {@code <server>} change handler, as SmartClient's server takes the value and offers the
+	 * handler of a visible widget, enabled or not ({@code ActionAvailability}).
+	 */
+	@Test
+	void aServerHandlerOfAFieldAnActionEnablesRuns() {
+		ProvidedRepository original = AgentFixtures.spyRepository();
+		try {
+			AgentFixtures.substituteView(c, KITCHEN_SINK, GRID_FIXTURE, ENABLED_HANDLER_VIEW);
+			String runHuman = AgentGridFixture.runHumanPropertyName;
+			String conversation = client.conversation(GRID_FIXTURE);
+			AgentAnswer before = client.set(conversation, runHuman, Boolean.TRUE);
+			Map<String, Object> enabled = ok(client.set(conversation, AgentGridFixture.namePropertyName, "Enabled"));
+			Map<String, Object> ran = ok(client.set(c(enabled), runHuman, Boolean.TRUE));
+			assertAll(() -> assertRefused(before, "disabled"),
+						() -> assertEquals(List.of(entry(runHuman, Boolean.FALSE, null)), enabled.get(AgentTools.CLIENT_OVERRIDES_KEY)),
+						() -> assertEquals(Boolean.TRUE, value(ran, runHuman)),
+						() -> assertEquals(Integer.valueOf(1), value(ran, AgentGridFixture.selectedCountPropertyName), "Note Selection ran"),
+						() -> assertNull(ran.get(AgentTools.CLIENT_OVERRIDES_KEY), "its answer forgot the record"));
 		}
 		finally {
 			ProvidedRepositoryFactory.set(original);
@@ -784,8 +851,8 @@ class AgentClientOnlyH2Test extends AbstractSkyveTest {
 	// harness
 
 	/**
-	 * Adds the checks that a view's client-only action enabling Lock Rows, which its own condition disables, leaves it
-	 * disabled for the agent: listed as enabled by the browser, refused to set, and not stored by the save.
+	 * Adds the checks that a view's client-only action enabling Lock Rows, which its own condition disables, enables it
+	 * for the agent: refused before the action, then listed as enabled, set, and stored by the save.
 	 *
 	 * @param checks the checks to add to
 	 * @param view the agent grid fixture's view
@@ -797,17 +864,16 @@ class AgentClientOnlyH2Test extends AbstractSkyveTest {
 		String conversation = client.conversation(GRID_FIXTURE);
 		AgentAnswer before = client.set(conversation, lockRows, Boolean.TRUE);
 		Map<String, Object> enabled = ok(client.set(conversation, AgentGridFixture.namePropertyName, "Enabled " + System.nanoTime()));
-		AgentAnswer set = client.set(c(enabled), lockRows, Boolean.TRUE);
-		Map<String, Object> saved = ok(client.call(AgentTools.SAVE, args(c(enabled))));
+		Map<String, Object> set = ok(client.set(c(enabled), lockRows, Boolean.TRUE));
+		Map<String, Object> saved = ok(client.call(AgentTools.SAVE, args(c(set))));
 		AbstractPersistence persistence = AbstractPersistence.get();
 		persistence.evictAllCached();
 		AgentGridFixture stored = persistence.retrieve(KITCHEN_SINK, GRID_FIXTURE, (String) saved.get(Bean.DOCUMENT_ID));
 		checks.add(() -> assertRefused(before, "disabled"));
-		checks.add(() -> assertEquals(List.of(entry(lockRows, Boolean.FALSE, null)), enabled.get(AgentTools.CLIENT_OVERRIDES_KEY),
-										action + ": enabled by the browser"));
-		checks.add(() -> assertEquals(Boolean.TRUE, field(enabled, lockRows).get(AgentTools.DISABLED_KEY), action + ": still disabled"));
-		checks.add(() -> assertRefused(set, "disabled"));
-		checks.add(() -> assertNotEquals(Boolean.TRUE, Objects.requireNonNull(stored, action).getLockRows(), action + ": not stored"));
+		checks.add(() -> assertEquals(List.of(entry(lockRows, Boolean.FALSE, null)), enabled.get(AgentTools.CLIENT_OVERRIDES_KEY), action));
+		checks.add(() -> assertEquals(Boolean.FALSE, field(enabled, lockRows).get(AgentTools.DISABLED_KEY), action + ": enabled"));
+		checks.add(() -> assertEquals(Boolean.TRUE, value(set, lockRows), action + ": set"));
+		checks.add(() -> assertEquals(Boolean.TRUE, Objects.requireNonNull(stored, action).getLockRows(), action + ": stored"));
 	}
 
 	/**

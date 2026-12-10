@@ -22,6 +22,7 @@ import org.skyve.domain.Bean;
 import org.skyve.domain.HierarchicalBean;
 import org.skyve.domain.PersistentBean;
 import org.skyve.domain.app.AppConstants;
+import org.skyve.domain.messages.ActionUnavailableException;
 import org.skyve.domain.messages.Message;
 import org.skyve.domain.messages.NoResultsException;
 import org.skyve.domain.messages.OptimisticLockException;
@@ -724,7 +725,9 @@ final class ConversationEngine {
 	 * @param bean the bean the handlers run against, the current frame's; must not be {@code null}
 	 * @param actions the event actions; must not be {@code null}
 	 * @return the bean afterwards, which a server action can replace; never {@code null}
-	 * @throws AgentRefusal as {@link PolicyGate#checkPolicy} refuses an action as it runs
+	 * @throws AgentRefusal as {@link PolicyGate#checkPolicy} refuses an action as it runs, or
+	 * 			{@value AgentRefusal#ACTION_NOT_OFFERED} for a server action SmartClient's server would refuse
+	 * 			({@link #checkOffered})
 	 * @throws Exception if application code fails
 	 */
 	private @Nonnull Bean runHandlers(@Nonnull String binding,
@@ -750,6 +753,7 @@ final class ConversationEngine {
 				// checked again on the document in hand: an earlier action can have put another document's bean in
 				// place, whose action of this name is another class
 				gate.checkPolicy(resultDocument, result, className, viewAction);
+				checkOffered(document, view, bean, className);
 				audit(className);
 				result = runAction(resultDocument, result, className);
 				// the action can replace the bean, so the handlers that follow work on its document, which the user
@@ -769,6 +773,30 @@ final class ConversationEngine {
 			answered(result);
 		}
 		return result;
+	}
+
+	/**
+	 * Refuses a handler's server action that SmartClient's server would refuse ({@link ActionAvailability#check}, as
+	 * {@code SmartClientEditServlet} checks each custom action a request names): one whose only trigger is the handler
+	 * of a widget that the server's own conditions hide, and that a client-only event action shows. Checked only while
+	 * the current view's client-only record is not empty: otherwise the guard took every widget's state from the
+	 * server's conditions, so a handler that runs is on a widget the server shows, which offers its action.
+	 *
+	 * @param document the document of the view whose widget's handlers hold the action; must not be {@code null}
+	 * @param view that view; must not be {@code null}
+	 * @param bean the bean the handlers run against; must not be {@code null}
+	 * @param className the action's class name; must not be {@code null}
+	 * @throws AgentRefusal {@value AgentRefusal#ACTION_NOT_OFFERED} if the view offers no reachable trigger for it
+	 */
+	private void checkOffered(@Nonnull Document document, @Nonnull View view, @Nonnull Bean bean, @Nonnull String className) {
+		if (! frames.overrides().isEmpty()) {
+			try {
+				ActionAvailability.check(user, document, view, UxUi.AGENT_NAME, bean, className);
+			}
+			catch (@SuppressWarnings("unused") ActionUnavailableException e) {
+				throw new AgentRefusal(AgentRefusal.ACTION_NOT_OFFERED, className + " is not offered by the view");
+			}
+		}
 	}
 
 	/**
@@ -3447,10 +3475,8 @@ final class ConversationEngine {
 	 * disabled; a combo or radio group's options (at most {@value #MAX_OPTIONS}, with {@code optionsTruncated} beyond);
 	 * and a lookup's query or model and the description it shows for its value. A field bound to a {@code secret} attribute is left out.
 	 *
-	 * <p>A field's visibility and {@code disabled} follow the server's conditions, narrowed by what SmartClient's
-	 * client-only event actions hid or disabled on the view since its last server answer; those actions never show or
-	 * enable a field its conditions refuse (see {@link ViewGuard}). {@value AgentTools#CLIENT_OVERRIDES_KEY} lists what
-	 * they changed, as a person's SmartClient browser shows it, when there is any.
+	 * <p>A field's visibility and {@code disabled} take in what SmartClient's client-only event actions changed on the view
+	 * since its last server answer, which {@value AgentTools#CLIENT_OVERRIDES_KEY} lists when there is any.
 	 *
 	 * <p>{@code created} is {@link Bean#isCreated()}: true for any bean made through {@code newInstance}, saved or not,
 	 * which is what selects the edit view rather than the create view; {@code persisted} tells a saved bean from a new

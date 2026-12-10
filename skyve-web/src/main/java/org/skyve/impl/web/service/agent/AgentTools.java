@@ -222,9 +222,7 @@ final class AgentTools {
 	/**
 	 * The observation field {@value}: what SmartClient's client-only event actions ({@code setDisabled},
 	 * {@code setInvisible}, {@code toggleDisabled}, {@code toggleVisibility}) changed on the view since its last server
-	 * answer, by binding; absent when they changed nothing. It is what a person's SmartClient browser shows; the fields
-	 * show what the server's conditions allow, which an action can narrow but never widen, so a binding listed as shown
-	 * or enabled here can still be missing from the fields or disabled there.
+	 * answer, by binding; absent when they changed nothing. The fields already show the result.
 	 */
 	static final String CLIENT_OVERRIDES_KEY = "clientOverrides";
 	/**

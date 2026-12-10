@@ -807,12 +807,12 @@ class ViewGuardTest {
 	}
 
 	/**
-	 * A forced hidden or disabled state hides or disables the field whatever its own condition says, but a forced shown
-	 * or enabled state never widens its own condition or an enclosing container's, though the record still says shown and
-	 * enabled; a binding with no forced state, or a guard with no record, follows its conditions.
+	 * A forced state stands in for the field's own condition in both directions, as SmartClient's server takes and sends
+	 * every client-only action's target, and an enclosing container still hides or disables it; a binding with no forced
+	 * state, or a guard with no record, follows its conditions.
 	 */
 	@Test
-	void aForcedStateOnlyNarrowsTheFieldsOwnCondition() {
+	void aForcedStateStandsInForTheFieldsOwnCondition() {
 		ClientFixture fixture = clientFixture();
 		ViewImpl view = fixture.view();
 		ClientOverrides overrides = new ClientOverrides();
@@ -827,18 +827,13 @@ class ViewGuardTest {
 		Field revealed = Objects.requireNonNull(guard(view, Set.of("targetDisabled", "targetHidden"), revealing).getField("target"));
 		Field inHiddenForm = Objects.requireNonNull(guard(view, Set.of("targetDisabled", "targetHidden", "formHidden", "formDisabled"), revealing).getField("target"));
 		Field unforced = Objects.requireNonNull(guard(view, Set.of("targetDisabled"), overrides).getField("trigger"));
-		Field shownByItsCondition = Objects.requireNonNull(guard(view, Set.of(), revealing).getField("target"));
 		Field noRecord = Objects.requireNonNull(guard(view, Set.of("targetDisabled", "targetHidden"), null).getField("target"));
 		assertAll(() -> assertFalse(forced.isVisible(), "forced hidden"),
 					() -> assertFalse(forced.isEnabled(), "forced disabled"),
 					() -> assertEquals(Refusal.INVISIBLE, forced.refuseSet(false)),
-					() -> assertFalse(revealed.isVisible(), "forced shown, but its condition hides it"),
-					() -> assertFalse(revealed.isEnabled(), "forced enabled, but its condition disables it"),
-					() -> assertEquals(Refusal.INVISIBLE, revealed.refuseSet(false)),
-					() -> assertEquals(Boolean.FALSE, revealing.getInvisible("target"), "the record still says shown"),
-					() -> assertEquals(Boolean.FALSE, revealing.getDisabled("target"), "the record still says enabled"),
-					() -> assertTrue(shownByItsCondition.isVisible(), "forced shown and its condition shows it"),
-					() -> assertTrue(shownByItsCondition.isEnabled(), "forced enabled and its condition enables it"),
+					() -> assertTrue(revealed.isVisible(), "forced shown over its condition"),
+					() -> assertTrue(revealed.isEnabled(), "forced enabled over its condition"),
+					() -> assertNull(revealed.refuseSet(false), "set over its condition"),
 					() -> assertFalse(inHiddenForm.isVisible(), "its form still hides it"),
 					() -> assertFalse(inHiddenForm.isEnabled(), "its form still disables it"),
 					() -> assertTrue(unforced.isVisible()),

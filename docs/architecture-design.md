@@ -1285,11 +1285,11 @@ flowchart LR
   set or got, and `admin.AgentToken` cannot be opened. A handler's client-only event actions (`setDisabled`,
   `setInvisible`, `toggleDisabled`, `toggleVisibility`) are emulated as SmartClient runs them: each frame keeps a
   record (`ViewGuard.ClientOverrides`) of the states they forced, whose conditions are read from a snapshot of the bean
-  taken at the view's last server answer; the observation lists it as `clientOverrides`, what a person's browser
-  shows, and the guard refuses a field it hides or disables. A forced state only narrows: a field shown or enabled
-  over its own condition stays refused, as in PrimeFaces (which ignores those actions) and as `ActionAvailability`
-  refuses a server event action on a widget its conditions hide, so no handler of such a field runs (SmartClient's
-  `ViewJSONManipulator` is laxer: it takes a posted value for any client-only action's target). Every server answer to the view (a rerender or server event action, an action, a save, an
+  taken at the view's last server answer; the observation lists it as `clientOverrides`, and the guard refuses a field
+  it hides or disables and lets the agent read and set one it shows or enables, whatever the field's own condition,
+  as SmartClient's server (`ViewJSONManipulator`) sends and takes every client-only action's target. A server event
+  action on a widget that only such an action shows is refused `actionNotOffered`, as SmartClient's server refuses it
+  (`ActionAvailability.check`, made while the record is not empty). Every server answer to the view (a rerender or server event action, an action, a save, an
   inline add, a zoom in from it or a zoom out back to it) clears the record and retakes the snapshot
   (`ConversationEngine.answered`), and a handler list ending in a rerender or server action skips its client-only
   actions. A `listMembership` or `checkMembership` is set by `members` (bizIds, each a member or one of the domain's
