@@ -2,6 +2,7 @@ package org.skyve.impl.web.service.smartclient;
 
 import java.io.IOException;
 import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.lang.reflect.InvocationTargetException;
 import java.nio.charset.StandardCharsets;
 import java.security.Principal;
@@ -38,6 +39,7 @@ import org.skyve.domain.messages.ValidationException;
 import org.skyve.domain.types.converters.Converter;
 import org.skyve.impl.bind.BindUtil;
 import org.skyve.impl.cache.StateUtil;
+import org.skyve.impl.cache.StateUtil.CachedConversation;
 import org.skyve.impl.domain.AbstractPersistentBean;
 import org.skyve.impl.metadata.model.document.field.ConvertibleField;
 import org.skyve.impl.metadata.model.document.field.Enumeration;
@@ -167,12 +169,18 @@ public class SmartClientListServlet extends HttpServlet {
 			}
 			Operation operation = Operation.valueOf(operationType);
 			AbstractPersistence persistence = null;
+			// An update or remove writes its answer here; it is sent once the conversation it changed (if any) is kept
+			StringWriter answer = new StringWriter();
 
-			try {
+			try (PrintWriter answerWriter = new PrintWriter(answer)) {
 				try {
 					// use the view's conversation if it was sent down from the client
 					String webId = OWASP.sanitise(Sanitisation.text, Util.processStringValue(request.getParameter(AbstractWebContext.CONTEXT_NAME)));
-					AbstractWebContext webContext = StateUtil.getCachedConversation(webId, request);
+					CachedConversation cachedConversation = StateUtil.readCachedConversation(webId, request);
+					AbstractWebContext webContext = (cachedConversation == null) ? null : cachedConversation.getWebContext();
+					// The view's conversation is changed only by an update or remove in it (rows edited in its persistence).
+					// Any other list request leaves the cached conversation as it is, as another request may have changed it since.
+					CachedConversation changedConversation = null;
 					if ((webContext != null) &&
 							(request.getParameter(AbstractWebContext.CONTINUE_CONVERSATION) != null)) {
 						LOGGER.info("USE VIEW CONVERSATION!!!!");
@@ -181,6 +189,9 @@ public class SmartClientListServlet extends HttpServlet {
 							throw new IllegalStateException("Cached conversation " + webId + " has no persistence");
 						}
 						persistence.setForThread();
+						if (Operation.update.equals(operation) || Operation.remove.equals(operation)) {
+							changedConversation = cachedConversation;
+						}
 					}
 					
 					// if no conversation to use, start a new one
@@ -379,13 +390,13 @@ public class SmartClientListServlet extends HttpServlet {
 								if (tagId == null) {
 									throw new ServletException("No _tagId in the request to tag with.");
 								}
-								tag(user, customer, module, model, tagId, parameters, pw);
+								tag(user, customer, module, model, tagId, parameters, answerWriter);
 							}
 							else if ("UNTAG".equals(bizTagged)) {
 								if (tagId == null) {
 									throw new ServletException("No _tagId in the request to untag with.");
 								}
-								untag(user, customer, module, model, tagId, parameters, pw);
+								untag(user, customer, module, model, tagId, parameters, answerWriter);
 							}
 							else if (bizFlagComment != null) {
 								// kept as the sanitiser's HTML: the grid shows it as markup (its hover) and the flag dialog edits it as rich text
@@ -403,7 +414,7 @@ public class SmartClientListServlet extends HttpServlet {
 								}
 	
 								flag(request,
-										pw,
+										answerWriter,
 										persistence,
 										user,
 										customer,
@@ -423,7 +434,7 @@ public class SmartClientListServlet extends HttpServlet {
 										isRowTagged(request),
 										parameters,
 										persistence,
-										pw);
+										answerWriter);
 							}
 							break;
 						case remove:
@@ -433,15 +444,16 @@ public class SmartClientListServlet extends HttpServlet {
 								throw new SecurityException("delete this data", user.getName());
 							}
 	
-							remove(model, parameters, pw);
+							remove(model, parameters, answerWriter);
 							break;
 						default:
 					}
 
-					// serialise and cache conversation, if applicable
-					if (webContext != null) {
-						StateUtil.commitAndCacheConversation(webContext);
+					// serialise and cache the conversation the request changed, then send the answer
+					if (changedConversation != null) {
+						StateUtil.commitAndCacheConversation(changedConversation);
 					}
+					pw.append(answer.getBuffer());
 					
 					Monitoring.measure(key);
 				}
