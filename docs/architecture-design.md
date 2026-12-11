@@ -1522,8 +1522,8 @@ flowchart LR
   the confirms and holds the validator's scan finds and, for a task that does not validate, its problems under
   `invalid`. An input or output bound to a `secret` or view-only attribute is drawn empty, and a related document the
   user cannot open is not named. The `x-skyve` keyword is Skyve's own, so a client that compiles these schemas with
-  Ajv's strict mode must register it (`addKeyword('x-skyve')`) or compile them non-strict; the MCP SDKs, the Inspector
-  and Claude Code take them as they are. One check (`AgentTasks.check`) runs before a run, before each `call` (once per callee
+  Ajv's strict mode must register it (`addKeyword('x-skyve')`) or compile them non-strict; the TypeScript MCP SDK
+  (2.x and 1.x), the Inspector and Claude Code take them as they are. One check (`AgentTasks.check`) runs before a run, before each `call` (once per callee
   in a run) and in `describeTask`: a task file the repository cannot read is a `load` problem (the catalogue lists it
   as an `UnreadableTask`, so one bad file never hides its module's other tasks); else the validator's problems; else
   the scan with Java actions' policies read (`TaskValidator.scan(..., true)`), whose effect must not exceed the declared

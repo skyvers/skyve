@@ -440,9 +440,46 @@ The detail is in that plan, under the same P numbers.
 130. **(P23) A restricted expression mode for all expressions from data or user entry**, built on `cockpit` ahead of 3a
      (stream `safe-el`); metadata files keep full EL.
 
+### Decisions confirmed by Mike (12 December 2026, phase 3a)
+
+Sub-phase 3a's questions (FOR-MIKE-3a 1 to 7), answered by Mike during its phase gate:
+
+131. **A decimal literal in a task expression is refused** (`0.1` is a binary double in EL); the reason points to
+     `Decimal2('0.1')` or whole-number arithmetic.
+132. **`newDecimal2/5/10` stay refused in task expressions**; `Decimal2(...)` covers the need.
+133. **`==` and `!=` on decimals compare scale**, as EL's `equals` does; documented and pinned, to be revisited before
+     3b lets agent users write tasks.
+134. **A task expression whose result is a `Double` is refused**, at validation and at run.
+135. **Every failed run lists what it already saved** (`saved`, in commit order), so that an agent does not repeat it.
+136. **`agent.task.maxStatements`** (10,000) bounds the statements one run executes, so that a loop with no engine call
+     still ends.
+137. **A binary fraction part way through an expression is caught by a scale check for 3a** (a `Double`, a `Float`, or a
+     `BigDecimal` with more than 10 places); the complete check comes from the gated EL run below.
+
+The gated EL run (Mike, 12 December, from the discussion of 137; it runs after 3a and before 3b):
+
+138. **A gate in front of EL, not a new language**: Skyve's own tokenizer, parser and metadata-driven typer accept a
+     strict subset of EL and hand what they accept to EL, which still evaluates it, so an accepted expression means
+     what it means in EL everywhere. Rejected: changing EL's meaning, JavaScript, and a compile dependency on one EL
+     implementation's parser.
+139. **Refuse, don't redefine**: where EL would give a wrong answer the gate refuses with a message saying how to write
+     it; new behaviour comes only as functions that exist in full EL too.
+140. **Scope**: agent task expressions and every user-entered `{el:}` and `{rtel:}` (`{rtel:}` typed as `{el:}` there);
+     metadata keeps full EL, and **the typer runs over metadata expressions in `generateDomain` as warnings in the
+     first build**.
+141. **Skyve `Decimal` values reach EL as `BigDecimal` everywhere**, metadata included (today EL computes them as `Long`
+     and truncates).
+142. **The temporal and spatial methods are exposed** through the gate's allow-list: `toLocalDate`, before and after and
+     the like on temporal values, and the spatial relations (touches and the rest) on geometry.
+
 ### Open decisions
 
-None. The statement table's exact names are settled in the phase 3 plan, within decision 44. That plan,
+- **FOR-MIKE-3a 8, `x-skyve` inside a task's input schema.** A client that compiles `describeTask`'s schemas with a
+  bare strict Ajv refuses the keyword; the Inspector `--strict`, both SDKs and Claude Code accept it. 3a carries on
+  with (a), keeping it and documenting the keyword, and revisits moving it beside the schema if a 3b or 3c client
+  compiles task schemas.
+
+The statement table's exact names are settled in the phase 3 plan, within decision 44. That plan,
 [plan_agent_mcp_3.md](plan_agent_mcp_3.md), proposes them with P1 to P23, all answered by Mike on 11 December and
 recorded above as decisions 108 to 130.
 
@@ -907,7 +944,8 @@ the agent track's phases 0 to 2 need nothing from Flows, so they run side by sid
 | Beside 0 | 1a | Read-only track (decision 17): service layer, MCP transport, token authentication for an agent acting for a user, the agent role, discover and query tools, the audit columns (decision 25) with "acted for" filled | Nothing | Medium |
 | | 1b | Engine contracts and the conversation tools over the 1a layer, from the spike's answers | 0, 1a | Medium |
 | | 2 | Full operation coverage: grids, zoom, lookups, content, questions; the `agent` UX/UI; browserless SAIL executor | 1b | Large |
-| | 3 | Task metadata: XSD, loading from files and the database, validation, runner, preview and commit, the task catalogue, saving a session as a task; behaviour `forEach` | 2 | Medium to large |
+| | 3 | Task metadata: XSD, loading from files and the database, validation, runner, preview and commit, the task catalogue, saving a session as a task; behaviour `forEach` | 2 | Medium to large; three sub-phases (decision 108): 3a done, see Phase 3a results |
+| Between 3a and 3b | EL gate | A checking tokenizer, parser and metadata-driven typer in front of EL for agent task expressions and user-entered `{el:}`/`{rtel:}`, warnings over metadata expressions in `generateDomain`, Skyve decimals as `BigDecimal` in EL, an allow-list of pure temporal, spatial, string and enum methods (decisions 138 to 142). Its own plan, from the draft written during 3a's phase gate | 3a | Medium (about 700 to 1,000 main lines) |
 | After 3 | F2 | Flows condensed and reshaped: the process and behaviour model as Skyve metadata with two stores; process identity and role grants; the four-point validator; hold or skip; parking; versions | F1, 3 | Large |
 | | F3 | An agent as the actor of an activity; the inbox as a tool; an activity implemented by a task; the generic UI that lets a person run a task | F2, 1, 3 | Medium to large |
 | Later | 4 | Ontology: generated baseline, overlay XML, exposure as resources | 3 | Medium |
@@ -1448,6 +1486,44 @@ FOR-MIKE-2c 11 to 16 are decisions 102 to 107 (see the decisions above); 102 was
 (stream 2c-tabs). Phase 3 (task metadata) is next, with its own plan:
 [plan_agent_mcp_3.md](plan_agent_mcp_3.md) (P1 to P23 answered).
 
+### Phase 3a results
+
+Sub-phase 3a ("The language and file tasks") was built on branch `agent-3` on 11 and 12 December 2026, to
+[plan_agent_mcp_3.md](plan_agent_mcp_3.md), whose "3a AI validation results" give the evidence. Every item of its 3a
+acceptance checklist is met, two with their wording corrected to what was decided (the stored save moved to 3b; a
+hidden field refused `invisible`, a binding on no widget a validation problem), and the programme item on
+`generateDomain` is ticked for task and behaviour action files.
+
+What exists now:
+- **Task files** in `modules/<module>/tasks/<Name>.xml` (and customer overrides), `task.xsd` in both schema copies, the
+  JAXB model, the repository path through every repository with default task methods, and `StatementHost` shared by
+  task and behaviour statements; **behaviour `forEach`** with its `max`.
+- **The restricted task expressions**: inputs, variables and the view's fields as `bean`, no methods, classes,
+  lambdas, `;`, `user` or `stash`; decimal literals and `Double` results refused; a binary fraction part way through an
+  expression caught by a scale check (decision 137).
+- **The validator in `generateDomain`**: every task and behaviour action file of every module, with every problem
+  listed; a task is held to the agent view and to the runner's own reading of literals.
+- **The runner** for straight-through runs (every statement but the waits), `call`, `fail`, `onFailure`, Java tasks
+  through `TaskContext.call`, the budget settings under `agent.task` (seven, `maxStatements` included), and `saved` on
+  every answer. A called task never sees its caller's records.
+- **`searchTasks`, `describeTask` and `runTask`** (26 tools for a `write` token), `describeSystem`'s `tasks`, and
+  `x-skyve` in `describeTask`'s schemas.
+- **`ADM_Audit.taskRun`** on every write of a task run.
+- Kitchen-sink fixture tasks and the claim task on `kitchensink.AgentFixture`.
+
+Gate: the final code (6a02b35be9) passed the whole suite (27,402 tests; two timing tests made robust to load), 0 new
+ECJ problems, no Sonar issue on changed lines beyond three INFO notes, 4,345 of 4,390 changed lines covered with the
+rest justified; every refusal red on the final tree; the browser SAIL suites green; and a real-client run with writes
+in which Claude Code made a claim from a plain-words prompt in three calls. Three fix rounds after the phase-gate
+reviews, each closed by an Opus re-check, fixed among others a called task's cleanup acting on its caller's record.
+
+Not verified: a run that really reaches `maxSeconds` (shown with a past deadline), `x-skyve` in a `tools/list` schema
+(3c), the audit of an `answer`-resumed request or a commit after a preview (3b), and the `taskRun` column's DDL on
+PostgreSQL, SQL Server and MySQL (generated, run on H2 only).
+
+FOR-MIKE-3a 1 to 7 are decisions 131 to 137; FOR-MIKE-3a 8 is open (see Open decisions). **Next: the EL gate run**
+(decisions 138 to 142), with its own plan, then 3b.
+
 ### Later phases
 
 Each gets its own plan. Notes for them:
@@ -1503,7 +1579,10 @@ Programme (each phase's plan refines these):
 
 - [ ] An agent with a user's token can do nothing that user cannot do in the UI.
 - [ ] Every write records whose permissions were used, who or what triggered it, and through what it ran.
-- [ ] Task, process and ontology files that reference a missing document, binding or action fail `generateDomain`.
+- [x] Task, process and ontology files that reference a missing document, binding or action fail `generateDomain`.
+  *Scope (3a): task files and behaviour action files, in every module and customer override, on every
+  `generateDomain` (`DomainGenerator.validate`), with every problem listed. Process files arrive with F2 and ontology
+  files with phase 4; each must add its own validation to keep this tick true.*
 - [x] The same SAIL script gives the same saved data through the browser and through the engine.
   *Scope (FOR-MIKE-2c 12): layer 1 runs the whole kitchen-sink suite, the converters scripts and admin members 02, 03, 08
   and 11 through the engine, each against a named table of known differences; the converters and kitchen-sink scripts pass

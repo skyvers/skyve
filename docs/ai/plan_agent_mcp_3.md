@@ -384,10 +384,15 @@ key (a saved task's key can reach about 300), the key cut to fit, and the run id
 
 - (a) **`skyve.json` settings** under `agent.task`: `maxSteps` 500 (engine calls), `maxIterations` 200 (per task
   loop; a behaviour `forEach` keeps its own `max`, default 1,000, because it runs Bizlet-side with no engine call per
-  element), `maxSeconds` 60, `maxDepth` 5 (nested `call`), `maxOpenConversations` 10 per key across runs (P8), and
+  element), `maxSeconds` 45, `maxDepth` 5 (nested `call`), `maxOpenConversations` 10 per key across runs (P8), and
   `stepsPerMinute` 3,000 per user, counted on the rate limit's `FixedWindowCounter`, because one counted `runTask`
   request can make 500 engine calls (review minor 22); a value below 1 fails startup, as decision 101 does. The
   defaults are checked against a real client's request timeout in 3a (facts to settle).
+  *As built in 3a:* `maxSeconds` is 45, not 60, so that a run is answered before an MCP client's 60-second `tools/call`
+  timeout. A seventh setting, `maxStatements` (10,000), bounds the statements one run executes, its callees and every
+  `forEach` iteration included, so that a loop that makes no engine call still ends (FOR-MIKE-3a 6).
+  `maxOpenConversations` is at most 20 (a token keeps at most 20 open) and is checked before each `new`, `open`,
+  `add` and `zoomIn`; the per-key caps across runs are 3b's (P8).
 - (b) Constants.
 - *Recommended: (a).*
 
@@ -724,7 +729,7 @@ moved to) and its current frame.
 | `find` | `binding`, `search`, `variable` (a lookup); or `document`/`query`, `variable` with `<where column op expression/>` children (a list) | `find`, or `query` (only a model or query the user's menu offers, decisions 95 and FOR-MIKE-2c 16) | Exactly one row sets the variable to its bizId; none fails `noMatch`; 2 to 20 ask with the candidates' descriptions as labels (3b; in 3a, `ambiguous`); more fails `tooMany` (P12), each inside `taskFailed` |
 | `action` | `name`, `confirmed?` (files only) | `action` | |
 | `if` | `condition`; `then`, `else` | none | |
-| `forEach` | one of `input`, `variable`, `binding`; `var`; `max?` | none, or `rows` to snapshot a grid's bizIds | Over a collection input: an item per iteration; over a grid: its rows by bizId, snapshot first |
+| `forEach` | one of `input`, `variable`, `binding`; `var`; `max?` | none, or `rows` to snapshot a grid's bizIds | Over a collection input: an item per iteration; over a grid: its rows by bizId, snapshot first. *As built:* over a grid, `var` is the row's bizId and nothing is made current; the body zooms itself (`zoomIn row="{el:var}"`) |
 | `ask` | `variable`, `title?`, `message`; `<option code label/>` children | none | Waits (3b) |
 | `call` | `task`; `<with input expression/>` children; `variable?` per output by `<result output variable/>` | none | Same caller, new scope, depth `maxDepth` |
 | `fail` | `message` (an expression) | none | New: ends the run with `taskFailed` and the message, running `onFailure`. Needed by the prototype's probes ("open the timesheet if it exists, else stop") |
@@ -737,7 +742,8 @@ Statements not taken: `navigateMenu`, `tabSelect`, `dataEnter` and every other S
 
 - `{el:...}` is evaluated by a restricted EL context (P5, P23): identifiers are the task's inputs, its variables,
   `bean` and the fixed Skyve functions; `bean` is a map of the current frame's visible fields, by binding, walking
-  dotted bindings; values are typed as the wire types decode them (`AgentValues.decode`), decimals as `BigDecimal`. A
+  dotted bindings (*as built:* stock EL does not walk dots in a flat map, so the task mode rewrites `bean.a.b` to
+  `bean['a.b']` before evaluating; facts item 1); values are typed as the wire types decode them (`AgentValues.decode`), decimals as `BigDecimal`. A
   refused form fails at validation with the expression's path, and at run with `taskExpression`. Names `bean`, `user`
   and `stash` are reserved for inputs and variables.
 - **Where the task rules differ from the data mode** (the one list; P5 and facts item 1 refer to it):
@@ -760,7 +766,9 @@ Statements not taken: `navigateMenu`, `tabSelect`, `dataEnter` and every other S
   last observation, never Skyve's `BindingExpressionEvaluator`.
 - The context is built as P5 says: skyve-core's restricted data mode (P23) with the rules listed above, through the seam
   S2 adds in skyve-core. Inputs and variables of a Skyve `Decimal` type are turned into `BigDecimal`
-  before they are defined, because EL treats a `Number` that is not a `BigDecimal` as a double (review minor 7).
+  before they are defined, because EL computes a `Number` that is not a `BigDecimal` as a `Long`, which truncates
+  (`Decimal2` 0.5 + 0.5 gives 0; facts item 2; review minor 7). Decimal literals and `Double` results are refused, and a
+  binary fraction part way through an expression is caught by a scale check (FOR-MIKE-3a 1, 4 and 7).
 - `{USER}`, `{USERID}`, `{USERNAME}`, `{CONTACTID}`, `{DATAGROUPID}`, `{CUSTOMER}`, `{DATE}`, `{TIME}`, `{DATETIME}`,
   `{TIMESTAMP}`, `{i18n:...}`, `{role:...}`: as today. Any other prefix is refused.
 - A literal without braces is a string, or the input's declared type for `default`.
@@ -1039,40 +1047,50 @@ As phase 2, with the lighter-gates rules:
 
 3a:
 
-- [ ] A kitchen-sink task file that names a missing document, a missing binding, a missing action, an unknown role, an
+*Evidence for each item: "3a AI validation results" below and `checklist-evidence.md` in the phase gate's folder.*
+
+- [x] A kitchen-sink task file that names a missing document, a missing binding, a missing action, an unknown role, an
       undeclared input or variable, a refused expression form, an understated effect, both or neither of `steps` and
       `java`, or a `call` cycle fails `generateDomain` with every problem listed; so does an unreferenced one.
-- [ ] A behaviour action file with a missing binding or a broken expression fails `generateDomain` (P6 b).
-- [ ] Each refused expression form (the probe's three expressions, a constructor, a static field, `.stream()`, an
+      *`TaskValidationTreeH2Test`, one fixture per problem, through `DomainGenerator.validate`.*
+- [x] A behaviour action file with a missing binding or a broken expression fails `generateDomain` (P6 b).
+- [x] Each refused expression form (the probe's three expressions, a constructor, a static field, `.stream()`, an
       assignment, a bare class name, any lambda, any `;` outside a string literal, `user`, `stash`) is refused at
       validation and at run with `taskExpression`; each refusal shown red, `'a;b'` still legal, and the self-applying
-      lambda refused before parsing. A stored task's save evaluates only inside the restricted context and never
-      with the full-EL `ExpressionEvaluator.validate`.
-- [ ] A customer's task file overrides the module's for that customer only.
-- [ ] Behaviour `forEach` over a collection sets each element, and `max` fails loudly.
-- [ ] A claim task with `confirm="none"` runs through `runTask` on `kitchensink.AgentFixture`: 22.00 at 10 percent
+      lambda refused before parsing. *The stored task's save, which this item also named, is 3b's: see 3b's list.*
+- [x] A customer's task file overrides the module's for that customer only.
+- [x] Behaviour `forEach` over a collection sets each element, and `max` fails loudly.
+- [x] A claim task with `confirm="none"` runs through `runTask` on `kitchensink.AgentFixture`: 22.00 at 10 percent
       gives 20.00 and 2.00, its `tax` output is 2.00, the record is saved and `Approve` runs. Its audit rows equal those
       of the same steps made by hand through the tools, apart from `taskRun`, which names the task and the run.
-- [ ] A task with `confirm="preview"` or `"human"` answers `unsupported` in 3a; a hold or question met inside a run
+      *`AgentTaskRunnerH2Test.theClaimTasksAuditIsThatOfTheSameStepsByHandApartFromItsRun`, and on a deployed server.*
+- [x] A task with `confirm="preview"` or `"human"` answers `unsupported` in 3a; a hold or question met inside a run
       fails `taskFailed` with no confirmation or question attached, and no transport asks a person.
-- [ ] Every statement runs in a kitchen-sink task: `new`, `open`, `zoomIn`, `zoomOut`, `add`, `remove`, `select`,
+- [x] Every statement runs in a kitchen-sink task: `new`, `open`, `zoomIn`, `zoomOut`, `add`, `remove`, `select`,
       `set` (field, inline cell, content), `get`, both forms of `find`, `action`, `save`, `ok`, `cancel`, `delete` (held
-      in 3a), `if`, `forEach` over an input and over a grid, `call`, `fail`, `onFailure`.
-- [ ] A step the caller may not take is refused inside the run, with no later step run, and `onFailure` cancels: a
-      hidden field (`notOnView`), a disabled one, an action not offered, a lookup value not offered, a document the
-      caller cannot create.
-- [ ] Each budget limit answers `taskLimit`, `stepsPerMinute` included.
-- [ ] `searchTasks` lists only tasks whose role the caller holds and whose first document they can open; `describeTask`
-      of any other answers `notFound`. A `read` token lists `searchTasks` and `describeTask` and is refused `runTask`.
-- [ ] A Java task runs through `TaskContext.call` with the guard applied.
-- [ ] Over MCP, Claude Code headless with only the tools runs the claim task in at most three tool calls (`searchTasks`
-      or `describeSystem`, `describeTask`, `runTask`).
-- [ ] A task with a `find` that matches nothing, or several, fails `taskFailed` with `noMatch` or `ambiguous` inside.
-- [ ] The programme item "Task, process and ontology files that reference a missing document, binding or action fail
+      in 3a), `if`, `forEach` over an input and over a grid, `call`, `fail`, `onFailure`. *`fail` and `onFailure` run
+      in tasks the tests build; the shipped fixtures hold every other statement.*
+- [x] A step the caller may not take is refused inside the run, with no later step run, and `onFailure` cancels: a
+      hidden field, a disabled one, an action not offered, a lookup value not offered, a document the caller cannot
+      create. *As built (D-C): a field a condition hides is refused `invisible` at run; a binding on no widget of the
+      agent view is a validation problem, so `notOnView` reaches a run only from a Java task.*
+- [x] Each budget limit answers `taskLimit`, `stepsPerMinute` included. *`maxStatements` too; `maxSeconds` is shown
+      with a deadline already past, as the harness has no fixed waits.*
+- [x] `searchTasks` lists only tasks whose role the caller holds and whose first document they can open; `describeTask`
+      of any other answers `notFound`. A `read` token lists `searchTasks` and `describeTask` and is refused `runTask`
+      (`notFound`, as the tool is outside its scope).
+- [x] A Java task runs through `TaskContext.call` with the guard applied.
+- [x] Over MCP, Claude Code headless with only the tools runs the claim task in at most three tool calls (`searchTasks`
+      or `describeSystem`, `describeTask`, `runTask`). *One run, from a plain-words prompt: the claim was done at the
+      third call; the model then read it back with two more of its own.*
+- [x] A task with a `find` that matches nothing, or several, fails `taskFailed` with `noMatch` or `ambiguous` inside.
+- [x] The programme item "Task, process and ontology files that reference a missing document, binding or action fail
       `generateDomain`" is ticked for tasks, with the scope stated.
 
 3b:
 
+- [ ] A stored task's save evaluates its expressions only inside the restricted context and never with the full-EL
+      `ExpressionEvaluator.validate` (moved from 3a, which has no stored save).
 - [ ] An `ask` is answered by the agent through `answer` (the run's id, no `c`) and by a person through elicitation,
       who sees the options' labels; the run resumes at the next statement, and no earlier step runs twice (a save before
       the `ask` is saved once). An inner call's id never reaches the caller.
@@ -1142,6 +1160,13 @@ As phase 2, with the lighter-gates rules:
 - **Flows' stored behaviour XML** (F1) runs full EL from a database row until F2 applies the restricted mode (P23).
 - **`AgentService.call` does not check `canUseAgents`** (R2.3). In-process callers (the SAIL executor, the runner)
   build their own principal; F3 decides who may run a task without an agent role.
+- **Found at 3a's phase gate, not caused by 3a** (12 December):
+  - The PrimeFaces converters SAIL script once checked a data table's rows before its column filter had applied
+    (`pf-converters-numbers` step 179, on a machine with a load average near 48). It passed when rerun. The filter
+    step does not wait for the filter to apply.
+  - `StateUtilConcurrencyTest` flaked twice under the same load.
+  - The deployed server logs `BindUtil` "obtaining bean property contact ... deproxy" errors from Quartz workers
+    during the SAIL suites (24 lines).
 
 ## Facts to settle by running
 
@@ -1200,6 +1225,77 @@ corrected if the answer differs.
   (`--mcp-config`), the TypeScript SDK 2.x for elicitation (3b's confirmation and `ask`), the 1.x SDK, and the MCP
   Inspector `--strict`; every token revoked before the server stops, no token in any evidence.
 - 3a and 3c: the browser SAIL kitchen-sink suites stay green.
+
+## 3a AI validation results
+
+Sub-phase 3a ("The language and file tasks") was built on branch `agent-3` on 11 and 12 December 2026, from the 3a base
+984fe919cf, in four streams: S1 the task model and repository path (with `StatementHost` and behaviour `forEach`), S2
+the restricted task expressions, S3 the validator in `generateDomain`, S4 the runner, the catalogue and the three tools
+(with the audit carrier, built as S4b). The final code is 6a02b35be9; the closing commit adds only these documents. The evidence is in
+`~/skyve-sail-work/agent-3/gates/final-3a/` (outside the repository); the item-by-item table is `checklist-evidence.md`.
+
+- **Reviews.** The phase gate ran the Opus correctness review (with probes) and the review-miner rubric, pr-review and
+  code-slop reviews. Three fix rounds followed, each re-checked by Opus until it closed: round 1 (decisions D-A to D-G
+  below, every stream), round 2 (a called task's `onFailure` acted on its caller's record; decimal typing placeholders
+  had no scale), round 3 (Sonar on changed lines). Seven nits are left, each documented.
+- **Full suite** on d13526d08a: 27,402 tests, no failure except two timing tests that a load average near 48 pushed past
+  their limits (`hugeDecimalsAreRefusedPromptly` at 1.04 s of 1 s; `aGridIsPagedToItsEnd` past `maxSeconds` 45 once).
+  Both were made robust to load (S4 D67) and pass. Two other flakes, in `StateUtilConcurrencyTest`, are in code 3a did
+  not touch.
+- **ECJ** 0 new problems against the base; **Sonar** no issue on changed lines except three INFO notes asking for
+  `java.time` in the EL resolvers, which use Skyve's own date types.
+- **Coverage**: 4,345 of 4,390 changed executable lines; the 45 uncovered are defensive branches and waits justified in
+  the streams' decisions (S4 D22 and D55, S1 D41).
+- **Reds on the final tree** (each refusal's check patched out, its test seen to fail; model, expressions and audit
+  on aa28dac1b9, before the refactor-only round 3, the others on the final code): model 25/25, expressions 58/58,
+  validator 82/82, runner 67/67 (and S4's two timing reds, R68 and R69), audit 7/7.
+- **Browser SAIL** on a deployed server: kitchen sink PrimeFaces 8/8 and SmartClient 9/9, the kitchen-sink suite, the
+  scenario and the admin suite green; the converters suite 11 of 12 members, the twelfth (`pf-converters-numbers` step
+  179, a PrimeFaces filter checked before it had applied) passed when rerun. No task-file warning in the server log.
+- **Real clients** (WildFly 41, H2, access control on, writes): 26 tools (2c's 23 plus the three task tools); MCP
+  Inspector `--strict` 0 errors and the same 21 warnings as 2c; the TypeScript SDK 2.x ran MakeClaim (22.00 gives tax
+  2.00, saved and approved, read back), JavaClaim, the refusals (`badRequest`, `typeMismatch` naming the input) and three
+  `taskFailed` shapes; sdk 1.x listed, searched and ran NewAgentFixture; **Claude Code headless made a claim from a
+  plain-words prompt in three calls** (`searchTasks`, `describeTask`, `runTask`), then read it back unprompted (5 calls
+  in all). The task's audit rows and those of the same steps by hand differ only in `taskRun`. Every token was
+  revoked and answered 401, and a scan found none in any evidence.
+
+Facts settled by running:
+
+1. **Expressly and the restricted context.** `1; 2` and `(a -> a + 1)(2)` evaluate under a resolver rule alone, so the
+   lexical check is needed; the self-applying lambda overflows the stack. Stock EL does **not** walk dots in a flat map,
+   so the task mode rewrites `bean.a.b` to `bean['a.b']`; `empty bean.lines` works. Every refused form is refused when
+   typed and when run, each red.
+2. **Decimals.** `BigDecimal` operands keep scale (`0.1 + 0.2` is `0.3`), but EL computes any other `Number` as a `Long`
+   (`Decimal2` 0.5 + 0.5 is 0), so task decimals reach EL as `BigDecimal`. Decimal literals and `Double` results are
+   refused; a binary fraction part way through an expression is caught by a scale check, with the gaps documented and
+   pinned (FOR-MIKE-3a 7 (c): the parse-tree check is decided before 3b lets agents write tasks).
+3. **`generateDomain`'s cost.** `DomainGenerator.validate` over the four skyve-war customers, three cold JVMs each with
+   the task validation off and on, alternated, on the final tree under load: medians 2.07 s off and 2.56 s on (about
+   half a second). A task added with a new document validates on the first generate.
+4. **A 500-step run** takes 0.5 to 0.8 s over the TypeScript SDK and one call in Claude Code; no client came near its
+   60-second `tools/call` timeout. `maxSeconds` is 45 by reasoning (answered before that timeout), not by a run that
+   reached it.
+10. **`x-skyve`.** In 3a it is only in `describeTask`'s answer data, and the Inspector `--strict`, both SDKs and Claude
+    Code accept it. A client compiling the schema with a bare strict Ajv refuses the keyword; the tool description and
+    the architecture document say to register it or compile non-strict (FOR-MIKE-3a 8 (a)). 3c's surfaced tasks put
+    schemas in `tools/list`, where the question is asked again.
+11. **The audit.** Every write of a task run's call carries `ADM_Audit.taskRun` (`<run id> <module>.<Task>`), a later
+    plain call writes null, `ddlSync` adds the column on H2, and an archived line without it reads back null. The
+    `answer`-resumed request and the commit after a preview are 3b's; the PostgreSQL, SQL Server and MySQL DDL is
+    generated and checked as text, not run.
+
+Decisions made at the phase gate (the orchestrator's, from Mike's earlier ones; listed for Mike to overrule):
+- D-A: when a called task returns, the conversations it left open are cancelled, so the caller's record is current again;
+  a called task, its `onFailure` included, never sees its caller's records.
+- D-B: a `cancel` in `onFailure` with no record of the task's own open does nothing.
+- D-C: a binding on no widget of the agent view is a validation problem (a field a condition hides stays a run refusal,
+  `invisible`).
+- D-D: a plain literal that converts is accepted; the validator and the runner share one reader (`TaskLiterals`).
+- D-E: an unreadable task file makes that task, and any task that calls it, invalid; the module's other tasks still
+  work.
+- D-F: the agent log line names the task run.
+- D-G: a binary fraction part way through an expression is refused by the scale check (FOR-MIKE-3a 7).
 
 ## User validation suggestions
 
