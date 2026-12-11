@@ -57,6 +57,20 @@ public interface Customisations {
 	void registerCustomFormatters();
 
 	/**
+	 * Allows, with {@link AllowedMethods#allow(Class, String)}, the methods beyond bean property getters that text
+	 * written by users or agents may call: report templates stored in <code>admin.ReportTemplate</code> rows, and EL
+	 * expressions checked by Skyve's expression gate (<code>{el:...}</code> in data, and agent task inputs).
+	 * Skyve calls this once at startup, after {@link #registerCustomExpressions()}.
+	 *
+	 * <p>Allow only methods that read: such text can call an allowed method with any arguments it can make.
+	 *
+	 * <p>The default allows nothing more.
+	 */
+	default void registerAllowedMethods() {
+		// nothing more is allowed by default
+	}
+
+	/**
 	 * Determine the list grid export formats allowed.
 	 * @return	The array of allowed formats.
 	 */
