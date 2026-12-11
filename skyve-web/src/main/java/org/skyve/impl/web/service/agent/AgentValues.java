@@ -1,17 +1,9 @@
 package org.skyve.impl.web.service.agent;
 
 import java.math.BigDecimal;
-import java.time.DateTimeException;
-import java.time.LocalDate;
-import java.time.LocalDateTime;
-import java.time.LocalTime;
-import java.time.format.DateTimeFormatter;
-import java.time.format.ResolverStyle;
-import java.util.regex.Pattern;
 
 import org.locationtech.jts.geom.Geometry;
 import org.skyve.domain.Bean;
-import org.skyve.domain.messages.ConversionException;
 import org.skyve.domain.types.DateOnly;
 import org.skyve.domain.types.DateTime;
 import org.skyve.domain.types.Decimal;
@@ -22,6 +14,7 @@ import org.skyve.domain.types.Enumeration;
 import org.skyve.domain.types.TimeOnly;
 import org.skyve.domain.types.Timestamp;
 import org.skyve.domain.types.converters.geometry.GeometryConverter;
+import org.skyve.impl.metadata.repository.task.TaskLiterals;
 import org.skyve.metadata.model.Attribute;
 import org.skyve.metadata.model.Attribute.AttributeType;
 
@@ -43,22 +36,14 @@ import jakarta.annotation.Nullable;
  * engine with a list of bizIds). Content and images are not set from JSON: JSON {@code null} clears them, and only the
  * engine's {@code attach} sets one, to the {@link ContentId} of the file it stored.
  *
+ * <p>Text for a decimal, a temporal or a geometry is read by {@link TaskLiterals}, as the task validator reads a task's
+ * literals, so that a literal that validates is one a run accepts.
+ *
  * <p>Threading: thread-safe; stateless.
  */
 public final class AgentValues {
-	/** Plain decimal notation: an optional minus, digits and an optional fraction. */
-	private static final Pattern PLAIN_DECIMAL = Pattern.compile("-?\\d+(\\.\\d+)?");
-	/** Date-times and timestamps on the wire, strictly. */
-	private static final DateTimeFormatter DATE_TIME = DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss")
-																	.withResolverStyle(ResolverStyle.STRICT);
-	/** Dates on the wire, strictly. */
-	private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("uuuu-MM-dd")
-																	.withResolverStyle(ResolverStyle.STRICT);
-	/** Geometries on the wire, as Well-Known Text. */
+	/** Writes geometries on the wire as Well-Known Text ({@link TaskLiterals} reads them). */
 	private static final GeometryConverter GEOMETRY = new GeometryConverter();
-	/** Times on the wire, strictly. */
-	private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm:ss")
-																	.withResolverStyle(ResolverStyle.STRICT);
 
 	/**
 	 * The id of a file the engine's {@code attach} has stored, as the value it sets a content or image field to. JSON
@@ -136,9 +121,8 @@ public final class AgentValues {
 			case longInteger -> (json instanceof Long) ? json : null;
 			case decimal2, decimal5, decimal10 -> decimal(type, json);
 			case bool -> (json instanceof Boolean) ? json : null;
-			case date, dateTime, timestamp, time -> temporal(type, json);
+			case date, dateTime, timestamp, time, geometry -> (json instanceof String text) ? TaskLiterals.decode(type, text) : null;
 			case enumeration -> (json instanceof String code) ? enumeration(attribute.getImplementingType(), code) : null;
-			case geometry -> (json instanceof String wkt) ? geometry(wkt) : null;
 			default -> null;
 		};
 		if (result == null) {
@@ -164,49 +148,21 @@ public final class AgentValues {
 	}
 
 	/**
-	 * Returns the decimal places a decimal type keeps, as its Skyve type keeps them.
-	 *
-	 * @param type the decimal type; must be {@code decimal2}, {@code decimal5} or {@code decimal10}
-	 * @return the scale: 2, 5 or 10
-	 * @throws IllegalArgumentException if the type is not a decimal type
-	 */
-	static int scale(@Nonnull AttributeType type) {
-		return switch (type) {
-			case decimal2 -> Decimal2.ZERO.scale();
-			case decimal5 -> Decimal5.ZERO.scale();
-			case decimal10 -> Decimal10.ZERO.scale();
-			default -> throw new IllegalArgumentException(type + " is not a decimal type");
-		};
-	}
-
-	/**
-	 * Returns the significant digits a decimal type holds, as its Skyve type holds them.
-	 *
-	 * @param type the decimal type; must be {@code decimal2}, {@code decimal5} or {@code decimal10}
-	 * @return the precision: 20, 23 or 28
-	 * @throws IllegalArgumentException if the type is not a decimal type
-	 */
-	private static int precision(@Nonnull AttributeType type) {
-		return switch (type) {
-			case decimal2 -> Decimal2.PRECISION;
-			case decimal5 -> Decimal5.PRECISION;
-			case decimal10 -> Decimal10.PRECISION;
-			default -> throw new IllegalArgumentException(type + " is not a decimal type");
-		};
-	}
-
-	/**
 	 * Reads a decimal of a decimal type exactly, never rounding: from a JSON number or a string in plain decimal
-	 * notation, with no more decimal places than the type keeps ({@link #scale(AttributeType)}) and no more significant
-	 * digits than it holds. A number with an exponent that leaves a negative scale is refused before it is expanded.
+	 * notation, with no more decimal places than the type keeps ({@link TaskLiterals#scale(AttributeType)}) and no more
+	 * significant digits than it holds; a string as the task validator reads a literal ({@link TaskLiterals}). A number
+	 * with an exponent that leaves a negative scale is refused before it is expanded.
 	 *
 	 * @param type the decimal type; must be {@code decimal2}, {@code decimal5} or {@code decimal10}
 	 * @param json the JSON value; must not be {@code null}
 	 * @return the decimal, or {@code null} if the value is not such a decimal
 	 */
-	private static @Nullable Decimal decimal(@Nonnull AttributeType type, @Nonnull Object json) {
+	private static @Nullable Object decimal(@Nonnull AttributeType type, @Nonnull Object json) {
+		if (json instanceof String text) {
+			return TaskLiterals.decode(type, text);
+		}
 		BigDecimal value = bigDecimal(json);
-		return ((value != null) && fits(value, scale(type), precision(type))) ? decimal(type, value) : null;
+		return ((value != null) && TaskLiterals.fits(value, type)) ? decimal(type, value) : null;
 	}
 
 	/**
@@ -222,44 +178,6 @@ public final class AgentValues {
 			case decimal5 -> new Decimal5(value);
 			default -> new Decimal10(value);
 		};
-	}
-
-	/**
-	 * Indicates whether a decimal fits a decimal type without rounding.
-	 *
-	 * @param value the decimal; must not be {@code null}
-	 * @param scale the most decimal places the type keeps
-	 * @param precision the most significant digits the type holds
-	 * @return {@code true} if the value's scale is from 0 to {@code scale} and its precision at most {@code precision}
-	 */
-	private static boolean fits(@Nonnull BigDecimal value, int scale, int precision) {
-		int valueScale = value.scale();
-		return (valueScale >= 0) && (valueScale <= scale) && (value.precision() <= precision);
-	}
-
-	/**
-	 * Reads a date, date-time, timestamp or time from its string on the wire, strictly.
-	 *
-	 * @param type the temporal type; must be {@code date}, {@code dateTime}, {@code timestamp} or {@code time}
-	 * @param json the JSON value; must not be {@code null}
-	 * @return the value, or {@code null} if the value is not a string in the type's format, or is a date that a Skyve
-	 * 			date cannot hold (a year so far off that its milliseconds overflow a {@code long})
-	 */
-	private static @Nullable Object temporal(@Nonnull AttributeType type, @Nonnull Object json) {
-		if (! (json instanceof String string)) {
-			return null;
-		}
-		try {
-			return switch (type) {
-				case date -> new DateOnly(LocalDate.parse(string, DATE));
-				case dateTime -> new DateTime(LocalDateTime.parse(string, DATE_TIME));
-				case timestamp -> new Timestamp(LocalDateTime.parse(string, DATE_TIME));
-				default -> new TimeOnly(LocalTime.parse(string, TIME));
-			};
-		}
-		catch (@SuppressWarnings("unused") DateTimeException | ArithmeticException e) {
-			return null;
-		}
 	}
 
 	/**
@@ -281,30 +199,15 @@ public final class AgentValues {
 		}
 		return switch (type) {
 			case decimal2, decimal5, decimal10 -> atScale(type, (Number) value);
-			case date -> ((DateOnly) value).toLocalDate().format(DATE);
-			case dateTime -> ((DateTime) value).toLocalDateTime().format(DATE_TIME);
-			case timestamp -> ((Timestamp) value).toLocalDateTime().format(DATE_TIME);
-			case time -> ((TimeOnly) value).toLocalTime().format(TIME);
+			case date -> ((DateOnly) value).toLocalDate().format(TaskLiterals.DATE);
+			case dateTime -> ((DateTime) value).toLocalDateTime().format(TaskLiterals.DATE_TIME);
+			case timestamp -> ((Timestamp) value).toLocalDateTime().format(TaskLiterals.DATE_TIME);
+			case time -> ((TimeOnly) value).toLocalTime().format(TaskLiterals.TIME);
 			case enumeration -> code(value);
 			case association -> ((Bean) value).getBizId();
 			case geometry -> GEOMETRY.toDisplayValue((Geometry) value);
 			default -> value;
 		};
-	}
-
-	/**
-	 * Reads a geometry from its Well-Known Text, as Skyve's {@link GeometryConverter} reads it.
-	 *
-	 * @param wkt the text; must not be {@code null}
-	 * @return the geometry, or {@code null} if the text is not WKT
-	 */
-	private static @Nullable Geometry geometry(@Nonnull String wkt) {
-		try {
-			return GEOMETRY.fromDisplayValue(wkt);
-		}
-		catch (@SuppressWarnings("unused") ConversionException e) {
-			return null;
-		}
 	}
 
 	/**
@@ -319,7 +222,7 @@ public final class AgentValues {
 		BigDecimal decimal = (value instanceof Decimal skyveDecimal) ? skyveDecimal.bigDecimalValue() : new BigDecimal(value.toString());
 		BigDecimal scaled;
 		try {
-			scaled = decimal.setScale(scale(type));
+			scaled = decimal.setScale(TaskLiterals.scale(type));
 		}
 		catch (ArithmeticException e) {
 			throw new IllegalStateException("A " + type + " value has more decimal places than its type keeps", e);
@@ -372,10 +275,10 @@ public final class AgentValues {
 	}
 
 	/**
-	 * Reads a decimal from a JSON number or a string in plain decimal notation.
+	 * Reads a decimal from a JSON number.
 	 *
 	 * @param json the JSON value; must not be {@code null}
-	 * @return the decimal, or {@code null} if the value is neither
+	 * @return the decimal, or {@code null} if the value is not a JSON number
 	 */
 	private static @Nullable BigDecimal bigDecimal(@Nonnull Object json) {
 		if (json instanceof BigDecimal decimal) {
@@ -383,9 +286,6 @@ public final class AgentValues {
 		}
 		if (json instanceof Long number) {
 			return BigDecimal.valueOf(number.longValue());
-		}
-		if ((json instanceof String string) && PLAIN_DECIMAL.matcher(string).matches()) {
-			return new BigDecimal(string);
 		}
 		return null;
 	}

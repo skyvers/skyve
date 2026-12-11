@@ -28,6 +28,7 @@ import org.skyve.impl.metadata.model.document.field.Text;
 import org.skyve.impl.metadata.model.document.field.Time;
 import org.skyve.impl.metadata.repository.task.TaskInput;
 import org.skyve.impl.metadata.repository.task.TaskInputType;
+import org.skyve.impl.metadata.repository.task.TaskLiterals;
 import org.skyve.impl.metadata.repository.task.TaskOutput;
 import org.skyve.impl.metadata.repository.task.TaskValidator;
 import org.skyve.metadata.customer.Customer;
@@ -485,7 +486,7 @@ final class AttributeSchemas {
 			case longInteger -> result.put(TYPE, INTEGER);
 			case decimal2, decimal5, decimal10 -> {
 				result.put(TYPE, JsonSchemas.NUMBER);
-				result.put(DESCRIPTION, "A number with at most " + AgentValues.scale(type) +
+				result.put(DESCRIPTION, "A number with at most " + TaskLiterals.scale(type) +
 										" decimal places; a plain decimal string, such as \"12.50\", is taken too.");
 			}
 			case bool -> result.put(TYPE, JsonSchemas.BOOLEAN);

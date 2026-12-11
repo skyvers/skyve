@@ -31,6 +31,7 @@ import org.skyve.impl.metadata.model.document.field.LengthField;
 import org.skyve.impl.metadata.module.menu.AbstractDocumentOrQueryOrModelMenuItem;
 import org.skyve.impl.metadata.module.menu.EditItem;
 import org.skyve.impl.metadata.module.menu.ListItem;
+import org.skyve.impl.metadata.repository.task.TaskLiterals;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.metadata.MetaDataException;
@@ -767,7 +768,7 @@ final class AgentDiscovery {
 			result.put(AgentToolNames.LENGTH_KEY, Integer.valueOf(field.getLength()));
 		}
 		if ((type == AttributeType.decimal2) || (type == AttributeType.decimal5) || (type == AttributeType.decimal10)) {
-			result.put(AgentToolNames.SCALE_KEY, Integer.valueOf(AgentValues.scale(type)));
+			result.put(AgentToolNames.SCALE_KEY, Integer.valueOf(TaskLiterals.scale(type)));
 		}
 		if ((type == AttributeType.enumeration) || (attribute.getDomainType() == DomainType.constant)) {
 			List<DomainValue> domainValues = ((DocumentImpl) document).getDomainValues((CustomerImpl) customer,
