@@ -1,9 +1,9 @@
 package org.skyve.impl.web.service.agent;
 
 import static org.skyve.impl.web.service.agent.JsonSchemas.DESCRIPTION;
-import static org.skyve.impl.web.service.agent.JsonSchemas.INTEGER;
-import static org.skyve.impl.web.service.agent.JsonSchemas.STRING;
 import static org.skyve.impl.web.service.agent.JsonSchemas.TYPE;
+import static org.skyve.impl.web.service.agent.JsonSchemas.TYPE_INTEGER;
+import static org.skyve.impl.web.service.agent.JsonSchemas.TYPE_STRING;
 import static org.skyve.impl.web.service.agent.JsonSchemas.object;
 
 import java.math.BigDecimal;
@@ -455,27 +455,14 @@ final class AttributeSchemas {
 	private static @Nonnull Map<String, Object> value(@Nonnull User user, @Nonnull Shape shape, boolean output) {
 		Attribute attribute = shape.attribute();
 		AttributeType type = attribute.getAttributeType();
-		Map<String, Object> result = new LinkedHashMap<>();
 		List<Map<String, Object>> values = values(user.getCustomer(), shape);
 		if (values != null) {
-			result.put(TYPE, STRING);
-			List<String> codes = new ArrayList<>(values.size());
-			StringBuilder described = new StringBuilder(64).append("One of: ");
-			for (Map<String, Object> value : values) {
-				String code = (String) value.get(AgentToolNames.CODE_KEY);
-				codes.add(code);
-				if (codes.size() > 1) {
-					described.append(", ");
-				}
-				described.append(code).append(" (").append(value.get(AgentToolNames.DESCRIPTION_KEY)).append(')');
-			}
-			result.put("enum", codes);
-			result.put(DESCRIPTION, described.append('.').toString());
-			return result;
+			return enumerated(values);
 		}
+		Map<String, Object> result = new LinkedHashMap<>();
 		switch (type) {
 			case text, memo, markup, colour, id -> {
-				result.put(TYPE, STRING);
+				result.put(TYPE, TYPE_STRING);
 				// a typed text input has no length
 				int maxLength = (attribute instanceof LengthField length) ? length.getLength() : 0;
 				if (maxLength > 0) {
@@ -483,13 +470,13 @@ final class AttributeSchemas {
 				}
 			}
 			case integer -> result.putAll(JsonSchemas.integer(Integer.MIN_VALUE, Integer.MAX_VALUE));
-			case longInteger -> result.put(TYPE, INTEGER);
+			case longInteger -> result.put(TYPE, TYPE_INTEGER);
 			case decimal2, decimal5, decimal10 -> {
-				result.put(TYPE, JsonSchemas.NUMBER);
+				result.put(TYPE, JsonSchemas.TYPE_NUMBER);
 				result.put(DESCRIPTION, "A number with at most " + TaskLiterals.scale(type) +
 										" decimal places; a plain decimal string, such as \"12.50\", is taken too.");
 			}
-			case bool -> result.put(TYPE, JsonSchemas.BOOLEAN);
+			case bool -> result.put(TYPE, JsonSchemas.TYPE_BOOLEAN);
 			case date -> result.putAll(JsonSchemas.string("A date, yyyy-MM-dd."));
 			case time -> result.putAll(JsonSchemas.string("A time, HH:mm:ss."));
 			case dateTime, timestamp -> result.putAll(JsonSchemas.string("A date and time, yyyy-MM-ddTHH:mm:ss."));
@@ -512,6 +499,32 @@ final class AttributeSchemas {
 	}
 
 	/**
+	 * Returns the JSON Schema of a value chosen from a list: a string that is one of the codes, described with each
+	 * code's description.
+	 *
+	 * @param values the values, each with its {@value AgentToolNames#CODE_KEY} and
+	 * 			{@value AgentToolNames#DESCRIPTION_KEY}; never {@code null}
+	 * @return a new schema; never {@code null}
+	 */
+	private static @Nonnull Map<String, Object> enumerated(@Nonnull List<Map<String, Object>> values) {
+		Map<String, Object> result = new LinkedHashMap<>();
+		result.put(TYPE, TYPE_STRING);
+		List<String> codes = new ArrayList<>(values.size());
+		StringBuilder described = new StringBuilder(64).append("One of: ");
+		for (Map<String, Object> value : values) {
+			String code = (String) value.get(AgentToolNames.CODE_KEY);
+			codes.add(code);
+			if (codes.size() > 1) {
+				described.append(", ");
+			}
+			described.append(code).append(" (").append(value.get(AgentToolNames.DESCRIPTION_KEY)).append(')');
+		}
+		result.put("enum", codes);
+		result.put(DESCRIPTION, described.append('.').toString());
+		return result;
+	}
+
+	/**
 	 * Makes a schema a file as {@value AgentToolNames#ATTACH} takes it: its name, its content type, and its bytes as
 	 * base64, at most those of a file at the content upload limit.
 	 *
@@ -521,8 +534,8 @@ final class AttributeSchemas {
 		Map<String, Object> base64 = JsonSchemas.string();
 		base64.put(JsonSchemas.MAX_LENGTH, Integer.valueOf((int) Math.min(AgentContent.maximumAttachBase64Length(), Integer.MAX_VALUE)));
 		Map<String, Object> properties = new LinkedHashMap<>();
-		properties.put(AgentContent.FILE_NAME_KEY, Map.of(TYPE, STRING));
-		properties.put(AgentContent.CONTENT_TYPE_KEY, Map.of(TYPE, STRING));
+		properties.put(AgentContent.FILE_NAME_KEY, Map.of(TYPE, TYPE_STRING));
+		properties.put(AgentContent.CONTENT_TYPE_KEY, Map.of(TYPE, TYPE_STRING));
 		properties.put(AgentToolNames.BASE64_KEY, base64);
 		result.putAll(object(properties, List.of(AgentContent.FILE_NAME_KEY, AgentContent.CONTENT_TYPE_KEY, AgentToolNames.BASE64_KEY)));
 		result.put(DESCRIPTION, "A file: its name, its content type and its bytes as base64, within the upload limits.");
@@ -536,9 +549,9 @@ final class AttributeSchemas {
 	 */
 	private static void file(@Nonnull Map<String, Object> result) {
 		Map<String, Object> properties = new LinkedHashMap<>();
-		properties.put(AgentContent.FILE_NAME_KEY, Map.of(TYPE, STRING));
-		properties.put(AgentContent.CONTENT_TYPE_KEY, Map.of(TYPE, STRING));
-		properties.put(AgentContent.SIZE_KEY, Map.of(TYPE, INTEGER, JsonSchemas.MINIMUM, Integer.valueOf(0)));
+		properties.put(AgentContent.FILE_NAME_KEY, Map.of(TYPE, TYPE_STRING));
+		properties.put(AgentContent.CONTENT_TYPE_KEY, Map.of(TYPE, TYPE_STRING));
+		properties.put(AgentContent.SIZE_KEY, Map.of(TYPE, TYPE_INTEGER, JsonSchemas.MINIMUM, Integer.valueOf(0)));
 		result.putAll(object(properties, List.of(AgentContent.FILE_NAME_KEY, AgentContent.CONTENT_TYPE_KEY, AgentContent.SIZE_KEY)));
 		result.put(DESCRIPTION, "A file: its name, its content type and its size in bytes.");
 	}
