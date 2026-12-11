@@ -1108,6 +1108,14 @@ public abstract class FileSystemRepository extends MutableCachedRepository {
 		return Long.MIN_VALUE;
 	}
 
+	/**
+	 * Returns the path of a task file: {@code [customers/<c>/]modules/<m>/tasks/<taskName>.xml}.
+	 *
+	 * @param customerName the customer name for an override or addition; may be {@code null}
+	 * @param moduleName the module name
+	 * @param taskName the task name
+	 * @return the absolute path
+	 */
 	private @Nonnull String taskPath(@Nullable String customerName, @Nonnull String moduleName, @Nonnull String taskName) {
 		StringBuilder result = new StringBuilder(256);
 		result.append(absolutePath);
@@ -1127,12 +1135,24 @@ public abstract class FileSystemRepository extends MutableCachedRepository {
 	 * @param taskName the task name, which is its file's name
 	 * @return the unmarshalled task
 	 * @throws MetaDataException if the file cannot be read, is not valid against {@code task.xsd}, or its name
-	 * 			attribute is not its file's name
+	 * 			attribute is not its file's name; for {@code tasks/tasks.xml}, the message says that the folder is
+	 * 			reserved, as the file is likely the document file of a document called {@code tasks}
 	 */
 	@Override
 	public @Nonnull TaskMetaData loadTask(@Nullable String customerName, @Nonnull String moduleName, @Nonnull String taskName) {
 		String path = taskPath(customerName, moduleName, taskName);
-		TaskMetaData result = XMLMetaData.unmarshalTaskFile(path);
+		TaskMetaData result;
+		try {
+			result = XMLMetaData.unmarshalTaskFile(path);
+		}
+		catch (MetaDataException e) {
+			if (TASKS_NAME.equals(taskName)) {
+				throw new MetaDataException(e.getMessage() + ": the " + TASKS_NAME + " folder of module " + moduleName +
+												" is reserved for agent task files, so a document called " + TASKS_NAME +
+												" must be renamed", e);
+			}
+			throw e;
+		}
 		String name = result.getName();
 		if (! taskName.equals(name)) {
 			throw new MetaDataException("Task is defined with file name of " + path + NAME_ATTRIBUTE_MISMATCH + name);

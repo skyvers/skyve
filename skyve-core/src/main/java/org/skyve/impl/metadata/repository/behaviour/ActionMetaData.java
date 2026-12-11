@@ -295,6 +295,12 @@ public class ActionMetaData implements NamedMetaData, ConvertibleMetaData<Action
 		}
 	}
 
+	/**
+	 * Whether a name is a Java identifier: a Java identifier start followed by Java identifier parts.
+	 *
+	 * @param name the name, not empty
+	 * @return {@code true} when it is
+	 */
 	private static boolean isJavaIdentifier(@Nonnull String name) {
 		if (! Character.isJavaIdentifierStart(name.charAt(0))) {
 			return false;

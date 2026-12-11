@@ -1927,10 +1927,11 @@ with the module. The new repository methods are `ProvidedRepository.getTaskNames
   neither skips one nor runs one twice. Each element is the body's current bean, as a zoom makes it: the `set` above
   sets the line's `amount`.
 - `var` (optional) names the element in the body's `{el:...}` expressions, beside `bean`, `user` and `stash`, which it
-  cannot be. Nested loops see the names of the loops around them.
+  cannot be. Nested loops see the names of the loops around them; the name is not defined after the loop, and a
+  nested loop that reuses it hides the outer element only inside its own body.
 - `max` defaults to 1,000. A collection with more elements fails the action with a `DomainException` before the body
   runs. A binding whose value is `null` (through an empty association) runs nothing; one that is not a collection, or
-  holds something other than beans, fails with a `MetaDataException`.
+  holds something other than beans, fails with a `MetaDataException`, also before the body runs.
 - `forEach` can go wherever the other statements can: in the action and in an `if`'s `then` and `else`. The fluent
   class is `FluentForEachStatement`.
 - An action that uses `forEach` does not load on Skyve 10, and Skyve Flows' behaviour editor cannot edit it yet.

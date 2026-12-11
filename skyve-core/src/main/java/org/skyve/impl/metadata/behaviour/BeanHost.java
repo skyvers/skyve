@@ -8,7 +8,6 @@ import java.util.Map;
 import java.util.function.Consumer;
 
 import org.skyve.domain.Bean;
-import org.skyve.domain.messages.DomainException;
 import org.skyve.impl.bind.BindUtil;
 import org.skyve.impl.bind.ELExpressionEvaluator;
 import org.skyve.metadata.MetaDataException;
@@ -21,7 +20,8 @@ import jakarta.el.ELProcessor;
 
 /**
  * A behaviour's {@link StatementHost}: statements run against a bean, a {@code set} assigns the bean with
- * {@link BindUtil#set(Object, String, Object)}, and a {@code forEach} runs its body against a host for each element.
+ * {@link BindUtil#set(Object, String, Object)}, and a {@code forEach} runs its body against a host for each element
+ * bean of a collection binding.
  *
  * <p>The elements that enclosing {@code forEach} statements name with {@code var} are EL variables of this host's
  * {@code {el:...}} expressions, beside {@code bean}, {@code user} and {@code stash}. Other expressions are evaluated as
@@ -46,6 +46,12 @@ public final class BeanHost implements StatementHost {
 		this(bean, Map.of());
 	}
 
+	/**
+	 * Creates the host of a {@code forEach} body: the element bean, with the variables the body's expressions see.
+	 *
+	 * @param bean	the element bean
+	 * @param variables	the names of enclosing {@code forEach} items; shared, never changed
+	 */
 	private BeanHost(@Nonnull Bean bean, @Nonnull Map<String, Object> variables) {
 		this.bean = bean;
 		this.variables = variables;
@@ -91,42 +97,51 @@ public final class BeanHost implements StatementHost {
 	}
 
 	/**
-	 * Runs a body for each element of a snapshot of a collection binding of the current bean. A {@code null}
-	 * collection, as a binding through an empty association gives, has no elements.
+	 * Returns a snapshot of the element beans of a collection binding of the current bean, every element checked to be
+	 * a bean before any body runs. A {@code null} collection, as a binding through an empty association gives, has no
+	 * elements.
 	 *
 	 * @param binding	a collection binding of the current bean
-	 * @param varName	the name {@code {el:...}} expressions in the body give the element, or {@code null} for none
-	 * @param max	the most elements to run the body for
-	 * @param body	the body, given a host whose current bean is the element
-	 * @throws DomainException	when the collection holds more than {@code max} elements; the body has not run
+	 * @return	the element beans, in the collection's order
 	 * @throws MetaDataException	when the binding's value is not a collection, or an element is not a bean
 	 */
 	@Override
-	public void forEach(@Nonnull String binding, @Nullable String varName, int max, @Nonnull Consumer<StatementHost> body) {
+	public @Nonnull List<Object> snapshot(@Nonnull String binding) {
 		Object value = BindUtil.get(bean, binding);
 		if (value == null) {
-			return;
+			return List.of();
 		}
 		if (! (value instanceof Collection<?> collection)) {
 			throw new MetaDataException("forEach binding " + binding + " is not a collection but a " + value.getClass().getName());
 		}
-		List<Object> snapshot = new ArrayList<>(collection);
-		int size = snapshot.size();
-		if (size > max) {
-			throw new DomainException("forEach over " + binding + " has " + size + " elements, more than its max of " + max, false);
-		}
-		for (Object element : snapshot) {
-			if (! (element instanceof Bean elementBean)) {
+		List<Object> result = new ArrayList<>(collection);
+		for (Object element : result) {
+			if (! (element instanceof Bean)) {
 				throw new MetaDataException("forEach binding " + binding + " holds a " +
 												((element == null) ? "null" : element.getClass().getName()) +
 												", not a bean");
 			}
-			Map<String, Object> elementVariables = variables;
-			if (varName != null) {
-				elementVariables = new LinkedHashMap<>(variables);
-				elementVariables.put(varName, elementBean);
-			}
-			body.accept(new BeanHost(elementBean, elementVariables));
 		}
+		return result;
+	}
+
+	/**
+	 * Runs a body against a host whose current bean is the item, with {@code varName} defined as the item beside this
+	 * host's variables.
+	 *
+	 * @param item	an element bean of a {@link #snapshot(String)}
+	 * @param varName	the name {@code {el:...}} expressions give the item, or {@code null} for none
+	 * @param body	runs the body against the element's host
+	 * @throws ClassCastException	when the item is not a bean
+	 */
+	@Override
+	public void forItem(@Nonnull Object item, @Nullable String varName, @Nonnull Consumer<StatementHost> body) {
+		Bean element = (Bean) item;
+		Map<String, Object> elementVariables = variables;
+		if (varName != null) {
+			elementVariables = new LinkedHashMap<>(variables);
+			elementVariables.put(varName, element);
+		}
+		body.accept(new BeanHost(element, elementVariables));
 	}
 }
