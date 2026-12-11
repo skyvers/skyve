@@ -1,5 +1,6 @@
 package org.skyve.metadata.repository;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -23,6 +24,15 @@ import org.skyve.metadata.module.Module;
 
 @SuppressWarnings("static-method")
 class ProvidedRepositoryDefaultMethodsTest {
+	/**
+	 * A repository with no tasks of its own validates none: the default does nothing, calling nothing else.
+	 */
+	@Test
+	void validateTasksForGenerateDomainDoesNothingByDefault() {
+		ProvidedRepository repository = repository((method, args) -> unsupported(method));
+		assertDoesNotThrow(() -> repository.validateTasksForGenerateDomain(mock(Customer.class)));
+	}
+
 	@Test
 	void findNearestPersistentSingleOrJoinedSuperDocumentReturnsNullWithoutInheritance() {
 		ProvidedRepository repository = repository((method, args) -> unsupported(method));

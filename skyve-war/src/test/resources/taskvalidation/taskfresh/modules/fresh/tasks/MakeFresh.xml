@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<task name="MakeFresh" effect="updates"
+<task name="MakeFresh" effect="creates"
 		xmlns="http://www.skyve.org/xml/task"
 		xsi:schemaLocation="http://www.skyve.org/xml/task ../../../../../schemas/task.xsd"
 		xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">

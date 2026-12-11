@@ -93,6 +93,8 @@ final class TaskWalker implements TaskStatementVisitor {
 	private static final String OK = "OK";
 	/** The Delete action's name. */
 	private static final String DELETE = "Delete";
+	/** The name of a delete's hold where the record is not known ({@code onFailure} before a {@code new} or {@code open}). */
+	static final String UNKNOWN_RECORD = "the record open when the steps failed";
 	/** A problem path's suffix for a statement's {@code binding} attribute. */
 	private static final String AT_BINDING = "@binding";
 	/** A problem path's suffix for a statement's {@code variable} attribute. */
@@ -103,6 +105,8 @@ final class TaskWalker implements TaskStatementVisitor {
 	private static final String AT_NAME = "@name";
 	/** A problem path's suffix for a statement's {@code input} attribute. */
 	private static final String AT_INPUT = "@input";
+	/** A problem path's suffix for a statement's {@code row} attribute. */
+	private static final String AT_ROW = "@row";
 	/** A problem path's suffix for a statement's {@code task} attribute. */
 	private static final String AT_TASK = "@task";
 	/** The words between a value and its type in a type problem's message. */
@@ -114,8 +118,10 @@ final class TaskWalker implements TaskStatementVisitor {
 	 * @param document the frame's document, or {@code null} when it did not resolve (or is not known, in
 	 * 			{@code onFailure})
 	 * @param persisted {@code false} for a record that a {@code new} or {@code add} made and nothing saved yet
+	 * @param created {@code true} for a record that a {@code new} or {@code add} made, saved or not: its save creates it
+	 * 			(M10), as the effect goes by how the record was opened, not by how many saves it took
 	 */
-	private record Frame(@Nullable Document document, boolean persisted) {
+	private record Frame(@Nullable Document document, boolean persisted, boolean created) {
 		// a value
 	}
 
@@ -202,6 +208,8 @@ final class TaskWalker implements TaskStatementVisitor {
 	private final @Nonnull Set<TaskHold> holds = new LinkedHashSet<>();
 	/** Whether everything the steps reach was scanned: {@code false} once a {@code call} reaches a Java task. */
 	private boolean scanned = true;
+	/** Whether the steps make a record ({@code new}, {@code add}), which a save where the place is not known may create. */
+	private boolean createsRecords = false;
 	/** Where the walk is. */
 	private @Nonnull State state = new State();
 	/** The path of the statement being visited, such as {@code steps[2].set}. */
@@ -305,7 +313,8 @@ final class TaskWalker implements TaskStatementVisitor {
 	@Override
 	public void visit(@Nonnull TaskNewStatement statement) {
 		String at = at("new");
-		Document document = document(at, statement.getModule(), statement.getDocument());
+		String documentName = statement.getDocument();
+		Document document = present(at, "document", documentName) ? document(at, statement.getModule(), documentName) : null;
 		open(document, false);
 	}
 
@@ -315,10 +324,13 @@ final class TaskWalker implements TaskStatementVisitor {
 	@Override
 	public void visit(@Nonnull TaskOpenStatement statement) {
 		String at = at("open");
-		Document document = document(at, statement.getModule(), statement.getDocument());
+		String documentName = statement.getDocument();
+		Document document = present(at, "document", documentName) ? document(at, statement.getModule(), documentName) : null;
 		String bizId = statement.getBizId();
-		refuseLiteralBizId(at + "@bizId", bizId);
-		expectType(at + "@bizId", bizId, null, String.class);
+		if (present(at, "bizId", bizId)) {
+			refuseLiteralBizId(at + "@bizId", bizId);
+			expectType(at + "@bizId", bizId, null, String.class);
+		}
 		open(document, true);
 	}
 
@@ -332,9 +344,13 @@ final class TaskWalker implements TaskStatementVisitor {
 		String row = statement.getRow();
 		Frame frame = current(at);
 		Document document = (frame == null) ? null : frame.document();
+		if (! present(at, "binding", binding)) {
+			pushUnknown(frame);
+			return;
+		}
 		if (row != null) {
-			refuseLiteralBizId(at + "@row", row);
-			expectType(at + "@row", row, document, String.class);
+			refuseLiteralBizId(at + AT_ROW, row);
+			expectType(at + AT_ROW, row, document, String.class);
 		}
 		if ((frame == null) || (document == null)) {
 			pushUnknown(frame);
@@ -343,22 +359,43 @@ final class TaskWalker implements TaskStatementVisitor {
 		handlers(at, document, frame, binding);
 		try {
 			TaskBindings.Target target = TaskBindings.resolve(customer, document, binding, false);
-			if (isRelation(target.type())) {
-				push(new Frame(TaskBindings.related(customer, target), true));
+			AttributeType type = target.type();
+			if (isRelation(type)) {
+				zoomInRow(at, binding, isCollection(type), row);
+				push(new Frame(TaskBindings.related(customer, target), true, false));
 			}
 			else {
 				problem(at + AT_BINDING, TaskProblem.BINDING, binding + " of " + TaskBindings.qualifiedName(document) + " is not an association or a collection to zoom into");
-				push(new Frame(null, true));
+				push(new Frame(null, true, false));
 			}
 		}
 		catch (MetaDataException e) {
 			Document listed = listGridDocument(at + AT_BINDING, document, frame, binding, e);
 			if (listed != null) {
+				zoomInRow(at, binding, true, row);
 				open(listed, true);
 			}
 			else {
-				push(new Frame(null, true));
+				push(new Frame(null, true, false));
 			}
+		}
+	}
+
+	/**
+	 * Checks a {@code zoomIn}'s row as the engine takes it: a grid (a collection or a list grid) is zoomed into at a
+	 * row, an association without one.
+	 *
+	 * @param at the statement's path; never {@code null}
+	 * @param binding the binding; never {@code null}
+	 * @param grid {@code true} for a collection or a list grid, {@code false} for an association
+	 * @param row the row, or {@code null}
+	 */
+	private void zoomInRow(@Nonnull String at, @Nonnull String binding, boolean grid, @Nullable String row) {
+		if (grid && (row == null)) {
+			problem(at + AT_ROW, TaskProblem.BINDING, binding + " is a grid: a zoomIn names the row to zoom into");
+		}
+		else if ((! grid) && (row != null)) {
+			problem(at + AT_ROW, TaskProblem.BINDING, binding + " is an association: a zoomIn into it names no row");
 		}
 	}
 
@@ -393,7 +430,10 @@ final class TaskWalker implements TaskStatementVisitor {
 		Frame top = recordFrame(at, OK);
 		if (top != null) {
 			commit(top);
-			confirm(top, OK);
+			confirm(at, top, OK);
+		}
+		else if (state.unknown) {
+			commitUnknown();
 		}
 		close();
 	}
@@ -418,11 +458,16 @@ final class TaskWalker implements TaskStatementVisitor {
 		String at = at("save");
 		refuseConfirmed(at, statement.getConfirmed());
 		Frame top = recordFrame(at, SAVE);
-		if (top != null) {
+		if (top == null) {
+			if (state.unknown) {
+				commitUnknown();
+			}
+		}
+		else {
 			commit(top);
-			confirm(top, SAVE);
+			confirm(at, top, SAVE);
 			List<Frame> conversation = state.conversations.get(state.conversations.size() - 1);
-			conversation.set(0, new Frame(top.document(), true));
+			conversation.set(0, new Frame(top.document(), true, top.created()));
 		}
 	}
 
@@ -439,13 +484,18 @@ final class TaskWalker implements TaskStatementVisitor {
 			Document document = top.document();
 			if (document != null) {
 				holds.add(new TaskHold(TaskHold.Kind.delete, TaskBindings.qualifiedName(document)));
-				AgentViewWidgets widgets = widgets(document, top);
+				AgentViewWidgets widgets = widgets(at, document, top);
 				Action action = (widgets == null) ? null : widgets.implicitAction(DELETE);
 				String text = confirmation(action);
 				confirms.add((text == null) ?
 								OWASP.messageText(Util.nullSafeI18n(DELETE_CONFIRMATION_KEY, document.getLocalisedSingularAlias())) :
 								text);
 			}
+		}
+		else if (state.unknown) {
+			// the place the walk does not know (onFailure) may be at a record, so the delete counts there
+			raise(TaskEffect.deletes);
+			holds.add(new TaskHold(TaskHold.Kind.delete, UNKNOWN_RECORD));
 		}
 		close();
 	}
@@ -459,9 +509,10 @@ final class TaskWalker implements TaskStatementVisitor {
 		String at = at("add");
 		String binding = statement.getBinding();
 		String variable = statement.getVariable();
+		boolean bound = present(at, "binding", binding);
 		Frame frame = current(at);
 		Document document = (frame == null) ? null : frame.document();
-		if ((frame != null) && (document != null)) {
+		if (bound && (frame != null) && (document != null)) {
 			handlers(at, document, frame, binding);
 			add(at, document, frame, binding);
 		}
@@ -479,7 +530,13 @@ final class TaskWalker implements TaskStatementVisitor {
 	@Override
 	public void visit(@Nonnull TaskRemoveStatement statement) {
 		String at = at("remove");
-		grid(at, statement.getBinding(), statement.getRow());
+		String binding = statement.getBinding();
+		String row = statement.getRow();
+		boolean bound = present(at, "binding", binding);
+		// the schema requires the row, as the engine does, but a task built in code can lack it
+		if (present(at, "row", row) && bound) {
+			grid(at, binding, row, true);
+		}
 	}
 
 	/**
@@ -488,7 +545,10 @@ final class TaskWalker implements TaskStatementVisitor {
 	@Override
 	public void visit(@Nonnull TaskSelectStatement statement) {
 		String at = at("select");
-		grid(at, statement.getBinding(), statement.getRow());
+		String binding = statement.getBinding();
+		if (present(at, "binding", binding)) {
+			grid(at, binding, statement.getRow(), false);
+		}
 	}
 
 	/**
@@ -499,14 +559,19 @@ final class TaskWalker implements TaskStatementVisitor {
 		String at = at("set");
 		String binding = statement.getBinding();
 		String expression = statement.getExpression();
+		boolean complete = present(at, "binding", binding);
+		complete = present(at, "expression", expression) && complete;
+		if (! complete) {
+			return;
+		}
 		String grid = statement.getGrid();
 		String row = statement.getRow();
 		Frame frame = current(at);
 		Document document = (frame == null) ? null : frame.document();
 		Class<?> type = typeOf(at + AT_EXPRESSION, expression, document);
 		if (row != null) {
-			refuseLiteralBizId(at + "@row", row);
-			expectType(at + "@row", row, document, String.class);
+			refuseLiteralBizId(at + AT_ROW, row);
+			expectType(at + AT_ROW, row, document, String.class);
 		}
 		if ((frame == null) || (document == null)) {
 			return;
@@ -524,7 +589,7 @@ final class TaskWalker implements TaskStatementVisitor {
 			problem(at + AT_EXPRESSION, TaskProblem.TYPE, expression + IS_A + type.getSimpleName() + ", which " + binding + " (" + attributeType + ") cannot take");
 		}
 		if ((attributeType == AttributeType.association) && isStored() && (expression.indexOf('{') < 0)) {
-			problem(at + AT_EXPRESSION, TaskProblem.STORED_BIZ_ID, "A stored task may not name a record by a literal bizId");
+			storedBizId(at + AT_EXPRESSION, "A stored task may not name a record by a literal bizId");
 		}
 	}
 
@@ -541,12 +606,12 @@ final class TaskWalker implements TaskStatementVisitor {
 	private @Nullable Document setTarget(@Nonnull String at, @Nonnull Document document, @Nullable String grid, @Nullable String row) {
 		if (grid == null) {
 			if (row != null) {
-				problem(at + "@row", TaskProblem.BINDING, "A row is only for an inline grid's cell: name its grid too");
+				problem(at + AT_ROW, TaskProblem.BINDING, "A row is only for an inline grid's cell: name its grid too");
 			}
 			return document;
 		}
 		if (row == null) {
-			problem(at + "@row", TaskProblem.BINDING, "An inline grid's cell needs the row it is in");
+			problem(at + AT_ROW, TaskProblem.BINDING, "An inline grid's cell needs the row it is in");
 		}
 		return element(at + "@grid", document, grid);
 	}
@@ -559,10 +624,12 @@ final class TaskWalker implements TaskStatementVisitor {
 		String at = at("get");
 		String binding = statement.getBinding();
 		String variable = statement.getVariable();
+		boolean bound = present(at, "binding", binding);
+		boolean named = present(at, "variable", variable);
 		Frame frame = current(at);
 		Class<?> type = Object.class;
 		Document document = (frame == null) ? null : frame.document();
-		if (document != null) {
+		if (bound && (document != null)) {
 			try {
 				type = TaskTypes.variableType(TaskBindings.resolve(customer, document, binding, false));
 			}
@@ -570,8 +637,10 @@ final class TaskWalker implements TaskStatementVisitor {
 				problem(at + AT_BINDING, TaskProblem.BINDING, message(e));
 			}
 		}
-		assigned.add(variable);
-		define(at + AT_VARIABLE, variable, type);
+		if (named) {
+			assigned.add(variable);
+			define(at + AT_VARIABLE, variable, type);
+		}
 	}
 
 	/**
@@ -597,8 +666,10 @@ final class TaskWalker implements TaskStatementVisitor {
 			problem(at, TaskProblem.FIND, "A find is a lookup (binding and search) or a list (one of document and query, with module and where)");
 		}
 		String variable = statement.getVariable();
-		assigned.add(variable);
-		define(at + AT_VARIABLE, variable, String.class);
+		if (present(at, "variable", variable)) {
+			assigned.add(variable);
+			define(at + AT_VARIABLE, variable, String.class);
+		}
 	}
 
 	/**
@@ -613,11 +684,18 @@ final class TaskWalker implements TaskStatementVisitor {
 		Frame frame = current(at);
 		raise(TaskEffect.updates);
 		Document document = (frame == null) ? null : frame.document();
-		if ((frame == null) || (document == null)) {
+		if ((! present(at, "name", name)) || (frame == null) || (document == null)) {
 			return;
 		}
 		ProvidedRepository repository = repository();
-		ActionMetaData metaDataAction = repository.getMetaDataAction(customer, document, name);
+		ActionMetaData metaDataAction;
+		try {
+			metaDataAction = repository.getMetaDataAction(customer, document, name);
+		}
+		catch (MetaDataException e) {
+			problem(at + AT_NAME, TaskProblem.ACTION, name + " of " + TaskBindings.qualifiedName(document) + " cannot be read: " + message(e));
+			return;
+		}
 		if ((metaDataAction == null) && (repository.getJavaClass(customer, actionKey(document, name)) == null)) {
 			problem(at + AT_NAME, TaskProblem.ACTION, TaskBindings.qualifiedName(document) + " has no action " + name);
 			return;
@@ -626,7 +704,7 @@ final class TaskWalker implements TaskStatementVisitor {
 		if (policy == AgentPolicy.never) {
 			problem(at + AT_NAME, TaskProblem.ACTION, name + " has agent policy never: an agent may never run it");
 		}
-		AgentViewWidgets widgets = widgets(document, frame);
+		AgentViewWidgets widgets = widgets(at, document, frame);
 		Action action = (widgets == null) ? null : widgets.customAction(name);
 		if ((widgets != null) && (action == null)) {
 			problem(at + AT_NAME, TaskProblem.ACTION, "The agent view of " + TaskBindings.qualifiedName(document) + " does not offer " + name + ", so an agent cannot run it");
@@ -644,13 +722,16 @@ final class TaskWalker implements TaskStatementVisitor {
 	public void visit(@Nonnull TaskIfStatement statement) {
 		String at = at("if");
 		String condition = statement.getCondition();
-		Class<?> type = typeOf(at + "@condition", condition, currentDocument());
+		Class<?> type = present(at, "condition", condition) ? typeOf(at + "@condition", condition, currentDocument()) : null;
 		if ((type != null) && (type != Object.class) && (type != Boolean.class)) {
 			problem(at + "@condition", TaskProblem.TYPE, condition + IS_A + type.getSimpleName() + ", not a boolean");
 		}
 		State entry = state;
 		state = entry.copy();
-		walk(at + ".then", statement.getThen().getStatements());
+		TaskStatements thenStatements = statement.getThen();
+		if (present(at, "then", thenStatements)) {
+			walk(at + ".then", thenStatements.getStatements());
+		}
 		State then = state;
 		state = entry.copy();
 		TaskStatements otherwise = statement.getElse();
@@ -696,8 +777,12 @@ final class TaskWalker implements TaskStatementVisitor {
 		}
 		walk(at, statement.getStatements());
 		State body = state;
-		if ((! body.ended) && (! body.where().equals(entry.where()))) {
-			problem(at, TaskProblem.BRANCHES, "The body starts at " + entry.where() + " but ends at " + body.where() + ": it must end where it starts, as it may run any number of times");
+		if (! body.ended) {
+			String entryWhere = entry.where();
+			String bodyWhere = body.where();
+			if (! bodyWhere.equals(entryWhere)) {
+				problem(at, TaskProblem.BRANCHES, "The body starts at " + entryWhere + " but ends at " + bodyWhere + ": it must end where it starts, as it may run any number of times");
+			}
 		}
 		state = entry;
 	}
@@ -708,7 +793,8 @@ final class TaskWalker implements TaskStatementVisitor {
 	@Override
 	public void visit(@Nonnull TaskCallStatement statement) {
 		String at = at("call");
-		Callee callee = callee(at, statement.getTask());
+		String task = statement.getTask();
+		Callee callee = present(at, "task", task) ? callee(at, task) : null;
 		callWith(at, statement.getWith(), callee);
 		callResults(at, statement.getResults(), callee);
 		if (callee != null) {
@@ -725,26 +811,38 @@ final class TaskWalker implements TaskStatementVisitor {
 	 * @param callee the callee, or {@code null} when it did not resolve
 	 */
 	private void callWith(@Nonnull String at, @Nonnull List<TaskCallWith> with, @Nullable Callee callee) {
-		Map<String, Class<?>> calleeInputs = (callee == null) ? Map.of() : TaskTypes.inputTypes(customer, callee.module(), callee.task());
+		Map<String, Class<?>> calleeInputs = Map.of();
+		List<String> requiredInputs = List.of();
+		String key = null;
+		if (callee != null) {
+			Module calleeModule = callee.module();
+			TaskMetaData calleeTask = callee.task();
+			calleeInputs = TaskTypes.inputTypes(customer, calleeModule, calleeTask);
+			requiredInputs = TaskTypes.requiredInputs(customer, calleeModule, calleeTask);
+			key = callee.key();
+		}
 		Set<String> given = new HashSet<>();
 		int i = 0;
 		for (TaskCallWith argument : with) {
 			String path = at + ".with[" + i++ + ']';
 			String input = argument.getInput();
 			String expression = argument.getExpression();
+			boolean complete = present(path, "input", input);
+			complete = present(path, "expression", expression) && complete;
+			if (! complete) {
+				continue;
+			}
 			Class<?> type = typeOf(path + AT_EXPRESSION, expression, currentDocument());
 			if (! given.add(input)) {
 				problem(path + AT_INPUT, TaskProblem.DUPLICATE, input + " is given twice");
 			}
-			if (callee != null) {
-				argument(path, callee.key(), calleeInputs.get(input), input, expression, type);
+			if (key != null) {
+				argument(path, key, calleeInputs.get(input), input, expression, type);
 			}
 		}
-		if (callee != null) {
-			for (String required : TaskTypes.requiredInputs(customer, callee.module(), callee.task())) {
-				if (! given.contains(required)) {
-					problem(at, TaskProblem.CALL, callee.key() + " needs its input " + required + ", which the call does not give");
-				}
+		for (String required : requiredInputs) {
+			if (! given.contains(required)) {
+				problem(at, TaskProblem.CALL, key + " needs its input " + required + ", which the call does not give");
 			}
 		}
 	}
@@ -782,16 +880,22 @@ final class TaskWalker implements TaskStatementVisitor {
 	 */
 	private void callResults(@Nonnull String at, @Nonnull List<TaskCallResult> results, @Nullable Callee callee) {
 		Map<String, Class<?>> calleeOutputs = (callee == null) ? Map.of() : TaskTypes.outputTypes(customer, callee.module(), callee.task());
+		String key = (callee == null) ? null : callee.key();
 		int i = 0;
 		for (TaskCallResult result : results) {
 			String path = at + ".results[" + i++ + ']';
 			String output = result.getOutput();
 			String variable = result.getVariable();
+			boolean complete = present(path, "output", output);
+			complete = present(path, "variable", variable) && complete;
+			if (! complete) {
+				continue;
+			}
 			Class<?> type = Object.class;
-			if (callee != null) {
+			if (key != null) {
 				Class<?> declared = calleeOutputs.get(output);
 				if (declared == null) {
-					problem(path + "@output", TaskProblem.CALL, callee.key() + " has no output " + output);
+					problem(path + "@output", TaskProblem.CALL, key + " has no output " + output);
 				}
 				else {
 					type = declared;
@@ -808,7 +912,10 @@ final class TaskWalker implements TaskStatementVisitor {
 	@Override
 	public void visit(@Nonnull TaskFailStatement statement) {
 		String at = at("fail");
-		typeOf(at + "@message", statement.getMessage(), currentDocument());
+		String text = statement.getMessage();
+		if (present(at, "message", text)) {
+			typeOf(at + "@message", text, currentDocument());
+		}
 		state.ended = true;
 	}
 
@@ -823,6 +930,23 @@ final class TaskWalker implements TaskStatementVisitor {
 	 */
 	private record Callee(@Nonnull String key, @Nonnull Module module, @Nonnull TaskMetaData task) {
 		// a value
+	}
+
+	/**
+	 * Reports a required attribute that a model built in code leaves out (a file's schema requires it), so that the
+	 * statement is not checked against a {@code null}.
+	 *
+	 * @param at the statement's path; never {@code null}
+	 * @param attribute the attribute's name; never {@code null}
+	 * @param value the attribute's value, or {@code null} when it is left out
+	 * @return {@code true} if the attribute is there
+	 */
+	private boolean present(@Nonnull String at, @Nonnull String attribute, @Nullable Object value) {
+		if (value == null) {
+			problem(at + '@' + attribute, TaskProblem.REQUIRED, "The " + attribute + " is required");
+			return false;
+		}
+		return true;
 	}
 
 	/**
@@ -892,8 +1016,9 @@ final class TaskWalker implements TaskStatementVisitor {
 				scanned = false;
 			}
 			else {
-				TaskWalker walker = new TaskWalker(customer, callee.module(), TaskStore.file, javaActions, calleeChain);
-				walker.walk(TaskTypes.inputTypes(customer, callee.module(), task), steps, task.getOnFailure());
+				Module calleeModule = callee.module();
+				TaskWalker walker = new TaskWalker(customer, calleeModule, TaskStore.file, javaActions, calleeChain);
+				walker.walk(TaskTypes.inputTypes(customer, calleeModule, task), steps, task.getOnFailure());
 				TaskScan calleeScan = walker.scan();
 				raise(calleeScan.effect());
 				confirms.addAll(calleeScan.confirms());
@@ -996,6 +1121,11 @@ final class TaskWalker implements TaskStatementVisitor {
 						@Nullable MetaDataQueryDefinition query) {
 		String column = filter.getColumn();
 		TaskWhereOperator op = filter.getOp();
+		boolean complete = present(path, "column", column);
+		complete = present(path, "op", op) && complete;
+		if (! complete) {
+			return;
+		}
 		String expression = filter.getExpression();
 		boolean unary = (op == TaskWhereOperator.NULL) || (op == TaskWhereOperator.NOT_NULL);
 		if (unary && (expression != null)) {
@@ -1078,18 +1208,20 @@ final class TaskWalker implements TaskStatementVisitor {
 
 	/**
 	 * Checks a {@code remove} or {@code select}: the binding is a collection, or a list grid, of the current document,
-	 * and the row is typed as a bizId.
+	 * and the row is typed as a bizId. As the engine takes it, a {@code remove} is of a data grid (a list grid's record
+	 * is deleted by zooming into it).
 	 *
 	 * @param at the statement's path; never {@code null}
 	 * @param binding the grid's binding, or a list grid's query or model name; never {@code null}
 	 * @param row the row expression, or {@code null}
+	 * @param remove {@code true} for a {@code remove}, {@code false} for a {@code select}
 	 */
-	private void grid(@Nonnull String at, @Nonnull String binding, @Nullable String row) {
+	private void grid(@Nonnull String at, @Nonnull String binding, @Nullable String row, boolean remove) {
 		Frame frame = current(at);
 		Document document = (frame == null) ? null : frame.document();
 		if (row != null) {
-			refuseLiteralBizId(at + "@row", row);
-			expectType(at + "@row", row, document, String.class);
+			refuseLiteralBizId(at + AT_ROW, row);
+			expectType(at + AT_ROW, row, document, String.class);
 		}
 		if ((frame == null) || (document == null)) {
 			return;
@@ -1102,7 +1234,10 @@ final class TaskWalker implements TaskStatementVisitor {
 			}
 		}
 		catch (MetaDataException e) {
-			listGridDocument(at + AT_BINDING, document, frame, binding, e);
+			Document listed = listGridDocument(at + AT_BINDING, document, frame, binding, e);
+			if (remove && (listed != null)) {
+				problem(at + AT_BINDING, TaskProblem.BINDING, binding + " is a list grid, whose record a remove cannot delete: zoom into it and delete it");
+			}
 		}
 	}
 
@@ -1119,17 +1254,17 @@ final class TaskWalker implements TaskStatementVisitor {
 			TaskBindings.Target target = TaskBindings.resolve(customer, document, binding, false);
 			AttributeType type = target.type();
 			if (isCollection(type)) {
-				AgentViewWidgets widgets = widgets(document, frame);
+				AgentViewWidgets widgets = widgets(at, document, frame);
 				if ((widgets == null) || (! widgets.isInlineGrid(binding))) {
-					push(new Frame(TaskBindings.related(customer, target), false));
+					push(new Frame(TaskBindings.related(customer, target), false, true));
 				}
 			}
 			else if (isRelation(type)) {
-				push(new Frame(TaskBindings.related(customer, target), false));
+				push(new Frame(TaskBindings.related(customer, target), false, true));
 			}
 			else {
 				problem(at + AT_BINDING, TaskProblem.BINDING, binding + " of " + TaskBindings.qualifiedName(document) + " is not a grid's collection or a lookup's association to add to");
-				push(new Frame(null, false));
+				push(new Frame(null, false, true));
 			}
 		}
 		catch (MetaDataException e) {
@@ -1138,7 +1273,7 @@ final class TaskWalker implements TaskStatementVisitor {
 				open(listed, false);
 			}
 			else {
-				push(new Frame(null, false));
+				push(new Frame(null, false, true));
 			}
 		}
 	}
@@ -1160,7 +1295,7 @@ final class TaskWalker implements TaskStatementVisitor {
 													@Nonnull Frame frame,
 													@Nonnull String binding,
 													@Nonnull MetaDataException notAnAttribute) {
-		AgentViewWidgets widgets = widgets(document, frame);
+		AgentViewWidgets widgets = widgets(at, document, frame);
 		ListGrid grid = (widgets == null) ? null : widgets.listGrid(binding);
 		if (grid == null) {
 			problem(at, TaskProblem.BINDING, message(notAnAttribute));
@@ -1236,10 +1371,21 @@ final class TaskWalker implements TaskStatementVisitor {
 	 * @param binding the widget's binding; never {@code null}
 	 */
 	private void handlers(@Nonnull String at, @Nonnull Document document, @Nonnull Frame frame, @Nonnull String binding) {
-		AgentViewWidgets widgets = widgets(document, frame);
+		AgentViewWidgets widgets = widgets(at, document, frame);
 		if (widgets != null) {
+			for (String unsupported : widgets.unsupportedActions(binding)) {
+				problem(at, TaskProblem.ACTION, binding + "'s handler runs " + unsupported + ", which agents cannot run");
+			}
 			for (String className : widgets.serverActions(binding)) {
-				if (policy(document, className, repository().getMetaDataAction(customer, document, className)) == AgentPolicy.never) {
+				ActionMetaData metaDataAction;
+				try {
+					metaDataAction = repository().getMetaDataAction(customer, document, className);
+				}
+				catch (MetaDataException e) {
+					problem(at, TaskProblem.ACTION, binding + "'s handler runs " + className + ", which cannot be read: " + message(e));
+					continue;
+				}
+				if (policy(document, className, metaDataAction) == AgentPolicy.never) {
 					problem(at, TaskProblem.ACTION, binding + "'s handler runs " + className + ", whose agent policy is never: an agent may never run it");
 				}
 			}
@@ -1280,13 +1426,14 @@ final class TaskWalker implements TaskStatementVisitor {
 	/**
 	 * Notes the confirmation text of a built-in action of the record's view.
 	 *
+	 * @param at the statement's path; never {@code null}
 	 * @param top the record's frame; never {@code null}
 	 * @param implicitName the action, {@code Save} or {@code OK}; never {@code null}
 	 */
-	private void confirm(@Nonnull Frame top, @Nonnull String implicitName) {
+	private void confirm(@Nonnull String at, @Nonnull Frame top, @Nonnull String implicitName) {
 		Document document = top.document();
 		if (document != null) {
-			AgentViewWidgets widgets = widgets(document, top);
+			AgentViewWidgets widgets = widgets(at, document, top);
 			String text = confirmation((widgets == null) ? null : widgets.implicitAction(implicitName));
 			if (text != null) {
 				confirms.add(text);
@@ -1307,15 +1454,18 @@ final class TaskWalker implements TaskStatementVisitor {
 
 	/**
 	 * Returns the widgets of the agent UX/UI view the engine shows a frame in: the create view of a record not yet
-	 * saved, else the edit view.
+	 * saved, else the edit view. A document with no view of its own has the repository's scaffolded one; a view that
+	 * cannot be read is a problem, reported at the first statement that needs it.
 	 *
+	 * @param at the path of the statement that needs the view; never {@code null}
 	 * @param document the frame's document; never {@code null}
 	 * @param frame the frame; never {@code null}
-	 * @return the widgets, or {@code null} if the document has no view
+	 * @return the widgets, or {@code null} (reported) if the view cannot be read
 	 */
-	private @Nullable AgentViewWidgets widgets(@Nonnull Document document, @Nonnull Frame frame) {
+	private @Nullable AgentViewWidgets widgets(@Nonnull String at, @Nonnull Document document, @Nonnull Frame frame) {
 		String viewName = frame.persisted() ? ViewType.edit.toString() : ViewType.create.toString();
-		String key = TaskBindings.qualifiedName(document) + '/' + viewName;
+		String documentName = TaskBindings.qualifiedName(document);
+		String key = documentName + '/' + viewName;
 		if (views.containsKey(key)) {
 			return views.get(key);
 		}
@@ -1324,20 +1474,30 @@ final class TaskWalker implements TaskStatementVisitor {
 			View view = document.getView(UxUi.AGENT_NAME, customer, viewName);
 			result = AgentViewWidgets.of(customer, document, view, UxUi.AGENT_NAME);
 		}
-		catch (@SuppressWarnings("unused") MetaDataException e) {
-			// no view: no widget, handler or confirmation to scan
+		catch (MetaDataException e) {
+			problem(at, TaskProblem.VIEW, "The agent " + viewName + " view of " + documentName + " cannot be read: " + message(e));
 		}
 		views.put(key, result);
 		return result;
 	}
 
 	/**
-	 * Notes the effect of a save of a record: {@code creates} for a new one, else {@code updates}.
+	 * Notes the effect of a save of a record: {@code creates} for one a {@code new} or {@code add} made, saved before or
+	 * not, else {@code updates} (M10).
 	 *
 	 * @param top the record's frame; never {@code null}
 	 */
 	private void commit(@Nonnull Frame top) {
-		raise(top.persisted() ? TaskEffect.updates : TaskEffect.creates);
+		raise(top.created() ? TaskEffect.creates : TaskEffect.updates);
+	}
+
+	/**
+	 * Notes the effect of a save at a place the walk does not know ({@code onFailure} before a {@code new} or
+	 * {@code open}): the record open there may be any the steps opened, so {@code creates} if the steps make a record,
+	 * else {@code updates}.
+	 */
+	private void commitUnknown() {
+		raise(createsRecords ? TaskEffect.creates : TaskEffect.updates);
 	}
 
 	/**
@@ -1387,7 +1547,7 @@ final class TaskWalker implements TaskStatementVisitor {
 			List<Frame> other = otherwise.conversations.get(c);
 			for (int f = 0; f < conversation.size(); f++) {
 				Frame frame = conversation.get(f);
-				conversation.set(f, new Frame(frame.document(), frame.persisted() && other.get(f).persisted()));
+				conversation.set(f, new Frame(frame.document(), frame.persisted() && other.get(f).persisted(), frame.created()));
 			}
 		}
 		return result;
@@ -1401,7 +1561,8 @@ final class TaskWalker implements TaskStatementVisitor {
 	 */
 	private void open(@Nullable Document document, boolean persisted) {
 		List<Frame> conversation = new ArrayList<>(4);
-		conversation.add(new Frame(document, persisted));
+		conversation.add(new Frame(document, persisted, ! persisted));
+		createsRecords = createsRecords || (! persisted);
 		state.conversations.add(conversation);
 		state.unknown = false;
 	}
@@ -1413,6 +1574,7 @@ final class TaskWalker implements TaskStatementVisitor {
 	 */
 	private void push(@Nonnull Frame frame) {
 		state.conversations.get(state.conversations.size() - 1).add(frame);
+		createsRecords = createsRecords || frame.created();
 	}
 
 	/**
@@ -1422,7 +1584,7 @@ final class TaskWalker implements TaskStatementVisitor {
 	 */
 	private void pushUnknown(@Nullable Frame frame) {
 		if ((frame != null) && (! state.conversations.isEmpty())) {
-			push(new Frame(null, true));
+			push(new Frame(null, true, false));
 		}
 	}
 
@@ -1574,12 +1736,11 @@ final class TaskWalker implements TaskStatementVisitor {
 	 * @param at the attribute's path; never {@code null}
 	 * @param expression the expression; never {@code null}
 	 * @param document the current document, or {@code null}
-	 * @return the type, or {@code null} if the expression is refused or cannot be typed (reported), or its type is not
-	 * 			known (until stream S2's evaluator merges)
+	 * @return the type, or {@code null} if the expression is refused or cannot be typed (reported)
 	 */
 	private @Nullable Class<?> typeOf(@Nonnull String at, @Nonnull String expression, @Nullable Document document) {
 		if (isStored() && UUID.matcher(expression).find()) {
-			problem(at, TaskProblem.STORED_BIZ_ID, "A stored task may not hold a bizId, or anything shaped like one");
+			storedBizId(at, "A stored task may not hold a bizId, or anything shaped like one");
 		}
 		try {
 			return TaskExpressionEvaluator.typeOf(expression, state.variables, customer, document);
@@ -1589,10 +1750,6 @@ final class TaskWalker implements TaskStatementVisitor {
 		}
 		catch (DomainException e) {
 			problem(at, TaskProblem.EXPRESSION, expression + " cannot be typed: " + message(e));
-		}
-		catch (@SuppressWarnings("unused") UnsupportedOperationException e) {
-			// until stream S2's evaluator merges, and then removed: the seam's stub types only literals and variables, so the
-			// type of any other expression is not known yet (decision D24 of the validator stream)
 		}
 		return null;
 	}
@@ -1605,8 +1762,24 @@ final class TaskWalker implements TaskStatementVisitor {
 	 */
 	private void refuseLiteralBizId(@Nonnull String at, @Nonnull String expression) {
 		if (isStored() && (expression.indexOf('{') < 0)) {
-			problem(at, TaskProblem.STORED_BIZ_ID, "A stored task may not name a record by a literal bizId");
+			storedBizId(at, "A stored task may not name a record by a literal bizId");
 		}
+	}
+
+	/**
+	 * Reports a stored task's bizId (P18) at an attribute once, as both the literal bizId rule and the UUID rule may
+	 * find the same one.
+	 *
+	 * @param at the attribute's path; never {@code null}
+	 * @param message what is wrong; never {@code null}
+	 */
+	private void storedBizId(@Nonnull String at, @Nonnull String message) {
+		for (TaskProblem problem : problems) {
+			if (at.equals(problem.path()) && TaskProblem.STORED_BIZ_ID.equals(problem.code())) {
+				return;
+			}
+		}
+		problem(at, TaskProblem.STORED_BIZ_ID, message);
 	}
 
 	/**

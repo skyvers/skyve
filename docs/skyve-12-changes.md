@@ -1840,7 +1840,13 @@ the customer's overrides and additions), called or not, is validated with its st
 actions and roles they name, the inputs and outputs, the variables, the expressions and their types, the declared
 `effect` against what the steps can do, `confirm="human"` where the effect is `deletes` or `external`, and `call`
 cycles and depth (at most 5 calls deep). A task whose name is not its file name cannot be read. A Java task's class
-must implement `TaskImplementation`; when it does not compile yet, its source must be in the metadata tree.
+must implement `TaskImplementation`; when it does not compile yet, its source must be in the metadata tree. The steps
+are held to what the agent engine runs: a `zoomIn` into a grid or a list grid names its `row` and one into an
+association does not; a `remove` names its `row` and is of a data grid, not a list grid; a widget handler that runs a
+download, upload, BizPort, report, print or built-in action cannot be fired by a task; and a view that cannot be read
+is a problem. A record a `new` or `add` made counts as `creates` when it is saved, however often; a `save`, `ok` or
+`delete` in `onFailure` counts too, so a task whose `onFailure` deletes declares `deletes` with `confirm="human"`.
+These checks run last, after the modules, documents and views have validated.
 
 **What you see.** Every problem of a customer is listed in one exception, one problem a line, rather than the first
 only:

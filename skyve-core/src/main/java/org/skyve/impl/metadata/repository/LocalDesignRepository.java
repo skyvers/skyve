@@ -316,14 +316,12 @@ public class LocalDesignRepository extends FileSystemRepository {
 	 * Validates customer-level references required for generate-domain.
 	 *
 	 * <p>This includes home module existence, module entry references and layout
-	 * compatibility, and module-qualified role references used by feature flags; then every task of
-	 * every module of the customer (referenced or not) and every behaviour action file of every
-	 * document the modules own (P6), each through {@link TaskValidator}, with all their problems
-	 * listed in one exception.
+	 * compatibility, and module-qualified role references used by feature flags. The customer's tasks
+	 * and behaviour action files are validated by {@link #validateTasksForGenerateDomain}, once its
+	 * modules, documents and views have.
 	 *
 	 * @param customer the customer to validate
-	 * @throws MetaDataException when any customer-level reference is invalid, or naming every
-	 * 			problem of the customer's tasks and behaviour action files
+	 * @throws MetaDataException when any customer-level reference is invalid
 	 */
 	@Override
 	@SuppressWarnings("java:S3776") // Complexity OK
@@ -400,8 +398,6 @@ public class LocalDesignRepository extends FileSystemRepository {
 		validateFeatureRoles(customer, customerImpl.getAgentRoles());
 
 		// TODO check the converter type corresponds to the type required.
-
-		validateTasksAndActionFiles(customer);
 	}
 
 	/**
@@ -412,10 +408,14 @@ public class LocalDesignRepository extends FileSystemRepository {
 	 * <p>Complexity: O(t + a) validations for t tasks and a action files, each walking its statements
 	 * and reading the views it reaches.
 	 *
+	 * <p>Called by {@code generateDomain} after the customer's modules, documents and views have validated, which the
+	 * checks of a task rely on: a document a task names loads, and a list grid's query exists.
+	 *
 	 * @param customer the customer to validate
 	 * @throws MetaDataException naming every problem found, one per line, if there are any
 	 */
-	private void validateTasksAndActionFiles(@Nonnull Customer customer) {
+	@Override
+	public void validateTasksForGenerateDomain(@Nonnull Customer customer) {
 		List<String> problems = new ArrayList<>();
 		for (Module module : customer.getModules()) {
 			validateTasks(customer, module, problems);
@@ -429,7 +429,8 @@ public class LocalDesignRepository extends FileSystemRepository {
 	}
 
 	/**
-	 * Validates every task of a module for a customer, the customer's overrides and additions included.
+	 * Validates every task of a module for a customer, the customer's overrides and additions included. A task whose
+	 * validation throws is a problem of its own, naming the exception, so that the other tasks are still listed.
 	 *
 	 * @param customer the customer
 	 * @param module the module
@@ -448,16 +449,32 @@ public class LocalDesignRepository extends FileSystemRepository {
 				problems.add(prefix + "task [" + TaskProblem.LOAD + "] cannot be read: " + messageOf(e));
 			}
 			if (task != null) {
-				for (TaskProblem problem : TaskValidator.validate(customer, module, task, TaskStore.file)) {
-					problems.add(prefix + line(problem));
+				try {
+					for (TaskProblem problem : TaskValidator.validate(customer, module, task, TaskStore.file)) {
+						problems.add(prefix + line(problem));
+					}
+				}
+				catch (RuntimeException e) {
+					problems.add(prefix + "task [" + TaskProblem.FAILED + "] " + failure(e));
 				}
 			}
 		}
 	}
 
 	/**
+	 * Describes an exception that a file's validation threw, as its problem says.
+	 *
+	 * @param e the exception
+	 * @return what failed, naming the exception's class and message
+	 */
+	private static @Nonnull String failure(@Nonnull RuntimeException e) {
+		return "could not be validated: " + e.getClass().getName() + ": " + messageOf(e);
+	}
+
+	/**
 	 * Validates every behaviour action file of the documents a module owns for a customer, the
-	 * customer's overrides and additions included.
+	 * customer's overrides and additions included. A file whose validation throws is a problem of
+	 * its own, naming the exception, so that the other files are still listed.
 	 *
 	 * @param customer the customer
 	 * @param module the module
@@ -471,18 +488,43 @@ public class LocalDesignRepository extends FileSystemRepository {
 				Document document = module.getDocument(customer, documentName);
 				for (String actionName : actionFileNames(customer, moduleName, documentName)) {
 					String prefix = "Action " + moduleName + '.' + documentName + '.' + actionName + ' ';
+					ActionMetaData action = null;
 					try {
 						// the action's file is there, so it is found, or reading it throws
-						ActionMetaData action = Objects.requireNonNull(getMetaDataAction(customer, document, actionName));
-						for (TaskProblem problem : TaskValidator.validateAction(customer, document, action)) {
-							problems.add(prefix + line(problem));
-						}
+						action = Objects.requireNonNull(getMetaDataAction(customer, document, actionName));
 					}
 					catch (MetaDataException e) {
 						problems.add(prefix + "action [" + TaskProblem.LOAD + "] cannot be read: " + messageOf(e));
 					}
+					if (action != null) {
+						validateActionFile(customer, document, action, prefix, problems);
+					}
 				}
 			}
+		}
+	}
+
+	/**
+	 * Validates one behaviour action file, its problems (or the exception its validation threw) added as lines.
+	 *
+	 * @param customer the customer
+	 * @param document the action's document
+	 * @param action the action
+	 * @param prefix the file's name, as each line starts
+	 * @param problems the problems found so far, one line each, added to
+	 */
+	private static void validateActionFile(@Nonnull Customer customer,
+											@Nonnull Document document,
+											@Nonnull ActionMetaData action,
+											@Nonnull String prefix,
+											@Nonnull List<String> problems) {
+		try {
+			for (TaskProblem problem : TaskValidator.validateAction(customer, document, action)) {
+				problems.add(prefix + line(problem));
+			}
+		}
+		catch (RuntimeException e) {
+			problems.add(prefix + "action [" + TaskProblem.FAILED + "] " + failure(e));
 		}
 	}
 

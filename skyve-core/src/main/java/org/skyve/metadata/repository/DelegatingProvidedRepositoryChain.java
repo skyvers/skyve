@@ -683,6 +683,17 @@ public class DelegatingProvidedRepositoryChain extends ProvidedRepositoryFactory
 	}
 
 	/**
+	 * Validates the customer's tasks and behaviour action files in every delegate.
+	 * @param customer the customer
+	 */
+	@Override
+	public void validateTasksForGenerateDomain(@Nonnull Customer customer) {
+		for (ProvidedRepository delegate : delegates) {
+			delegate.validateTasksForGenerateDomain(customer);
+		}
+	}
+
+	/**
 	 * Executes validateModuleForGenerateDomain.
 	 * @param customer the customer
 	 * @param module the module

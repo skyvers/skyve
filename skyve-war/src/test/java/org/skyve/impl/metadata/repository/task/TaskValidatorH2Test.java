@@ -3,6 +3,7 @@ package org.skyve.impl.metadata.repository.task;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
@@ -12,6 +13,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
 
 import java.io.File;
@@ -28,7 +30,28 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.skyve.CORE;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
+import org.skyve.impl.metadata.repository.behaviour.ActionMetaData;
+import org.skyve.impl.metadata.repository.behaviour.statement.StatementMetaData;
 import org.skyve.impl.metadata.repository.task.TaskHold.Kind;
+import org.skyve.impl.metadata.task.TaskActionStatement;
+import org.skyve.impl.metadata.task.TaskAddStatement;
+import org.skyve.impl.metadata.task.TaskCallResult;
+import org.skyve.impl.metadata.task.TaskCallStatement;
+import org.skyve.impl.metadata.task.TaskCallWith;
+import org.skyve.impl.metadata.task.TaskCancelStatement;
+import org.skyve.impl.metadata.task.TaskFailStatement;
+import org.skyve.impl.metadata.task.TaskFindStatement;
+import org.skyve.impl.metadata.task.TaskGetStatement;
+import org.skyve.impl.metadata.task.TaskIfStatement;
+import org.skyve.impl.metadata.task.TaskNewStatement;
+import org.skyve.impl.metadata.task.TaskOpenStatement;
+import org.skyve.impl.metadata.task.TaskRemoveStatement;
+import org.skyve.impl.metadata.task.TaskSelectStatement;
+import org.skyve.impl.metadata.task.TaskSetStatement;
+import org.skyve.impl.metadata.task.TaskStatement;
+import org.skyve.impl.metadata.task.TaskStatements;
+import org.skyve.impl.metadata.task.TaskWhere;
+import org.skyve.impl.metadata.task.TaskZoomInStatement;
 import org.skyve.impl.metadata.view.ViewImpl;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.util.XMLMetaData;
@@ -47,9 +70,6 @@ import util.AbstractH2Test;
  * documents: each check's problem (its path and code, in the order found), every problem of a task rather than the
  * first, the derived effect, the view confirm texts and the holds, {@code call}s through a spy of the repository that
  * answers the callees, and the rules of a stored task (P18).
- *
- * <p>Until the task expression rules merge (stream S2), the expression evaluator types a literal as text and
- * {@code {el:<variable>}} as the variable's type only, so these tasks use no other expression.
  */
 @SuppressWarnings({"java:S5960", "java:S1192"}) // assertions are test-only; the tasks' XML repeats its statements
 class TaskValidatorH2Test extends AbstractH2Test {
@@ -143,6 +163,83 @@ class TaskValidatorH2Test extends AbstractH2Test {
 					() -> assertEquals(List.of(), scan.confirms()),
 					() -> assertEquals(List.of(), scan.holds()),
 					() -> assertTrue(scan.scanned()));
+	}
+
+	/**
+	 * A task built in code, where no schema refuses a missing attribute, is validated with each required attribute it
+	 * lacks reported as a problem, never thrown over.
+	 */
+	@Test
+	@SuppressWarnings("null") // the model is built with its required attributes left null, which only code can do
+	void aTaskBuiltInCodeWithoutItsRequiredAttributesHasProblemsNotAnException() {
+		TaskMetaData task = new TaskMetaData();
+		task.setDescription("Built in code.");
+		task.getRoles().add(new TaskRole());
+		task.getInputs().add(new TaskInput());
+		task.getOutputs().add(new TaskOutput());
+		TaskStatements steps = new TaskStatements();
+		List<TaskStatement> statements = steps.getStatements();
+		statements.add(new TaskOpenStatement());
+		statements.add(new TaskCancelStatement());
+		statements.add(new TaskNewStatement());
+		statements.add(new TaskSetStatement());
+		statements.add(new TaskGetStatement());
+		statements.add(new TaskAddStatement());
+		statements.add(new TaskRemoveStatement());
+		statements.add(new TaskSelectStatement());
+		statements.add(new TaskActionStatement());
+		TaskFindStatement find = new TaskFindStatement();
+		find.setDocument("AgentFixtureCategory");
+		find.getWhere().add(new TaskWhere());
+		statements.add(find);
+		TaskIfStatement ifStatement = new TaskIfStatement();
+		ifStatement.setThen(null);
+		statements.add(ifStatement);
+		TaskCallStatement call = new TaskCallStatement();
+		call.getWith().add(new TaskCallWith());
+		call.getResults().add(new TaskCallResult());
+		statements.add(call);
+		statements.add(new TaskZoomInStatement());
+		statements.add(new TaskFailStatement());
+		task.setSteps(steps);
+		TaskMetaData java = new TaskMetaData();
+		java.setName("JavaTask");
+		java.setEffect(TaskEffect.reads);
+		java.setDescription("Built in code.");
+		java.setJava(new TaskJava());
+		assertAll(() -> assertEquals(List.of("task@name [required]",
+												"roles[0]@name [required]",
+												"inputs[0]@name [required]",
+												"inputs[0] [input]",
+												"outputs[0]@name [required]",
+												"outputs[0] [output]",
+												"steps[0].open@document [required]",
+												"steps[0].open@bizId [required]",
+												"steps[2].new@document [required]",
+												"steps[3].set@binding [required]",
+												"steps[3].set@expression [required]",
+												"steps[4].get@binding [required]",
+												"steps[4].get@variable [required]",
+												"steps[5].add@binding [required]",
+												"steps[6].remove@binding [required]",
+												"steps[6].remove@row [required]",
+												"steps[7].select@binding [required]",
+												"steps[8].action@name [required]",
+												"steps[9].find.where[0]@column [required]",
+												"steps[9].find.where[0]@op [required]",
+												"steps[9].find@variable [required]",
+												"steps[10].if@condition [required]",
+												"steps[10].if@then [required]",
+												"steps[11].call@task [required]",
+												"steps[11].call.with[0]@input [required]",
+												"steps[11].call.with[0]@expression [required]",
+												"steps[11].call.results[0]@output [required]",
+												"steps[11].call.results[0]@variable [required]",
+												"steps[12].zoomIn@binding [required]",
+												"steps[13].fail@message [required]",
+												"task@effect [required]"),
+										heads(validate(task))),
+					() -> assertEquals(List.of("java@className [required]"), heads(validate(java))));
 	}
 
 	@Test
@@ -397,7 +494,7 @@ class TaskValidatorH2Test extends AbstractH2Test {
 									"<zoomOut />" +
 									"<zoomIn binding=\"noSuch\" />" +
 									"<zoomOut />" +
-									"<zoomIn binding=\"qAgentFixtureCategories\" />" +
+									"<zoomIn binding=\"qAgentFixtureCategories\" row=\"r1\" />" +
 									"<set binding=\"taxable\" expression=\"x\" />" +
 									"<cancel />" +
 									"<set binding=\"name\" expression=\"Back on the grid fixture\" />" +
@@ -412,6 +509,34 @@ class TaskValidatorH2Test extends AbstractH2Test {
 								"steps[6].set@expression [type]",
 								"steps[11].zoomIn@binding [binding]",
 								"steps[13].add@binding [binding]"),
+						heads(validate(task)));
+	}
+
+	/**
+	 * A {@code zoomIn} and a {@code remove} are refused as the engine refuses them: a grid or list grid zoomed into
+	 * without a row, an association zoomed into with one, and a remove of a list grid. (A remove without a row fails
+	 * the schema at load; one built in code is a {@code required} problem.)
+	 */
+	@Test
+	void zoomInAndRemoveNameTheRowsTheEngineNeeds() {
+		TaskMetaData task = steps("reads",
+									NEW_GRID +
+									"<zoomIn binding=\"rows\" />" +
+									"<zoomOut />" +
+									"<zoomIn binding=\"category\" row=\"r1\" />" +
+									"<zoomOut />" +
+									"<zoomIn binding=\"qAgentFixtureCategories\" />" +
+									"<cancel />" +
+									"<remove binding=\"qAgentFixtureCategories\" row=\"r1\" />" +
+									"<zoomIn binding=\"rows\" row=\"r1\" />" +
+									"<zoomOut />" +
+									"<zoomIn binding=\"category\" />" +
+									"<zoomOut />" +
+									"<cancel />");
+		assertEquals(List.of("steps[1].zoomIn@row [binding]",
+								"steps[3].zoomIn@row [binding]",
+								"steps[5].zoomIn@row [binding]",
+								"steps[7].remove@binding [binding]"),
 						heads(validate(task)));
 	}
 
@@ -570,19 +695,25 @@ class TaskValidatorH2Test extends AbstractH2Test {
 									"<zoomIn binding=\"composedAssociation\" />" +
 									"<get binding=\"bizKey\" variable=\"key\" />" +
 									"<zoomOut />" +
+									"<set binding=\"text.\" expression=\"x\" />" +
+									"<set binding=\"composedAssociation..text\" expression=\"x\" />" +
 									"<cancel />");
 		List<TaskProblem> problems = validate(task);
 		assertAll(() -> assertEquals(List.of("steps[1].set@binding [binding]",
 												"steps[2].set@binding [binding]",
 												"steps[3].set@binding [binding]",
 												"steps[4].set@binding [binding]",
-												"steps[6].set@binding [binding]"),
+												"steps[6].set@binding [binding]",
+												"steps[13].set@binding [binding]",
+												"steps[14].set@binding [binding]"),
 										heads(problems)),
 					() -> assertTrue(problems.get(0).message().contains("is not a child document"), problems.get(0).message()),
 					() -> assertEquals("The binding is empty", problems.get(1).message()),
 					() -> assertTrue(problems.get(2).message().contains("names a row inside the binding"), problems.get(2).message()),
 					() -> assertTrue(problems.get(3).message().contains("has no attribute noSuch"), problems.get(3).message()),
-					() -> assertTrue(problems.get(4).message().contains("ends at parent"), problems.get(4).message()));
+					() -> assertTrue(problems.get(4).message().contains("ends at parent"), problems.get(4).message()),
+					() -> assertTrue(problems.get(5).message().contains("text. has an empty part"), problems.get(5).message()),
+					() -> assertTrue(problems.get(6).message().contains("has an empty part"), problems.get(6).message()));
 	}
 
 	@Test
@@ -595,6 +726,46 @@ class TaskValidatorH2Test extends AbstractH2Test {
 									"<open document=\"AgentGridFixture\" bizId=\"{el:flag}\" />" +
 									"<cancel />");
 		assertEquals(List.of("steps[0].new@module [module]", "steps[4].open@bizId [type]"), heads(validate(task)));
+	}
+
+	/**
+	 * The task mode's refusals are expression problems: a decimal literal, a {@code Double} result (a division or a
+	 * remainder of whole numbers), more than its length or its nesting, an input named like a fixed function; and what
+	 * it types is checked: {@code Decimal2(text)} is a decimal, and a row of a grid by index types from the row's
+	 * document.
+	 */
+	@Test
+	void anExpressionTheTaskModeRefusesOrCannotTypeIsAProblem() {
+		String inputs = "<inputs><input name=\"count\" type=\"integer\" /><input name=\"amount\" type=\"decimal2\" />" +
+							"<input name=\"label\" type=\"text\" /></inputs>";
+		String nested = "(".repeat(70) + "label" + ")".repeat(70);
+		TaskMetaData task = task("Expressions", "effect=\"reads\"", inputs,
+									NEW_GRID +
+									"<set binding=\"humanCount\" expression=\"{el:count * 1.5}\" />" +
+									"<set binding=\"humanCount\" expression=\"{el:count / 2}\" />" +
+									"<set binding=\"humanCount\" expression=\"{el:amount mod 3}\" />" +
+									"<set binding=\"name\" expression=\"{el:'" + "x".repeat(4100) + "'}\" />" +
+									"<set binding=\"name\" expression=\"{el:" + nested + "}\" />" +
+									"<set binding=\"name\" expression=\"{el:noSuchName}\" />" +
+									"<add binding=\"rows\" />" +
+									"<set binding=\"amount\" expression=\"{el:Decimal2(label)}\" />" +
+									"<zoomOut />" +
+									"<set binding=\"lockRows\" expression=\"{el:bean.rows[0].name}\" />" +
+									"<set binding=\"name\" expression=\"{el:bean.rows[0].name}\" />" +
+									"<cancel />");
+		TaskMetaData named = task("Named", "effect=\"reads\"", "<inputs><input name=\"newDecimal2\" type=\"text\" /></inputs>",
+									NEW_GRID + "<set binding=\"name\" expression=\"{el:newDecimal2}\" /><cancel />");
+		List<TaskProblem> problems = validate(task);
+		assertAll(() -> assertEquals(List.of("steps[1].set@expression [expressionRefused]",
+												"steps[2].set@expression [expressionRefused]",
+												"steps[3].set@expression [expressionRefused]",
+												"steps[4].set@expression [expressionRefused]",
+												"steps[5].set@expression [expressionRefused]",
+												"steps[6].set@expression [expression]",
+												"steps[10].set@expression [type]"),
+										heads(problems)),
+					() -> assertTrue(problems.get(6).message().contains("is a String"), problems.get(6).message()),
+					() -> assertEquals(List.of("steps[1].set@expression [expression]"), heads(validate(named))));
 	}
 
 	@Test
@@ -612,7 +783,6 @@ class TaskValidatorH2Test extends AbstractH2Test {
 		substituteView("AgentFixtureCategory",
 								"<form><column /><row><item><textField binding=\"name\" /></item></row></form>" +
 								"<actions><delete confirm=\"Really delete this category?\" /></actions>");
-		doThrow(new MetaDataException("no view")).when(repository).getView(anyString(), any(), argThat(named("AgentFrameFixture")), anyString());
 		TaskMetaData task = steps("deletes",
 									"<new document=\"AgentFixtureCategory\" /><save /><delete />" +
 									"<new document=\"AgentFrameFixture\" /><set binding=\"name\" expression=\"x\" /><save /><delete />",
@@ -623,6 +793,77 @@ class TaskValidatorH2Test extends AbstractH2Test {
 					() -> assertEquals(2, scan.confirms().size(), scan.confirms().toString()),
 					() -> assertEquals(List.of(new TaskHold(Kind.delete, "kitchensink.AgentFixtureCategory"), new TaskHold(Kind.delete, "kitchensink.AgentFrameFixture")),
 										scan.holds()));
+	}
+
+	/**
+	 * A view that cannot be read is a problem at the first statement that reads it, once for each view, never passed
+	 * over as a view with no widgets.
+	 */
+	@Test
+	void aViewThatCannotBeReadIsAProblem() {
+		doThrow(new MetaDataException("no view")).when(repository).getView(anyString(), any(), argThat(named("AgentFrameFixture")), anyString());
+		TaskMetaData task = steps("deletes",
+									"<new document=\"AgentFrameFixture\" /><set binding=\"name\" expression=\"x\" /><set binding=\"name\" expression=\"y\" />" +
+									"<save /><set binding=\"name\" expression=\"z\" /><delete />",
+									" confirm=\"human\"");
+		List<TaskProblem> problems = validate(task);
+		assertAll(() -> assertEquals(List.of("steps[1].set [view]", "steps[4].set [view]"), heads(problems)),
+					() -> assertTrue(problems.get(0).message().contains("cannot be read: no view"), problems.get(0).message()));
+	}
+
+	/**
+	 * A handler action the engine refuses as unsupported (a transfer action or a built-in one), or one whose action file
+	 * cannot be read, is a problem at the statement that fires it, and so is an action statement naming an action that
+	 * cannot be read.
+	 */
+	@Test
+	void aHandlerActionAnAgentCannotRunIsAProblem() {
+		substituteView("AgentFixtureCategory",
+								"<form><column /><row><item><textField binding=\"name\"><onChangedHandlers>" +
+									"<server action=\"Exporting\" /><server action=\"Saving\" /><server action=\"Uploading\" />" +
+								"</onChangedHandlers></textField></item></row>" +
+								"<row><item><checkBox binding=\"taxable\" triState=\"false\"><onChangedHandlers><server action=\"Broken\" /></onChangedHandlers></checkBox></item></row>" +
+								"<row><item><checkBox binding=\"active\" triState=\"false\"><onChangedHandlers>" +
+									"<server action=\"BizExporting\" /><server action=\"BizImporting\" /><server action=\"Reporting\" /><server action=\"Printing\" />" +
+								"</onChangedHandlers></checkBox></item></row></form>" +
+								"<actions><download className=\"CategoryDownload\" name=\"Exporting\" displayName=\"Export\" />" +
+								"<export className=\"CategoryExport\" name=\"BizExporting\" displayName=\"BizPort export\" />" +
+								"<import className=\"CategoryImport\" name=\"BizImporting\" displayName=\"BizPort import\" />" +
+								"<report name=\"Reporting\" displayName=\"Report\" moduleName=\"kitchensink\" documentName=\"AgentFixtureCategory\" reportName=\"Categories\" />" +
+								"<print name=\"Printing\" displayName=\"Print\" />" +
+								"<upload className=\"CategoryUpload\" name=\"Uploading\" displayName=\"Upload\" />" +
+								"<save name=\"Saving\" displayName=\"Save\" />" +
+								"<action className=\"Broken\" displayName=\"Broken\" /></actions>");
+		doThrow(new MetaDataException("bad action file")).when(repository).getMetaDataAction(any(), argThat(named("AgentFixtureCategory")), eq("Broken"));
+		TaskMetaData task = task("Handlers", "effect=\"updates\"", "<inputs><input name=\"flag\" type=\"bool\" /></inputs>",
+									"<new document=\"AgentFixtureCategory\" />" +
+									"<set binding=\"name\" expression=\"x\" />" +
+									"<set binding=\"taxable\" expression=\"{el:flag}\" />" +
+									"<set binding=\"active\" expression=\"{el:flag}\" />" +
+									"<action name=\"Broken\" />" +
+									"<cancel />");
+		List<TaskProblem> problems = validate(task);
+		assertAll(() -> assertEquals(List.of("steps[1].set [action]",
+												"steps[1].set [action]",
+												"steps[1].set [action]",
+												"steps[2].set [action]",
+												"steps[3].set [action]",
+												"steps[3].set [action]",
+												"steps[3].set [action]",
+												"steps[3].set [action]",
+												"steps[4].action@name [action]"),
+										heads(problems)),
+					() -> assertEquals(List.of("name's handler runs Exporting (a download action), which agents cannot run",
+												"name's handler runs Saving (a built-in action), which agents cannot run",
+												"name's handler runs Uploading (an upload action), which agents cannot run"),
+										problems.subList(0, 3).stream().map(TaskProblem::message).toList()),
+					() -> assertTrue(problems.get(3).message().contains("Broken, which cannot be read: bad action file"), problems.get(3).message()),
+					() -> assertEquals(List.of("active's handler runs BizExporting (a BizPort export action), which agents cannot run",
+												"active's handler runs BizImporting (a BizPort import action), which agents cannot run",
+												"active's handler runs Reporting (a report action), which agents cannot run",
+												"active's handler runs Printing (a print action), which agents cannot run"),
+										problems.subList(4, 8).stream().map(TaskProblem::message).toList()),
+					() -> assertTrue(problems.get(8).message().contains("cannot be read: bad action file"), problems.get(8).message()));
 	}
 
 	@Test
@@ -673,13 +914,48 @@ class TaskValidatorH2Test extends AbstractH2Test {
 						heads(validate(task)));
 	}
 
+	/**
+	 * After an {@code if}, a record counts as saved only when both branches saved it: the statements after it read the
+	 * record's edit view then (here, one whose name handler runs a print action), and its create view otherwise.
+	 */
 	@Test
 	void aRecordIsSavedAfterAnIfOnlyWhenBothBranchesSavedIt() {
+		String form = "<form><column /><row><item><textField binding=\"name\">%s</textField></item></row></form>";
+		ViewImpl create = view("AgentFixtureCategory", "create", String.format(form, ""));
+		ViewImpl edit = view("AgentFixtureCategory", "edit",
+								String.format(form, "<onChangedHandlers><server action=\"Printing\" /></onChangedHandlers>") +
+								"<actions><print name=\"Printing\" displayName=\"Print\" /></actions>");
+		doAnswer(i -> "edit".equals(i.getArgument(3)) ? edit : create).when(repository).getView(anyString(), any(), argThat(named("AgentFixtureCategory")), anyString());
 		String inputs = "<inputs><input name=\"flag\" type=\"bool\" /></inputs>";
+		String after = "<set binding=\"name\" expression=\"x\" /><cancel />";
+		TaskMetaData oneBranch = task("OneBranch", "effect=\"creates\"", inputs,
+										"<new document=\"AgentFixtureCategory\" /><if condition=\"{el:flag}\"><then><save /></then></if>" + after);
+		TaskMetaData bothBranches = task("BothBranches", "effect=\"creates\"", inputs,
+											"<new document=\"AgentFixtureCategory\" /><if condition=\"{el:flag}\"><then><save /></then><else><save /></else></if>" + after);
+		assertAll(() -> assertEquals(List.of(), heads(validate(oneBranch))),
+					() -> assertEquals(List.of("steps[2].set [action]"), heads(validate(bothBranches))));
+	}
+
+	/**
+	 * A record a {@code new} or {@code add} made creates when it is saved, however often and on whichever branch, and
+	 * one {@code open} read updates (M10).
+	 */
+	@Test
+	void aMadeRecordCreatesHoweverItIsSavedAndAnOpenedOneUpdates() {
+		String inputs = "<inputs><input name=\"flag\" type=\"bool\" /><input name=\"id\" type=\"text\" /></inputs>";
 		TaskMetaData oneBranch = task("OneBranch", "effect=\"creates\"", inputs, NEW_GRID + "<if condition=\"{el:flag}\"><then><save /></then></if><ok />");
 		TaskMetaData bothBranches = task("BothBranches", "effect=\"creates\"", inputs, NEW_GRID + "<if condition=\"{el:flag}\"><then><save /></then><else><save /></else></if><ok />");
+		TaskMetaData savedTwice = task("SavedTwice", "effect=\"creates\"", inputs, NEW_GRID + "<save /><set binding=\"name\" expression=\"x\" /><ok />");
+		TaskMetaData added = task("Added", "effect=\"creates\"", inputs,
+									"<open document=\"AgentGridFixture\" bizId=\"{el:id}\" /><add binding=\"rows\" /><set binding=\"name\" expression=\"x\" /><zoomOut /><save /><cancel />");
+		TaskMetaData opened = task("Opened", "effect=\"updates\"", inputs, "<open document=\"AgentGridFixture\" bizId=\"{el:id}\" /><save /><ok />");
 		assertAll(() -> assertEquals(TaskEffect.creates, TaskValidator.scan(c, kitchenSink, oneBranch, false).effect()),
-					() -> assertEquals(TaskEffect.updates, TaskValidator.scan(c, kitchenSink, bothBranches, false).effect()));
+					() -> assertEquals(TaskEffect.creates, TaskValidator.scan(c, kitchenSink, bothBranches, false).effect()),
+					() -> assertEquals(TaskEffect.creates, TaskValidator.scan(c, kitchenSink, savedTwice, false).effect()),
+					() -> assertEquals(TaskEffect.updates, TaskValidator.scan(c, kitchenSink, added, false).effect()),
+					() -> assertEquals(TaskEffect.updates, TaskValidator.scan(c, kitchenSink, opened, false).effect()),
+					() -> assertEquals(List.of(), heads(validate(savedTwice))),
+					() -> assertEquals(List.of(), heads(validate(opened))));
 	}
 
 	@Test
@@ -728,10 +1004,34 @@ class TaskValidatorH2Test extends AbstractH2Test {
 										"<set binding=\"name\" expression=\"{el:failureCode}\" />" +
 										"<save />" +
 									"</onFailure>");
-		TaskMetaData withSteps = task("FailureWithSteps", "effect=\"creates\"", "", NEW_GRID + "<cancel />", null,
+		TaskMetaData withSteps = task("FailureWithSteps", "effect=\"deletes\" confirm=\"human\"", "", NEW_GRID + "<cancel />", null,
 										"<onFailure><zoomOut /><ok /><delete confirmed=\"false\" /></onFailure>");
 		assertAll(() -> assertEquals(List.of("task [implementation]"), heads(validate(task))),
 					() -> assertEquals(List.of(), heads(validate(withSteps))));
+	}
+
+	/**
+	 * A {@code save}, {@code ok} or {@code delete} where the walk does not know the place ({@code onFailure} before a
+	 * {@code new} or {@code open}) still counts: it saves the record open there, created if the steps make one, and a
+	 * delete there is a hold, so the task declares the effect and a person confirms.
+	 */
+	@Test
+	void aSaveOrDeleteInOnFailureCounts() {
+		String inputs = "<inputs><input name=\"id\" type=\"text\" /></inputs>";
+		String open = "<open document=\"AgentGridFixture\" bizId=\"{el:id}\" /><cancel />";
+		TaskMetaData deletes = task("Deletes", "effect=\"creates\"", "", NEW_GRID + "<cancel />", null, "<onFailure><delete /></onFailure>");
+		TaskMetaData creates = task("Creates", "effect=\"reads\"", "", NEW_GRID + "<cancel />", null, "<onFailure><save /></onFailure>");
+		TaskMetaData updates = task("Updates", "effect=\"reads\"", inputs, open, null, "<onFailure><ok /></onFailure>");
+		TaskMetaData declared = task("Declared", "effect=\"deletes\" confirm=\"human\"", inputs, open, null, "<onFailure><ok /><delete /></onFailure>");
+		TaskScan scan = TaskValidator.scan(c, kitchenSink, declared, false);
+		assertAll(() -> assertEquals(List.of("task@effect [effect]", "task@confirm [confirm]"), heads(validate(deletes))),
+					() -> assertEquals(List.of("task@effect [effect]"), heads(validate(creates))),
+					() -> assertEquals(TaskEffect.creates, TaskValidator.scan(c, kitchenSink, creates, false).effect()),
+					() -> assertEquals(List.of("task@effect [effect]"), heads(validate(updates))),
+					() -> assertEquals(TaskEffect.updates, TaskValidator.scan(c, kitchenSink, updates, false).effect()),
+					() -> assertEquals(List.of(), heads(validate(declared))),
+					() -> assertEquals(TaskEffect.deletes, scan.effect()),
+					() -> assertEquals(List.of(new TaskHold(Kind.delete, TaskWalker.UNKNOWN_RECORD)), scan.holds()));
 	}
 
 	// ======== calls ========
@@ -892,7 +1192,6 @@ class TaskValidatorH2Test extends AbstractH2Test {
 									"<delete confirmed=\"true\" />");
 		assertAll(() -> assertEquals(List.of("task@surface [storedSurface]",
 												"steps[0].open@bizId [storedBizId]",
-												"steps[0].open@bizId [storedBizId]",
 												"steps[1].set@expression [storedBizId]",
 												"steps[2].set@expression [storedBizId]",
 												"steps[3].zoomIn@row [storedBizId]",
@@ -926,6 +1225,19 @@ class TaskValidatorH2Test extends AbstractH2Test {
 												"statements[1].invoke.arguments[0]@expression [expression]",
 												"statements[2].invokeStatic.arguments[0]@expression [expression]"),
 										heads(TaskValidator.validateAction(c, grid, XMLMetaData.unmarshalActionString(bad)))));
+	}
+
+	/**
+	 * A behaviour statement the validator has no check for (a kind added to behaviour.xsd and not to the validator)
+	 * fails loudly rather than passing unchecked.
+	 */
+	@Test
+	void anActionFilesStatementWithNoCheckThrows() {
+		Document grid = kitchenSink.getDocument(c, GRID);
+		ActionMetaData unknown = XMLMetaData.unmarshalActionString(action("<set binding=\"name\" expression=\"{el:bean.name}\" />"));
+		unknown.getStatements().add(mock(StatementMetaData.class));
+		IllegalStateException e = assertThrows(IllegalStateException.class, () -> TaskValidator.validateAction(c, grid, unknown));
+		assertTrue(e.getMessage().contains("No validation for the behaviour statement"), e.getMessage());
 	}
 
 	/**
@@ -990,10 +1302,23 @@ class TaskValidatorH2Test extends AbstractH2Test {
 	 * @param body the view's widgets and actions
 	 */
 	private void substituteView(@Nonnull String documentName, @Nonnull String body) {
-		String xml = "<view name=\"edit\" title=\"" + documentName + "\" xmlns=\"http://www.skyve.org/xml/view\">" + body + "</view>";
-		ViewImpl view = XMLMetaData.unmarshalViewString(xml).convert(documentName + "'s view in a test");
-		view.resolve(UxUi.AGENT_NAME, c, kitchenSink, kitchenSink.getDocument(c, documentName), false);
-		doReturn(view).when(repository).getView(anyString(), any(), argThat(named(documentName)), anyString());
+		doReturn(view(documentName, "edit", body)).when(repository).getView(anyString(), any(), argThat(named(documentName)), anyString());
+	}
+
+	/**
+	 * Makes a view, written in view XML (the body inside the {@code view} element) and resolved for agents, of a kitchen
+	 * sink document.
+	 *
+	 * @param documentName the document
+	 * @param name the view's name
+	 * @param body the view's widgets and actions
+	 * @return the view
+	 */
+	private @Nonnull ViewImpl view(@Nonnull String documentName, @Nonnull String name, @Nonnull String body) {
+		String xml = "<view name=\"" + name + "\" title=\"" + documentName + "\" xmlns=\"http://www.skyve.org/xml/view\">" + body + "</view>";
+		ViewImpl result = XMLMetaData.unmarshalViewString(xml).convert(documentName + "'s view in a test");
+		result.resolve(UxUi.AGENT_NAME, c, kitchenSink, kitchenSink.getDocument(c, documentName), false);
+		return result;
 	}
 
 	/**

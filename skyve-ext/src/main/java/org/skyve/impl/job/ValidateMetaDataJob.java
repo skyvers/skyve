@@ -55,7 +55,8 @@ public class ValidateMetaDataJob implements Job {
 				DomainGenerator.validate(customerName);
 			}
 			catch (Exception e) {
-				failures.add(customerName + ": " + e.getMessage());
+				String message = e.getMessage();
+				failures.add(customerName + ": " + ((message == null) ? e.getClass().getName() : message));
 				if (cause == null) {
 					cause = e;
 				}

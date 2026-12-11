@@ -14,6 +14,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -98,13 +99,15 @@ public final class TaskValidator {
 	 * @param module the task's module; never {@code null}
 	 * @param task the task; never {@code null}
 	 * @param store where the task is kept, which sets the rules that apply; never {@code null}
-	 * @return every problem found, in the order of the file; never {@code null}, and empty for a valid task
+	 * @return every problem found, in the order checked (the root, roles, inputs, outputs, then the steps); never
+	 * 			{@code null}, and empty for a valid task
 	 */
 	public static @Nonnull List<TaskProblem> validate(@Nonnull Customer customer,
 														@Nonnull Module module,
 														@Nonnull TaskMetaData task,
 														@Nonnull TaskStore store) {
 		List<TaskProblem> result = new ArrayList<>();
+		present(TASK, "name", task.getName(), result);
 		boolean stored = (store != TaskStore.file);
 		TaskStatements steps = task.getSteps();
 		TaskJava java = task.getJava();
@@ -126,7 +129,10 @@ public final class TaskValidator {
 				result.add(new TaskProblem("java", TaskProblem.STORED_JAVA, "A stored task may not have a Java implementation"));
 			}
 			else {
-				javaClass(java.getClassName(), result);
+				String className = java.getClassName();
+				if (present("java", "className", className, result)) {
+					javaClass(className, result);
+				}
 			}
 		}
 
@@ -138,12 +144,14 @@ public final class TaskValidator {
 		}
 
 		TaskEffect declared = task.getEffect();
-		TaskScan scan = walker.scan();
-		TaskEffect derived = scan.effect();
-		if ((steps != null) && (declared.compareTo(derived) < 0)) {
-			result.add(new TaskProblem(TASK + "@effect", TaskProblem.EFFECT, "The steps can have the effect " + derived + ", more than the declared " + declared));
+		if (present(TASK, "effect", declared, result)) {
+			TaskScan scan = walker.scan();
+			TaskEffect derived = scan.effect();
+			if ((steps != null) && (declared.compareTo(derived) < 0)) {
+				result.add(new TaskProblem(TASK + "@effect", TaskProblem.EFFECT, "The steps can have the effect " + derived + ", more than the declared " + declared));
+			}
+			confirm(task, (declared.compareTo(derived) < 0) ? derived : declared, stored && (! scan.confirms().isEmpty()), result);
 		}
-		confirm(task, (declared.compareTo(derived) < 0) ? derived : declared, stored && (! scan.confirms().isEmpty()), result);
 		return result;
 	}
 
@@ -243,6 +251,10 @@ public final class TaskValidator {
 			}
 			else if (statement instanceof ForEachStatement forEach) {
 				forEach(customer, document, variables, at + ".forEach", forEach, result);
+			}
+			else {
+				// a statement kind added to behaviour.xsd must be validated here too
+				throw new IllegalStateException("No validation for the behaviour statement " + statement.getClass().getName() + " at " + at);
 			}
 		}
 	}
@@ -391,11 +403,11 @@ public final class TaskValidator {
 	private static void roles(@Nonnull Module module, @Nonnull TaskMetaData task, @Nonnull List<TaskProblem> result) {
 		int i = 0;
 		for (TaskRole role : task.getRoles()) {
+			String at = "roles[" + i++ + ']';
 			String name = role.getName();
-			if (module.getRole(name) == null) {
-				result.add(new TaskProblem("roles[" + i + "]@name", TaskProblem.ROLE, "Module " + module.getName() + " has no role " + name));
+			if (present(at, "name", name, result) && (module.getRole(name) == null)) {
+				result.add(new TaskProblem(at + "@name", TaskProblem.ROLE, "Module " + module.getName() + " has no role " + name));
 			}
-			i++;
 		}
 	}
 
@@ -738,7 +750,8 @@ public final class TaskValidator {
 		int i = 0;
 		for (TaskOutput output : task.getOutputs()) {
 			String name = output.getName();
-			if (! walker.assigns(name)) {
+			// a missing name (a model built in code can lack one, whatever the getter declares) is reported by outputs
+			if (Objects.nonNull(name) && (! walker.assigns(name))) {
 				result.add(new TaskProblem("outputs[" + i + "]@name", TaskProblem.OUTPUT, "No get, find or call of the steps assigns " + name));
 			}
 			i++;
@@ -746,20 +759,41 @@ public final class TaskValidator {
 	}
 
 	/**
-	 * Checks an input's or output's name: not reserved, and not given before.
+	 * Checks an input's or output's name: there (a model built in code may leave it out), not reserved, and not given
+	 * before.
 	 *
 	 * @param at its path; never {@code null}
-	 * @param name the name; never {@code null}
+	 * @param name the name, or {@code null} when it is left out
 	 * @param names the names given so far, added to; never {@code null}
 	 * @param result the problems found so far, added to; never {@code null}
 	 */
-	private static void name(@Nonnull String at, @Nonnull String name, @Nonnull Set<String> names, @Nonnull List<TaskProblem> result) {
+	private static void name(@Nonnull String at, @Nullable String name, @Nonnull Set<String> names, @Nonnull List<TaskProblem> result) {
+		if (! present(at, "name", name, result)) {
+			return;
+		}
 		if (TaskWalker.RESERVED_NAMES.contains(name)) {
 			result.add(new TaskProblem(at + "@name", TaskProblem.RESERVED, name + " is reserved for expressions"));
 		}
 		if (! names.add(name)) {
 			result.add(new TaskProblem(at + "@name", TaskProblem.DUPLICATE, name + " is given twice"));
 		}
+	}
+
+	/**
+	 * Reports a required attribute that a model built in code leaves out (a file's schema requires it).
+	 *
+	 * @param at the element's path; never {@code null}
+	 * @param attribute the attribute's name; never {@code null}
+	 * @param value the attribute's value, or {@code null} when it is left out
+	 * @param result the problems found so far, added to; never {@code null}
+	 * @return {@code true} if the attribute is there
+	 */
+	private static boolean present(@Nonnull String at, @Nonnull String attribute, @Nullable Object value, @Nonnull List<TaskProblem> result) {
+		if (value == null) {
+			result.add(new TaskProblem(at + '@' + attribute, TaskProblem.REQUIRED, "The " + attribute + " is required"));
+			return false;
+		}
+		return true;
 	}
 
 	/**

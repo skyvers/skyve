@@ -342,6 +342,19 @@ public interface ProvidedRepository extends CachedRepository {
 	void validateCustomerForGenerateDomain(@Nonnull Customer customer);
 
 	/**
+	 * Validate a customer's agent tasks and behaviour action files for domain generation, once its modules, documents
+	 * and views have validated, so that the checks of a task can rely on them.
+	 *
+	 * <p>The default validates nothing, for a repository that holds no task or behaviour action file.
+	 *
+	 * @param customer customer to validate
+	 * @since 12.0
+	 */
+	default void validateTasksForGenerateDomain(@Nonnull Customer customer) {
+		// nothing to validate
+	}
+
+	/**
 	 * Validate a module for domain generation.
 	 *
 	 * @param customer customer

@@ -235,7 +235,9 @@ public abstract class DomainGenerator {
 	 *
 	 * <p>Router assembly-component constraints and effective direct targets are checked once
 	 * per customer, including customers with no document references. Per-document edit and create
-	 * views are then validated against the same effective router instance.
+	 * views are then validated against the same effective router instance. Last, the customer's
+	 * agent tasks and behaviour action files are validated
+	 * ({@link ProvidedRepository#validateTasksForGenerateDomain}), as their checks rely on the rest.
 	 *
 	 * <p>Side effects: loads metadata through the configured repository and may populate repository
 	 * caches. When debug mode is enabled, progress is written to standard output.
@@ -300,6 +302,10 @@ public abstract class DomainGenerator {
 				}
 			}
 		}
+
+		// last, as a task's checks rely on the modules, documents and views it names having validated
+		if (debug) System.out.println("Validate tasks and behaviour action files of customer " + customerName);
+		repository.validateTasksForGenerateDomain(customer);
 	}
 
 	@SuppressWarnings("java:S112") // Exception is OK here

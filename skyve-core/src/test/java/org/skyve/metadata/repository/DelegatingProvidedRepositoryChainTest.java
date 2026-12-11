@@ -62,6 +62,7 @@ class DelegatingProvidedRepositoryChainTest {
 		chain.primePublicUserName("c", "publicUser");
 		chain.resetUserPermissions(user);
 		chain.validateCustomerForGenerateDomain(customer);
+		chain.validateTasksForGenerateDomain(customer);
 		chain.validateModuleForGenerateDomain(customer, module);
 		chain.validateDocumentForGenerateDomain(customer, document);
 		chain.validateViewForGenerateDomain(customer, document, view, "uxui");
@@ -78,6 +79,8 @@ class DelegatingProvidedRepositoryChainTest {
 		verify(d2).resetUserPermissions(user);
 		verify(d1).validateCustomerForGenerateDomain(customer);
 		verify(d2).validateCustomerForGenerateDomain(customer);
+		verify(d1).validateTasksForGenerateDomain(customer);
+		verify(d2).validateTasksForGenerateDomain(customer);
 		verify(d1).validateModuleForGenerateDomain(customer, module);
 		verify(d2).validateModuleForGenerateDomain(customer, module);
 		verify(d1).validateDocumentForGenerateDomain(customer, document);

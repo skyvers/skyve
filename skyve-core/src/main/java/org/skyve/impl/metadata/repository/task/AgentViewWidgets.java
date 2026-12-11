@@ -44,6 +44,11 @@ import jakarta.annotation.Nullable;
 final class AgentViewWidgets extends NoOpViewVisitor {
 	/** The class (resource) names of the server actions each source's handlers run, by the source's name. */
 	private final @Nonnull Map<String, List<String>> serverActions = new HashMap<>();
+	/**
+	 * The handler actions the engine refuses as unsupported, by their source's name: a transfer action (download,
+	 * upload, BizPort export or import, report, print) and a built-in action ({@code PolicyGate.refuseUnrunnable}).
+	 */
+	private final @Nonnull Map<String, List<String>> unsupportedActions = new HashMap<>();
 	/** The bindings of the view's inline data grids. */
 	private final @Nonnull Set<String> inlineGrids = new HashSet<>();
 	/** The view's list grids, by their source (query or model name). */
@@ -99,6 +104,18 @@ final class AgentViewWidgets extends NoOpViewVisitor {
 	 */
 	@Nonnull List<String> serverActions(@Nonnull String binding) {
 		List<String> result = serverActions.get(binding);
+		return (result == null) ? List.of() : result;
+	}
+
+	/**
+	 * Returns the handler actions of a widget that the engine refuses as unsupported, each as a problem names it.
+	 *
+	 * @param binding the widget's binding, or a list grid's query or model name; never {@code null}
+	 * @return the actions, such as {@code Download (a download action)}, in the view's order; never {@code null}, empty
+	 * 			when the widget has none
+	 */
+	@Nonnull List<String> unsupportedActions(@Nonnull String binding) {
+		List<String> result = unsupportedActions.get(binding);
 		return (result == null) ? List.of() : result;
 	}
 
@@ -247,19 +264,53 @@ final class AgentViewWidgets extends NoOpViewVisitor {
 	}
 
 	/**
-	 * Notes the class of a server action that the handlers being visited run, under their source.
+	 * Notes the class of a server action that the handlers being visited run, under their source; or, as the engine
+	 * refuses it, a transfer action or a built-in action.
 	 */
 	@Override
 	public void visitServerSideActionEventAction(@Nonnull ServerSideActionEventAction server, boolean parentVisible, boolean parentEnabled) {
 		String name = source;
 		if (name != null) {
+			String actionName = server.getActionName();
 			// the view validator requires a handler's action to be declared in its view
-			Action action = view.getAction(server.getActionName());
-			String className = (action == null) ? null : action.getResourceName();
-			if (className != null) {
-				serverActions.computeIfAbsent(name, k -> new ArrayList<>()).add(className);
+			Action action = view.getAction(actionName);
+			if (action != null) {
+				String kind = transferKind(action.getImplicitName());
+				String className = action.getResourceName();
+				if (kind != null) {
+					String article = (kind.charAt(0) == 'u') ? " (an " : " (a ";
+					unsupportedActions.computeIfAbsent(name, k -> new ArrayList<>()).add(actionName + article + kind + " action)");
+				}
+				else if (className == null) {
+					unsupportedActions.computeIfAbsent(name, k -> new ArrayList<>()).add(actionName + " (a built-in action)");
+				}
+				else {
+					serverActions.computeIfAbsent(name, k -> new ArrayList<>()).add(className);
+				}
 			}
 		}
+	}
+
+	/**
+	 * Names the kind of a built-in action that moves a file or runs a report, which the engine refuses in a handler, as
+	 * {@code PolicyGate.transferKind} (skyve-web) does.
+	 *
+	 * @param implicitName the action's built-in kind, or {@code null} for a custom action
+	 * @return the kind, or {@code null} for any other action
+	 */
+	private static @Nullable String transferKind(@Nullable ImplicitActionName implicitName) {
+		if (implicitName == null) {
+			return null;
+		}
+		return switch (implicitName) {
+			case Download -> "download";
+			case Upload -> "upload";
+			case BizExport -> "BizPort export";
+			case BizImport -> "BizPort import";
+			case Report -> "report";
+			case Print -> "print";
+			default -> null;
+		};
 	}
 
 	/**
