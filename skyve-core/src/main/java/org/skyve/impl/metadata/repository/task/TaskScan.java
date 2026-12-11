@@ -6,8 +6,7 @@ import jakarta.annotation.Nonnull;
 
 /**
  * What a task's steps can reach, as the task validator's scan finds it: the derived effect, the view confirm texts the
- * steps can meet, and the holds a person must confirm. {@code describeTask} answers it, and 3b's run confirmation shows
- * it to the person.
+ * steps can meet, and the holds a person must confirm. {@code describeTask} answers it.
  *
  * <p>A Java task cannot be scanned: its scan is the declared effect with nothing listed, and {@link #scanned()} is
  * {@code false}, so that a caller never takes its empty lists for "nothing to confirm".

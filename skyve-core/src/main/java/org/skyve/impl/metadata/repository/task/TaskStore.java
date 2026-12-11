@@ -1,8 +1,8 @@
 package org.skyve.impl.metadata.repository.task;
 
 /**
- * Where a task is kept, which sets the rules the task validator applies to it (P18: a task kept in the database may
- * not have a Java implementation, a literal bizId, {@code confirmed="true"}, a {@code surface}, and so on).
+ * Where a task is kept, which sets the rules the task validator applies to it: a task kept in the database may not
+ * have a Java implementation, a literal bizId, {@code confirmed="true"}, a {@code surface}, and so on.
  *
  * <p>Threading: immutable.
  */

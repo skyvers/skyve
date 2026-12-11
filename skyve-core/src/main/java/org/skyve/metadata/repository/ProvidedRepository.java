@@ -161,15 +161,22 @@ public interface ProvidedRepository extends CachedRepository {
 	 * with a customer, the customer's additions ({@code customers/<customer>/modules/<module>/tasks/}). A customer's
 	 * override of a module's task is named once.
 	 *
+	 * <p>This default names none, so that a repository written before agent tasks compiles and serves no tasks; a
+	 * repository that holds tasks overrides both this and {@link #getTask(Customer, Module, String)}.
+	 *
 	 * @param customer the customer whose additions to include, or {@code null} for the module's own tasks
 	 * @param module the module
 	 * @return the task names, each once, in no defined order; never {@code null}, and empty for a module with none
 	 * @since 12.0
 	 */
-	@Nonnull List<String> getTaskNames(@Nullable Customer customer, @Nonnull Module module);
+	default @Nonnull List<String> getTaskNames(@Nullable Customer customer, @Nonnull Module module) {
+		return List.of();
+	}
 
 	/**
 	 * Resolves an agent task of a module, the customer's override first.
+	 *
+	 * <p>This default has none, so that a repository written before agent tasks compiles and serves no tasks.
 	 *
 	 * @param customer the customer whose override or addition to prefer, or {@code null} for the module's own task
 	 * @param module the task's module
@@ -179,7 +186,9 @@ public interface ProvidedRepository extends CachedRepository {
 	 * 			{@code task.xsd}, or names a task other than its file
 	 * @since 12.0
 	 */
-	@Nullable TaskMetaData getTask(@Nullable Customer customer, @Nonnull Module module, @Nonnull String taskName);
+	default @Nullable TaskMetaData getTask(@Nullable Customer customer, @Nonnull Module module, @Nonnull String taskName) {
+		return null;
+	}
 
 	/**
 	 * Resolve a customer-specific vtable entry.

@@ -1791,7 +1791,26 @@ public class XMLMetaData {
 	}
 	
 	
+	/**
+	 * Generates the metadata schemas into the working folder, from where they are copied into the schema folders.
+	 *
+	 * @param args	not used
+	 * @throws Exception	if a schema cannot be generated or written
+	 */
 	public static void main(@Nonnull String[] args) throws Exception {
+		generateSchemas(Path.of(""));
+	}
+
+	/**
+	 * Generates the metadata schemas, one file for each namespace, into a folder. {@code task.xsd} is then made to refuse
+	 * a blank required attribute, by {@link #refuseBlankRequiredTaskAttributes(String)}.
+	 *
+	 * @param folder	where the schemas are written
+	 * @throws JAXBException	if JAXB cannot make the context or the schemas
+	 * @throws IOException	if a schema cannot be written, or {@code task.xsd} cannot be read back
+	 * @throws IllegalArgumentException	if a namespace has no schema file
+	 */
+	static void generateSchemas(@Nonnull Path folder) throws JAXBException, IOException {
 		JAXBContext jaxbContext = JAXBContext.newInstance(CustomerMetaData.class, 
 															ModuleMetaData.class,
 															DocumentMetaData.class,
@@ -1809,31 +1828,31 @@ public class XMLMetaData {
 												@SuppressWarnings("null") @Nonnull String suggestedFileName) throws IOException {
 				File file = null;
 				if (namespaceUri.endsWith("/common")) {
-					file = new File("common.xsd");
+					file = folder.resolve("common.xsd").toFile();
 				}
 				else if (namespaceUri.endsWith("/customer")) {
-					file = new File("customer.xsd");
+					file = folder.resolve("customer.xsd").toFile();
 				}
 				else if (namespaceUri.endsWith("/module")) {
-					file = new File("module.xsd");
+					file = folder.resolve("module.xsd").toFile();
 				}
 				else if (namespaceUri.endsWith("/document")) {
-					file = new File("document.xsd");
+					file = folder.resolve("document.xsd").toFile();
 				}
 				else if (namespaceUri.endsWith("/behaviour")) {
-					file = new File("behaviour.xsd");
+					file = folder.resolve("behaviour.xsd").toFile();
 				}
 				else if (namespaceUri.endsWith("/view")) {
-					file = new File("view.xsd");
+					file = folder.resolve("view.xsd").toFile();
 				}
 				else if (namespaceUri.endsWith("/router")) {
-					file = new File("router.xsd");
+					file = folder.resolve("router.xsd").toFile();
 				}
 				else if (namespaceUri.endsWith("/sail")) {
-					file = new File("sail.xsd");
+					file = folder.resolve("sail.xsd").toFile();
 				}
 				else if (namespaceUri.endsWith("/task")) {
-					file = new File("task.xsd");
+					file = folder.resolve("task.xsd").toFile();
 				}
 				else {
 					throw new IllegalArgumentException(namespaceUri + " not catered for");
@@ -1843,7 +1862,7 @@ public class XMLMetaData {
 		        return result;
 			}
 		});
-		Path task = Path.of("task.xsd");
+		Path task = folder.resolve("task.xsd");
 		Files.writeString(task, refuseBlankRequiredTaskAttributes(Files.readString(task, StandardCharsets.UTF_8)), StandardCharsets.UTF_8);
 	}
 

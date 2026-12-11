@@ -288,8 +288,10 @@ Work through this list. Each item links to the detail.
 42. **A project that keeps its own copy of `schemas/` must add `task.xsd`, and take the new `behaviour.xsd`.**
     Without `task.xsd` no metadata loads: startup fails with "Could not initialize one of the metadata JAXB
     contexts". A module folder called `tasks` is now the module's agent tasks, never a document's, so a document
-    named `tasks` must be renamed; and Java of yours that implements `OnDemandRepository` or `MutableRepository`
-    itself (not by extending Skyve's repositories) must add the task methods. See
+    named `tasks` must be renamed. Java of yours that implements `ProvidedRepository`, `OnDemandRepository` or
+    `MutableRepository` itself (not by extending Skyve's repositories) compiles unchanged: their task methods are
+    default methods, so such a repository serves no tasks, and a task put into it fails with
+    `UnsupportedOperationException`. Override them to hold tasks. See
     [Task files and behaviour forEach](#task-files-and-behaviour-foreach).
 
 `skyve:assemble` does items 5 and 6 and most of 11, but it does not merge: it deletes and
@@ -1915,8 +1917,11 @@ attribute is ...". A required attribute cannot be blank (`binding=""` or `bindin
 `remove` needs both `binding` and `row`, and a task file that is not valid against the schema fails to load with every
 problem listed by line and column. The repository loads, caches, reloads (in dev mode) and evicts tasks as it does
 metadata actions, with the module. The new repository methods are `ProvidedRepository.getTaskNames` and `getTask`,
-`OnDemandRepository.loadTask` and `taskLastModifiedMillis`, and `MutableRepository.putTask`. The kitchen-sink module's
-`tasks/` folder holds examples that between them use every statement.
+`OnDemandRepository.loadTask` and `taskLastModifiedMillis`, and `MutableRepository.putTask`. Each is a default method
+that does the least it safely can: `getTaskNames` names no task, `getTask` and `loadTask` have none,
+`taskLastModifiedMillis` is `Long.MIN_VALUE` so that dev mode never reloads one, and `putTask` throws
+`UnsupportedOperationException` rather than lose the task. A repository that holds tasks overrides them, as Skyve's
+own do. The kitchen-sink module's `tasks/` folder holds examples that between them use every statement.
 
 **Behaviour `forEach`.** A metadata action (`behaviour.xsd`) can loop over a collection of the current bean:
 
