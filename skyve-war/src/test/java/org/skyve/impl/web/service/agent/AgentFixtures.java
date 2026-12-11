@@ -11,6 +11,7 @@ import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.spy;
 
+import java.lang.reflect.Field;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -25,6 +26,8 @@ import org.skyve.domain.PersistentBean;
 import org.skyve.domain.types.Decimal2;
 import org.skyve.domain.types.Decimal5;
 import org.skyve.impl.agent.AgentTokens;
+import org.skyve.impl.metadata.customer.CustomerImpl;
+import org.skyve.impl.metadata.repository.customer.InterceptorMetaDataImpl;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.user.DocumentPrivilege;
 import org.skyve.impl.metadata.user.RoleImpl;
@@ -381,5 +384,22 @@ final class AgentFixtures {
 	/** Matches a document by its name. */
 	private static Document named(String documentName) {
 		return argThat(document -> (document != null) && documentName.equals(document.getName()));
+	}
+
+	/**
+	 * Takes an interceptor out of a customer again, which has no method to do so.
+	 *
+	 * @param customer the customer
+	 * @param interceptor the interceptor put into it
+	 * @throws ReflectiveOperationException if the customer's interceptor fields cannot be read
+	 */
+	@SuppressWarnings("java:S3011") // the customer's interceptors have no remover; tests must leave the customer as it was
+	static void removeInterceptor(CustomerImpl customer, InterceptorMetaDataImpl interceptor) throws ReflectiveOperationException {
+		Field interceptors = CustomerImpl.class.getDeclaredField("interceptors");
+		interceptors.setAccessible(true);
+		((Map<?, ?>) interceptors.get(customer)).remove(interceptor.getClassName());
+		Field reversed = CustomerImpl.class.getDeclaredField("reversedInterceptors");
+		reversed.setAccessible(true);
+		((List<?>) reversed.get(customer)).remove(interceptor);
 	}
 }

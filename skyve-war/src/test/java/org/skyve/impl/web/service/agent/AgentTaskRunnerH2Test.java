@@ -11,11 +11,16 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.spy;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.AGENT_USER;
+import static org.skyve.impl.web.service.agent.AgentConversationClient.args;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.assertRefused;
+import static org.skyve.impl.web.service.agent.AgentConversationClient.bizId;
+import static org.skyve.impl.web.service.agent.AgentConversationClient.c;
+import static org.skyve.impl.web.service.agent.AgentConversationClient.ok;
 import static org.skyve.impl.web.service.agent.AgentFixtures.DEV;
 import static org.skyve.impl.web.service.agent.AgentFixtures.agentUser;
 import static org.skyve.impl.web.service.agent.AgentFixtures.category;
 import static org.skyve.impl.web.service.agent.AgentFixtures.claim;
+import static org.skyve.impl.web.service.agent.AgentFixtures.removeInterceptor;
 import static org.skyve.impl.web.service.agent.TaskFixtures.file;
 import static org.skyve.impl.web.service.agent.TaskFixtures.task;
 
@@ -24,11 +29,13 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -45,7 +52,9 @@ import org.skyve.impl.agent.AgentServiceStaticSingleton;
 import org.skyve.impl.content.AbstractContentManager;
 import org.skyve.impl.content.FileSystemContentManager;
 import org.skyve.impl.dialog.DialogsStaticSingleton;
+import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
+import org.skyve.impl.metadata.repository.customer.InterceptorMetaDataImpl;
 import org.skyve.impl.metadata.repository.task.TaskMetaData;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
@@ -56,9 +65,11 @@ import org.skyve.metadata.task.TaskImplementation;
 import org.skyve.metadata.user.DocumentPermission;
 import org.skyve.persistence.DocumentQuery;
 import org.skyve.persistence.Persistence;
+import org.skyve.persistence.SQL;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 
+import modules.admin.RDBMSAuditInterceptor;
 import modules.kitchensink.domain.AgentFixture;
 import modules.kitchensink.domain.AgentFixtureCategory;
 import modules.kitchensink.domain.AgentGridFixture;
@@ -86,6 +97,12 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 	private static final String CODE = AgentToolNames.CODE_KEY;
 	private static final String STEP = DefaultTaskRunner.STEP_KEY;
 	private static final String LIMIT = AgentToolNames.LIMIT_KEY;
+	/** Where an audit row of {@link #audits(String)} holds its task run. */
+	private static final int TASK_RUN_COLUMN = 5;
+	/** A record's id, as Skyve makes them. */
+	private static final Pattern ID = Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
+	/** A date-time or timestamp as an audit's detail writes it. */
+	private static final Pattern TIME = Pattern.compile("\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z?");
 	private static final String LATER = "later";
 	private static final String NOT_ON_VIEW = "notOnView";
 	/** The {@code onFailure} that records the failure in a claim whose reference is the failure's inner code. */
@@ -173,6 +190,56 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 					() -> assertEquals(new Decimal2("2.00"), claim.getAmountTax()),
 					() -> assertEquals(fares, (category == null) ? null : category.getBizId()),
 					() -> assertEquals(Boolean.TRUE, claim.getApproved(), "Approve ran, confirmed"));
+	}
+
+	/**
+	 * The claim task's audit rows are those of the same steps made by hand through the engine's tools (new, set the
+	 * kind, category and amount, save, Approve confirmed, OK), apart from {@code taskRun}: as many rows, each with the
+	 * same operation, user, who acted and action, in the same order, and the same detail once ids and times are
+	 * normalised. The task's rows record its run ({@code <run id> kitchensink.MakeClaim}); the hand-made ones none.
+	 */
+	@Test
+	void theClaimTasksAuditIsThatOfTheSameStepsByHandApartFromItsRun() throws Exception {
+		String fares = category(FARES, AgentFixtureCategory.Kind.travel, true, true).getBizId();
+		tasks.put(MAKE_CLAIM, file(MAKE_CLAIM));
+		CustomerImpl customer = (CustomerImpl) c;
+		InterceptorMetaDataImpl interceptor = new InterceptorMetaDataImpl();
+		interceptor.setClassName(RDBMSAuditInterceptor.class.getName());
+		customer.putInterceptor(interceptor);
+		Map<String, Object> done;
+		String byHand;
+		try {
+			done = done(run(MAKE_CLAIM, inputs("kind", TRAVEL, "category", "are", "amount", new BigDecimal("22.00"))));
+			String conversation = client.conversation(AgentFixture.DOCUMENT_NAME);
+			conversation = client.setOk(conversation, AgentFixture.kindPropertyName, TRAVEL);
+			conversation = client.setOk(conversation, AgentFixture.categoryPropertyName, fares);
+			conversation = client.setOk(conversation, AgentFixture.amountPropertyName, new BigDecimal("22.00"));
+			Map<String, Object> saved = ok(client.call(AgentToolNames.SAVE, args(conversation)));
+			byHand = bizId(saved);
+			conversation = c(saved);
+			conversation = c(ok(client.call(AgentToolNames.ACTION,
+												args(conversation, AgentToolNames.NAME_KEY, "Approve", AgentToolNames.CONFIRMED_KEY, Boolean.TRUE))));
+			ok(client.call(AgentToolNames.OK, args(conversation)));
+		}
+		finally {
+			removeInterceptor(customer, interceptor);
+		}
+		String byTask = (String) list(done, AgentToolNames.SAVED_KEY).get(0).get(Bean.DOCUMENT_ID);
+		String taskRun = done.get(AgentToolNames.RUN_KEY) + " " + KITCHEN_SINK + '.' + MAKE_CLAIM;
+		List<List<String>> taskRows = audits(byTask);
+		List<List<String>> handRows = audits(byHand);
+		List<String> taskRuns = new ArrayList<>(taskRows.size());
+		List<String> handRuns = new ArrayList<>(handRows.size());
+		for (List<String> row : taskRows) {
+			taskRuns.add(row.remove(TASK_RUN_COLUMN));
+		}
+		for (List<String> row : handRows) {
+			handRuns.add(row.remove(TASK_RUN_COLUMN));
+		}
+		assertAll(() -> assertFalse(taskRows.isEmpty(), "the task's claim is audited"),
+					() -> assertEquals(handRows, taskRows),
+					() -> assertEquals(Collections.nCopies(taskRows.size(), taskRun), taskRuns),
+					() -> assertEquals(Collections.nCopies(handRows.size(), "null"), handRuns));
 	}
 
 	/**
@@ -1057,6 +1124,29 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 	@SuppressWarnings("unchecked")
 	private static List<Map<String, Object>> list(Map<String, Object> map, String key) {
 		return (List<Map<String, Object>>) Objects.requireNonNull(map.get(key), () -> key + " in " + map);
+	}
+
+	/**
+	 * Returns a record's audits, oldest first: each one's operation, user, who acted, action, whether it names a
+	 * conversation, its task run (at {@link #TASK_RUN_COLUMN}) and its detail, whose ids and times are normalised. The
+	 * insert sorts before an update of the same millisecond, as it is written first.
+	 */
+	private static List<List<String>> audits(String bizId) {
+		List<List<String>> result = new ArrayList<>();
+		SQL sql = CORE.getPersistence().newSQL("select operation, userName, actedBy, actionName, conversationId, taskRun, auditDetail " +
+												"from ADM_Audit where auditBizId = :bizId order by millis, operation");
+		sql.putParameter("bizId", bizId, false);
+		for (Object[] row : sql.tupleResults()) {
+			List<String> values = new ArrayList<>(row.length);
+			for (int i = 0; i < 4; i++) {
+				values.add(String.valueOf(row[i]));
+			}
+			values.add(String.valueOf(row[4] != null));
+			values.add(String.valueOf(row[5]));
+			values.add(TIME.matcher(ID.matcher(String.valueOf(row[6])).replaceAll("{id}")).replaceAll("{time}"));
+			result.add(values);
+		}
+		return result;
 	}
 
 	/**

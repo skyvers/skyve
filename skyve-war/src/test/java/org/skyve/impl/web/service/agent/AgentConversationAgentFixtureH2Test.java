@@ -24,8 +24,8 @@ import static org.skyve.impl.web.service.agent.AgentFixtures.DEV;
 import static org.skyve.impl.web.service.agent.AgentFixtures.agentUser;
 import static org.skyve.impl.web.service.agent.AgentFixtures.category;
 import static org.skyve.impl.web.service.agent.AgentFixtures.claim;
+import static org.skyve.impl.web.service.agent.AgentFixtures.removeInterceptor;
 
-import java.lang.reflect.Field;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -620,19 +620,6 @@ class AgentConversationAgentFixtureH2Test extends AbstractSkyveTest {
 	}
 
 	// harness
-
-	/**
-	 * Takes an interceptor out of a customer again, which has no method to do so.
-	 */
-	@SuppressWarnings("java:S3011") // the customer's interceptors have no remover; tests must leave the customer as it was
-	private static void removeInterceptor(CustomerImpl customer, InterceptorMetaDataImpl interceptor) throws Exception {
-		Field interceptors = CustomerImpl.class.getDeclaredField("interceptors");
-		interceptors.setAccessible(true);
-		((Map<?, ?>) interceptors.get(customer)).remove(interceptor.getClassName());
-		Field reversed = CustomerImpl.class.getDeclaredField("reversedInterceptors");
-		reversed.setAccessible(true);
-		((List<?>) reversed.get(customer)).remove(interceptor);
-	}
 
 	/**
 	 * Returns the audits of a record written by an agent (with who acted), oldest first: each one's operation, user,
