@@ -218,7 +218,7 @@ public final class AgentValues {
 	 * @return the value as a {@link Decimal2}, {@link Decimal5} or {@link Decimal10}; never {@code null}
 	 * @throws IllegalStateException if the value has more places than the type keeps
 	 */
-	private static @Nonnull Decimal atScale(@Nonnull AttributeType type, @Nonnull Number value) {
+	static @Nonnull Decimal atScale(@Nonnull AttributeType type, @Nonnull Number value) {
 		BigDecimal decimal = (value instanceof Decimal skyveDecimal) ? skyveDecimal.bigDecimalValue() : new BigDecimal(value.toString());
 		BigDecimal scaled;
 		try {

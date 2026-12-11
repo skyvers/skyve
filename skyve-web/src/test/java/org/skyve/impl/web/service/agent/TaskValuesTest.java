@@ -3,8 +3,10 @@ package org.skyve.impl.web.service.agent;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.math.BigDecimal;
@@ -18,17 +20,21 @@ import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
+import org.locationtech.jts.geom.Geometry;
 import org.skyve.domain.Bean;
 import org.skyve.domain.types.DateOnly;
 import org.skyve.domain.types.DateTime;
+import org.skyve.domain.types.Decimal10;
 import org.skyve.domain.types.Decimal2;
+import org.skyve.domain.types.Decimal5;
 import org.skyve.domain.types.TimeOnly;
 import org.skyve.domain.types.Timestamp;
+import org.skyve.metadata.model.Attribute.AttributeType;
 
 /**
  * Tests {@link TaskValues}: the view map holds what an observation lists, by binding, each value typed for an
  * expression, whether the observation was made in process (Skyve decimals, integers) or read from JSON (big decimals,
- * longs); a field with no value listed is absent; a data grid is the list of its rows; a list grid, which has no
+ * longs), a decimal as its Skyve type at its scale (gap D33); a field with no value listed is absent; a data grid is the list of its rows; a list grid, which has no
  * binding, is not there.
  */
 @SuppressWarnings("static-method") // JUnit test methods are instance methods
@@ -62,9 +68,9 @@ class TaskValuesTest {
 															Map.of(AgentToolNames.BINDING_KEY, "roles", AgentToolNames.TYPE_KEY, "collection",
 																	AgentToolNames.MEMBERS_KEY, List.of("r1", "r2"))));
 		Map<String, Object> map = TaskValues.viewMap(observation);
-		assertAll(() -> assertEquals(new BigDecimal("22.00"), map.get(AMOUNT)),
-					() -> assertEquals(new BigDecimal("0.10000"), map.get("rate")),
-					() -> assertEquals(new BigDecimal("0.1000000000"), map.get("tenth")),
+		assertAll(() -> assertEquals(new Decimal2("22.00"), assertInstanceOf(Decimal2.class, map.get(AMOUNT))),
+					() -> assertEquals(new Decimal5("0.10000"), assertInstanceOf(Decimal5.class, map.get("rate"))),
+					() -> assertEquals(new Decimal10("0.1000000000"), assertInstanceOf(Decimal10.class, map.get("tenth"))),
 					() -> assertEquals(Integer.valueOf(3), map.get("count")),
 					() -> assertEquals(Integer.valueOf(4), map.get("countFromJson")),
 					() -> assertEquals(Long.valueOf(5), map.get("big")),
@@ -97,26 +103,51 @@ class TaskValuesTest {
 		Map<String, Object> map = TaskValues.viewMap(Map.of(AgentToolNames.GRIDS_KEY, List.of(grid, list)));
 		Map<String, Object> first = new LinkedHashMap<>();
 		first.put(Bean.DOCUMENT_ID, "l1");
-		first.put(AMOUNT, new BigDecimal("2.25"));
+		first.put(AMOUNT, new Decimal2("2.25"));
 		first.put(TEXT, "L1");
 		assertAll(() -> assertEquals(List.of(first, Map.of(Bean.DOCUMENT_ID, "l2")), map.get("lines")),
 					() -> assertEquals(1, map.size(), map::toString));
 	}
 
 	/**
-	 * A Skyve decimal is a {@link BigDecimal} for an expression, in a list or a map too; anything else is itself.
+	 * A decimal is put at its field's scale whatever number or text the observation gives, and one with more places than
+	 * its type keeps fails loudly; members and an untyped value are the observation's own.
 	 */
 	@Test
-	void decimalsAreBigDecimalsWhereverTheyAre() {
-		Object text = "x";
-		Map<String, Object> nested = new HashMap<>();
-		nested.put(AMOUNT, new Decimal2("1.50"));
-		nested.put(TEXT, text);
-		assertAll(() -> assertEquals(new BigDecimal("1.50"), TaskValues.forExpression(new Decimal2("1.50"))),
-					() -> assertEquals(List.of(new BigDecimal("1.50"), text), TaskValues.forExpression(List.of(new Decimal2("1.50"), text))),
-					() -> assertEquals(Map.of(AMOUNT, new BigDecimal("1.50"), TEXT, text), TaskValues.forExpression(nested)),
-					() -> assertSame(text, TaskValues.forExpression(text)),
-					() -> assertNull(TaskValues.forExpression(null)));
+	void decimalsAreAtTheirFieldsScaleAndOtherValuesAreThemselves() {
+		List<String> members = List.of("r1");
+		Object implicit = new Decimal2("1.50");
+		Map<String, Object> map = TaskValues.viewMap(Map.of(AgentToolNames.FIELDS_KEY,
+															List.of(field("whole", DECIMAL2, Long.valueOf(3)),
+																	field("short", "decimal5", "1.5"),
+																	field("wide", "decimal10", new Decimal2("1.25")),
+																	field("total", ConversationEngine.IMPLICIT, implicit),
+																	Map.of(AgentToolNames.BINDING_KEY, "roles", AgentToolNames.TYPE_KEY, "collection",
+																			AgentToolNames.MEMBERS_KEY, members))));
+		Map<String, Object> tooPrecise = Map.of(AgentToolNames.FIELDS_KEY, List.of(field(AMOUNT, DECIMAL2, new BigDecimal("1.255"))));
+		assertAll(() -> assertEquals("3.00", assertInstanceOf(Decimal2.class, map.get("whole")).toString()),
+					() -> assertEquals("1.50000", assertInstanceOf(Decimal5.class, map.get("short")).toString()),
+					() -> assertEquals("1.2500000000", assertInstanceOf(Decimal10.class, map.get("wide")).toString()),
+					() -> assertSame(implicit, map.get("total")),
+					() -> assertSame(members, map.get("roles")),
+					() -> assertThrows(IllegalStateException.class, () -> TaskValues.viewMap(tooPrecise)));
+	}
+
+	/**
+	 * A geometry, which the observation gives as its Well-Known Text, is a JTS geometry for an expression (decision O2),
+	 * text that is not a geometry's fails loudly, and a geometry a task gives back out is its Well-Known Text again.
+	 */
+	@Test
+	void aGeometryIsAGeometryInAndWellKnownTextOut() {
+		Map<String, Object> map = TaskValues.viewMap(Map.of(AgentToolNames.FIELDS_KEY,
+															List.of(field("where", "geometry", "POLYGON ((0 0, 2 0, 2 2, 0 2, 0 0))"))));
+		Map<String, Object> notGeometry = Map.of(AgentToolNames.FIELDS_KEY, List.of(field("where", "geometry", "POLYGON ((0 0")));
+		Geometry where = assertInstanceOf(Geometry.class, map.get("where"));
+		assertAll(() -> assertEquals(4.0, where.getArea()),
+					() -> assertEquals("A geometry value is not Well-Known Text: POLYGON ((0 0",
+										assertThrows(IllegalStateException.class, () -> TaskValues.viewMap(notGeometry)).getMessage()),
+					() -> assertEquals("POLYGON ((0 0, 2 0, 2 2, 0 2, 0 0))", DefaultTaskRunner.wire(AttributeType.geometry, where)),
+					() -> assertEquals("POLYGON ((0 0, 2 0, 2 2, 0 2, 0 0))", DefaultTaskRunner.wire(where)));
 	}
 
 	/**

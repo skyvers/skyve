@@ -377,17 +377,20 @@ class TaskExpressionEvaluatorTest {
 	}
 
 	/**
-	 * Literal text and a single part need no user: only text with parts reads the customer, to write display text.
+	 * Literal text needs no user, and a part does: the gate types it against the user's customer, and a task always runs
+	 * as a user, so without one it fails loudly (replaces 3a's literalTextNeedsNoUser, where a single part needed none).
 	 *
 	 * @throws Exception if the persistence cannot be cleared
 	 */
 	@Test
-	void literalTextNeedsNoUser() throws Exception {
-		ThreadLocalPersistenceTestUtil.clearThreadLocalPersistence();
+	void literalTextNeedsNoUserButAPartDoes() throws Exception {
+		AbstractPersistence persistence = mock(AbstractPersistence.class);
+		ThreadLocalPersistenceTestUtil.setThreadLocalPersistence(persistence);
 		Map<String, Object> none = Map.of();
 		assertAll(() -> assertEquals("plain text", TaskExpressionEvaluator.evaluate("plain text", none, none)),
 					() -> assertEquals("a {b}", TaskExpressionEvaluator.evaluate("a \\{b\\}", none, none)),
-					() -> assertEquals(Long.valueOf(2), TaskExpressionEvaluator.evaluate("{el:1 + 1}", none, none)));
+					() -> assertEquals("Expression {el:1 + 1} cannot be evaluated: a task expression is typed against its user's customer, and there is no user",
+										assertThrows(DomainException.class, () -> TaskExpressionEvaluator.evaluate("{el:1 + 1}", none, none)).getMessage()));
 	}
 
 	/**

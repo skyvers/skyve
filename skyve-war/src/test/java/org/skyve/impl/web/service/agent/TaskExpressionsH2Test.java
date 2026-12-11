@@ -25,6 +25,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.skyve.domain.Bean;
 import org.skyve.domain.messages.DomainException;
+import org.skyve.domain.types.Decimal2;
 import org.skyve.impl.bind.RefusedExpressionException;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
@@ -89,7 +90,7 @@ class TaskExpressionsH2Test extends AbstractSkyveTest {
 		Map<String, Object> taxed = ok(client.set(conversation, AMOUNT, new BigDecimal("22.00")));
 		Map<String, Object> bean = TaskValues.viewMap(taxed);
 		Map<String, Object> rate = Map.of("rate", new BigDecimal("10"));
-		assertAll(() -> assertEquals(new BigDecimal("22.00"), bean.get(AMOUNT)),
+		assertAll(() -> assertEquals(new Decimal2("22.00"), assertInstanceOf(Decimal2.class, bean.get(AMOUNT))),
 					() -> assertEquals(TRAVEL, bean.get(AgentFixture.kindPropertyName)),
 					() -> assertEquals(fares, bean.get(AgentFixture.categoryPropertyName)),
 					() -> assertEquals(Integer.valueOf(0), bean.get(AgentFixture.reviewedCountPropertyName)),

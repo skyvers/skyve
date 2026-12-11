@@ -11,7 +11,9 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.when;
 
 import java.lang.invoke.MethodHandles;
@@ -30,17 +32,24 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.skyve.domain.DynamicBean;
 import org.skyve.domain.types.DateOnly;
+import org.skyve.domain.types.Decimal10;
 import org.skyve.domain.types.Decimal2;
+import org.skyve.domain.types.Decimal5;
 import org.skyve.impl.metadata.model.document.CollectionImpl;
 import org.skyve.impl.metadata.model.document.DocumentImpl;
 import org.skyve.impl.metadata.model.document.field.Enumeration;
 import org.skyve.impl.metadata.model.document.field.Text;
 import org.skyve.impl.persistence.AbstractPersistence;
+import org.locationtech.jts.geom.Coordinate;
+import org.locationtech.jts.geom.Geometry;
+import org.locationtech.jts.geom.GeometryFactory;
+import org.skyve.metadata.controller.AllowedMethods;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.module.Module;
 import org.skyve.metadata.user.User;
@@ -108,6 +117,80 @@ class DataELResolverTest {
 		}
 	}
 
+	/**
+	 * A bean whose methods {@link #allowGreeterMethods()} allows: {@code greet} (both overloads) and {@code pick};
+	 * {@code secret} is not allowed.
+	 */
+	public static class Greeter extends DynamicBean {
+		private static final long serialVersionUID = 1L;
+
+		Greeter() {
+			super("test", "Data", new HashMap<>(Map.of("text", "hello")));
+		}
+
+		/**
+		 * Greets.
+		 *
+		 * @return	{@code hi}
+		 */
+		public String greet() {
+			return "hi";
+		}
+
+		/**
+		 * Greets someone.
+		 *
+		 * @param who	who to greet
+		 * @return	{@code hi} and who
+		 */
+		public String greet(String who) {
+			return "hi " + who;
+		}
+
+		/**
+		 * Gives its argument back.
+		 *
+		 * @param value	the value
+		 * @return	the value
+		 */
+		public String pick(String value) {
+			return value;
+		}
+
+		/**
+		 * A method the application does not allow.
+		 *
+		 * @return	{@code secret}
+		 */
+		public String secret() {
+			return "secret";
+		}
+	}
+
+	/**
+	 * A greeter with an overload of {@code pick} that {@link Greeter} does not declare, so is not allowed.
+	 */
+	public static final class LoudGreeter extends Greeter {
+		private static final long serialVersionUID = 1L;
+
+		/**
+		 * Gives its argument back loudly.
+		 *
+		 * @param value	the value
+		 * @return	the value as text, with an exclamation mark
+		 */
+		public String pick(int value) {
+			return value + "!";
+		}
+	}
+
+	/** Allows {@link Greeter}'s {@code greet} and {@code pick} for the whole JVM; no other test names these classes. */
+	@BeforeAll
+	static void allowGreeterMethods() {
+		AllowedMethods.allow(Greeter.class, "greet");
+		AllowedMethods.allow(Greeter.class, "pick");
+	}
+
 	@BeforeEach
 	void bindPersistence() throws Exception {
 		AbstractPersistence persistence = mock(AbstractPersistence.class);
@@ -130,6 +213,10 @@ class DataELResolverTest {
 		stash.put("atomic", new AtomicInteger(1));
 		stash.put("big", BigDecimal.TEN);
 		stash.put("zone", ZoneOffset.UTC);
+		stash.put("small", line(10, 0));
+		stash.put("half", line(DataELResolver.MAX_SPATIAL_POINTS / 2, 0));
+		stash.put("other", line(DataELResolver.MAX_SPATIAL_POINTS / 2, 10));
+		stash.put("large", line(DataELResolver.MAX_SPATIAL_POINTS + 1, 20));
 		when(persistence.getUser()).thenReturn(user);
 		when(persistence.getStash()).thenReturn(stash);
 		ThreadLocalPersistenceTestUtil.setThreadLocalPersistence(persistence);
@@ -393,6 +480,149 @@ class DataELResolverTest {
 		DocumentImpl document = document();
 		assertAll(() -> assertNull(evaluator.validateDataWithoutPrefixOrSuffix("bean.text", String.class, customer, null, document)),
 					() -> assertTrue(evaluator.validateDataWithoutPrefixOrSuffix("bean.text", Integer.class, customer, null, document).contains("incompatible")));
+	}
+
+	/**
+	 * Rule 18: a call the second layer refuses goes through when the application allows every overload EL could pick
+	 * on the receiver's class, when evaluated and when validated; any other method, overload or arity stays refused.
+	 */
+	@Test
+	void aMethodTheApplicationAllowsIsCalled() {
+		ELExpressionEvaluator evaluator = new ELExpressionEvaluator(true);
+		Greeter greeter = new Greeter();
+		LoudGreeter loud = new LoudGreeter();
+		assertAll(() -> assertEquals("hi", evaluator.evaluateDataWithoutPrefixOrSuffix("bean.greet()", greeter)),
+					() -> assertEquals("hi Mike", evaluator.evaluateDataWithoutPrefixOrSuffix("bean.greet('Mike')", greeter)),
+					() -> assertEquals("a", evaluator.evaluateDataWithoutPrefixOrSuffix("bean.pick('a')", greeter)),
+					() -> assertEquals("hi", evaluator.evaluateDataWithoutPrefixOrSuffix("bean.greet()", loud), "a subclass inherits the allowance"));
+		assertAll(Stream.of(new Object[][] {{"bean.secret()", greeter, "the method secret on "},
+												{"bean.greet(1, 2)", greeter, "the method greet on "},
+												{"bean.pick('a')", loud, "the method pick on "},
+												{"bean.getBizKey()", greeter, "the method getBizKey on "},
+												{"stash['atomic'].greet()", greeter, "the method greet on java.util.concurrent.atomic.AtomicInteger"}})
+							.map(form -> (Executable) () -> {
+								String expression = (String) form[0];
+								String message = assertThrows(RefusedExpressionException.class,
+																() -> evaluator.evaluateDataWithoutPrefixOrSuffix(expression, (Greeter) form[1]),
+																expression).getReason();
+								assertTrue(message.contains((String) form[2]), expression + ": " + message);
+							}));
+	}
+
+	/**
+	 * Rule 18 when validated: a document stands for its bean class, a document without a class allows nothing, and
+	 * without a document any receiver may call a method allowed on some class, which evaluation checks precisely.
+	 */
+	@Test
+	void aMethodTheApplicationAllowsValidates() throws Exception {
+		ELExpressionEvaluator el = new ELExpressionEvaluator(true);
+		ELExpressionEvaluator rtel = new ELExpressionEvaluator(false);
+		Customer customer = customer();
+		DocumentImpl typed = spy(document());
+		doReturn(Greeter.class).when(typed).getBeanClass(customer);
+		DocumentImpl classless = spy(document());
+		doThrow(new ClassNotFoundException("modules.test.domain.Data")).when(classless).getBeanClass(customer);
+		assertAll(() -> assertNull(el.validateDataWithoutPrefixOrSuffix("bean.greet()", null, customer, null, typed)),
+					() -> assertNull(el.validateDataWithoutPrefixOrSuffix("bean.greet('Mike')", String.class, customer, null, typed)),
+					() -> assertTrue(el.validateDataWithoutPrefixOrSuffix("bean.secret()", null, customer, null, typed).contains("the method secret on "), "not allowed"),
+					() -> assertTrue(el.validateDataWithoutPrefixOrSuffix("bean.greet()", null, customer, null, classless).contains("the method greet on "), "no bean class"),
+					() -> assertNull(rtel.validateDataWithoutPrefixOrSuffix("bean.greet()", null, customer, null, null)),
+					() -> assertNull(rtel.validateDataWithoutPrefixOrSuffix("bean.pick('a')", null, customer, null, null)),
+					() -> assertTrue(rtel.validateDataWithoutPrefixOrSuffix("bean.secret()", null, customer, null, null).contains("the method secret on "), "not allowed on any class"));
+	}
+
+	/**
+	 * E6: a constructive spatial operation runs on up to {@link DataELResolver#MAX_SPATIAL_POINTS} input points, the
+	 * receiver's and the geometry arguments' together, and is refused beyond; {@code buffer} takes only its distance;
+	 * geometry mutators are refused, and relations and accessors run.
+	 */
+	@Test
+	void spatialOperationsAreLimited() {
+		ELExpressionEvaluator evaluator = new ELExpressionEvaluator(true);
+		DataBean bean = new DataBean();
+		assertAll(Stream.of("buffer(1)", "union()", "convexHull()")
+							.map(operation -> (Executable) () -> assertInstanceOf(Geometry.class,
+																					evaluator.evaluateDataWithoutPrefixOrSuffix("stash['small']." + operation, bean),
+																					operation)));
+		assertAll(Stream.of("union", "intersection", "difference", "symDifference")
+							.map(operation -> (Executable) () -> assertInstanceOf(Geometry.class,
+																					evaluator.evaluateDataWithoutPrefixOrSuffix("stash['half']." + operation + "(stash['other'])", bean),
+																					operation + " on the limit")));
+		assertAll(() -> assertEquals(Boolean.FALSE, evaluator.evaluateDataWithoutPrefixOrSuffix("stash['small'].intersects(stash['large'])", bean)),
+					() -> assertEquals(Integer.valueOf(DataELResolver.MAX_SPATIAL_POINTS + 1), evaluator.evaluateDataWithoutPrefixOrSuffix("stash['large'].getNumPoints()", bean)),
+					() -> assertEquals(Boolean.TRUE, evaluator.evaluateDataWithoutPrefixOrSuffix("stash['large'].isValid()", bean)));
+		int over = DataELResolver.MAX_SPATIAL_POINTS + 1;
+		String[][] refused = {{"stash['large'].buffer(1)", "the spatial operation buffer on " + over + " points"},
+								{"stash['large'].convexHull()", "the spatial operation convexHull on " + over + " points"},
+								{"stash['large'].union()", "the spatial operation union on " + over + " points"},
+								{"stash['small'].union(stash['large'])", "the spatial operation union on " + (over + 10) + " points"},
+								{"stash['small'].intersection(stash['large'])", "the spatial operation intersection on " + (over + 10) + " points"},
+								{"stash['small'].difference(stash['large'])", "the spatial operation difference on " + (over + 10) + " points"},
+								{"stash['small'].symDifference(stash['large'])", "the spatial operation symDifference on " + (over + 10) + " points"},
+								{"stash['half'].union(stash['small'].union(stash['other']))", "the spatial operation union on " + (over + 9) + " points"},
+								{"stash['small'].buffer(1, 1000000)", "the spatial operation buffer with more than its distance"},
+								{"stash['small'].normalize()", "the method normalize on "},
+								{"stash['small'].geometryChanged()", "the method geometryChanged on "}};
+		assertAll(Stream.of(refused).map(form -> (Executable) () -> {
+			String message = assertThrows(RefusedExpressionException.class,
+											() -> evaluator.evaluateDataWithoutPrefixOrSuffix(form[0], bean),
+											form[0]).getReason();
+			assertTrue(message.contains(form[1]), form[0] + ": " + message);
+		}));
+	}
+
+	/**
+	 * A Skyve decimal made from data, by a constructor or a decimal function from text or a big decimal, is refused
+	 * beyond {@link DataELResolver#MAX_DECIMAL_DIGITS} digits before or after the point, counted with the exponent
+	 * applied, before it is scaled; when evaluated and when validated. At the bound it is made.
+	 */
+	@Test
+	void aDecimalBeyondTheBoundIsRefused() {
+		ELExpressionEvaluator evaluator = new ELExpressionEvaluator(true);
+		DataBean bean = new DataBean();
+		Customer customer = customer();
+		DocumentImpl document = document();
+		String[][] refused = {{"Decimal2('1e999999')", "Decimal2"},
+								{"Decimal5('1e-999999')", "Decimal5"},
+								{"Decimal10(' 1e65 ')", "Decimal10"},
+								{"newDecimal2FromString('1e999999')", "Decimal2"},
+								{"newDecimal5FromString('1e-999999')", "Decimal5"},
+								{"newDecimal10FromString('1e64')", "Decimal10"},
+								{"newDecimal2FromBigDecimal('1e999999')", "Decimal2"},
+								{"newDecimal5FromBigDecimal('1e-65')", "Decimal5"},
+								{"newDecimal10FromBigDecimal('1e999999')", "Decimal10"}};
+		assertAll(Stream.of(refused).flatMap(form -> {
+			String refusal = RefusedExpressionException.message(form[0], "a " + form[1] + " beyond 64 digits before or after the point");
+			return Stream.of((Executable) () -> assertEquals(refusal,
+																assertThrows(RefusedExpressionException.class,
+																				() -> evaluator.evaluateDataWithoutPrefixOrSuffix(form[0], bean),
+																				form[0]).getReason()),
+								() -> assertEquals(refusal, evaluator.validateDataWithoutPrefixOrSuffix(form[0], null, customer, null, document), form[0]));
+		}));
+		String max = "1" + "0".repeat(63);
+		assertAll(() -> assertEquals(new Decimal2(max), evaluator.evaluateDataWithoutPrefixOrSuffix("Decimal2('1e63')", bean)),
+					() -> assertEquals(new Decimal2(max), evaluator.evaluateDataWithoutPrefixOrSuffix("newDecimal2FromString('1e63')", bean)),
+					() -> assertEquals(new Decimal5("1.5"), evaluator.evaluateDataWithoutPrefixOrSuffix("newDecimal5FromBigDecimal(1.5)", bean)),
+					() -> assertEquals(new Decimal10("1.5"), evaluator.evaluateDataWithoutPrefixOrSuffix("newDecimal10FromString('1.5')", bean)),
+					() -> assertEquals(new Decimal2("1e-64"), evaluator.evaluateDataWithoutPrefixOrSuffix("newDecimal2FromString('1e-64')", bean)),
+					() -> assertInstanceOf(NumberFormatException.class,
+											assertThrows(ELException.class, () -> evaluator.evaluateDataWithoutPrefixOrSuffix("newDecimal2FromString('x')", bean)).getCause(),
+											"text that is not a number fails as before"),
+					() -> assertNull(evaluator.validateDataWithoutPrefixOrSuffix("newDecimal2FromString('1e63')", null, customer, null, document)));
+	}
+
+	/**
+	 * Builds a valid line of points along the x axis.
+	 *
+	 * @param points	how many points
+	 * @param y	the line's y ordinate
+	 */
+	private static Geometry line(int points, double y) {
+		Coordinate[] coordinates = new Coordinate[points];
+		for (int i = 0; i < points; i++) {
+			coordinates[i] = new Coordinate(i, y + (i % 2));
+		}
+		return new GeometryFactory().createLineString(coordinates);
 	}
 
 	/**

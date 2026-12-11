@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import org.locationtech.jts.geom.Geometry;
 import org.skyve.domain.Bean;
 import org.skyve.domain.messages.DomainException;
 import org.skyve.domain.types.Decimal;
@@ -17,6 +18,7 @@ import org.skyve.domain.types.Decimal10;
 import org.skyve.domain.types.Decimal2;
 import org.skyve.domain.types.Decimal5;
 import org.skyve.impl.metadata.model.document.DocumentImpl;
+import org.skyve.metadata.controller.AllowedMethods;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.user.User;
 
@@ -37,10 +39,17 @@ import jakarta.el.LambdaExpression;
  * 		{@code notifyAll}, or whose name starts with {@code set}, whatever the receiver;</li>
  * <li>any other method call, except on a value ({@code String}, {@code Boolean}, {@code Character}, an
  * 		immutable number ({@code Integer}, {@code Long}, {@code Short}, {@code Byte}, {@code Double},
- * 		{@code Float}, {@code BigInteger}, {@code BigDecimal} or a {@code Decimal}), a {@code java.util.Date} or a
- * 		type in {@code java.time} or its sub-packages), and {@code size}, {@code isEmpty}, {@code contains} and {@code containsKey} on a
- * 		{@code Collection} or {@code Map}; {@code repeat} on a {@code String} and {@code pow} on a number are
- * 		refused, as they can exhaust memory;</li>
+ * 		{@code Float}, {@code BigInteger}, {@code BigDecimal} or a {@code Decimal}), a {@code java.util.Date}, a
+ * 		type in {@code java.time} or its sub-packages, or a JTS {@code Geometry} (but its mutators {@code apply},
+ * 		{@code normalize}, {@code geometryChanged} and {@code geometryChangedAction}), and {@code size}, {@code isEmpty},
+ * 		{@code contains} and {@code containsKey} on a {@code Collection} or {@code Map}; {@code repeat} on a
+ * 		{@code String} and {@code pow} on a number are refused, as they can exhaust memory; a method the application
+ * 		allows ({@link AllowedMethods}) is allowed on any receiver, when every public overload of that name and number of
+ * 		arguments on the receiver's class is allowed, so that EL calls an allowed one whichever it picks;</li>
+ * <li>a constructive spatial operation ({@code buffer}, {@code union}, {@code intersection}, {@code difference},
+ * 		{@code symDifference} or {@code convexHull}) whose receiver and arguments have more than
+ * 		{@value #MAX_SPATIAL_POINTS} points together, and a {@code buffer} with more than its distance, whose segments
+ * 		could make any number of points (E6);</li>
  * <li>a static method, whatever the receiver, and a static field or constructor of a class, except the
  * 		constructors and static fields of the imported {@code Decimal2}, {@code Decimal5} and {@code Decimal10},
  * 		and the constants of an enumeration;</li>
@@ -69,9 +78,9 @@ import jakarta.el.LambdaExpression;
  * 		does not show (a key {@code bean} does not have; when validating, a name that is not an attribute of the
  * 		document, nor implicit).</li>
  * </ul>
- * A {@code Decimal} that a constructor or a static field gives is a {@link BigDecimal}, as every decimal of a task is,
- * so that EL keeps its scale; a constructor parses its one argument exactly, and refuses a binary fraction and one
- * beyond {@link #MAX_DECIMAL_DIGITS} digits before or after the point. A refusal in the task mode says so
+ * A {@code Decimal} that a constructor gives is a Skyve decimal of its type, as every decimal of a task is; a constructor
+ * parses its one argument exactly, and refuses a binary fraction and one beyond {@link #MAX_DECIMAL_DIGITS} digits
+ * before or after the point. A refusal in the task mode says so
  * ({@link RefusedExpressionException#inTask(String, String)}). When validating, a constructor and a fixed function
  * give a placeholder of their type and are not run, and a row of a collection is a {@link TaskRow}.
  *
@@ -82,6 +91,14 @@ final class DataELResolver extends ELResolver {
 	private static final String SETTER_PREFIX = "set";
 	private static final Set<String> REFUSED_PROPERTIES = Set.of("class", "declaringClass");
 	private static final Set<String> COLLECTION_METHODS = Set.of("size", "isEmpty", "contains", "containsKey");
+	/** The methods of a JTS {@code Geometry} that change it, beyond its setters. */
+	private static final Set<String> GEOMETRY_MUTATORS = Set.of("apply", "normalize", "geometryChanged", "geometryChangedAction");
+	/** The constructive spatial operations, whose input points are limited (E6). */
+	private static final Set<String> CONSTRUCTIVE_OPERATIONS = Set.of("buffer", "union", "intersection", "difference", "symDifference", "convexHull");
+	/** The spatial operation whose arguments beyond its distance (its segments) are refused. */
+	private static final String BUFFER = "buffer";
+	/** The most points the receiver and arguments of a constructive spatial operation may have together (E6). */
+	static final int MAX_SPATIAL_POINTS = 10_000;
 	private static final Set<Class<?>> DECIMAL_TYPES = Set.of(Decimal2.class, Decimal5.class, Decimal10.class);
 	/**
 	 * The typing placeholder of each {@code Decimal} type: one at the type's scale, so that EL's arithmetic on the
@@ -100,7 +117,10 @@ final class DataELResolver extends ELResolver {
 	private static final String THE_PROPERTY = "the property ";
 	private static final String THE_STATIC_METHOD = "the static method ";
 	private static final String THE_METHOD = "the method ";
-	/** The most digits a {@code Decimal} constructed in the task mode may have before the point, and after it. */
+	/**
+	 * The most digits a {@code Decimal} constructed from data or in the task mode may have before the point, and after
+	 * it.
+	 */
 	static final int MAX_DECIMAL_DIGITS = 64;
 	/** The start of the names of the fixed functions that make a Skyve decimal, refused in the task mode. */
 	private static final String DECIMAL_FUNCTION_PREFIX = "newDecimal";
@@ -110,7 +130,10 @@ final class DataELResolver extends ELResolver {
 	private final boolean validation;
 	/** The names of the task mode by name ({@code bean} and the task's inputs and variables), or {@code null} in the data mode. */
 	private final @Nullable Map<String, Object> taskNames;
-	/** The customer whose metadata types {@code bean} when validating in the task mode, otherwise {@code null}. */
+	/**
+	 * The customer whose metadata types {@code bean} when validating in the task mode, and whose bean classes a document
+	 * placeholder stands for when validating in the data mode; otherwise {@code null}.
+	 */
 	private final @Nullable Customer customer;
 
 	/**
@@ -121,11 +144,23 @@ final class DataELResolver extends ELResolver {
 	 * @param validation	{@code true} when the processor evaluates against typed placeholders to validate
 	 */
 	DataELResolver(@Nonnull ELResolver resolver, @Nonnull String expression, boolean validation) {
+		this(resolver, expression, validation, null);
+	}
+
+	/**
+	 * Creates a resolver that restricts the given one, validating against the documents of a customer.
+	 *
+	 * @param resolver	the processor's resolver, which resolves what is allowed
+	 * @param expression	the expression being evaluated, for the refusal message
+	 * @param validation	{@code true} when the processor evaluates against typed placeholders to validate
+	 * @param customer	the customer whose bean class a document placeholder stands for, or {@code null}
+	 */
+	DataELResolver(@Nonnull ELResolver resolver, @Nonnull String expression, boolean validation, @Nullable Customer customer) {
 		this.resolver = resolver;
 		this.expression = expression;
 		this.validation = validation;
 		taskNames = null;
-		customer = null;
+		this.customer = customer;
 	}
 
 	/**
@@ -203,14 +238,13 @@ final class DataELResolver extends ELResolver {
 	}
 
 	/**
-	 * Constructs a Skyve {@code Decimal} type in the task mode, which allows no other call, as a {@link BigDecimal}
-	 * (see {@link #constructDecimal(ELContext, Class, Object[])}).
+	 * Constructs a Skyve {@code Decimal} type in the task mode, which allows no other call (see {@link #constructDecimal(ELContext, Class, Object[])}).
 	 *
 	 * @param context	the EL context
 	 * @param base	the receiver, or an {@link ELClass} for a static method or constructor
 	 * @param name	the method name, {@code <init>} for a constructor
 	 * @param params	the arguments, or {@code null}
-	 * @return the constructed value as a {@link BigDecimal}, or when validating its placeholder
+	 * @return the constructed decimal, or when validating its placeholder
 	 * @throws RefusedExpressionException	when the call is anything else
 	 */
 	private @Nonnull Object invokeTask(@Nonnull ELContext context, @Nullable Object base, @Nonnull String name, @Nullable Object[] params) {
@@ -228,7 +262,7 @@ final class DataELResolver extends ELResolver {
 	}
 
 	/**
-	 * Constructs a Skyve {@code Decimal} type from one argument, as a {@link BigDecimal} at the type's scale: a whole
+	 * Constructs a Skyve {@code Decimal} type from one argument, at the type's scale: a whole
 	 * number, a {@link BigDecimal}, a Skyve decimal or a numeric string. The argument is parsed exactly, without the
 	 * type's own constructors, which cannot choose for a whole number. It is refused when it is a binary fraction
 	 * ({@link TaskExpressionText#isBinaryFraction(Object)}), which rounding would hide, and when it is beyond
@@ -255,7 +289,7 @@ final class DataELResolver extends ELResolver {
 		}
 		BigDecimal value = decimalArgument(argument);
 		if ((value != null) && isBeyondDecimalDigits(value)) {
-			throw refused("a " + typeName + " beyond " + MAX_DECIMAL_DIGITS + " digits before or after the point");
+			throw refused(beyondDecimalDigits(type));
 		}
 		if (validation) {
 			return placeholder(type);
@@ -263,17 +297,13 @@ final class DataELResolver extends ELResolver {
 		if (value == null) {
 			throw new DomainException("Expression " + expression + " constructs a " + typeName + " from " + argument + ", which is not a number", false);
 		}
-		Decimal result;
 		if (Decimal2.class.equals(type)) {
-			result = new Decimal2(value);
+			return new Decimal2(value);
 		}
-		else if (Decimal5.class.equals(type)) {
-			result = new Decimal5(value);
+		if (Decimal5.class.equals(type)) {
+			return new Decimal5(value);
 		}
-		else {
-			result = new Decimal10(value);
-		}
-		return result.bigDecimalValue();
+		return new Decimal10(value);
 	}
 
 	/**
@@ -282,18 +312,46 @@ final class DataELResolver extends ELResolver {
 	 * @param value	the number
 	 * @return	{@code true} when it is beyond the bound
 	 */
-	private static boolean isBeyondDecimalDigits(@Nonnull BigDecimal value) {
+	static boolean isBeyondDecimalDigits(@Nonnull BigDecimal value) {
 		int scale = value.scale();
 		return (value.precision() - scale > MAX_DECIMAL_DIGITS) || (Math.abs(scale) > MAX_DECIMAL_DIGITS);
 	}
 
 	/**
-	 * Parses the argument of a {@code Decimal} constructor exactly. A binary fraction is refused before.
+	 * Names a decimal beyond {@link #MAX_DECIMAL_DIGITS}, as a refusal does.
+	 *
+	 * @param type	the decimal type
+	 * @return	what was refused, naming the type and the limit
+	 */
+	static @Nonnull String beyondDecimalDigits(@Nonnull Class<?> type) {
+		return "a " + type.getSimpleName() + " beyond " + MAX_DECIMAL_DIGITS + " digits before or after the point";
+	}
+
+	/**
+	 * Refuses a {@code Decimal} constructor in the data mode whose argument is a number beyond {@link #MAX_DECIMAL_DIGITS}
+	 * digits before or after the point, before the type's constructor scales it.
+	 *
+	 * @param type	the decimal type
+	 * @param params	the arguments, or {@code null}
+	 * @throws RefusedExpressionException	when the argument is beyond the bound
+	 */
+	private void refuseBeyondDecimalDigits(@Nonnull Class<?> type, @Nullable Object[] params) {
+		if ((params != null) && (params.length == 1)) {
+			BigDecimal value = decimalArgument(params[0]);
+			if ((value != null) && isBeyondDecimalDigits(value)) {
+				throw refused(beyondDecimalDigits(type));
+			}
+		}
+	}
+
+	/**
+	 * Parses the argument of a {@code Decimal} constructor or of a bounded decimal function exactly: a big decimal, a
+	 * Skyve decimal, a whole number or numeric text. In the task mode a binary fraction is refused before.
 	 *
 	 * @param argument	the argument
 	 * @return	the number, or {@code null} when it is not one
 	 */
-	private static @Nullable BigDecimal decimalArgument(@Nullable Object argument) {
+	static @Nullable BigDecimal decimalArgument(@Nullable Object argument) {
 		try {
 			if (argument instanceof BigDecimal decimal) {
 				return decimal;
@@ -361,14 +419,92 @@ final class DataELResolver extends ELResolver {
 															"a constructor of " + type.getName() :
 															THE_STATIC_METHOD + name + " of " + type.getName());
 			}
+			refuseBeyondDecimalDigits(type, params);
 		}
-		else if ((base == null) || (! isAllowedCall(base, name))) {
+		else if ((base == null) || ((! isAllowedCall(base, name)) && (! isApplicationAllowed(base, name, params)))) {
 			throw refused(THE_METHOD + name + " on " + receiver(base));
 		}
 		else {
 			refuseStaticCall(base, name, params);
+			refuseLargeSpatialOperation(base, name, params);
 		}
 		return resolver.invoke(context, base, method, paramTypes, params);
+	}
+
+	/**
+	 * Determines whether the application allows a call ({@link AllowedMethods}): every public, non-static overload of the
+	 * name that takes that many arguments on the receiver's class is allowed, so that the one EL picks is. When
+	 * validating, a document placeholder stands for its bean class, and a bean of unknown document for any receiver, on
+	 * which a method allowed on any class is allowed, as the call is checked again when the expression is evaluated.
+	 *
+	 * @param base	the receiver, or when validating, a typed placeholder
+	 * @param name	the method name
+	 * @param params	the arguments, or {@code null} for none
+	 * @return	{@code true} when the application allows the call
+	 */
+	private boolean isApplicationAllowed(@Nonnull Object base, @Nonnull String name, @Nullable Object[] params) {
+		if (! AllowedMethods.allowedMethodNames().contains(name)) {
+			return false; // allowed on no class, so no bean class need be loaded
+		}
+		if (validation && Bean.class.equals(base)) {
+			return true;
+		}
+		Class<?> type;
+		if (validation && (base instanceof DocumentImpl document)) {
+			try {
+				type = document.getBeanClass(customer);
+			}
+			catch (@SuppressWarnings("unused") ClassNotFoundException e) {
+				return false; // no class, no method: refused
+			}
+		}
+		else {
+			type = typeOf(base);
+		}
+		int arguments = (params == null) ? 0 : params.length;
+		boolean result = false;
+		for (Method method : type.getMethods()) {
+			int parameters = method.getParameterCount();
+			if (name.equals(method.getName()) &&
+					(! Modifier.isStatic(method.getModifiers())) &&
+					((parameters == arguments) || (method.isVarArgs() && (arguments >= parameters - 1)))) {
+				if (! AllowedMethods.isAllowed(type, method)) {
+					return false;
+				}
+				result = true;
+			}
+		}
+		return result;
+	}
+
+	/**
+	 * Refuses a constructive spatial operation whose input is beyond the limit (E6): the receiver's and the geometry
+	 * arguments' points together more than {@link #MAX_SPATIAL_POINTS}, or a {@code buffer} with more than its distance.
+	 * When validating, the receiver is a placeholder, and nothing is refused here.
+	 *
+	 * @param base	the receiver, or when validating, a typed placeholder
+	 * @param name	the method name
+	 * @param params	the arguments, or {@code null} for none
+	 * @throws RefusedExpressionException	when the operation is beyond the limit
+	 */
+	private void refuseLargeSpatialOperation(@Nonnull Object base, @Nonnull String name, @Nullable Object[] params) {
+		if ((! (base instanceof Geometry geometry)) || (! CONSTRUCTIVE_OPERATIONS.contains(name))) {
+			return;
+		}
+		Object[] arguments = (params == null) ? new Object[0] : params;
+		if (BUFFER.equals(name) && (arguments.length > 1)) {
+			throw refused("the spatial operation buffer with more than its distance, whose segments are JTS's default");
+		}
+		int points = geometry.getNumPoints();
+		for (Object argument : arguments) {
+			if (argument instanceof Geometry other) {
+				points += other.getNumPoints();
+			}
+		}
+		if (points > MAX_SPATIAL_POINTS) {
+			throw refused("the spatial operation " + name + " on " + points + " points, beyond the limit of " +
+								MAX_SPATIAL_POINTS + " input points");
+		}
 	}
 
 	/**
@@ -413,7 +549,8 @@ final class DataELResolver extends ELResolver {
 			if (! DECIMAL_TYPES.contains(type)) {
 				throw refused("the static field " + name + " of " + type.getName());
 			}
-			return bigDecimal(resolver.getValue(context, base, property));
+			Object result = resolver.getValue(context, base, property);
+			return validation ? bigDecimal(result) : result;
 		}
 		if (base instanceof DocumentImpl document) {
 			return getField(context, document, name);
@@ -642,8 +779,9 @@ final class DataELResolver extends ELResolver {
 	 *
 	 * @param base	the receiver, or when validating, a typed placeholder
 	 * @param name	the method name, already checked against the names refused on any receiver
-	 * @return	{@code true} for a value type (but {@code repeat} on a {@code String} and {@code pow} on a number),
-	 * 			a collection's size and membership methods, and when validating, a receiver of unknown type
+	 * @return	{@code true} for a value type (but {@code repeat} on a {@code String} and {@code pow} on a number), a
+	 * 			geometry (but its mutators), a collection's size and membership methods, and when validating, a receiver
+	 * 			of unknown type
 	 */
 	private boolean isAllowedCall(@Nonnull Object base, @Nonnull String name) {
 		if (validation) {
@@ -663,6 +801,9 @@ final class DataELResolver extends ELResolver {
 		}
 		if (NUMBER_TYPES.contains(type) || Decimal.class.isAssignableFrom(type)) {
 			return ! "pow".equals(name);
+		}
+		if (Geometry.class.isAssignableFrom(type)) {
+			return ! GEOMETRY_MUTATORS.contains(name);
 		}
 		String packageName = type.getPackageName();
 		return Boolean.class.equals(type) ||

@@ -897,7 +897,7 @@ final class TaskInterpreter implements TaskStatementVisitor {
 		Map<String, Object> arguments = onCurrent();
 		arguments.put(AgentToolNames.BINDING_KEY, step.getBinding());
 		Map<String, Object> result = converse(AgentToolNames.GET, arguments);
-		host().assign(step.getVariable(), TaskValues.forExpression(result.get(AgentToolNames.VALUE_KEY)));
+		host().assign(step.getVariable(), result.get(AgentToolNames.VALUE_KEY));
 	}
 
 	@Override
