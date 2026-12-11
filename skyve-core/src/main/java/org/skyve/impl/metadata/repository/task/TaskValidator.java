@@ -875,6 +875,27 @@ public final class TaskValidator {
 	}
 
 	/**
+	 * Indicates whether a caller must give an input, the one rule the validator, {@code describeTask}'s schema and a
+	 * run apply: never when it has a default; else when it says so; else (it says nothing) when it is bound to a
+	 * required attribute. A typed input that says nothing is not required.
+	 *
+	 * @param input the input; never {@code null}
+	 * @param attribute the attribute a bound input is bound to, or {@code null} for a typed input or one that does not
+	 * 			resolve
+	 * @return {@code true} if the caller must give it
+	 */
+	public static boolean isRequired(@Nonnull TaskInput input, @Nullable Attribute attribute) {
+		if (input.getDefault() != null) {
+			return false;
+		}
+		Boolean required = input.getRequired();
+		if (required != null) {
+			return required.booleanValue();
+		}
+		return (attribute != null) && attribute.isRequired();
+	}
+
+	/**
 	 * Returns a task's key.
 	 *
 	 * @param module the task's module; never {@code null}

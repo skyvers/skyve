@@ -1,5 +1,11 @@
 package org.skyve.impl.web.service.agent;
 
+import static org.skyve.impl.web.service.agent.JsonSchemas.DESCRIPTION;
+import static org.skyve.impl.web.service.agent.JsonSchemas.INTEGER;
+import static org.skyve.impl.web.service.agent.JsonSchemas.STRING;
+import static org.skyve.impl.web.service.agent.JsonSchemas.TYPE;
+import static org.skyve.impl.web.service.agent.JsonSchemas.object;
+
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -23,6 +29,7 @@ import org.skyve.impl.metadata.model.document.field.Time;
 import org.skyve.impl.metadata.repository.task.TaskInput;
 import org.skyve.impl.metadata.repository.task.TaskInputType;
 import org.skyve.impl.metadata.repository.task.TaskOutput;
+import org.skyve.impl.metadata.repository.task.TaskValidator;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.model.Attribute;
 import org.skyve.metadata.model.Attribute.AttributeType;
@@ -31,6 +38,7 @@ import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.model.document.DomainType;
 import org.skyve.metadata.model.document.Relation;
 import org.skyve.metadata.module.Module;
+import org.skyve.metadata.user.User;
 import org.skyve.util.Binder;
 
 import jakarta.annotation.Nonnull;
@@ -57,26 +65,16 @@ import jakarta.annotation.Nullable;
  * an association or collection, its document; for an association, the binding that shows a record
  * ({@code bizKey}); its group; and, for a bound input, its attribute as {@code <module>.<document>.<attribute>}.
  *
- * <p>A required input is one the input says is required, else one whose attribute is required, else, for a typed
- * input, one that says nothing; an input with a default is never required of the caller.
+ * <p>A required input is one the input says is required, else one bound to a required attribute; a typed input that
+ * says nothing is not, and an input with a default is never required of the caller ({@link TaskValidator#isRequired},
+ * the validator's rule). A bound input or output whose attribute may not be described to an agent
+ * ({@link AgentDiscovery#isDescribed}: {@code secret}, or for views only) is drawn as an empty schema, with nothing of
+ * the attribute; the validator refuses such a task. A related document the user cannot open
+ * ({@link AgentDiscovery#canOpen}) is not named.
  *
  * <p>Threading: thread-safe; it keeps no state. Labels and descriptions are localised for the thread's user.
  */
 final class AttributeSchemas {
-	/** The JSON Schema keyword {@value}. */
-	private static final String TYPE = "type";
-	/** The JSON Schema keyword {@value}. */
-	private static final String DESCRIPTION = "description";
-	/** The JSON Schema keyword {@value}. */
-	private static final String PROPERTIES = "properties";
-	/** The JSON Schema keyword {@value}. */
-	private static final String REQUIRED = "required";
-	/** The JSON Schema type {@value}. */
-	private static final String STRING = "string";
-	/** The JSON Schema type {@value}. */
-	private static final String INTEGER = "integer";
-	/** The JSON Schema type {@value}. */
-	private static final String OBJECT = "object";
 	/** The {@value AgentToolNames#X_SKYVE_KEY} member {@value}: a bound input's attribute. */
 	private static final String ATTRIBUTE = "attribute";
 	/** The {@value AgentToolNames#X_SKYVE_KEY} member {@value}: an attribute's domain type. */
@@ -245,23 +243,26 @@ final class AttributeSchemas {
 	}
 
 	/**
-	 * Indicates whether the caller must give an input: it says so, else its attribute is required, else (a typed
-	 * input) it says nothing; and it has no default.
+	 * Indicates whether the caller must give an input, by the validator's rule ({@link TaskValidator#isRequired}): it
+	 * has no default, and it says so, or says nothing and is bound to a required attribute.
 	 *
 	 * @param input the input; never {@code null}
 	 * @param shape its shape; never {@code null}
 	 * @return {@code true} if the caller must give it
 	 */
 	static boolean isRequired(@Nonnull TaskInput input, @Nonnull Shape shape) {
-		Boolean required = input.getRequired();
-		boolean result;
-		if (required != null) {
-			result = required.booleanValue();
-		}
-		else {
-			result = (shape.document() == null) || shape.attribute().isRequired();
-		}
-		return result && (input.getDefault() == null);
+		return TaskValidator.isRequired(input, (shape.document() == null) ? null : shape.attribute());
+	}
+
+	/**
+	 * Indicates whether an input or output may be described to an agent: a typed one, or one bound to an attribute
+	 * that is {@linkplain AgentDiscovery#isDescribed described}.
+	 *
+	 * @param shape its shape; never {@code null}
+	 * @return {@code true} if it may
+	 */
+	private static boolean isDescribed(@Nonnull Shape shape) {
+		return (shape.document() == null) || AgentDiscovery.isDescribed(shape.attribute());
 	}
 
 	/**
@@ -293,9 +294,9 @@ final class AttributeSchemas {
 	}
 
 	/**
-	 * Returns the JSON Schema of a task's inputs.
+	 * Returns the JSON Schema of a task's inputs, as a user is told it.
 	 *
-	 * @param customer the customer; never {@code null}
+	 * @param user the user; never {@code null}
 	 * @param moduleName the task's module; never {@code null}
 	 * @param inputs the inputs, in contract order; never {@code null}
 	 * @param lenient {@code true} for a task that does not validate, whose input that cannot be drawn (it does not
@@ -303,37 +304,43 @@ final class AttributeSchemas {
 	 * @return a new schema; never {@code null}
 	 * @throws IllegalStateException if an input cannot be drawn and {@code lenient} is {@code false}
 	 */
-	static @Nonnull Map<String, Object> inputs(@Nonnull Customer customer,
+	static @Nonnull Map<String, Object> inputs(@Nonnull User user,
 												@Nonnull String moduleName,
 												@Nonnull List<TaskInput> inputs,
 												boolean lenient) {
-		return inputs(customer, moduleName, null, inputs, lenient);
+		return inputs(user, moduleName, null, inputs, lenient);
 	}
 
 	/**
 	 * Returns the JSON Schema of inputs, or of a collection input's nested inputs.
 	 *
-	 * @param customer the customer; never {@code null}
+	 * @param user the user; never {@code null}
 	 * @param moduleName the task's module, or the element document's; never {@code null}
 	 * @param defaultDocument the element document of the collection the inputs are nested in, or {@code null}
 	 * @param inputs the inputs, in contract order; never {@code null}
-	 * @param lenient as {@link #inputs(Customer, String, List, boolean)}
+	 * @param lenient as {@link #inputs(User, String, List, boolean)}
 	 * @return a new schema; never {@code null}
 	 */
-	private static @Nonnull Map<String, Object> inputs(@Nonnull Customer customer,
+	private static @Nonnull Map<String, Object> inputs(@Nonnull User user,
 														@Nonnull String moduleName,
 														@Nullable Document defaultDocument,
 														@Nonnull List<TaskInput> inputs,
 														boolean lenient) {
+		Customer customer = user.getCustomer();
 		Map<String, Object> properties = new LinkedHashMap<>();
 		List<String> required = new ArrayList<>();
 		for (TaskInput input : inputs) {
 			String name = input.getName();
 			try {
 				Shape shape = shape(customer, moduleName, defaultDocument, input);
-				properties.put(name, input(customer, input, shape, lenient));
-				if (isRequired(input, shape)) {
-					required.add(name);
+				if (! isDescribed(shape)) {
+					properties.put(name, new LinkedHashMap<>());
+				}
+				else {
+					properties.put(name, input(user, input, shape, lenient));
+					if (isRequired(input, shape)) {
+						required.add(name);
+					}
 				}
 			}
 			catch (RuntimeException e) {
@@ -349,32 +356,30 @@ final class AttributeSchemas {
 	/**
 	 * Returns the JSON Schema of one input.
 	 *
-	 * @param customer the customer; never {@code null}
+	 * @param user the user; never {@code null}
 	 * @param input the input; never {@code null}
 	 * @param shape its shape; never {@code null}
-	 * @param lenient as {@link #inputs(Customer, String, List, boolean)}
+	 * @param lenient as {@link #inputs(User, String, List, boolean)}
 	 * @return a new schema; never {@code null}
 	 */
-	private static @Nonnull Map<String, Object> input(@Nonnull Customer customer,
+	private static @Nonnull Map<String, Object> input(@Nonnull User user,
 														@Nonnull TaskInput input,
 														@Nonnull Shape shape,
 														boolean lenient) {
-		Map<String, Object> skyve = skyve(customer, shape);
+		Map<String, Object> skyve = skyve(user, shape);
 		Map<String, Object> result;
 		if (shape.type() == AttributeType.collection) {
-			Document element = elementDocument(customer, shape);
-			Map<String, Object> items = inputs(customer, element.getOwningModuleName(), element, input.getInputs(), lenient);
+			Document element = elementDocument(user.getCustomer(), shape);
+			Map<String, Object> items = inputs(user, element.getOwningModuleName(), element, input.getInputs(), lenient);
 			Integer max = input.getMax();
-			result = new LinkedHashMap<>();
-			result.put(TYPE, "array");
-			result.put("items", items);
-			result.put("maxItems", Integer.valueOf((max == null) ? DEFAULT_MAX_ITEMS : max.intValue()));
+			result = JsonSchemas.array(items);
+			result.put(JsonSchemas.MAX_ITEMS, Integer.valueOf((max == null) ? DEFAULT_MAX_ITEMS : max.intValue()));
 		}
 		else {
-			result = value(customer, shape, false);
+			result = value(user, shape, false);
 		}
 		result.put("title", title(input.getLabel(), shape, input.getName()));
-		putDescription(result, (input.getHelp() == null) ? description(shape) : input.getHelp());
+		putDescription(result, helpOr(input.getHelp(), shape));
 		String literal = input.getDefault();
 		if (literal != null) {
 			try {
@@ -399,27 +404,31 @@ final class AttributeSchemas {
 	 * as an input of its type would be, with its title, description and {@value AgentToolNames#X_SKYVE_KEY}; none is
 	 * required, as an output a run did not assign is left out.
 	 *
-	 * @param customer the customer; never {@code null}
+	 * @param user the user; never {@code null}
 	 * @param moduleName the task's module; never {@code null}
 	 * @param outputs the outputs, in contract order; never {@code null}
-	 * @param lenient as {@link #inputs(Customer, String, List, boolean)}
+	 * @param lenient as {@link #inputs(User, String, List, boolean)}
 	 * @return a new schema; never {@code null}
 	 * @throws IllegalStateException if an output cannot be drawn (it does not resolve, or is of a type no output takes)
 	 * 			and {@code lenient} is {@code false}
 	 */
-	static @Nonnull Map<String, Object> outputs(@Nonnull Customer customer,
+	static @Nonnull Map<String, Object> outputs(@Nonnull User user,
 												@Nonnull String moduleName,
 												@Nonnull List<TaskOutput> outputs,
 												boolean lenient) {
+		Customer customer = user.getCustomer();
 		Map<String, Object> properties = new LinkedHashMap<>();
 		for (TaskOutput output : outputs) {
 			String name = output.getName();
 			try {
 				Shape shape = shape(customer, moduleName, output);
-				Map<String, Object> property = value(customer, shape, true);
-				property.put("title", title(output.getLabel(), shape, name));
-				putDescription(property, (output.getHelp() == null) ? description(shape) : output.getHelp());
-				property.put(AgentToolNames.X_SKYVE_KEY, skyve(customer, shape));
+				Map<String, Object> property = new LinkedHashMap<>();
+				if (isDescribed(shape)) {
+					property = value(user, shape, true);
+					property.put("title", title(output.getLabel(), shape, name));
+					putDescription(property, helpOr(output.getHelp(), shape));
+					property.put(AgentToolNames.X_SKYVE_KEY, skyve(user, shape));
+				}
 				properties.put(name, property);
 			}
 			catch (RuntimeException e) {
@@ -436,17 +445,17 @@ final class AttributeSchemas {
 	 * Returns the JSON Schema of a value of an attribute, as {@link AgentValues} takes it on the wire, or for a content
 	 * or image output, as {@value AgentToolNames#GET} answers it.
 	 *
-	 * @param customer the customer; never {@code null}
+	 * @param user the user; never {@code null}
 	 * @param shape the attribute's shape; never {@code null}
 	 * @param output {@code true} for an output, {@code false} for an input
 	 * @return a new schema; never {@code null}
 	 * @throws IllegalStateException for a type no task input or output takes (an inverse)
 	 */
-	private static @Nonnull Map<String, Object> value(@Nonnull Customer customer, @Nonnull Shape shape, boolean output) {
+	private static @Nonnull Map<String, Object> value(@Nonnull User user, @Nonnull Shape shape, boolean output) {
 		Attribute attribute = shape.attribute();
 		AttributeType type = attribute.getAttributeType();
 		Map<String, Object> result = new LinkedHashMap<>();
-		List<Map<String, Object>> values = values(customer, shape);
+		List<Map<String, Object>> values = values(user.getCustomer(), shape);
 		if (values != null) {
 			result.put(TYPE, STRING);
 			List<String> codes = new ArrayList<>(values.size());
@@ -467,27 +476,27 @@ final class AttributeSchemas {
 			case text, memo, markup, colour, id -> {
 				result.put(TYPE, STRING);
 				// a typed text input has no length
-				if ((attribute instanceof LengthField length) && (length.getLength() > 0)) {
-					result.put("maxLength", Integer.valueOf(length.getLength()));
+				int maxLength = (attribute instanceof LengthField length) ? length.getLength() : 0;
+				if (maxLength > 0) {
+					result.put(JsonSchemas.MAX_LENGTH, Integer.valueOf(maxLength));
 				}
 			}
-			case integer -> {
-				result.put(TYPE, INTEGER);
-				result.put("minimum", Integer.valueOf(Integer.MIN_VALUE));
-				result.put("maximum", Integer.valueOf(Integer.MAX_VALUE));
-			}
+			case integer -> result.putAll(JsonSchemas.integer(Integer.MIN_VALUE, Integer.MAX_VALUE));
 			case longInteger -> result.put(TYPE, INTEGER);
 			case decimal2, decimal5, decimal10 -> {
-				result.put(TYPE, "number");
+				result.put(TYPE, JsonSchemas.NUMBER);
 				result.put(DESCRIPTION, "A number with at most " + AgentValues.scale(type) +
 										" decimal places; a plain decimal string, such as \"12.50\", is taken too.");
 			}
-			case bool -> result.put(TYPE, "boolean");
-			case date -> string(result, "A date, yyyy-MM-dd.");
-			case time -> string(result, "A time, HH:mm:ss.");
-			case dateTime, timestamp -> string(result, "A date and time, yyyy-MM-ddTHH:mm:ss.");
-			case association -> string(result, "The bizId of a record of " + related(customer, shape) + '.');
-			case geometry -> string(result, "A geometry, as Well-Known Text.");
+			case bool -> result.put(TYPE, JsonSchemas.BOOLEAN);
+			case date -> result.putAll(JsonSchemas.string("A date, yyyy-MM-dd."));
+			case time -> result.putAll(JsonSchemas.string("A time, HH:mm:ss."));
+			case dateTime, timestamp -> result.putAll(JsonSchemas.string("A date and time, yyyy-MM-ddTHH:mm:ss."));
+			case association -> {
+				String related = related(user, shape);
+				result.putAll(JsonSchemas.string((related == null) ? "The bizId of a record." : "The bizId of a record of " + related + '.'));
+			}
+			case geometry -> result.putAll(JsonSchemas.string("A geometry, as Well-Known Text."));
 			case content, image -> {
 				if (output) {
 					file(result);
@@ -502,26 +511,14 @@ final class AttributeSchemas {
 	}
 
 	/**
-	 * Makes a schema a string with a description.
-	 *
-	 * @param result the schema to fill; never {@code null}
-	 * @param description what the string holds; never {@code null}
-	 */
-	private static void string(@Nonnull Map<String, Object> result, @Nonnull String description) {
-		result.put(TYPE, STRING);
-		result.put(DESCRIPTION, description);
-	}
-
-	/**
 	 * Makes a schema a file as {@value AgentToolNames#ATTACH} takes it: its name, its content type, and its bytes as
 	 * base64, at most those of a file at the content upload limit.
 	 *
 	 * @param result the schema to fill; never {@code null}
 	 */
 	private static void content(@Nonnull Map<String, Object> result) {
-		Map<String, Object> base64 = new LinkedHashMap<>();
-		base64.put(TYPE, STRING);
-		base64.put("maxLength", Integer.valueOf((int) Math.min(AgentContent.maximumAttachBase64Length(), Integer.MAX_VALUE)));
+		Map<String, Object> base64 = JsonSchemas.string();
+		base64.put(JsonSchemas.MAX_LENGTH, Integer.valueOf((int) Math.min(AgentContent.maximumAttachBase64Length(), Integer.MAX_VALUE)));
 		Map<String, Object> properties = new LinkedHashMap<>();
 		properties.put(AgentContent.FILE_NAME_KEY, Map.of(TYPE, STRING));
 		properties.put(AgentContent.CONTENT_TYPE_KEY, Map.of(TYPE, STRING));
@@ -540,7 +537,7 @@ final class AttributeSchemas {
 		Map<String, Object> properties = new LinkedHashMap<>();
 		properties.put(AgentContent.FILE_NAME_KEY, Map.of(TYPE, STRING));
 		properties.put(AgentContent.CONTENT_TYPE_KEY, Map.of(TYPE, STRING));
-		properties.put(AgentContent.SIZE_KEY, Map.of(TYPE, INTEGER, "minimum", Integer.valueOf(0)));
+		properties.put(AgentContent.SIZE_KEY, Map.of(TYPE, INTEGER, JsonSchemas.MINIMUM, Integer.valueOf(0)));
 		result.putAll(object(properties, List.of(AgentContent.FILE_NAME_KEY, AgentContent.CONTENT_TYPE_KEY, AgentContent.SIZE_KEY)));
 		result.put(DESCRIPTION, "A file: its name, its content type and its size in bytes.");
 	}
@@ -579,11 +576,11 @@ final class AttributeSchemas {
 	 * type with the values of an enumeration or constant domain, its related document and the binding that shows one,
 	 * and a bound one's attribute.
 	 *
-	 * @param customer the customer; never {@code null}
+	 * @param user the user; never {@code null}
 	 * @param shape its shape; never {@code null}
 	 * @return a new object; never {@code null}
 	 */
-	private static @Nonnull Map<String, Object> skyve(@Nonnull Customer customer, @Nonnull Shape shape) {
+	private static @Nonnull Map<String, Object> skyve(@Nonnull User user, @Nonnull Shape shape) {
 		Attribute attribute = shape.attribute();
 		AttributeType type = attribute.getAttributeType();
 		Map<String, Object> result = new LinkedHashMap<>();
@@ -592,12 +589,15 @@ final class AttributeSchemas {
 		if (domainType != null) {
 			result.put(DOMAIN, domainType.name());
 		}
-		List<Map<String, Object>> values = values(customer, shape);
+		List<Map<String, Object>> values = values(user.getCustomer(), shape);
 		if (values != null) {
 			result.put(AgentToolNames.VALUES_KEY, values);
 		}
 		if ((type == AttributeType.association) || (type == AttributeType.collection)) {
-			result.put(AgentToolNames.DOCUMENT_KEY, related(customer, shape));
+			String related = related(user, shape);
+			if (related != null) {
+				result.put(AgentToolNames.DOCUMENT_KEY, related);
+			}
 		}
 		if (type == AttributeType.association) {
 			result.put(DISPLAY_BINDING, Bean.BIZ_KEY);
@@ -610,15 +610,15 @@ final class AttributeSchemas {
 	}
 
 	/**
-	 * Returns the document a relation names, as {@code <module>.<document>}.
+	 * Returns the document a relation names, as {@code <module>.<document>}, when the user can open it.
 	 *
-	 * @param customer the customer; never {@code null}
+	 * @param user the user; never {@code null}
 	 * @param shape the relation's shape; never {@code null}
-	 * @return the document's module and name; never {@code null}
+	 * @return the document's module and name, or {@code null} for a document the user cannot open
 	 */
-	private static @Nonnull String related(@Nonnull Customer customer, @Nonnull Shape shape) {
-		Document related = elementDocument(customer, shape);
-		return related.getOwningModuleName() + '.' + related.getName();
+	private static @Nullable String related(@Nonnull User user, @Nonnull Shape shape) {
+		Document related = elementDocument(user.getCustomer(), shape);
+		return AgentDiscovery.canOpen(user, related) ? related.getOwningModuleName() + '.' + related.getName() : null;
 	}
 
 	/**
@@ -634,6 +634,17 @@ final class AttributeSchemas {
 			return label;
 		}
 		return (shape.document() == null) ? name : shape.attribute().getLocalisedDisplayName();
+	}
+
+	/**
+	 * Returns an input's or output's help, else what its attribute says it is.
+	 *
+	 * @param help the help it gives, or {@code null}
+	 * @param shape its shape; never {@code null}
+	 * @return the description, or {@code null} for none
+	 */
+	private static @Nullable String helpOr(@Nullable String help, @Nonnull Shape shape) {
+		return (help == null) ? description(shape) : help;
 	}
 
 	/**
@@ -657,23 +668,5 @@ final class AttributeSchemas {
 			Object typeNote = schema.get(DESCRIPTION);
 			schema.put(DESCRIPTION, (typeNote == null) ? description : description + ' ' + typeNote);
 		}
-	}
-
-	/**
-	 * Returns the schema of an object of some properties, no others.
-	 *
-	 * @param properties the properties' schemas, in order; never {@code null}
-	 * @param required the properties that must be given; never {@code null}
-	 * @return a new schema; never {@code null}
-	 */
-	private static @Nonnull Map<String, Object> object(@Nonnull Map<String, Object> properties, @Nonnull List<String> required) {
-		Map<String, Object> result = new LinkedHashMap<>();
-		result.put(TYPE, OBJECT);
-		result.put(PROPERTIES, properties);
-		if (! required.isEmpty()) {
-			result.put(REQUIRED, List.copyOf(required));
-		}
-		result.put("additionalProperties", Boolean.FALSE);
-		return result;
 	}
 }

@@ -11,11 +11,11 @@ import java.util.Set;
 import org.skyve.domain.Bean;
 import org.skyve.domain.messages.SecurityException;
 import org.skyve.impl.metadata.customer.CustomerImpl;
+import org.skyve.impl.metadata.repository.task.AgentViewWidgets;
 import org.skyve.impl.metadata.view.event.EventAction;
 import org.skyve.impl.metadata.view.event.ServerSideActionEventAction;
 import org.skyve.metadata.MetaDataException;
 import org.skyve.metadata.controller.AgentPolicy;
-import org.skyve.metadata.controller.ImplicitActionName;
 import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.user.User;
@@ -507,25 +507,14 @@ final class PolicyGate {
 
 	/**
 	 * Names the kind of a view action that moves a file or runs a report, which agents cannot run yet: a download,
-	 * upload, BizPort export or import, report or print action.
+	 * upload, BizPort export or import, report or print action, by the validator's rule
+	 * ({@link AgentViewWidgets#transferKind}).
 	 *
 	 * @param action the view action; must not be {@code null}
 	 * @return the kind, as a refusal names it, or {@code null} for any other action
 	 */
 	static @Nullable String transferKind(@Nonnull Action action) {
-		ImplicitActionName implicitName = action.getImplicitName();
-		if (implicitName == null) {
-			return null;
-		}
-		return switch (implicitName) {
-			case Download -> "download";
-			case Upload -> "upload";
-			case BizExport -> "BizPort export";
-			case BizImport -> "BizPort import";
-			case Report -> "report";
-			case Print -> "print";
-			default -> null;
-		};
+		return AgentViewWidgets.transferKind(action.getImplicitName());
 	}
 
 	/**

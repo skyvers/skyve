@@ -1,5 +1,25 @@
 package org.skyve.impl.web.service.agent;
 
+import static org.skyve.impl.web.service.agent.JsonSchemas.ARRAY;
+import static org.skyve.impl.web.service.agent.JsonSchemas.BOOLEAN;
+import static org.skyve.impl.web.service.agent.JsonSchemas.DESCRIPTION;
+import static org.skyve.impl.web.service.agent.JsonSchemas.ITEMS;
+import static org.skyve.impl.web.service.agent.JsonSchemas.MAX_ITEMS;
+import static org.skyve.impl.web.service.agent.JsonSchemas.MAX_LENGTH;
+import static org.skyve.impl.web.service.agent.JsonSchemas.MIN_LENGTH;
+import static org.skyve.impl.web.service.agent.JsonSchemas.NULL;
+import static org.skyve.impl.web.service.agent.JsonSchemas.NUMBER;
+import static org.skyve.impl.web.service.agent.JsonSchemas.OBJECT;
+import static org.skyve.impl.web.service.agent.JsonSchemas.PROPERTIES;
+import static org.skyve.impl.web.service.agent.JsonSchemas.STRING;
+import static org.skyve.impl.web.service.agent.JsonSchemas.TYPE;
+import static org.skyve.impl.web.service.agent.JsonSchemas.array;
+import static org.skyve.impl.web.service.agent.JsonSchemas.bool;
+import static org.skyve.impl.web.service.agent.JsonSchemas.enumeration;
+import static org.skyve.impl.web.service.agent.JsonSchemas.map;
+import static org.skyve.impl.web.service.agent.JsonSchemas.object;
+import static org.skyve.impl.web.service.agent.JsonSchemas.string;
+
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -31,36 +51,12 @@ import jakarta.annotation.Nullable;
  * <p>Threading: thread-safe; the tools are built once, and their schemas are unmodifiable all the way down.
  */
 final class AgentTools {
-	/** The JSON Schema keyword that names a value's types. */
-	private static final String SCHEMA_TYPE = "type";
-	/** The JSON Schema keyword that bounds an array's length. */
-	private static final String MAX_ITEMS = "maxItems";
-	/** The JSON Schema keyword that bounds a string's length from below. */
-	private static final String MIN_LENGTH = "minLength";
-	/** The JSON Schema keyword that bounds a string's length from above. */
-	private static final String MAX_LENGTH = "maxLength";
-	/** The JSON Schema keyword that says what a value means. */
-	private static final String SCHEMA_DESCRIPTION = "description";
 	/**
 	 * What a filter's {@code notEquals} lists, which an agent would not assume: the {@value AgentToolNames#QUERY} and
 	 * {@value AgentToolNames#ROWS} descriptions and the filter's operator say it.
 	 */
 	private static final String NOT_EQUALS_NOTE = "notEquals also lists the rows with no value, as the list grids do; add " +
 													"a notNull term to leave them out.";
-	/** The JSON Schema type {@value}. */
-	private static final String OBJECT_TYPE = "object";
-	/** The JSON Schema type {@value}. */
-	private static final String ARRAY_TYPE = "array";
-	/** The JSON Schema type {@value}. */
-	private static final String STRING_TYPE = "string";
-	/** The JSON Schema type {@value}. */
-	private static final String NUMBER_TYPE = "number";
-	/** The JSON Schema type {@value}. */
-	private static final String INTEGER_TYPE = "integer";
-	/** The JSON Schema type {@value}. */
-	private static final String BOOLEAN_TYPE = "boolean";
-	/** The JSON Schema type {@value}. */
-	private static final String NULL_TYPE = "null";
 	/** The kinds of display widget an observation lists, as the view's XML names them. */
 	private static final List<String> DISPLAY_KINDS = Arrays.stream(Display.Kind.values()).map(Display.Kind::getName).toList();
 	/** The codes of every button a question can have. */
@@ -324,8 +320,8 @@ final class AgentTools {
 	private static @Nonnull AgentTool describeDocument() {
 		Map<String, Object> value = object(map(AgentToolNames.CODE_KEY, string(), AgentToolNames.DESCRIPTION_KEY, string()), AgentToolNames.CODE_KEY, AgentToolNames.DESCRIPTION_KEY);
 		Map<String, Object> attribute = object(map(AgentToolNames.NAME_KEY, string(), AgentToolNames.DISPLAY_NAME_KEY, string(), AgentToolNames.DESCRIPTION_KEY, string(),
-													AgentToolNames.TYPE_KEY, string(), AgentToolNames.REQUIRED_KEY, bool(), AgentToolNames.LENGTH_KEY, integer(),
-													AgentToolNames.SCALE_KEY, integer(), AgentToolNames.VALUES_KEY, array(value),
+													AgentToolNames.TYPE_KEY, string(), AgentToolNames.REQUIRED_KEY, bool(), AgentToolNames.LENGTH_KEY, JsonSchemas.integer(),
+													AgentToolNames.SCALE_KEY, JsonSchemas.integer(), AgentToolNames.VALUES_KEY, array(value),
 													AgentToolNames.DOCUMENT_KEY, string(), AgentToolNames.MODULE_KEY, string()),
 												AgentToolNames.NAME_KEY, AgentToolNames.DISPLAY_NAME_KEY, AgentToolNames.TYPE_KEY, AgentToolNames.REQUIRED_KEY);
 		Map<String, Object> query = object(map(AgentToolNames.MODULE_KEY, string(), AgentToolNames.QUERY_KEY, string(), AgentToolNames.DOCUMENT_KEY, string(),
@@ -364,7 +360,7 @@ final class AgentTools {
 								"Finds the modules, documents, lists and attributes you can see whose names, titles, " +
 									"aliases or descriptions contain some text, ignoring case: modules first, then " +
 									"documents, lists and attributes.",
-								freeze(object(map(AgentToolNames.TEXT_KEY, text, AgentToolNames.LIMIT_KEY, integer(1, AgentToolNames.MAX_SEARCH_LIMIT)), AgentToolNames.TEXT_KEY)),
+								freeze(object(map(AgentToolNames.TEXT_KEY, text, AgentToolNames.LIMIT_KEY, JsonSchemas.integer(1, AgentToolNames.MAX_SEARCH_LIMIT)), AgentToolNames.TEXT_KEY)),
 								freeze(object(map(AgentToolNames.HITS_KEY, array(hit)), AgentToolNames.HITS_KEY)),
 								AgentScope.read);
 	}
@@ -377,14 +373,14 @@ final class AgentTools {
 	private static @Nonnull AgentTool query() {
 		Map<String, Object> input = object(map(AgentToolNames.MODULE_KEY, string(), AgentToolNames.QUERY_KEY, string(), AgentToolNames.DOCUMENT_KEY, string(), AgentToolNames.MODEL_KEY, string(),
 												AgentToolNames.FILTER_KEY, filters(), AgentToolNames.SORT_KEY, sorts(),
-												AgentToolNames.START_KEY, integer(0, Integer.MAX_VALUE),
-												AgentToolNames.LIMIT_KEY, integer(1, AgentToolNames.MAX_QUERY_LIMIT)),
+												AgentToolNames.START_KEY, JsonSchemas.integer(0, Integer.MAX_VALUE),
+												AgentToolNames.LIMIT_KEY, JsonSchemas.integer(1, AgentToolNames.MAX_QUERY_LIMIT)),
 											AgentToolNames.MODULE_KEY);
-		Map<String, Object> row = object(map(Bean.DOCUMENT_ID, string(), Bean.BIZ_KEY, string(), AgentToolNames.VALUES_KEY, map(SCHEMA_TYPE, OBJECT_TYPE)),
+		Map<String, Object> row = object(map(Bean.DOCUMENT_ID, string(), Bean.BIZ_KEY, string(), AgentToolNames.VALUES_KEY, map(TYPE, OBJECT)),
 											Bean.DOCUMENT_ID, AgentToolNames.VALUES_KEY);
 		Map<String, Object> output = object(map(AgentToolNames.MODULE_KEY, string(), AgentToolNames.QUERY_KEY, string(), AgentToolNames.MODEL_KEY, string(), AgentToolNames.DOCUMENT_KEY, string(),
 												AgentToolNames.COLUMNS_KEY, array(column()), AgentToolNames.ROWS_KEY, array(row),
-												AgentToolNames.START_KEY, integer(), AgentToolNames.LIMIT_KEY, integer(), AgentToolNames.TOTAL_ROWS_KEY, integer(),
+												AgentToolNames.START_KEY, JsonSchemas.integer(), AgentToolNames.LIMIT_KEY, JsonSchemas.integer(), AgentToolNames.TOTAL_ROWS_KEY, JsonSchemas.integer(),
 												AgentToolNames.MORE_KEY, bool()),
 											AgentToolNames.MODULE_KEY, AgentToolNames.DOCUMENT_KEY, AgentToolNames.COLUMNS_KEY, AgentToolNames.ROWS_KEY, AgentToolNames.START_KEY, AgentToolNames.LIMIT_KEY, AgentToolNames.TOTAL_ROWS_KEY, AgentToolNames.MORE_KEY);
 		return new AgentTool(AgentToolNames.QUERY,
@@ -413,20 +409,21 @@ final class AgentTools {
 		text.put(MIN_LENGTH, Integer.valueOf(AgentToolNames.MIN_SEARCH_TEXT));
 		text.put(MAX_LENGTH, Integer.valueOf(AgentToolNames.MAX_SEARCH_TEXT));
 		Map<String, Object> input = object(map(AgentToolNames.TEXT_KEY, text, AgentToolNames.MODULE_KEY, string(), AgentToolNames.EFFECT_KEY, enumeration(AgentTasks.effectNames()),
-												AgentToolNames.START_KEY, integer(0, Integer.MAX_VALUE), AgentToolNames.LIMIT_KEY, integer(1, AgentToolNames.MAX_TASKS_LIMIT)));
+												AgentToolNames.START_KEY, JsonSchemas.integer(0, Integer.MAX_VALUE), AgentToolNames.LIMIT_KEY, JsonSchemas.integer(1, AgentToolNames.MAX_TASKS_LIMIT)));
 		Map<String, Object> task = object(map(AgentToolNames.TASK_KEY, string(), AgentToolNames.TITLE_KEY, string(), AgentToolNames.SUMMARY_KEY, string(),
 												AgentToolNames.STORE_KEY, enumeration(names(TaskStore.values())), AgentToolNames.EFFECT_KEY, enumeration(AgentTasks.effectNames()),
-												AgentToolNames.CONFIRM_KEY, enumeration(names(TaskConfirm.values()))),
+												AgentToolNames.CONFIRM_KEY, enumeration(names(TaskConfirm.values())), AgentToolNames.INVALID_KEY, bool()),
 											AgentToolNames.TASK_KEY, AgentToolNames.TITLE_KEY, AgentToolNames.SUMMARY_KEY, AgentToolNames.STORE_KEY, AgentToolNames.EFFECT_KEY, AgentToolNames.CONFIRM_KEY);
-		Map<String, Object> output = object(map(AgentToolNames.TASKS_KEY, array(task), AgentToolNames.START_KEY, integer(), AgentToolNames.LIMIT_KEY, integer(),
-												AgentToolNames.TOTAL_TASKS_KEY, integer(), AgentToolNames.MORE_KEY, bool()),
+		Map<String, Object> output = object(map(AgentToolNames.TASKS_KEY, array(task), AgentToolNames.START_KEY, JsonSchemas.integer(), AgentToolNames.LIMIT_KEY, JsonSchemas.integer(),
+												AgentToolNames.TOTAL_TASKS_KEY, JsonSchemas.integer(), AgentToolNames.MORE_KEY, bool()),
 											AgentToolNames.TASKS_KEY, AgentToolNames.START_KEY, AgentToolNames.LIMIT_KEY, AgentToolNames.TOTAL_TASKS_KEY, AgentToolNames.MORE_KEY);
 		return new AgentTool(AgentToolNames.SEARCH_TASKS,
 								"Search the tasks",
 								"Finds the tasks you can run, a page at a time: those whose title or description contains " +
 									"some text (ignoring case), of a module, or whose effect is at most one of reads, " +
 									"creates, updates, deletes and external, in that order. A task does a whole job " +
-									"through the views, as you would step by step.",
+									"through the views, as you would step by step. A task whose file cannot be read is " +
+									"listed with invalid true; describeTask gives its error.",
 								freeze(input),
 								freeze(output),
 								AgentScope.read);
@@ -445,9 +442,9 @@ final class AgentTools {
 		Map<String, Object> output = object(map(AgentToolNames.TASK_KEY, string(), AgentToolNames.TITLE_KEY, string(), AgentToolNames.DESCRIPTION_KEY, string(),
 												AgentToolNames.EXAMPLES_KEY, array(string()), AgentToolNames.STORE_KEY, enumeration(names(TaskStore.values())),
 												AgentToolNames.EFFECT_KEY, enumeration(AgentTasks.effectNames()), AgentToolNames.CONFIRM_KEY, enumeration(names(TaskConfirm.values())),
-												AgentToolNames.INPUTS_KEY, map(SCHEMA_TYPE, OBJECT_TYPE), AgentToolNames.OUTPUTS_KEY, map(SCHEMA_TYPE, OBJECT_TYPE),
+												AgentToolNames.INPUTS_KEY, map(TYPE, OBJECT), AgentToolNames.OUTPUTS_KEY, map(TYPE, OBJECT),
 												AgentToolNames.CONFIRMS_KEY, array(string()), AgentToolNames.HOLDS_KEY, array(hold),
-												AgentToolNames.SCANNED_KEY, map(SCHEMA_TYPE, BOOLEAN_TYPE), AgentToolNames.INVALID_KEY, array(problem)),
+												AgentToolNames.SCANNED_KEY, map(TYPE, BOOLEAN), AgentToolNames.INVALID_KEY, array(problem)),
 											AgentToolNames.TASK_KEY, AgentToolNames.TITLE_KEY, AgentToolNames.DESCRIPTION_KEY, AgentToolNames.EXAMPLES_KEY, AgentToolNames.STORE_KEY,
 											AgentToolNames.EFFECT_KEY, AgentToolNames.CONFIRM_KEY, AgentToolNames.INPUTS_KEY, AgentToolNames.OUTPUTS_KEY, AgentToolNames.CONFIRMS_KEY,
 											AgentToolNames.HOLDS_KEY, AgentToolNames.SCANNED_KEY);
@@ -472,7 +469,7 @@ final class AgentTools {
 		Map<String, Object> saved = object(map(AgentToolNames.MODULE_KEY, string(), AgentToolNames.DOCUMENT_KEY, string(), Bean.DOCUMENT_ID, string()),
 											AgentToolNames.MODULE_KEY, AgentToolNames.DOCUMENT_KEY, Bean.DOCUMENT_ID);
 		Map<String, Object> output = object(map(AgentToolNames.RUN_KEY, string(), AgentToolNames.STATUS_KEY, enumeration(List.of(AgentToolNames.DONE_STATUS)),
-												AgentToolNames.OUTPUTS_KEY, map(SCHEMA_TYPE, OBJECT_TYPE), AgentToolNames.SAVED_KEY, array(saved)),
+												AgentToolNames.OUTPUTS_KEY, map(TYPE, OBJECT), AgentToolNames.SAVED_KEY, array(saved)),
 											AgentToolNames.RUN_KEY, AgentToolNames.STATUS_KEY, AgentToolNames.OUTPUTS_KEY, AgentToolNames.SAVED_KEY);
 		return write(AgentToolNames.RUN_TASK,
 						"Run a task",
@@ -484,7 +481,7 @@ final class AgentTools {
 							"taskLimit: it went over the run's limits. Every failure after the run starts has the run's " +
 							"id and saved (the records saved so far, which stay saved) in its detail: check them before " +
 							"running it again. A task whose confirm is not none cannot run yet.",
-						object(map(AgentToolNames.TASK_KEY, string(), AgentToolNames.INPUTS_KEY, map(SCHEMA_TYPE, OBJECT_TYPE)), AgentToolNames.TASK_KEY),
+						object(map(AgentToolNames.TASK_KEY, string(), AgentToolNames.INPUTS_KEY, map(TYPE, OBJECT)), AgentToolNames.TASK_KEY),
 						output);
 	}
 
@@ -509,11 +506,11 @@ final class AgentTools {
 	 * @return a new schema; never {@code null}
 	 */
 	private static @Nonnull Map<String, Object> filters() {
-		Map<String, Object> filterValue = map(SCHEMA_TYPE, List.of(STRING_TYPE, NUMBER_TYPE, BOOLEAN_TYPE, NULL_TYPE, ARRAY_TYPE),
-												"items", map(SCHEMA_TYPE, List.of(STRING_TYPE, NUMBER_TYPE, BOOLEAN_TYPE)),
+		Map<String, Object> filterValue = map(TYPE, List.of(STRING, NUMBER, BOOLEAN, NULL, ARRAY),
+												ITEMS, map(TYPE, List.of(STRING, NUMBER, BOOLEAN)),
 												MAX_ITEMS, Integer.valueOf(AgentToolNames.MAX_IN_VALUES));
 		Map<String, Object> op = enumeration(FilterOp.codes());
-		op.put(SCHEMA_DESCRIPTION, NOT_EQUALS_NOTE);
+		op.put(DESCRIPTION, NOT_EQUALS_NOTE);
 		Map<String, Object> filter = object(map(AgentToolNames.BINDING_KEY, string(), AgentToolNames.OP_KEY, op,
 												AgentToolNames.VALUE_KEY, filterValue),
 											AgentToolNames.BINDING_KEY, AgentToolNames.OP_KEY);
@@ -560,10 +557,10 @@ final class AgentTools {
 		text.put(MIN_LENGTH, Integer.valueOf(AgentToolNames.MIN_SEARCH_TEXT));
 		text.put(MAX_LENGTH, Integer.valueOf(AgentToolNames.MAX_SEARCH_TEXT));
 		Map<String, Object> findColumn = object(map(AgentToolNames.NAME_KEY, string(), AgentToolNames.TITLE_KEY, string(), AgentToolNames.TYPE_KEY, string()), AgentToolNames.NAME_KEY, AgentToolNames.TITLE_KEY);
-		Map<String, Object> findRow = object(map(Bean.DOCUMENT_ID, string(), AgentToolNames.DESCRIPTION_KEY, string(), AgentToolNames.VALUES_KEY, map(SCHEMA_TYPE, OBJECT_TYPE)),
+		Map<String, Object> findRow = object(map(Bean.DOCUMENT_ID, string(), AgentToolNames.DESCRIPTION_KEY, string(), AgentToolNames.VALUES_KEY, map(TYPE, OBJECT)),
 												Bean.DOCUMENT_ID, AgentToolNames.VALUES_KEY);
 		Map<String, Object> found = object(map(AgentToolNames.BINDING_KEY, string(), AgentToolNames.COLUMNS_KEY, array(findColumn), AgentToolNames.ROWS_KEY, array(findRow),
-												AgentToolNames.START_KEY, integer(), AgentToolNames.LIMIT_KEY, integer(), AgentToolNames.TOTAL_ROWS_KEY, integer(), AgentToolNames.MORE_KEY, bool()),
+												AgentToolNames.START_KEY, JsonSchemas.integer(), AgentToolNames.LIMIT_KEY, JsonSchemas.integer(), AgentToolNames.TOTAL_ROWS_KEY, JsonSchemas.integer(), AgentToolNames.MORE_KEY, bool()),
 											AgentToolNames.BINDING_KEY, AgentToolNames.COLUMNS_KEY, AgentToolNames.ROWS_KEY, AgentToolNames.START_KEY, AgentToolNames.LIMIT_KEY, AgentToolNames.TOTAL_ROWS_KEY, AgentToolNames.MORE_KEY);
 		List<AgentTool> result = new ArrayList<>(readTools);
 		result.add(write(AgentToolNames.OPEN,
@@ -608,7 +605,7 @@ final class AgentTools {
 							"Answers a page of the records a lookup field offers, as its drop-down lists them, " +
 								"optionally those containing some text; set the lookup to a row's bizId. Changes nothing.",
 							object(map(AgentToolNames.CONVERSATION_KEY, string(), AgentToolNames.BINDING_KEY, string(), AgentToolNames.TEXT_KEY, text,
-										AgentToolNames.START_KEY, integer(0, Integer.MAX_VALUE), AgentToolNames.LIMIT_KEY, integer(1, AgentToolNames.MAX_FIND_LIMIT)),
+										AgentToolNames.START_KEY, JsonSchemas.integer(0, Integer.MAX_VALUE), AgentToolNames.LIMIT_KEY, JsonSchemas.integer(1, AgentToolNames.MAX_FIND_LIMIT)),
 									AgentToolNames.CONVERSATION_KEY, AgentToolNames.BINDING_KEY),
 							found));
 		result.add(write(AgentToolNames.SAVE,
@@ -703,7 +700,7 @@ final class AgentTools {
 								"stable order (bizId breaks ties); one over a model pages in the model's own order, " +
 								"which may not be stable. Changes nothing.",
 							object(map(AgentToolNames.CONVERSATION_KEY, string(), AgentToolNames.BINDING_KEY, string(), AgentToolNames.FILTER_KEY, filters(), AgentToolNames.SORT_KEY, sorts(),
-											AgentToolNames.OFFSET_KEY, integer(0, Integer.MAX_VALUE), AgentToolNames.LIMIT_KEY, integer(1, AgentToolNames.MAX_ROWS_LIMIT)),
+											AgentToolNames.OFFSET_KEY, JsonSchemas.integer(0, Integer.MAX_VALUE), AgentToolNames.LIMIT_KEY, JsonSchemas.integer(1, AgentToolNames.MAX_ROWS_LIMIT)),
 									AgentToolNames.CONVERSATION_KEY, AgentToolNames.BINDING_KEY),
 							observation));
 		result.add(write(AgentToolNames.OK,
@@ -739,7 +736,7 @@ final class AgentTools {
 	 */
 	@SuppressWarnings("unchecked") // a schema is a map of strings to schema values
 	private static @Nonnull Map<String, Object> answered(@Nonnull Map<String, Object> observation) {
-		Map<String, Object> properties = new LinkedHashMap<>((Map<String, Object>) observation.get("properties"));
+		Map<String, Object> properties = new LinkedHashMap<>((Map<String, Object>) observation.get(PROPERTIES));
 		properties.put(AgentToolNames.SAVED_KEY, bool());
 		properties.put(AgentToolNames.DELETED_KEY, bool());
 		return object(properties);
@@ -779,7 +776,7 @@ final class AgentTools {
 								" bytes (tooLarge). Changes nothing.",
 							object(map(AgentToolNames.CONVERSATION_KEY, string(), AgentToolNames.BINDING_KEY, string()), AgentToolNames.CONVERSATION_KEY, AgentToolNames.BINDING_KEY),
 							object(map(AgentToolNames.BINDING_KEY, string(), AgentContent.FILE_NAME_KEY, string(), AgentContent.CONTENT_TYPE_KEY, string(),
-											AgentContent.SIZE_KEY, integer()),
+											AgentContent.SIZE_KEY, JsonSchemas.integer()),
 									AgentToolNames.BINDING_KEY, AgentContent.FILE_NAME_KEY, AgentContent.CONTENT_TYPE_KEY, AgentContent.SIZE_KEY)));
 	}
 
@@ -860,14 +857,14 @@ final class AgentTools {
 													AgentToolNames.OPTIONS_TRUNCATED_KEY, bool()),
 												AgentToolNames.BINDING_KEY, AgentToolNames.LABEL_KEY, AgentToolNames.EDITABLE_KEY);
 		Map<String, Object> row = object(map(Bean.DOCUMENT_ID, string(), AgentToolNames.MODULE_KEY, string(), AgentToolNames.DOCUMENT_KEY, string(),
-												AgentToolNames.PARENT_ID_KEY, string(), AgentToolNames.VALUES_KEY, map(SCHEMA_TYPE, OBJECT_TYPE),
+												AgentToolNames.PARENT_ID_KEY, string(), AgentToolNames.VALUES_KEY, map(TYPE, OBJECT),
 												AgentToolNames.CAN_ZOOM_KEY, bool(), AgentToolNames.CAN_REMOVE_KEY, bool()),
 											Bean.DOCUMENT_ID, AgentToolNames.VALUES_KEY, AgentToolNames.CAN_ZOOM_KEY, AgentToolNames.CAN_REMOVE_KEY);
 		List<String> kinds = List.of(AgentToolNames.DATA_GRID_KIND, AgentToolNames.DATA_REPEATER_KIND, AgentToolNames.LIST_GRID_KIND, AgentToolNames.LIST_REPEATER_KIND, AgentToolNames.TREE_GRID_KIND);
 		return object(map(AgentToolNames.BINDING_KEY, string(), AgentToolNames.NAME_KEY, string(), AgentToolNames.KIND_KEY, enumeration(kinds), AgentToolNames.LABEL_KEY, string(),
 							AgentToolNames.QUERY_KEY, string(), AgentToolNames.MODEL_KEY, string(), AgentToolNames.INLINE_KEY, bool(), AgentToolNames.CAN_ADD_KEY, bool(),
-							AgentToolNames.CAN_SELECT_KEY, bool(), AgentToolNames.COLUMNS_KEY, array(column), AgentToolNames.ROWS_KEY, array(row), AgentToolNames.OFFSET_KEY, integer(),
-							AgentToolNames.TOTAL_KEY, integer(), AgentToolNames.TRUNCATED_KEY, bool()),
+							AgentToolNames.CAN_SELECT_KEY, bool(), AgentToolNames.COLUMNS_KEY, array(column), AgentToolNames.ROWS_KEY, array(row), AgentToolNames.OFFSET_KEY, JsonSchemas.integer(),
+							AgentToolNames.TOTAL_KEY, JsonSchemas.integer(), AgentToolNames.TRUNCATED_KEY, bool()),
 						AgentToolNames.KIND_KEY, AgentToolNames.INLINE_KEY, AgentToolNames.CAN_ADD_KEY, AgentToolNames.CAN_SELECT_KEY, AgentToolNames.COLUMNS_KEY, AgentToolNames.ROWS_KEY, AgentToolNames.TOTAL_KEY, AgentToolNames.TRUNCATED_KEY);
 	}
 
@@ -928,29 +925,13 @@ final class AgentTools {
 	}
 
 	/**
-	 * Returns the schema of a JSON object with only the given properties.
-	 *
-	 * @param properties the properties' schemas by name; never {@code null}
-	 * @param required the properties that must be present; never {@code null}
-	 * @return the schema; never {@code null}
-	 */
-	private static @Nonnull Map<String, Object> object(@Nonnull Map<String, Object> properties, @Nonnull String... required) {
-		Map<String, Object> result = map(SCHEMA_TYPE, OBJECT_TYPE, "properties", properties);
-		if (required.length > 0) {
-			result.put(AgentToolNames.REQUIRED_KEY, List.of(required));
-		}
-		result.put("additionalProperties", Boolean.FALSE);
-		return result;
-	}
-
-	/**
 	 * Returns the schema of a binding's value as {@link AgentValues} writes and reads it: a string, number, boolean or
 	 * {@code null}.
 	 *
 	 * @return a new schema; never {@code null}
 	 */
 	private static @Nonnull Map<String, Object> value() {
-		return map(SCHEMA_TYPE, List.of(STRING_TYPE, NUMBER_TYPE, BOOLEAN_TYPE, NULL_TYPE));
+		return map(TYPE, List.of(STRING, NUMBER, BOOLEAN, NULL));
 	}
 
 	/**
@@ -961,78 +942,6 @@ final class AgentTools {
 	 * @return a new schema; never {@code null}
 	 */
 	private static @Nonnull Map<String, Object> observedValue() {
-		return map(SCHEMA_TYPE, List.of(STRING_TYPE, NUMBER_TYPE, BOOLEAN_TYPE, OBJECT_TYPE, NULL_TYPE));
-	}
-
-	/**
-	 * Returns the schema of a JSON array.
-	 *
-	 * @param items the schema of each item; never {@code null}
-	 * @return the schema; never {@code null}
-	 */
-	private static @Nonnull Map<String, Object> array(@Nonnull Map<String, Object> items) {
-		return map(SCHEMA_TYPE, ARRAY_TYPE, "items", items);
-	}
-
-	/**
-	 * Returns the schema of a JSON string.
-	 *
-	 * @return a new schema; never {@code null}
-	 */
-	private static @Nonnull Map<String, Object> string() {
-		return map(SCHEMA_TYPE, STRING_TYPE);
-	}
-
-	/**
-	 * Returns the schema of a JSON string that is one of some values.
-	 *
-	 * @param values the values; never {@code null}
-	 * @return the schema; never {@code null}
-	 */
-	private static @Nonnull Map<String, Object> enumeration(@Nonnull List<String> values) {
-		return map(SCHEMA_TYPE, STRING_TYPE, "enum", values);
-	}
-
-	/**
-	 * Returns the schema of a JSON boolean.
-	 *
-	 * @return the schema; never {@code null}
-	 */
-	private static @Nonnull Map<String, Object> bool() {
-		return map(SCHEMA_TYPE, BOOLEAN_TYPE);
-	}
-
-	/**
-	 * Returns the schema of a JSON integer.
-	 *
-	 * @return the schema; never {@code null}
-	 */
-	private static @Nonnull Map<String, Object> integer() {
-		return map(SCHEMA_TYPE, INTEGER_TYPE);
-	}
-
-	/**
-	 * Returns the schema of a JSON integer in a range.
-	 *
-	 * @param min the smallest value allowed
-	 * @param max the largest value allowed
-	 * @return the schema; never {@code null}
-	 */
-	private static @Nonnull Map<String, Object> integer(int min, int max) {
-		return map(SCHEMA_TYPE, INTEGER_TYPE, "minimum", Integer.valueOf(min), "maximum", Integer.valueOf(max));
-	}
-
-	/**
-	 * Returns a map of keys and values in the order given, so that a schema is written in a readable order.
-	 *
-	 * @param keysAndValues the keys (strings) each followed by its value; never {@code null}
-	 * @return a new mutable map; never {@code null}
-	 */
-	private static @Nonnull Map<String, Object> map(@Nonnull Object... keysAndValues) {
-		Map<String, Object> result = new LinkedHashMap<>(keysAndValues.length);
-		for (int i = 0; i < keysAndValues.length; i += 2) {
-			result.put((String) keysAndValues[i], keysAndValues[i + 1]);
-		}
-		return result;
+		return map(TYPE, List.of(STRING, NUMBER, BOOLEAN, OBJECT, NULL));
 	}
 }

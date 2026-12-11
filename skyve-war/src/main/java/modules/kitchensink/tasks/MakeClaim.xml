@@ -7,10 +7,11 @@
 		xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
 	<documentation>
 		<![CDATA[
-			The claim task of phase 3a, over the agent fixture (an expense claim): a new claim of a kind, its category
+			The claim task, over the agent fixture (an expense claim): a new claim of a kind, its category
 			found by name among those the claim's lookup offers, its amount including tax (whose tax the view works out
 			when the amount is set), saved, then approved (confirming the view's "Approve this claim?") and closed.
-			22.00 at the category's 10 percent gives 20.00 and 2.00, and the tax is the task's output.
+			22.00 at the category's 10 percent gives 20.00 and 2.00, and the tax is the task's output. Should a step
+			fail, onFailure cancels the claim when one is open; with none open, the cancel does nothing.
 		]]>
 	</documentation>
 	<description>Makes an expense claim of an amount in a category, works out its tax, saves it and approves it.</description>
@@ -19,7 +20,7 @@
 	</examples>
 	<inputs>
 		<input name="kind" document="AgentFixture" attribute="kind" />
-		<input name="category" type="text" label="Category" help="The category's name, or a part of it that only one of the kind's categories has." />
+		<input name="category" type="text" required="true" label="Category" help="The category's name, or a part of it that only one of the kind's categories has." />
 		<input name="amount" document="AgentFixture" attribute="amount" required="true" />
 	</inputs>
 	<outputs>

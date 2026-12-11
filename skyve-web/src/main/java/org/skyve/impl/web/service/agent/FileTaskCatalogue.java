@@ -19,20 +19,28 @@ import org.skyve.impl.metadata.task.TaskNewStatement;
 import org.skyve.impl.metadata.task.TaskOpenStatement;
 import org.skyve.impl.metadata.task.TaskStatement;
 import org.skyve.impl.metadata.task.TaskStatements;
+import org.skyve.metadata.MetaDataException;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.module.Module;
 import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.metadata.user.User;
 import org.skyve.util.Binder;
+import org.skyve.util.OWASP;
+import org.skyve.util.logging.SkyveLoggerFactory;
+import org.slf4j.Logger;
 
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 
 /**
  * The agent task catalogue of file tasks: the tasks of the user's customer's modules, as the repository loads them
- * (a customer's file overriding the module's), each keyed {@code <module>.<Name>}. 3b adds saved tasks and
- * administrators' overrides behind {@link TaskCatalogue}; nothing that lists or runs a task assumes files only.
+ * (a customer's file overriding the module's), each keyed {@code <module>.<Name>}. Other kinds of task can be added
+ * behind {@link TaskCatalogue}; nothing that lists or runs a task assumes files only.
+ *
+ * <p>A task whose file the repository cannot read is listed as an {@link UnreadableTask}, logged at WARN, to a user who
+ * can reach its module, so that one bad file neither breaks its module's other tasks nor is skipped silently: the
+ * catalogue tools mark it invalid and give its load error, and a run refuses it.
  *
  * <p>A task is the user's to see when the user holds one of its roles (when it names any; a role is the task's
  * module's, or {@code <module>.<role>}) and can open, in the agent UX/UI, the document of its first {@code <new>} or
@@ -48,6 +56,9 @@ import jakarta.annotation.Nullable;
 final class FileTaskCatalogue implements TaskCatalogue {
 	/** The most characters of a task's summary, before {@code ...}. */
 	static final int MAX_SUMMARY = 200;
+
+	/** The logger. */
+	private static final Logger LOGGER = SkyveLoggerFactory.getLogger(FileTaskCatalogue.class);
 
 	/**
 	 * {@inheritDoc}
@@ -91,7 +102,7 @@ final class FileTaskCatalogue implements TaskCatalogue {
 		Customer customer = user.getCustomer();
 		String moduleName = module.getName();
 		for (String name : repository.getTaskNames(customer, module)) {
-			TaskMetaData task = repository.getTask(customer, module, name);
+			TaskMetaData task = task(repository, customer, module, name);
 			if ((task != null) && isListed(user, module, task, effect)) {
 				TaskEntry entry = entry(moduleName, task);
 				if ((lowerText == null) || matches(entry, lowerText)) {
@@ -141,11 +152,35 @@ final class FileTaskCatalogue implements TaskCatalogue {
 		Customer customer = user.getCustomer();
 		for (Module module : customer.getModules()) {
 			if (module.getName().equals(moduleName)) {
-				TaskMetaData task = ProvidedRepositoryFactory.getNullSafe().getTask(customer, module, key.substring(dot + 1));
+				TaskMetaData task = task(ProvidedRepositoryFactory.getNullSafe(), customer, module, key.substring(dot + 1));
 				return ((task != null) && isVisible(user, module, task)) ? entry(moduleName, task) : null;
 			}
 		}
 		return null;
+	}
+
+	/**
+	 * Returns a task of a module as the repository loads it, or an {@link UnreadableTask} for one whose file it cannot
+	 * read, logged at WARN.
+	 *
+	 * @param repository the repository; never {@code null}
+	 * @param customer the customer; never {@code null}
+	 * @param module the module; never {@code null}
+	 * @param name the task's name; never {@code null}
+	 * @return the task, or {@code null} when the module has no task of the name
+	 */
+	private static @Nullable TaskMetaData task(@Nonnull ProvidedRepository repository,
+												@Nonnull Customer customer,
+												@Nonnull Module module,
+												@Nonnull String name) {
+		try {
+			return repository.getTask(customer, module, name);
+		}
+		catch (MetaDataException e) {
+			String error = String.valueOf(e.getMessage());
+			LOGGER.warn("Agent task {}.{} cannot be read: {}", module.getName(), OWASP.sanitiseLog(name), OWASP.sanitiseLog(error));
+			return new UnreadableTask(name, error);
+		}
 	}
 
 	/**

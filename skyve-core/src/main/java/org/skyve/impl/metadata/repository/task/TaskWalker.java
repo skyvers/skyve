@@ -356,7 +356,7 @@ final class TaskWalker implements TaskStatementVisitor {
 			pushUnknown(frame);
 			return;
 		}
-		handlers(at, document, frame, binding);
+		handlers(at, document, frame, binding, false);
 		try {
 			TaskBindings.Target target = TaskBindings.resolve(customer, document, binding, false);
 			AttributeType type = target.type();
@@ -513,7 +513,7 @@ final class TaskWalker implements TaskStatementVisitor {
 		Frame frame = current(at);
 		Document document = (frame == null) ? null : frame.document();
 		if (bound && (frame != null) && (document != null)) {
-			handlers(at, document, frame, binding);
+			handlers(at, document, frame, binding, false);
 			add(at, document, frame, binding);
 		}
 		else {
@@ -576,7 +576,7 @@ final class TaskWalker implements TaskStatementVisitor {
 		if ((frame == null) || (document == null)) {
 			return;
 		}
-		handlers(at, document, frame, (grid == null) ? binding : grid);
+		handlers(at, document, frame, (grid == null) ? binding : grid, false);
 		Document target = setTarget(at, document, grid, row);
 		if (target == null) {
 			return;
@@ -1226,7 +1226,7 @@ final class TaskWalker implements TaskStatementVisitor {
 		if ((frame == null) || (document == null)) {
 			return;
 		}
-		handlers(at, document, frame, binding);
+		handlers(at, document, frame, binding, ! remove);
 		try {
 			TaskBindings.Target target = TaskBindings.resolve(customer, document, binding, false);
 			if (! isCollection(target.type())) {
@@ -1369,14 +1369,15 @@ final class TaskWalker implements TaskStatementVisitor {
 	 * @param document the current document; never {@code null}
 	 * @param frame the current frame; never {@code null}
 	 * @param binding the widget's binding; never {@code null}
+	 * @param selecting {@code true} for a {@code select}, whose grid's selected handlers run too
 	 */
-	private void handlers(@Nonnull String at, @Nonnull Document document, @Nonnull Frame frame, @Nonnull String binding) {
+	private void handlers(@Nonnull String at, @Nonnull Document document, @Nonnull Frame frame, @Nonnull String binding, boolean selecting) {
 		AgentViewWidgets widgets = widgets(at, document, frame);
 		if (widgets != null) {
 			for (String unsupported : widgets.unsupportedActions(binding)) {
 				problem(at, TaskProblem.ACTION, binding + "'s handler runs " + unsupported + ", which agents cannot run");
 			}
-			for (String className : widgets.serverActions(binding)) {
+			for (String className : widgets.serverActions(binding, selecting)) {
 				ActionMetaData metaDataAction;
 				try {
 					metaDataAction = repository().getMetaDataAction(customer, document, className);

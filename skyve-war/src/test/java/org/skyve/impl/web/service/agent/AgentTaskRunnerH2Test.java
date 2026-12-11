@@ -33,6 +33,7 @@ import java.util.Set;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.skyve.CORE;
 import org.skyve.agent.AgentAnswer;
 import org.skyve.agent.AgentPrincipal;
@@ -189,6 +190,8 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 
 		assertAll(() -> assertRefused(previewed, AgentRefusal.UNSUPPORTED),
 					() -> assertRefused(confirmed, AgentRefusal.UNSUPPORTED),
+					() -> assertEquals("The task kitchensink.Confirmed asks for a person's confirmation (confirm=human), and a task " +
+										"that needs a person's confirmation cannot be run by an agent yet", confirmed.message()),
 					() -> assertTrue(claims("previewed").isEmpty(), "no step ran"));
 	}
 
@@ -311,9 +314,9 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 
 	/**
 	 * A hold met inside a run (a delete, which needs the person) by a Java task fails the run {@code taskFailed} with
-	 * the hold inside and no confirmation attached, so no transport asks a person; a task's {@code delete} statement
-	 * needs {@code confirm="human"}, which a run refuses {@code unsupported} before any step in 3a. The claim is not
-	 * deleted.
+	 * the hold inside and no confirmation attached, so no transport asks a person, and its conversations cancelled; a
+	 * task's {@code delete} statement needs {@code confirm="human"}, which a run refuses {@code unsupported} before any
+	 * step. The claim is not deleted.
 	 */
 	@Test
 	void aHoldInsideARunFailsWithNothingAttached() {
@@ -332,6 +335,7 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 
 		AgentAnswer answer = run("Deleting", Map.of("claim", bizId));
 		Map<String, Object> cause = map(assertRefused(answer, TASK_FAILED), CAUSE);
+		int open = openConversations(client.principal().key());
 		AgentAnswer stepAnswer = run("DeleteStep", Map.of("claim", bizId));
 
 		assertAll(() -> assertEquals(AgentAnswer.HUMAN_CONFIRMATION_REQUIRED, cause.get(CODE), cause.toString()),
@@ -339,17 +343,20 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 					() -> assertNull(answer.question()),
 					() -> assertRefused(stepAnswer, AgentRefusal.UNSUPPORTED),
 					() -> assertNull(stepAnswer.confirmation(), "nothing attached to the statement's task"),
+					() -> assertEquals(0, open, "the run's conversations are cancelled"),
 					() -> assertNotNull(AgentFixtures.retrieve(u, bizId), "the claim is not deleted"));
 	}
 
 	/**
 	 * A question application code asks inside a run (with the request's dialogs, as a live call has them) fails the
-	 * run {@code taskFailed} with the question inside, without its id, and no question attached.
+	 * run {@code taskFailed} with the question inside, without its id, and no question attached; the task's
+	 * {@code onFailure} runs, as for any failure, as nothing resumes a run; and the run's conversations are cancelled.
 	 */
 	@Test
 	void aQuestionInsideARunFailsWithNothingAttached() {
 		tasks.put("Asking", task("Asking", "updates", null,
-									"<description>Runs an action that asks.</description><steps><new document=\"DialogsFixture\" /><action name=\"AskOnce\" /></steps>"));
+									"<description>Runs an action that asks.</description><steps><new document=\"DialogsFixture\" /><action name=\"AskOnce\" /></steps>" +
+										RECORD_FAILURE));
 
 		DialogsStaticSingleton.setDefault();
 		WebContainer.setHttpServletRequestResponse(new MockHttpServletRequest("POST", "/mcp"), new MockHttpServletResponse());
@@ -363,12 +370,15 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 		}
 		Map<String, Object> cause = map(assertRefused(answer, TASK_FAILED), CAUSE);
 		Map<String, Object> pending = map(map(cause, DefaultTaskRunner.DETAIL_KEY), AgentRefusal.PENDING_QUESTION_KEY);
+		int open = openConversations(client.principal().key());
 
 		assertAll(() -> assertEquals(AgentAnswer.QUESTION_PENDING, cause.get(CODE), cause.toString()),
 					() -> assertNull(answer.question(), "no question attached"),
 					() -> assertNull(answer.confirmation()),
 					() -> assertFalse(pending.containsKey(AgentToolNames.ID_KEY), pending.toString()),
-					() -> assertNotNull(pending.get(AgentToolNames.MESSAGE_KEY), pending.toString()));
+					() -> assertNotNull(pending.get(AgentToolNames.MESSAGE_KEY), pending.toString()),
+					() -> assertEquals(1, claims(AgentAnswer.QUESTION_PENDING).size(), "onFailure ran"),
+					() -> assertEquals(0, open, "the run's conversations are cancelled"));
 	}
 
 	/**
@@ -622,18 +632,54 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 	}
 
 	/**
-	 * A Java task may not call {@code runTask} (nor the other tools a task may not re-enter): its call is refused
-	 * {@code unsupported} and the run fails.
+	 * A Java task may not call {@code runTask}, nor any other tool a task may not reach ({@code endTask},
+	 * {@code draftTask}, {@code answer}, {@code searchTasks}, {@code describeTask}): each call is refused
+	 * {@code unsupported} by the Java task's context, before any tool is looked up, and the run fails.
 	 */
 	@Test
 	void aJavaTaskCannotRunATask() {
 		tasks.put("Reentrant", task("Reentrant", "reads", null,
-									"<description>Runs a task.</description><java className=\"" + ReentrantTask.class.getName() + "\" />"));
+									"<description>Calls a tool it names.</description><inputs><input name=\"tool\" type=\"text\" required=\"true\" /></inputs>" +
+										"<java className=\"" + ReentrantTask.class.getName() + "\" />"));
+		List<String> tools = List.of(AgentToolNames.RUN_TASK,
+										JavaTasks.END_TASK,
+										JavaTasks.DRAFT_TASK,
+										AgentToolNames.ANSWER,
+										AgentToolNames.SEARCH_TASKS,
+										AgentToolNames.DESCRIBE_TASK);
+		List<Map<String, Object>> causes = new ArrayList<>();
+		for (String tool : tools) {
+			causes.add(map(assertRefused(run("Reentrant", Map.of("tool", tool)), TASK_FAILED), CAUSE));
+		}
 
-		Map<String, Object> cause = map(assertRefused(run("Reentrant", Map.of()), TASK_FAILED), CAUSE);
+		List<Executable> checks = new ArrayList<>();
+		for (int i = 0, l = tools.size(); i < l; i++) {
+			Map<String, Object> cause = causes.get(i);
+			String message = "A Java task cannot call " + tools.get(i);
+			checks.add(() -> assertEquals(List.of(AgentRefusal.UNSUPPORTED, message), List.of(cause.get(CODE), cause.get(AgentToolNames.MESSAGE_KEY)), cause.toString()));
+		}
 
-		assertAll(() -> assertEquals(AgentRefusal.UNSUPPORTED, cause.get(CODE), cause.toString()),
-					() -> assertTrue(((String) cause.get(AgentToolNames.MESSAGE_KEY)).contains(AgentToolNames.RUN_TASK)));
+		assertAll(checks);
+	}
+
+	/**
+	 * A task the caller may not see (one whose role they do not hold, or whose first document they cannot open) is
+	 * {@code notFound} to {@code runTask} too, for a token that may run tasks.
+	 */
+	@Test
+	void aTaskTheCallerCannotSeeIsNotFoundToARun() {
+		tasks.put("OtherRole", task("OtherRole", "creates", null,
+									"<description>Needs a role no one holds.</description><roles><role name=\"nobody\" /></roles>" +
+										"<steps><new document=\"AgentFixture\" /><cancel /></steps>"));
+		tasks.put("Unopenable", task("Unopenable", "creates", null,
+										"<description>Opens what the user cannot.</description><steps><new module=\"admin\" document=\"Contact\" /><cancel /></steps>"));
+
+		AgentAnswer otherRole = run("OtherRole", Map.of());
+		AgentAnswer unopenable = run("Unopenable", Map.of());
+
+		assertAll(() -> assertRefused(otherRole, AgentRefusal.NOT_FOUND),
+					() -> assertEquals("There is no task kitchensink.OtherRole", otherRole.message()),
+					() -> assertRefused(unopenable, AgentRefusal.NOT_FOUND));
 	}
 
 	/**
@@ -711,7 +757,7 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 		tasks.put("Typed", task("Typed", "creates", null, """
 				<description>Takes typed inputs.</description>
 				<inputs>
-					<input name="count" type="integer" />
+					<input name="count" type="integer" required="true" />
 					<input name="file" type="content" required="false" />
 					<input name="rows" document="AgentGridFixture" attribute="rows" max="1" required="false"><input name="name" attribute="name" /></input>
 				</inputs>
@@ -839,7 +885,7 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 
 	/**
 	 * A confirmation or an answer carried to {@code runTask} is refused {@code confirmationExpired}: nothing a run
-	 * answers in 3a can be confirmed or answered.
+	 * answers can be confirmed or answered, as nothing resumes a run.
 	 */
 	@Test
 	void aReplyToRunTaskHasExpired() {
@@ -931,12 +977,12 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 	}
 
 	/**
-	 * A Java task that tries to run a task.
+	 * A Java task that calls the tool its input names, as if to run a task.
 	 */
 	public static final class ReentrantTask implements TaskImplementation {
 		@Override
 		public Map<String, Object> run(TaskContext context, Map<String, Object> inputs) {
-			return context.call(AgentToolNames.RUN_TASK, Map.of(AgentToolNames.TASK_KEY, "kitchensink.Reentrant"));
+			return context.call((String) inputs.get("tool"), Map.of(AgentToolNames.TASK_KEY, "kitchensink.Reentrant"));
 		}
 	}
 

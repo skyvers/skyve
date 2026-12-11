@@ -6,7 +6,7 @@
 		xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
 	<documentation>
 		<![CDATA[
-			The Java task of phase 3a (modules.kitchensink.JavaClaimTask): it works out the tax on an amount through a
+			The kitchen sink's Java task (modules.kitchensink.JavaClaimTask): it works out the tax on an amount through a
 			new agent fixture's view, which it then cancels, saving nothing. With probeHidden it first sets Internal
 			Code, which is not on the view, so that the view guard refuses the call and the run fails.
 		]]>

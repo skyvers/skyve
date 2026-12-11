@@ -127,8 +127,8 @@ final class TaskTypes {
 	}
 
 	/**
-	 * Returns the names of a task's inputs that a caller must give: those marked required, and bound inputs whose
-	 * attribute is required and that say nothing, unless they have a default.
+	 * Returns the names of a task's inputs that a caller must give, by {@link TaskValidator#isRequired}: those marked
+	 * required, and bound inputs whose attribute is required and that say nothing, unless they have a default.
 	 *
 	 * @param customer the customer; never {@code null}
 	 * @param module the task's module; never {@code null}
@@ -138,21 +138,11 @@ final class TaskTypes {
 	static @Nonnull List<String> requiredInputs(@Nonnull Customer customer, @Nonnull Module module, @Nonnull TaskMetaData task) {
 		List<String> result = new ArrayList<>();
 		for (TaskInput input : task.getInputs()) {
-			if (input.getDefault() == null) {
-				Boolean required = input.getRequired();
-				boolean needed;
-				if (required != null) {
-					needed = required.booleanValue();
-				}
-				else {
-					Attribute attribute = (input.getType() == null) ?
-											attribute(customer, module, input.getModule(), input.getDocument(), input.getAttribute()) :
-											null;
-					needed = (attribute != null) && attribute.isRequired();
-				}
-				if (needed) {
-					result.add(input.getName());
-				}
+			Attribute attribute = ((input.getDefault() == null) && (input.getRequired() == null) && (input.getType() == null)) ?
+									attribute(customer, module, input.getModule(), input.getDocument(), input.getAttribute()) :
+									null;
+			if (TaskValidator.isRequired(input, attribute)) {
+				result.add(input.getName());
 			}
 		}
 		return result;

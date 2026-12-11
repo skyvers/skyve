@@ -327,7 +327,7 @@ public class DefaultAgentService implements AgentService {
 				throw new AgentRefusal(AgentRefusal.NOT_FOUND, "There is no tool " + tool);
 			}
 			if ((reply != null) && ((scope != AgentScope.write) || AgentToolNames.RUN_TASK.equals(tool))) {
-				// nothing resumes a task run in 3a, so nothing a run answers can be confirmed or answered
+				// nothing resumes a task run, so nothing a run answers can be confirmed or answered
 				throw expired(reply.question());
 			}
 			if (AgentToolNames.RUN_TASK.equals(tool)) {
@@ -1528,9 +1528,10 @@ public class DefaultAgentService implements AgentService {
 	}
 
 	/**
-	 * Logs a call in one line: at INFO for a result, at WARN for a refusal or an exception. A conversation tool's line
-	 * names its conversation's key; a read tool's names its module, query and document and, for a list, the rows it
-	 * answered.
+	 * Logs a call in one line: at INFO for a result, at WARN for a refusal or an exception. The line names the agent's
+	 * token and user ({@link #actor}), and for a task run's call, the run's id and task ({@code taskRun}). A
+	 * conversation tool's line names its conversation's key; a read tool's names its module, query and document and, for
+	 * a list, the rows it answered.
 	 *
 	 * @param principal the agent; never {@code null}
 	 * @param tool the tool's name as called; never {@code null}
@@ -1551,7 +1552,7 @@ public class DefaultAgentService implements AgentService {
 							"in " + conversationKey(arguments, result) :
 							"on " + name(arguments, AgentToolNames.MODULE_KEY) + '.' + name(arguments, AgentToolNames.QUERY_KEY) + '/' + name(arguments, AgentToolNames.DOCUMENT_KEY);
 		String key = OWASP.sanitiseLog(principal.key());
-		String user = OWASP.sanitiseLog(principal.user().getName());
+		String user = actor(principal);
 		String toolName = loggable(tool);
 		Long elapsed = Long.valueOf(millis);
 		if (answer == null) {
@@ -1570,6 +1571,20 @@ public class DefaultAgentService implements AgentService {
 		else {
 			LOGGER.info("Agent call {} by {} as {} {} answered in {} ms", toolName, key, user, target, elapsed);
 		}
+	}
+
+	/**
+	 * Returns who makes a call, as its log line names them: the user's name, and for a call of a task run, the run's
+	 * {@code taskRun} (its id, then the task's key), so that the log ties each step to its run.
+	 *
+	 * @param principal the agent; never {@code null}
+	 * @return the user, then {@code in task run <taskRun>} for a run's call, each sanitised for the log; never
+	 * 			{@code null}
+	 */
+	static @Nonnull String actor(@Nonnull AgentPrincipal principal) {
+		String result = String.valueOf(OWASP.sanitiseLog(principal.user().getName()));
+		String taskRun = principal.taskRun();
+		return (taskRun == null) ? result : result + " in task run " + OWASP.sanitiseLog(taskRun);
 	}
 
 	/**

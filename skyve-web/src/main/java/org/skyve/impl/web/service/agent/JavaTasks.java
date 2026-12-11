@@ -37,9 +37,9 @@ import jakarta.annotation.Nonnull;
  * <p>Threading: one per run, on the run's thread.
  */
 final class JavaTasks {
-	/** The tool {@value}, phase 3b's, which a Java task may not call. */
+	/** The tool {@value}, reserved for ending a task that waits, which a Java task may not call. */
 	static final String END_TASK = "endTask";
-	/** The tool {@value}, phase 3c's, which a Java task may not call. */
+	/** The tool {@value}, reserved for drafting a task, which a Java task may not call. */
 	static final String DRAFT_TASK = "draftTask";
 	/** The tools a Java task may not call. */
 	static final Set<String> REFUSED = Set.of(AgentToolNames.RUN_TASK,
@@ -75,7 +75,8 @@ final class JavaTasks {
 	 * @param path the path of its body, for a failure; never {@code null}
 	 * @throws StepFailedException for a class that cannot be made, a {@link TaskStepException} it throws (a refused
 	 * 			call, or its own), or any other exception it throws ({@value DefaultTaskRunner#EXCEPTION_CODE})
-	 * @throws LimitReachedException for a limit of the budget its calls reached, whether or not the task caught it
+	 * @throws LimitReachedException for a limit of the budget its calls reached, whether or not the task caught it, and
+	 * 			whatever it threw after
 	 */
 	void run(@Nonnull Frame level, @Nonnull String path) {
 		TaskJava java = Objects.requireNonNull(level.entryTask().getJava(), "The task has neither steps nor a Java class");
@@ -91,9 +92,12 @@ final class JavaTasks {
 			throw e;
 		}
 		catch (TaskStepException e) {
+			// a limit the task caught, then threw past, still ends the run as the limit
+			caller.checkReached();
 			throw new StepFailedException(e.getCode(), e.getMessage(), e.getDetail(), path, TaskInterpreter.JAVA);
 		}
 		catch (RuntimeException e) {
+			caller.checkReached();
 			LOGGER.warn("Agent task run {} Java task {} failed", OWASP.sanitiseLog(caller.getPrincipal().taskRun()), className, e);
 			throw new StepFailedException(DefaultTaskRunner.EXCEPTION_CODE,
 											"The Java task failed with " + e.getClass().getName(),

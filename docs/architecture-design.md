@@ -1520,31 +1520,42 @@ flowchart LR
   by, so the two cannot drift), each property with an `x-skyve` object (attribute type, domain type, constant or
   enumerated values, document, display binding, group and bound attribute) for a form drawn from the contract, plus
   the confirms and holds the validator's scan finds and, for a task that does not validate, its problems under
-  `invalid`. `describeSystem` lists up to 20 of the user's tasks, and the instructions tell an agent to look for a task
+  `invalid`. An input or output bound to a `secret` or view-only attribute is drawn empty, and a related document the
+  user cannot open is not named. One check (`AgentTasks.check`) runs before a run, before each `call` (once per callee
+  in a run) and in `describeTask`: a task file the repository cannot read is a `load` problem (the catalogue lists it
+  as an `UnreadableTask`, so one bad file never hides its module's other tasks); else the validator's problems; else
+  the scan with Java actions' policies read (`TaskValidator.scan(..., true)`), whose effect must not exceed the declared
+  one and, at `deletes` or more, needs `confirm="human"`. `describeSystem` lists up to 20 of the user's tasks, and the instructions tell an agent to look for a task
   before driving views.
-- **`DefaultTaskRunner`** (skyve-web; `EXT.getTaskRunner()`, installed by `SkyveContextListener`) — finds and validates
+- **`DefaultTaskRunner`** (skyve-web; `EXT.getTaskRunner()`, installed by `SkyveContextListener`) — finds and checks
   the task, decodes the inputs (unknown, missing or over-long inputs are `badRequest` before any step runs), then runs
   it under a run id. Every call carries `taskRun` (the run id, then the task's key, at most 254 characters) on a derived
-  principal, so the agent log ties each step to its run. A run answers `{run, status: "done", outputs, saved}`. A
+  principal, and the agent log line names it after the user, so the log ties each step to its run. A run answers `{run, status: "done", outputs, saved}`. A
   refused step ends it `taskFailed` with the step's path (`steps[2]`, `steps[4].body[1]`,
   `steps[5].call(kitchensink.X).steps[0]`), its statement and the inner refusal under `cause` (because MCP's refusal
   flattens the detail beside its own code and message); a bad expression is `taskExpression`, a budget limit
   `taskLimit`. The task's `onFailure` steps run after `taskFailed` and `taskExpression` (a failure there is reported
   as `cleanup`), never after `taskLimit`. What the run saved before it failed stays saved, and every failure's detail
-  lists it under `saved` with the run id; an unexpected exception is logged with the run id and answered `taskFailed`
-  with the cause `exception`. Every conversation it left open is cancelled. A step that would hold for a person or ask a question fails the run with the hold or question
-  inside and nothing attached: nothing resumes in 3a.
+  lists it under `saved` (a Java task's saves included, as `TaskCaller` records every `ok` and `save`) with the run
+  id; an unexpected exception is logged with the run id and answered `taskFailed` with the cause `exception`. Every
+  conversation it left open is cancelled. A step that would hold for a person or ask a question fails the run with
+  the hold or question inside and nothing attached: nothing resumes a run. In `onFailure`, a `cancel` with no record
+  open does nothing.
 - **`TaskInterpreter`, `TaskCaller`, `JavaTasks`** — the interpreter walks the statements, keeping a stack of the
-  conversations it opened (shared with a called task) and each task level's variables; `if`, `set` and `forEach`
+  conversations it opened and each task level's variables; a called task starts with no record of its own, and when
+  it returns or fails every conversation it left open is cancelled (`TaskCaller.cancelOpenedSince`), so the caller's
+  record is current again, as the validator models it; a variable a statement assigns is assigned in the innermost
+  scope that defines its name (`onFailure`'s or a `forEach` item's, else the task level's); `if`, `set` and `forEach`
   run against its `StatementHost` through `runIf`, `set` and `runForEach`, as behaviour's do (a grid `forEach`
-  snapshots the rows' bizIds and defines `var` as each, without zooming: the body zooms itself); `TaskCaller` makes each engine
+  snapshots the rows' bizIds, paging to the grid's `total`, or to a page that is not full, and defines `var` as each,
+  without zooming: the body zooms itself); `TaskCaller` makes each engine
   call in-process (JSON round trip, the caller's persistence restored afterwards) and enforces the budget
   (`skyve.json` `agent.task`: `maxSteps` 500 engine calls, `maxIterations` 200, `maxSeconds` 45 checked before every
   statement, `maxDepth` 5 of `call`, at least `TaskValidator.MAX_CALL_DEPTH`, `maxOpenConversations` 10, at most
   `AgentConversations.MAX_PER_PRINCIPAL` (and no open, list grid add or zoom in once the principal keeps that many, so
   a run never evicts the agent's own conversations), `stepsPerMinute` 3,000 per user, and `maxStatements` 10,000
   statements). A limit once reached is sticky: every later call is refused with it, and a Java task that caught it
-  still ends `taskLimit`. A Java task (`TaskImplementation`) gets a
+  still ends `taskLimit`, whatever it throws after. A Java task (`TaskImplementation`) gets a
   `TaskContext` whose `call` is one engine call as the caller; it may not call `runTask`, `answer` or the catalogue
   tools.
 

@@ -124,7 +124,7 @@ public final class AgentValues {
 									binding + " is a " + type + " field: attach a file to it, or set it to null to clear it");
 		}
 		if (! isSupported(type)) {
-			// phase 0's conversation endpoint answered this message, which its clients may match
+			// the first conversation endpoint answered this message, which its clients may match
 			throw new AgentRefusal(AgentRefusal.UNSUPPORTED, binding + " is a " + type + ", which a conversation cannot set yet");
 		}
 		if (json == null) {

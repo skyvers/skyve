@@ -3,14 +3,17 @@ package org.skyve.impl.web.service.agent;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 import org.skyve.EXT;
 import org.skyve.agent.AgentAnswer;
 import org.skyve.agent.AgentPrincipal;
 import org.skyve.agent.AgentService;
+import org.skyve.domain.Bean;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.web.service.agent.TaskFailures.CallRefusedException;
@@ -37,7 +40,9 @@ import jakarta.annotation.Nullable;
  * <p>The caller follows the conversations the run opens: each by its key, with the web id ({@code c}) of its latest
  * answer and its latest observation (or none when a call answered a {@code c} with no observation, such as an
  * {@value AgentToolNames#OK} back to the record below). {@link #cancelOpen()} ends every one still open, as nothing
- * resumes a run in 3a.
+ * resumes a run, and {@link #cancelOpenedSince} those a called task left open. It also records the records every
+ * {@value AgentToolNames#OK} and {@value AgentToolNames#SAVE} saved ({@link #getSaved()}), whether a file task's
+ * statement or a Java task made the call.
  *
  * <p>Threading: one per run, on the run's thread.
  */
@@ -123,6 +128,8 @@ final class TaskCaller {
 	private final Map<String, String> open = new LinkedHashMap<>();
 	/** The latest observation of each open conversation, or no entry when it must be observed again. */
 	private final Map<String, Map<String, Object>> observations = new HashMap<>();
+	/** The records saved, each its module, document and bizId, in the order first saved. */
+	private final Set<List<String>> saved = new LinkedHashSet<>();
 
 	/**
 	 * Creates the caller of a run.
@@ -215,7 +222,9 @@ final class TaskCaller {
 	}
 
 	/**
-	 * Makes one engine call, within the budget.
+	 * Makes one engine call, within the budget, and records what an {@value AgentToolNames#OK} or
+	 * {@value AgentToolNames#SAVE} saved; an {@value AgentToolNames#OK} on a conversation with no observation since it
+	 * changed observes it first, as another engine call, for the saved record's document.
 	 *
 	 * @param tool the tool; never {@code null}
 	 * @param arguments the tool's arguments, as values JSON writes; never {@code null}
@@ -227,6 +236,9 @@ final class TaskCaller {
 	 * 			that threw ({@value DefaultTaskRunner#EXCEPTION_CODE})
 	 */
 	@Nonnull Map<String, Object> call(@Nonnull String tool, @Nonnull Map<String, Object> arguments) {
+		Map<String, Object> wire = json(arguments);
+		// an OK answers no observation of what it saved: the record's is the one before it, observed first if need be
+		Map<String, Object> before = AgentToolNames.OK.equals(tool) ? before(wire) : null;
 		checkReached();
 		checkTime();
 		if (steps >= budget.maxSteps()) {
@@ -249,16 +261,80 @@ final class TaskCaller {
 														" engine calls a minute; try again in " + retryAfterSeconds + " seconds"));
 		}
 		steps++;
-		Map<String, Object> wire = json(arguments);
 		AgentAnswer answer = invoke(tool, wire);
 		String code = answer.code();
 		if (code != null) {
 			throw new CallRefusedException(code, Objects.requireNonNull(answer.message()), withoutIds(answer.detail()));
 		}
 		Map<String, Object> result = Objects.requireNonNull(answer.result());
+		if (before != null) {
+			addSaved(before, result.get(Bean.DOCUMENT_ID));
+		}
+		else if (AgentToolNames.SAVE.equals(tool)) {
+			addSaved(result, result.get(Bean.DOCUMENT_ID));
+		}
 		follow(tool, wire, result);
 		if (result.containsKey(AgentToolNames.OPENED_FROM_KEY) && (open.size() > budget.maxOpenConversations())) {
 			throw reach(tooManyConversations());
+		}
+		return result;
+	}
+
+	/**
+	 * Returns the latest observation of the conversation an {@value AgentToolNames#OK} names, observing it first (one
+	 * engine call of the run) when no call answered one since it changed, so that what it saves can be recorded.
+	 *
+	 * @param wire the {@value AgentToolNames#OK}'s arguments; never {@code null}
+	 * @return the observation, or {@code null} when the arguments name no conversation the run has open (the call
+	 * 			then refuses itself)
+	 * @throws LimitReachedException as {@link #call} does for the observation
+	 * @throws CallRefusedException as {@link #call} does for the observation
+	 */
+	private @Nullable Map<String, Object> before(@Nonnull Map<String, Object> wire) {
+		// a web id too short to name a conversation's bean names none
+		if ((! (wire.get(AgentToolNames.CONVERSATION_KEY) instanceof String webId)) || (webId.length() <= AgentConversations.KEY_LENGTH)) {
+			return null;
+		}
+		String key = AgentConversations.key(webId);
+		if (! open.containsKey(key)) {
+			return null;
+		}
+		Map<String, Object> result = observations.get(key);
+		if (result == null) {
+			Map<String, Object> arguments = new LinkedHashMap<>(2);
+			arguments.put(AgentToolNames.CONVERSATION_KEY, webId);
+			result = call(AgentToolNames.OBSERVE, arguments);
+		}
+		return result;
+	}
+
+	/**
+	 * Records a record saved.
+	 *
+	 * @param observation an observation of the record, naming its module and document; never {@code null}
+	 * @param bizId the record's bizId, or {@code null} for none
+	 */
+	private void addSaved(@Nonnull Map<String, Object> observation, @Nullable Object bizId) {
+		if (bizId instanceof String id) {
+			// every observation names its module and document
+			saved.add(List.of((String) observation.get(AgentToolNames.MODULE_KEY), (String) observation.get(AgentToolNames.DOCUMENT_KEY), id));
+		}
+	}
+
+	/**
+	 * Returns the records the run saved, its file tasks' and its Java tasks' alike. A record saved and then deleted
+	 * stays listed: it was saved at some point of the run.
+	 *
+	 * @return each its module, document and bizId, in the order first saved; never {@code null}
+	 */
+	@Nonnull List<Map<String, Object>> getSaved() {
+		List<Map<String, Object>> result = new ArrayList<>(saved.size());
+		for (List<String> key : saved) {
+			Map<String, Object> entry = new LinkedHashMap<>(4);
+			entry.put(AgentToolNames.MODULE_KEY, key.get(0));
+			entry.put(AgentToolNames.DOCUMENT_KEY, key.get(1));
+			entry.put(Bean.DOCUMENT_ID, key.get(2));
+			result.add(entry);
 		}
 		return result;
 	}
@@ -394,7 +470,41 @@ final class TaskCaller {
 	 * expires.
 	 */
 	void cancelOpen() {
-		List<String> keys = new ArrayList<>(open.keySet());
+		cancelAll(new ArrayList<>(open.keySet()));
+	}
+
+	/**
+	 * Returns the keys of the conversations open now, for {@link #cancelOpenedSince} once a called task returns.
+	 *
+	 * @return a copy of the keys; never {@code null}
+	 */
+	@Nonnull Set<String> openKeys() {
+		return new LinkedHashSet<>(open.keySet());
+	}
+
+	/**
+	 * Ends every conversation still open that was not open before, as {@link #cancelOpen()} does, so that a called task
+	 * leaves its caller's record current: what it saved stays saved, as a cancel ends only the conversation.
+	 *
+	 * @param before the keys that were open before ({@link #openKeys()}); never {@code null}
+	 */
+	void cancelOpenedSince(@Nonnull Set<String> before) {
+		List<String> keys = new ArrayList<>(open.size());
+		for (String key : open.keySet()) {
+			if (! before.contains(key)) {
+				keys.add(key);
+			}
+		}
+		cancelAll(keys);
+	}
+
+	/**
+	 * Ends open conversations, the last of the list first, each with {@value AgentToolNames#CANCEL} (again for each
+	 * record below that a cancel goes back to), outside the budget.
+	 *
+	 * @param keys the conversations' keys, in the order they were opened; never {@code null}
+	 */
+	private void cancelAll(@Nonnull List<String> keys) {
 		for (int i = keys.size() - 1; i >= 0; i--) {
 			String key = keys.get(i);
 			String webId = open.get(key);

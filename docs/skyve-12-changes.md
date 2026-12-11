@@ -2595,25 +2595,36 @@ nothing its caller could not. Three tools are new:
 - `searchTasks` (any token): the tasks the user may run, by text, module or effect (at most `reads`, `creates`,
   `updates`, `deletes` or `external`), a page at a time. A task is listed only to a user who holds one of its roles
   (when it names any), can open the document its first step opens, and can open every document an input or output
-  is bound to (whose labels and values its contract shows).
+  is bound to (whose labels and values its contract shows). A task file that cannot be read (in development, a file
+  being edited) does not hide the module's other tasks: it is listed with `invalid: true` to a user who can reach its
+  module, logged at WARN, and `describeTask` gives its error (without the server's directories) as a `load` problem.
 - `describeTask` (any token): a task's contract, its inputs and outputs as JSON Schema, each with an `x-skyve` object
   (the attribute's type, domain and values, document and group) for drawing a form, the confirmations and holds its
   steps reach (with `scanned`, false for a Java task, whose steps cannot be read), and, for a task that does not
-  validate, its problems under `invalid` (an input or output that cannot be drawn is an empty schema).
+  validate, its problems under `invalid` (an input or output that cannot be drawn is an empty schema). An input or
+  output bound to a `secret` attribute, or one for views only, is an empty schema too, and a related document the user
+  cannot open is not named. A typed input that does not say `required` is optional; a bound one that does not say
+  follows its attribute; one with a `default` is never required. The policies of Java actions are read here and before
+  every run and `call`: a task whose step reaches a Java action with a `human` policy has the effect `external`, so a
+  task that declares less, or is not `confirm="human"`, is invalid, and a run refuses it before any step (so is a task
+  that calls one). A grid's `onSelected` handlers count only for a `select`, as only a `select` runs them.
 - `runTask` (`write` tokens): runs a task with its inputs and answers `{run, status: "done", outputs, saved}`. A step
   that is refused ends the run `taskFailed`, with the step, the statement and the step's own refusal under `cause`; a
   bad expression is `taskExpression`, a limit `taskLimit`. The task's `onFailure` steps run after a failure (not after
-  a limit). What it saved before the failure stays saved, and every record it left open is closed. Every failure
-  after the run starts carries the run's id and `saved` (the records saved so far, `{module, document, bizId}` each, in
-  the order saved, empty for none) in its detail, so that an agent can tell what to check before it runs the task
-  again. An unexpected server error during a run is `taskFailed` with the cause `exception` (its details are only in
+  a limit); there, a `cancel` with no record open does nothing, so cleanup is safe from any point of failure. What it
+  saved before the failure stays saved, and every record it left open is closed. A `call`ed task starts with no record
+  of its own; when it returns (or fails), every record it left open is closed, so its caller's record is current again
+  (what it saved stays saved). A `get`, `find` or `add` into a name that `onFailure` or a `forEach` defines assigns that
+  name. Every failure after the run starts carries the run's id and `saved` (the records saved so far, a Java task's
+  included, `{module, document, bizId}` each, in the order saved, empty for none; a record saved and then deleted stays
+  listed) in its detail, so that an agent can tell what to check before it runs the task again. An unexpected server error during a run is `taskFailed` with the cause `exception` (its details are only in
   the server's log, under the run's id), not an HTTP 500. A task that would
   need a person (a confirmation or a question) fails rather than asking, and a task whose `confirm` is not `none` is
   refused `unsupported`, for now.
 
 `describeSystem` also lists up to 20 of the user's tasks (`tasks`), and the instructions tell agents to look for a task
 before driving views. A read token now lists six tools and a write token 26. Each step's call is logged as before,
-with the run's id and task (`taskRun`).
+with the run's id and task (`taskRun`) after the user: `... as <user> in task run <id> <module>.<Task> ...`.
 
 A run is bounded by `skyve.json`'s optional `agent.task` block (Skyve's sample has it); each setting must be at least 1,
 or startup fails, and a missing one keeps its default:
@@ -2641,6 +2652,7 @@ once (at most 20, the records a token keeps open; a run that would make its toke
 refused `taskLimit` instead); `stepsPerMinute` counts a user's task steps across all their runs on a server, in fixed
 minutes (so up to twice it across a minute's boundary), and `maxStatements` the statements a run executes, its calls'
 and loops' included, so that a loop that never calls the engine still ends. Each must be at least 1. A limit a Java
-task's call reaches ends the run even if the task catches it. A run counts
+task's call reaches ends the run even if the task catches it, whatever it throws after. A `forEach` over a grid reads
+it a page at a time to its end (or one row past the loop's `max`). A run counts
 once against `requestsPerMinute`. Skyve's H2 test bases install the task runner; another test that runs tasks
 through `EXT.getTaskRunner()` needs `TaskRunnerStaticSingleton.set(new DefaultTaskRunner())`.

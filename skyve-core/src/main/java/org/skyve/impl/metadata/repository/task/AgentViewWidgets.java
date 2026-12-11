@@ -41,9 +41,17 @@ import jakarta.annotation.Nullable;
  *
  * <p>Threading: not thread-safe; one instance per view, built and then only read by one validation.
  */
-final class AgentViewWidgets extends NoOpViewVisitor {
-	/** The class (resource) names of the server actions each source's handlers run, by the source's name. */
+public final class AgentViewWidgets extends NoOpViewVisitor {
+	/**
+	 * The class (resource) names of the server actions each source's handlers run, by the source's name, but for its
+	 * selected handlers.
+	 */
 	private final @Nonnull Map<String, List<String>> serverActions = new HashMap<>();
+	/**
+	 * The class (resource) names of the server actions each grid's selected handlers run, by the grid's name, which the
+	 * engine runs for a {@code select} only.
+	 */
+	private final @Nonnull Map<String, List<String>> selectedServerActions = new HashMap<>();
 	/**
 	 * The handler actions the engine refuses as unsupported, by their source's name: a transfer action (download,
 	 * upload, BizPort export or import, report, print) and a built-in action ({@code PolicyGate.refuseUnrunnable}).
@@ -55,6 +63,8 @@ final class AgentViewWidgets extends NoOpViewVisitor {
 	private final @Nonnull Map<String, ListGrid> listGrids = new HashMap<>();
 	/** The source of the event handler being visited, or {@code null} outside one. */
 	private @Nullable String source;
+	/** Whether the handlers being visited are a grid's selected handlers. */
+	private boolean selecting;
 
 	/**
 	 * Creates the visitor of a view.
@@ -96,15 +106,22 @@ final class AgentViewWidgets extends NoOpViewVisitor {
 	}
 
 	/**
-	 * Returns the class (resource) names of the server actions that the event handlers of a widget run.
+	 * Returns the class (resource) names of the server actions that the event handlers of a widget run: a grid's
+	 * selected handlers only for a {@code select}, as the engine runs them for nothing else.
 	 *
 	 * @param binding the widget's binding, or a list grid's query or model name; never {@code null}
-	 * @return the class names, in the view's order; never {@code null}, empty when the widget has none or the view has
-	 * 			no such widget
+	 * @param select {@code true} for a {@code select}, to include the grid's selected handlers
+	 * @return the class names, in the view's order, the selected handlers' last; never {@code null}, empty when the
+	 * 			widget has none or the view has no such widget
 	 */
-	@Nonnull List<String> serverActions(@Nonnull String binding) {
-		List<String> result = serverActions.get(binding);
-		return (result == null) ? List.of() : result;
+	@Nonnull List<String> serverActions(@Nonnull String binding, boolean select) {
+		List<String> result = serverActions.getOrDefault(binding, List.of());
+		List<String> selected = select ? selectedServerActions.get(binding) : null;
+		if (selected != null) {
+			result = new ArrayList<>(result);
+			result.addAll(selected);
+		}
+		return result;
 	}
 
 	/**
@@ -245,6 +262,7 @@ final class AgentViewWidgets extends NoOpViewVisitor {
 	@Override
 	public void visitOnSelectedEventHandler(@Nonnull Selectable selectable, boolean parentVisible, boolean parentEnabled) {
 		handlersOf(selectable);
+		selecting = true;
 	}
 
 	/**
@@ -285,20 +303,21 @@ final class AgentViewWidgets extends NoOpViewVisitor {
 					unsupportedActions.computeIfAbsent(name, k -> new ArrayList<>()).add(actionName + " (a built-in action)");
 				}
 				else {
-					serverActions.computeIfAbsent(name, k -> new ArrayList<>()).add(className);
+					(selecting ? selectedServerActions : serverActions).computeIfAbsent(name, k -> new ArrayList<>()).add(className);
 				}
 			}
 		}
 	}
 
 	/**
-	 * Names the kind of a built-in action that moves a file or runs a report, which the engine refuses in a handler, as
-	 * {@code PolicyGate.transferKind} (skyve-web) does.
+	 * Names the kind of a built-in action that moves a file or runs a report, which agents cannot run: the one rule the
+	 * validator and the agent engine apply.
 	 *
 	 * @param implicitName the action's built-in kind, or {@code null} for a custom action
-	 * @return the kind, or {@code null} for any other action
+	 * @return the kind, as a refusal names it ({@code download}, {@code upload}, {@code BizPort export},
+	 * 			{@code BizPort import}, {@code report} or {@code print}), or {@code null} for any other action
 	 */
-	private static @Nullable String transferKind(@Nullable ImplicitActionName implicitName) {
+	public static @Nullable String transferKind(@Nullable ImplicitActionName implicitName) {
 		if (implicitName == null) {
 			return null;
 		}
@@ -320,5 +339,6 @@ final class AgentViewWidgets extends NoOpViewVisitor {
 	 */
 	private void handlersOf(@Nonnull EventSource eventSource) {
 		source = eventSource.getSource();
+		selecting = false;
 	}
 }

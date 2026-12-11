@@ -295,12 +295,12 @@ class AgentTaskPathsH2Test extends AbstractSkyveTest {
 	/**
 	 * The values a step or an output cannot take fail the run: a list input given text is refused before any step, and
 	 * a default that is not a boolean, a {@code forEach} over text, an {@code open} by a number, a step with no record
-	 * open and a set of a binding the document does not have are {@code taskInvalid}, as the validator refuses them;
+	 * open, a set of a binding the document does not have and a {@code call} without its callee's required input are
+	 * {@code taskInvalid}, as the validator refuses them;
 	 * text a Java task answers as a file output, a file output that is not base64, an {@code open} by nothing and a
 	 * failed expression inside a {@code then} answer {@code taskExpression} (the last at the statement inside), while
-	 * a Java task's file of base64 is answered by its size; a set of a field the view does not show, an {@code add} to
-	 * a binding the view shows no grid of, and a {@code call} without its callee's required input fail
-	 * {@code taskFailed}.
+	 * a Java task's file of base64 is answered by its size; a set of a field the view does not show and an
+	 * {@code add} to a binding the view shows no grid of fail {@code taskFailed}.
 	 */
 	@Test
 	@SuppressWarnings("java:S5961") // each value a step cannot take, checked
@@ -360,7 +360,7 @@ class AgentTaskPathsH2Test extends AbstractSkyveTest {
 				"""));
 		tasks.put("Callee", task("Callee", "reads", null, """
 				<description>Needs its claim.</description>
-				<inputs><input name="claim" type="text" /></inputs>
+				<inputs><input name="claim" type="text" required="true" /></inputs>
 				<steps><open document="AgentFixture" bizId="{el:claim}" /><cancel /></steps>
 				"""));
 		tasks.put("CallsWithout", task("CallsWithout", "reads", null, """
@@ -380,7 +380,7 @@ class AgentTaskPathsH2Test extends AbstractSkyveTest {
 		Map<String, Object> unbound = assertRefused(run("Unbound", Map.of()), DefaultTaskRunner.TASK_INVALID);
 		Map<String, Object> hidden = assertRefused(run("Hidden", Map.of()), TASK_FAILED);
 		Map<String, Object> ungridded = assertRefused(run("Ungridded", Map.of()), TASK_FAILED);
-		Map<String, Object> callsWithout = assertRefused(run("CallsWithout", Map.of()), TASK_FAILED);
+		Map<String, Object> callsWithout = assertRefused(run("CallsWithout", Map.of()), DefaultTaskRunner.TASK_INVALID);
 
 		assertAll(() -> assertRefused(listing, AgentRefusal.TYPE_MISMATCH),
 					() -> assertEquals("inputs[0]@default", problem(badDefault).get(AgentToolNames.PATH_KEY), badDefault.toString()),
@@ -399,8 +399,7 @@ class AgentTaskPathsH2Test extends AbstractSkyveTest {
 					() -> assertEquals("steps[1]", hidden.get(STEP), hidden.toString()),
 					() -> assertEquals("notOnView", map(hidden, CAUSE).get(CODE), hidden.toString()),
 					() -> assertEquals("add", ungridded.get(DefaultTaskRunner.STATEMENT_KEY), ungridded.toString()),
-					() -> assertEquals(AgentRefusal.BAD_REQUEST, map(callsWithout, CAUSE).get(CODE), callsWithout.toString()),
-					() -> assertEquals("call", callsWithout.get(DefaultTaskRunner.STATEMENT_KEY)));
+					() -> assertEquals(List.of("call"), codes(callsWithout), callsWithout.toString()));
 	}
 
 	/**

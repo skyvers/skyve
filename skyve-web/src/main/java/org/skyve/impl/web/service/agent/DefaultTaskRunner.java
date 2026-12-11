@@ -16,10 +16,8 @@ import org.skyve.agent.TaskEntry;
 import org.skyve.agent.TaskRunner;
 import org.skyve.impl.metadata.repository.task.TaskConfirm;
 import org.skyve.impl.metadata.repository.task.TaskInput;
-import org.skyve.impl.metadata.repository.task.TaskMetaData;
 import org.skyve.impl.metadata.repository.task.TaskOutput;
 import org.skyve.impl.metadata.repository.task.TaskProblem;
-import org.skyve.impl.metadata.repository.task.TaskValidator;
 import org.skyve.impl.web.service.agent.AttributeSchemas.Shape;
 import org.skyve.impl.web.service.agent.TaskFailures.CleanupFailedException;
 import org.skyve.impl.web.service.agent.TaskFailures.ExpressionFailedException;
@@ -43,8 +41,10 @@ import jakarta.annotation.Nullable;
  * {@link TaskInterpreter}, or a Java task's class through its {@link org.skyve.metadata.task.TaskContext}.
  *
  * <p>Before any step: the task is found through the catalogue as the caller sees it ({@value AgentRefusal#NOT_FOUND}
- * for one that is unknown or not theirs to see), validated ({@value #TASK_INVALID} with {@code detail.problems}),
- * refused {@value AgentRefusal#UNSUPPORTED} if it is confirmed other than {@code none} (phase 3b's), and its inputs
+ * for one that is unknown or not theirs to see), checked ({@link AgentTasks#check}: its file read, validated, and its
+ * scan with Java actions' policies; {@value #TASK_INVALID} with {@code detail.problems}), refused
+ * {@value AgentRefusal#UNSUPPORTED} if it is confirmed other than {@code none}, as a task that needs a person's
+ * confirmation cannot be run by an agent yet ({@link #unsupportedConfirm}), and its inputs
  * decoded by their wire types and checked: unknown or missing ones, and a collection over its {@code max},
  * {@value AgentRefusal#BAD_REQUEST}; a value of the wrong type {@value AgentRefusal#TYPE_MISMATCH}.
  *
@@ -55,7 +55,7 @@ import jakarta.annotation.Nullable;
  * {@value #AMBIGUOUS} with the candidates, {@value #TOO_MANY}), a {@code fail} ({@value #FAIL_CODE}) or a call that
  * threw ({@value #EXCEPTION_CODE}), each {@value #TASK_FAILED} with the step's path and statement and, under
  * {@value #CAUSE_KEY}, the inner code, message and detail; a hold or a question a step meets fails so too, with no
- * confirmation or question attached and the question's id left out, as nothing resumes a run in 3a. An expression
+ * confirmation or question attached and the question's id left out, as nothing resumes a run. An expression
  * that fails is {@value #TASK_EXPRESSION}, a limit of the budget {@value #TASK_LIMIT}. The task's {@code onFailure} runs after a failure or an expression's,
  * not after a limit; a failure inside it answers {@value #TASK_FAILED} with both, the second under
  * {@value #CLEANUP_KEY} with its own code and message. Every detail names the run.
@@ -129,18 +129,15 @@ public final class DefaultTaskRunner implements TaskRunner {
 			return new AgentAnswer(null, AgentRefusal.NOT_FOUND, "There is no task " + task);
 		}
 		String key = entry.key();
-		TaskMetaData metaData = entry.task();
-		List<TaskProblem> problems = TaskValidator.validate(customer, customer.getModule(entry.module()), metaData, entry.store());
+		List<TaskProblem> problems = AgentTasks.check(customer, entry).problems();
 		if (! problems.isEmpty()) {
 			Map<String, Object> detail = new LinkedHashMap<>(2);
 			detail.put(PROBLEMS_KEY, AgentTasks.problems(problems));
 			return new AgentAnswer(null, TASK_INVALID, "The task " + key + " is not valid: describeTask lists its problems", detail, null, null);
 		}
-		TaskConfirm confirm = metaData.getConfirm();
+		TaskConfirm confirm = entry.task().getConfirm();
 		if (confirm != TaskConfirm.none) {
-			return new AgentAnswer(null,
-									AgentRefusal.UNSUPPORTED,
-									"The task " + key + " is confirmed " + confirm + ", which needs phase 3b: only a task confirmed none runs yet");
+			return new AgentAnswer(null, AgentRefusal.UNSUPPORTED, unsupportedConfirm(key, confirm));
 		}
 		Map<String, Object> variables;
 		try {
@@ -163,14 +160,14 @@ public final class DefaultTaskRunner implements TaskRunner {
 			done.put(AgentToolNames.RUN_KEY, run);
 			done.put(AgentToolNames.STATUS_KEY, AgentToolNames.DONE_STATUS);
 			done.put(AgentToolNames.OUTPUTS_KEY, outputs(customer, entry, frame.getVariables()));
-			done.put(AgentToolNames.SAVED_KEY, interpreter.getSaved());
+			done.put(AgentToolNames.SAVED_KEY, caller.getSaved());
 			result = new AgentAnswer(done, null, null);
 			outcome = AgentToolNames.DONE_STATUS;
 		}
 		catch (StepFailedException | ExpressionFailedException | LimitReachedException e) {
 			Map<String, Object> detail = describe(e);
 			detail.put(AgentToolNames.RUN_KEY, run);
-			detail.put(AgentToolNames.SAVED_KEY, interpreter.getSaved());
+			detail.put(AgentToolNames.SAVED_KEY, caller.getSaved());
 			outcome = code(e);
 			result = new AgentAnswer(null, outcome, message(e), detail, null, null);
 		}
@@ -184,7 +181,7 @@ public final class DefaultTaskRunner implements TaskRunner {
 			cleanupDetail.putAll(describe(cleanup));
 			detail.put(CLEANUP_KEY, cleanupDetail);
 			detail.put(AgentToolNames.RUN_KEY, run);
-			detail.put(AgentToolNames.SAVED_KEY, interpreter.getSaved());
+			detail.put(AgentToolNames.SAVED_KEY, caller.getSaved());
 			outcome = TASK_FAILED;
 			result = new AgentAnswer(null, TASK_FAILED, message(failure) + "; then its onFailure failed too", detail, null, null);
 		}
@@ -197,7 +194,7 @@ public final class DefaultTaskRunner implements TaskRunner {
 			Map<String, Object> detail = new LinkedHashMap<>(4);
 			detail.put(CAUSE_KEY, cause);
 			detail.put(AgentToolNames.RUN_KEY, run);
-			detail.put(AgentToolNames.SAVED_KEY, interpreter.getSaved());
+			detail.put(AgentToolNames.SAVED_KEY, caller.getSaved());
 			outcome = TASK_FAILED;
 			result = new AgentAnswer(null, TASK_FAILED, "The task failed unexpectedly", detail, null, null);
 		}
@@ -214,6 +211,18 @@ public final class DefaultTaskRunner implements TaskRunner {
 			}
 		}
 		return result;
+	}
+
+	/**
+	 * Returns the refusal's message for a task confirmed other than {@code none}, which a run and a {@code call} give.
+	 *
+	 * @param key the task's key; never {@code null}
+	 * @param confirm how the task is confirmed; never {@code null}
+	 * @return the message; never {@code null}
+	 */
+	static @Nonnull String unsupportedConfirm(@Nonnull String key, @Nonnull TaskConfirm confirm) {
+		return "The task " + key + " asks for a person's confirmation (confirm=" + confirm +
+				"), and a task that needs a person's confirmation cannot be run by an agent yet";
 	}
 
 	/**

@@ -36,9 +36,7 @@ import modules.test.AbstractSkyveTest;
 /**
  * Runs every fixture task of the kitchen sink's {@code tasks} folder through {@code runTask}, as the repository reads
  * them (no stub): the grid rows, approval, upload, delete, new claim, frame rows and actions tasks, each to its
- * outcome in 3a. Three of them validate but cannot finish as written, and the tests pin where they stop: the upload
- * saves a document that is not persistent, the frame rows' zoom out runs a handler only a person can confirm, and the
- * actions task calls the new claim task without its required category.
+ * outcome. The delete task needs a person's confirmation, which an agent cannot give yet, so it stops unsupported.
  */
 @SuppressWarnings("java:S5960") // assertions are test-only
 class AgentTaskFixturesH2Test extends AbstractSkyveTest {
@@ -129,11 +127,11 @@ class AgentTaskFixturesH2Test extends AbstractSkyveTest {
 	}
 
 	/**
-	 * The delete task is confirmed {@code human}, which only phase 3b runs, so it is {@code unsupported} and the claim
-	 * stays.
+	 * The delete task is confirmed {@code human}, which an agent cannot give yet, so it is {@code unsupported} and
+	 * the claim stays.
 	 */
 	@Test
-	void deleteAgentFixtureWaitsForPhase3b() {
+	void deleteAgentFixtureIsUnsupported() {
 		String bizId = claim(category(FARES, AgentFixtureCategory.Kind.travel, true, true)).getBizId();
 
 		assertRefused(run("DeleteAgentFixture", Map.of("claim", bizId)), AgentRefusal.UNSUPPORTED);

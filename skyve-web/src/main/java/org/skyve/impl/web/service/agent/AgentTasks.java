@@ -7,6 +7,7 @@ import java.util.Map;
 
 import org.skyve.agent.TaskCatalogue;
 import org.skyve.agent.TaskEntry;
+import org.skyve.impl.metadata.repository.task.TaskConfirm;
 import org.skyve.impl.metadata.repository.task.TaskEffect;
 import org.skyve.impl.metadata.repository.task.TaskHold;
 import org.skyve.impl.metadata.repository.task.TaskMetaData;
@@ -18,6 +19,7 @@ import org.skyve.metadata.module.Module;
 import org.skyve.metadata.user.User;
 
 import jakarta.annotation.Nonnull;
+import jakarta.annotation.Nullable;
 
 /**
  * The agent service's catalogue tools, {@value AgentToolNames#SEARCH_TASKS} and {@value AgentToolNames#DESCRIBE_TASK},
@@ -27,8 +29,11 @@ import jakarta.annotation.Nonnull;
  * <p>Threading: thread-safe; it keeps no state beyond the catalogue, which keeps none.
  */
 final class AgentTasks {
-	/** The catalogue the tools and the runner read: file tasks in 3a. */
+	/** The catalogue the tools and the runner read: the file tasks. */
 	static final TaskCatalogue CATALOGUE = new FileTaskCatalogue();
+
+	/** The path of a problem of the task as a whole, as the validator writes it. */
+	private static final String TASK = "task";
 
 	/**
 	 * Prevents instances: the tools are static.
@@ -92,6 +97,9 @@ final class AgentTasks {
 			task.put(AgentToolNames.STORE_KEY, entry.store().name());
 			task.put(AgentToolNames.EFFECT_KEY, entry.effect().name());
 			task.put(AgentToolNames.CONFIRM_KEY, entry.confirm().name());
+			if (entry.task() instanceof UnreadableTask) {
+				task.put(AgentToolNames.INVALID_KEY, Boolean.TRUE);
+			}
 			tasks.add(task);
 		}
 		Map<String, Object> result = new LinkedHashMap<>(8);
@@ -120,11 +128,12 @@ final class AgentTasks {
 	/**
 	 * Answers {@value AgentToolNames#DESCRIBE_TASK}: a task the user can run, with its contract as JSON Schema
 	 * ({@link AttributeSchemas}), the view confirm texts and holds its steps can meet (the validator's scan, reading
-	 * Java actions' policies), and, for a task that does not validate, its problems under
+	 * Java actions' policies), and, for a task with problems ({@link #check}), its problems under
 	 * {@value AgentToolNames#INVALID_KEY}, which a run refuses {@code taskInvalid}; such a task's schemas are drawn
-	 * leniently (an input that does not resolve allows anything) and its confirms and holds are empty, as a task that
-	 * does not validate cannot be scanned. {@value AgentToolNames#SCANNED_KEY} says whether the lists are the scan's:
-	 * {@code false} for such a task, a Java task and a task that calls one ({@link TaskScan#scanned()}).
+	 * leniently (an input that does not resolve allows anything), and its confirms and holds are empty unless only the
+	 * policies of its Java actions made it invalid, as a task that does not validate cannot be scanned.
+	 * {@value AgentToolNames#SCANNED_KEY} says whether the lists are the scan's: {@code false} for a task not scanned, a
+	 * Java task and a task that calls one ({@link TaskScan#scanned()}).
 	 *
 	 * <p>Complexity: the validator's and the scan's, O(s) in the task's statements, plus O(i) in its inputs and outputs.
 	 *
@@ -141,8 +150,8 @@ final class AgentTasks {
 		TaskMetaData task = entry.task();
 		Customer customer = user.getCustomer();
 		String moduleName = entry.module();
-		Module module = customer.getModule(moduleName);
-		List<TaskProblem> problems = TaskValidator.validate(customer, module, task, entry.store());
+		Checked checked = check(customer, entry);
+		List<TaskProblem> problems = checked.problems();
 		boolean invalid = ! problems.isEmpty();
 
 		Map<String, Object> result = new LinkedHashMap<>(16);
@@ -153,13 +162,13 @@ final class AgentTasks {
 		result.put(AgentToolNames.STORE_KEY, entry.store().name());
 		result.put(AgentToolNames.EFFECT_KEY, entry.effect().name());
 		result.put(AgentToolNames.CONFIRM_KEY, entry.confirm().name());
-		result.put(AgentToolNames.INPUTS_KEY, AttributeSchemas.inputs(customer, moduleName, task.getInputs(), invalid));
-		result.put(AgentToolNames.OUTPUTS_KEY, AttributeSchemas.outputs(customer, moduleName, task.getOutputs(), invalid));
+		result.put(AgentToolNames.INPUTS_KEY, AttributeSchemas.inputs(user, moduleName, task.getInputs(), invalid));
+		result.put(AgentToolNames.OUTPUTS_KEY, AttributeSchemas.outputs(user, moduleName, task.getOutputs(), invalid));
 		List<String> confirms = List.of();
 		List<Map<String, Object>> holds = new ArrayList<>();
 		boolean scanned = false;
-		if (! invalid) {
-			TaskScan scan = TaskValidator.scan(customer, module, task, true);
+		TaskScan scan = checked.scan();
+		if (scan != null) {
 			scanned = scan.scanned();
 			confirms = List.copyOf(scan.confirms());
 			for (TaskHold hold : scan.holds()) {
@@ -174,6 +183,70 @@ final class AgentTasks {
 		result.put(AgentToolNames.SCANNED_KEY, Boolean.valueOf(scanned));
 		if (invalid) {
 			result.put(AgentToolNames.INVALID_KEY, problems(problems));
+		}
+		return result;
+	}
+
+	/**
+	 * A task's problems as a run, a {@code call} and {@code describeTask} find them, and its scan with Java actions'
+	 * policies read when it was scanned.
+	 *
+	 * @param problems the problems; never {@code null}, and empty for a task that may run
+	 * @param scan the scan, or {@code null} for a task that did not validate, so was not scanned
+	 */
+	record Checked(@Nonnull List<TaskProblem> problems, @Nullable TaskScan scan) {}
+
+	/**
+	 * Finds a task's problems, the one check before a run, a {@code call} and in {@code describeTask}: a task whose file
+	 * cannot be read has its load error ({@value TaskProblem#LOAD}); else the validator's problems; else, for a task
+	 * with steps, the problems of its scan with the policies of Java actions read ({@code TaskValidator.scan(..., true)}),
+	 * which the validator does not read: an effect beyond the declared one, and an effect of deletes or more in a task
+	 * not confirmed {@code human} (a hold always raises the effect so far: a human action's to external); so that a task
+	 * that would reach a human Java action is refused before any step.
+	 *
+	 * <p>Complexity: the validator's and the scan's, O(s) in the task's statements and its callees'.
+	 *
+	 * @param customer the customer; never {@code null}
+	 * @param entry the task; never {@code null}
+	 * @return the problems and the scan; never {@code null}
+	 */
+	static @Nonnull Checked check(@Nonnull Customer customer, @Nonnull TaskEntry entry) {
+		TaskMetaData task = entry.task();
+		if (task instanceof UnreadableTask unreadable) {
+			return new Checked(List.of(new TaskProblem(TASK, TaskProblem.LOAD, unreadable.getLoadError())), null);
+		}
+		Module module = customer.getModule(entry.module());
+		List<TaskProblem> problems = TaskValidator.validate(customer, module, task, entry.store());
+		if (! problems.isEmpty()) {
+			return new Checked(problems, null);
+		}
+		TaskScan scan = TaskValidator.scan(customer, module, task, true);
+		return new Checked((task.getSteps() == null) ? List.of() : javaActionProblems(task, scan), scan);
+	}
+
+	/**
+	 * Finds the problems that reading Java actions' policies adds to a task that validates, as the validator's own
+	 * effect and confirm rules would find them (the confirm texts a stored task meets are the views', which the
+	 * validator reads already).
+	 *
+	 * @param task the task, which has steps; never {@code null}
+	 * @param scan its scan with Java actions' policies read; never {@code null}
+	 * @return the problems; never {@code null}
+	 */
+	private static @Nonnull List<TaskProblem> javaActionProblems(@Nonnull TaskMetaData task, @Nonnull TaskScan scan) {
+		List<TaskProblem> result = new ArrayList<>(2);
+		TaskEffect declared = task.getEffect();
+		TaskEffect derived = scan.effect();
+		if (declared.compareTo(derived) < 0) {
+			result.add(new TaskProblem(TASK + "@effect",
+										TaskProblem.EFFECT,
+										"The steps can have the effect " + derived + " through the policy of a Java action, more than the declared " + declared));
+		}
+		TaskEffect effect = (declared.compareTo(derived) < 0) ? derived : declared;
+		if ((task.getConfirm() != TaskConfirm.human) && (effect.compareTo(TaskEffect.deletes) >= 0)) {
+			result.add(new TaskProblem(TASK + "@confirm",
+										TaskProblem.CONFIRM,
+										"A task whose effect is " + effect + " through the policy of a Java action needs confirm=\"human\""));
 		}
 		return result;
 	}
@@ -214,8 +287,8 @@ final class AgentTasks {
 
 	/**
 	 * Returns {@value AgentToolNames#DESCRIBE_SYSTEM}'s {@value AgentToolNames#TASKS_KEY}: the first
-	 * {@value AgentToolNames#MAX_SYSTEM_TASKS} tasks the user can run, each its key and summary, file tasks first (all
-	 * of them, in 3a).
+	 * {@value AgentToolNames#MAX_SYSTEM_TASKS} tasks the user can run, each its key and summary, in the catalogue's
+	 * order.
 	 *
 	 * @param user the user; never {@code null}
 	 * @return a new list; never {@code null}

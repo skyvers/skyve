@@ -4,6 +4,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -19,7 +20,6 @@ import org.skyve.impl.metadata.behaviour.StatementHost;
 import org.skyve.impl.metadata.repository.task.TaskConfirm;
 import org.skyve.impl.metadata.repository.task.TaskMetaData;
 import org.skyve.impl.metadata.repository.task.TaskProblem;
-import org.skyve.impl.metadata.repository.task.TaskValidator;
 import org.skyve.impl.metadata.task.TaskActionStatement;
 import org.skyve.impl.metadata.task.TaskAddStatement;
 import org.skyve.impl.metadata.task.TaskCallResult;
@@ -68,15 +68,19 @@ import jakarta.annotation.Nullable;
  *
  * <p>State: the conversations the run's statements work on, as a stack of keys (the current one on top: the last
  * opened, or the one a list grid's zoom or add moved to; one that ended is popped), each followed by its latest
- * {@code c} and observation in the caller; the records saved; and the task levels ({@link Frame}), each with its
- * inputs and variables. A {@code call} runs its task in a new frame on the same conversations, so a called task may
- * work on its caller's record.
+ * {@code c} and observation in the caller; the task levels ({@link Frame}), each with its inputs and variables; and
+ * the problems of each task called, found once a run. A {@code call} runs its task in a new frame, starting with no
+ * record of its own (the validator walks it so); when it returns, or fails, every conversation it left open is
+ * cancelled ({@link TaskCaller#cancelOpenedSince}), so that its caller's record is current again. What it saved stays
+ * saved. The records saved are the caller's ({@link TaskCaller#getSaved()}).
  *
  * <p>Statements run against a {@link Host}, the task's {@link StatementHost}: {@code if}, {@code set} and
  * {@code forEach} run through {@link StatementHost#runIf}, {@link StatementHost#set} and
  * {@link StatementHost#runForEach}, so that they mean what behaviour's do. A host holds the names a {@code forEach}
  * item or {@code onFailure} defines, beside its frame's inputs and variables; a loop's body runs against a new host, so
- * its {@code var} is not defined after the loop.
+ * its {@code var} is not defined after the loop. A statement that assigns a variable ({@code get}, {@code find},
+ * {@code add}, a {@code call}'s result) assigns the name in the innermost scope that defines it, so that what it
+ * assigns is what a later expression reads.
  *
  * <p>A step's path names it in its task: {@code steps[2]}, {@code steps[2].then[0]}, {@code steps[2].else[1]},
  * {@code steps[4].body[0]} in a {@code forEach}, {@code onFailure[0]}, and in a called task
@@ -91,7 +95,7 @@ final class TaskInterpreter implements TaskStatementVisitor {
 	static final String FAILURE_CODE = "failureCode";
 	/** The {@code onFailure} variable {@value}: the inner message of the failure. */
 	static final String FAILURE_MESSAGE = "failureMessage";
-	/** The most rows of a {@code find} that ask which one in 3b, and are {@value DefaultTaskRunner#AMBIGUOUS} in 3a. */
+	/** The most rows of a {@code find} that are {@value DefaultTaskRunner#AMBIGUOUS}, listed as candidates. */
 	static final int MAX_CANDIDATES = 20;
 	/** The statement name of a Java task's body, in a step's path and detail. */
 	static final String JAVA = "java";
@@ -194,6 +198,26 @@ final class TaskInterpreter implements TaskStatementVisitor {
 		}
 
 		/**
+		 * Assigns a variable in the innermost scope that defines its name: a {@code forEach} item's or
+		 * {@code onFailure}'s name when one of this host's or its parents' is that name, else the task level's.
+		 *
+		 * @param name the variable's name; never {@code null}
+		 * @param value its value, or {@code null}
+		 */
+		void assign(@Nonnull String name, @Nullable Object value) {
+			Host scope = this;
+			while ((scope != null) && (! scope.names.containsKey(name))) {
+				scope = scope.parent;
+			}
+			if (scope == null) {
+				level.variables.put(name, value);
+			}
+			else {
+				scope.names.put(name, value);
+			}
+		}
+
+		/**
 		 * {@inheritDoc}
 		 *
 		 * @throws ExpressionFailedException if the expression fails
@@ -235,29 +259,12 @@ final class TaskInterpreter implements TaskStatementVisitor {
 		}
 
 		/**
-		 * Returns the bizIds of every row of a grid of the current view, read a page at a time, up to one more than
-		 * the loop may take.
+		 * Returns the bizIds of the rows of a grid of the current view, read a page at a time
+		 * ({@link TaskInterpreter#gridRows}): every row, up to one more than the loop may take.
 		 */
 		@Override
 		public @Nonnull List<Object> snapshot(@Nonnull String binding) {
-			int most = caller.getBudget().maxIterations() + 1;
-			List<Object> result = new ArrayList<>();
-			int offset = 0;
-			while (result.size() < most) {
-				Map<String, Object> arguments = onCurrent();
-				arguments.put(AgentToolNames.BINDING_KEY, binding);
-				arguments.put(AgentToolNames.OFFSET_KEY, Integer.valueOf(offset));
-				arguments.put(AgentToolNames.LIMIT_KEY, Integer.valueOf(AgentToolNames.MAX_ROWS_LIMIT));
-				Map<String, Object> page = grid(converse(AgentToolNames.ROWS, arguments), binding);
-				Set<String> ids = (page == null) ? Set.of() : rowIds(page);
-				result.addAll(ids);
-				offset += AgentToolNames.MAX_ROWS_LIMIT;
-				Object total = (page == null) ? null : page.get(AgentToolNames.TOTAL_KEY);
-				if (ids.isEmpty() || (! (total instanceof Number number)) || (offset >= number.intValue())) {
-					break;
-				}
-			}
-			return result;
+			return gridRows(binding, caller.getBudget().maxIterations() + 1).ids();
 		}
 
 		/**
@@ -300,8 +307,10 @@ final class TaskInterpreter implements TaskStatementVisitor {
 	private final @Nonnull Customer customer;
 	/** The keys of the conversations the statements work on, the current one first. */
 	private final Deque<String> conversations = new ArrayDeque<>();
-	/** The records saved, each its module, document and bizId, in the order first saved. */
-	private final Set<List<String>> saved = new LinkedHashSet<>();
+	/** The problems of each task called so far, by key: a callee is checked once a run, as it cannot change in one. */
+	private final Map<String, List<TaskProblem>> calleeProblems = new HashMap<>();
+	/** How many {@code onFailure}s are running, one inside another's call. */
+	private int onFailureDepth = 0;
 	/** The host the running statement runs against, which knows its task level. */
 	private @Nullable Host host;
 	/** The path of the step running. */
@@ -318,23 +327,6 @@ final class TaskInterpreter implements TaskStatementVisitor {
 		this.caller = caller;
 		user = caller.getPrincipal().user();
 		customer = user.getCustomer();
-	}
-
-	/**
-	 * Returns the records the run saved.
-	 *
-	 * @return each its module, document and bizId, in the order first saved; never {@code null}
-	 */
-	@Nonnull List<Map<String, Object>> getSaved() {
-		List<Map<String, Object>> result = new ArrayList<>(saved.size());
-		for (List<String> key : saved) {
-			Map<String, Object> entry = new LinkedHashMap<>(4);
-			entry.put(AgentToolNames.MODULE_KEY, key.get(0));
-			entry.put(AgentToolNames.DOCUMENT_KEY, key.get(1));
-			entry.put(Bean.DOCUMENT_ID, key.get(2));
-			result.add(entry);
-		}
-		return result;
 	}
 
 	/**
@@ -393,11 +385,15 @@ final class TaskInterpreter implements TaskStatementVisitor {
 			local.put(FAILURE_CODE, DefaultTaskRunner.TASK_EXPRESSION);
 		}
 		local.put(FAILURE_MESSAGE, failure.getMessage());
+		onFailureDepth++;
 		try {
 			runAll(new Host(level, null, local), onFailure.getStatements(), level.prefix + "onFailure");
 		}
 		catch (StepFailedException | ExpressionFailedException | LimitReachedException e) {
 			throw new TaskFailures.CleanupFailedException(failure, e);
+		}
+		finally {
+			onFailureDepth--;
 		}
 	}
 
@@ -657,16 +653,12 @@ final class TaskInterpreter implements TaskStatementVisitor {
 
 	@Override
 	public void visit(@Nonnull TaskOkStatement step) {
-		Map<String, Object> before = observation();
-		Map<String, Object> arguments = confirmed(step.getConfirmed());
-		Map<String, Object> result = converse(AgentToolNames.OK, arguments);
-		addSaved(before, (String) result.get(Bean.DOCUMENT_ID));
+		converse(AgentToolNames.OK, confirmed(step.getConfirmed()));
 	}
 
 	@Override
 	public void visit(@Nonnull TaskSaveStatement step) {
-		Map<String, Object> result = converse(AgentToolNames.SAVE, confirmed(step.getConfirmed()));
-		addSaved(result, (String) result.get(Bean.DOCUMENT_ID));
+		converse(AgentToolNames.SAVE, confirmed(step.getConfirmed()));
 	}
 
 	@Override
@@ -674,8 +666,15 @@ final class TaskInterpreter implements TaskStatementVisitor {
 		converse(AgentToolNames.DELETE, confirmed(step.getConfirmed()));
 	}
 
+	/**
+	 * Cancels the current record; in an {@code onFailure} with no record open, does nothing, so that cleanup is safe
+	 * from any point of failure (the run cancels what is left open when it ends).
+	 */
 	@Override
 	public void visit(@Nonnull TaskCancelStatement step) {
+		if ((onFailureDepth > 0) && (currentOrNull() == null)) {
+			return;
+		}
 		converse(AgentToolNames.CANCEL, onCurrent());
 	}
 
@@ -689,20 +688,6 @@ final class TaskInterpreter implements TaskStatementVisitor {
 		Map<String, Object> result = onCurrent();
 		putIfNotNull(result, AgentToolNames.CONFIRMED_KEY, confirmed);
 		return result;
-	}
-
-	/**
-	 * Records a record saved.
-	 *
-	 * @param observation an observation of the record; never {@code null}
-	 * @param bizId the record's bizId, or {@code null} for none
-	 */
-	private void addSaved(@Nonnull Map<String, Object> observation, @Nullable String bizId) {
-		Object module = observation.get(AgentToolNames.MODULE_KEY);
-		Object document = observation.get(AgentToolNames.DOCUMENT_KEY);
-		if ((bizId != null) && (module instanceof String moduleName) && (document instanceof String documentName)) {
-			saved.add(List.of(moduleName, documentName, bizId));
-		}
 	}
 
 	@Override
@@ -727,7 +712,7 @@ final class TaskInterpreter implements TaskStatementVisitor {
 			else {
 				added = addedRow(binding, before, result);
 			}
-			frame().variables.put(variable, added);
+			host().assign(variable, added);
 		}
 	}
 
@@ -904,7 +889,7 @@ final class TaskInterpreter implements TaskStatementVisitor {
 		Map<String, Object> arguments = onCurrent();
 		arguments.put(AgentToolNames.BINDING_KEY, step.getBinding());
 		Map<String, Object> result = converse(AgentToolNames.GET, arguments);
-		frame().variables.put(step.getVariable(), TaskValues.forExpression(result.get(AgentToolNames.VALUE_KEY)));
+		host().assign(step.getVariable(), TaskValues.forExpression(result.get(AgentToolNames.VALUE_KEY)));
 	}
 
 	@Override
@@ -940,7 +925,7 @@ final class TaskInterpreter implements TaskStatementVisitor {
 			arguments.put(AgentToolNames.LIMIT_KEY, Integer.valueOf(MAX_CANDIDATES + 1));
 			result = caller.call(AgentToolNames.QUERY, arguments);
 		}
-		frame().variables.put(step.getVariable(), found(result));
+		host().assign(step.getVariable(), found(result));
 	}
 
 	/**
@@ -1048,31 +1033,78 @@ final class TaskInterpreter implements TaskStatementVisitor {
 	@Override
 	public void visit(@Nonnull TaskForEachStatement step) {
 		Host current = host();
+		int maxIterations = caller.getBudget().maxIterations();
+		Integer ownMax = step.getMax();
+		int max = (ownMax == null) ? maxIterations : Math.min(ownMax.intValue(), maxIterations);
 		String binding = step.getBinding();
 		String over;
 		List<Object> items;
+		String count;
 		if (binding != null) {
 			over = "binding " + binding;
-			items = current.snapshot(binding);
+			Rows rows = gridRows(binding, max + 1);
+			items = rows.ids();
+			Integer total = rows.total();
+			count = (total == null) ? "more than " + max : total.toString();
 		}
 		else {
 			String input = step.getInput();
 			String name = (input != null) ? input : Objects.requireNonNull(step.getVariable(), "A forEach is over a binding, an input or a variable");
 			over = ((input != null) ? "input " : "variable ") + name;
 			items = current.items(name);
+			count = String.valueOf(items.size());
 		}
-		int maxIterations = caller.getBudget().maxIterations();
-		Integer ownMax = step.getMax();
-		int max = (ownMax == null) ? maxIterations : Math.min(ownMax.intValue(), maxIterations);
 		if (items.size() > max) {
 			// runForEach would refuse it with a DomainException: a run answers taskLimit
 			throw new LimitReachedException(TaskCaller.MAX_ITERATIONS,
 											max,
-											"The forEach at " + path + " over " + over + " has " + items.size() + " items, more than its max of " + max);
+											"The forEach at " + path + " over " + over + " has " + count + " items, more than its max of " + max);
 		}
 		List<TaskStatement> body = step.getStatements();
 		String bodyPath = path + ".body";
 		StatementHost.runForEach(current, over, items, step.getVar(), max, body, (against, listed) -> runListed(against, listed, body, bodyPath));
+	}
+
+	/**
+	 * A grid's rows as {@link #gridRows} read them.
+	 *
+	 * @param ids the rows' bizIds, in the grid's order; never {@code null}
+	 * @param total how many rows the grid says it has, or {@code null} when no page said
+	 */
+	record Rows(@Nonnull List<Object> ids, @Nullable Integer total) {}
+
+	/**
+	 * Reads the bizIds of a grid's rows of the current view, a page of {@value AgentToolNames#MAX_ROWS_LIMIT} at a time,
+	 * until it has every row or {@code most}: up to the grid's {@code total} when a page gives one, else until a page
+	 * that is not full. A loop needs no more than one row over its {@code max} to refuse.
+	 *
+	 * @param binding the grid's binding, or a list grid's name; never {@code null}
+	 * @param most the most rows to read
+	 * @return the rows read, and the grid's total if a page gave one; never {@code null}
+	 */
+	private @Nonnull Rows gridRows(@Nonnull String binding, int most) {
+		List<Object> ids = new ArrayList<>();
+		Integer total = null;
+		int offset = 0;
+		boolean more = true;
+		while (more && (ids.size() < most)) {
+			Map<String, Object> arguments = onCurrent();
+			arguments.put(AgentToolNames.BINDING_KEY, binding);
+			arguments.put(AgentToolNames.OFFSET_KEY, Integer.valueOf(offset));
+			arguments.put(AgentToolNames.LIMIT_KEY, Integer.valueOf(AgentToolNames.MAX_ROWS_LIMIT));
+			Map<String, Object> page = grid(converse(AgentToolNames.ROWS, arguments), binding);
+			Set<String> pageIds = (page == null) ? Set.of() : rowIds(page);
+			ids.addAll(pageIds);
+			offset += AgentToolNames.MAX_ROWS_LIMIT;
+			if ((page != null) && (page.get(AgentToolNames.TOTAL_KEY) instanceof Number number)) {
+				total = Integer.valueOf(number.intValue());
+				more = offset < number.intValue();
+			}
+			else {
+				more = pageIds.size() == AgentToolNames.MAX_ROWS_LIMIT;
+			}
+		}
+		return new Rows(ids, total);
 	}
 
 	@Override
@@ -1089,19 +1121,15 @@ final class TaskInterpreter implements TaskStatementVisitor {
 		if (callee == null) {
 			throw new StepFailedException(AgentRefusal.NOT_FOUND, "There is no task " + key, null, path, statement);
 		}
-		TaskMetaData task = callee.task();
-		List<TaskProblem> problems = TaskValidator.validate(customer, customer.getModule(callee.module()), task, callee.store());
+		List<TaskProblem> problems = calleeProblems.computeIfAbsent(callee.key(), k -> AgentTasks.check(customer, callee).problems());
 		if (! problems.isEmpty()) {
 			Map<String, Object> detail = new LinkedHashMap<>(2);
 			detail.put(DefaultTaskRunner.PROBLEMS_KEY, AgentTasks.problems(problems));
 			throw new StepFailedException(DefaultTaskRunner.TASK_INVALID, "The task " + key + " is not valid", detail, path, statement);
 		}
-		if (task.getConfirm() != TaskConfirm.none) {
-			throw new StepFailedException(AgentRefusal.UNSUPPORTED,
-											"The task " + key + " is confirmed " + task.getConfirm() + ", which a call cannot be until phase 3b",
-											null,
-											path,
-											statement);
+		TaskConfirm confirm = callee.task().getConfirm();
+		if (confirm != TaskConfirm.none) {
+			throw new StepFailedException(AgentRefusal.UNSUPPORTED, DefaultTaskRunner.unsupportedConfirm(key, confirm), null, path, statement);
 		}
 		Map<String, Object> with = new LinkedHashMap<>();
 		for (TaskCallWith argument : step.getWith()) {
@@ -1115,9 +1143,17 @@ final class TaskInterpreter implements TaskStatementVisitor {
 			throw new StepFailedException(e.getCode(), e.getMessage(), e.getDetail(), path, statement);
 		}
 		Frame called = new Frame(callee, depth, path + ".call(" + key + ").", inputs);
-		run(called);
+		Host callerHost = host();
+		Set<String> before = caller.openKeys();
+		try {
+			run(called);
+		}
+		finally {
+			// the callee started with no record: its caller's is current again, whatever the callee left open
+			caller.cancelOpenedSince(before);
+		}
 		for (TaskCallResult result : step.getResults()) {
-			level.variables.put(result.getVariable(), called.variables.get(result.getOutput()));
+			callerHost.assign(result.getVariable(), called.variables.get(result.getOutput()));
 		}
 	}
 

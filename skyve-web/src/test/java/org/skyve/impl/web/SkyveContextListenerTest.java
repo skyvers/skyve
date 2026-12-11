@@ -27,6 +27,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 
 import org.junit.jupiter.api.AfterEach;
@@ -865,6 +866,35 @@ class SkyveContextListenerTest {
 		finally {
 			setTaskBudget(original);
 		}
+	}
+
+	/**
+	 * The task budget's defaults are the ones decided (45 seconds, below an MCP client's 60 second timeout, and 10,000
+	 * statements), and the sample {@code skyve.json} of skyve-war sets each to its default.
+	 */
+	@Test
+	@SuppressWarnings({"static-method", "unchecked"})
+	void testTheTaskBudgetDefaultsAreTheSampleConfigurations() throws Exception {
+		int[] defaults = {UtilImpl.DEFAULT_AGENT_TASK_MAX_STEPS,
+							UtilImpl.DEFAULT_AGENT_TASK_MAX_ITERATIONS,
+							UtilImpl.DEFAULT_AGENT_TASK_MAX_SECONDS,
+							UtilImpl.DEFAULT_AGENT_TASK_MAX_DEPTH,
+							UtilImpl.DEFAULT_AGENT_TASK_MAX_OPEN_CONVERSATIONS,
+							UtilImpl.DEFAULT_AGENT_TASK_STEPS_PER_MINUTE,
+							UtilImpl.DEFAULT_AGENT_TASK_MAX_STATEMENTS};
+		Map<String, Object> config;
+		try (var in = Files.newInputStream(Path.of("..", "skyve-war", "config", "skyve.json"))) {
+			config = UtilImpl.readJSONConfig(in);
+		}
+		Map<String, Object> task = (Map<String, Object>) ((Map<String, Object>) Objects.requireNonNull(config).get("agent")).get("task");
+		String[] names = {"maxSteps", "maxIterations", "maxSeconds", "maxDepth", "maxOpenConversations", "stepsPerMinute", "maxStatements"};
+		int[] sample = new int[names.length];
+		for (int i = 0; i < names.length; i++) {
+			sample[i] = ((Number) task.get(names[i])).intValue();
+		}
+
+		assertAll(() -> assertArrayEquals(new int[] {500, 200, 45, 5, 10, 3000, 10000}, defaults, "the defaults"),
+					() -> assertArrayEquals(defaults, sample, "the sample skyve.json"));
 	}
 
 	/**
