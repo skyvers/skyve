@@ -110,7 +110,8 @@ Work through this list. Each item links to the detail.
 4. **Tidy `skyve.json`** (optional). The `state.csrfTokens` block is ignored and can be
    deleted. So can the old `tokens` disk store in the cache directory. A new optional `agent`
    block sets the agent service's rate limit (`requestsPerMinute`, 120 by default; see
-   "Limits" under [The agent service](#the-agent-service)).
+   "Limits" under [The agent service](#the-agent-service)) and, in `agent.task`, the limits of
+   a task run (see [Tasks for agents](#tasks-for-agents)).
 5. **Update (re-copy) the PrimeFaces templates.** Your project's copies of the templates'
    `view.xhtml` load `vue/skyve.js` and `vue/skyve.css`, so the Vue list grid does not load
    until they are updated. See [The Vue list grid's tags](#the-vue-list-grids-tags).
@@ -2434,3 +2435,49 @@ see [The agent engine executor](sail.md#the-agent-engine-executor). What changed
 - The kitchen-sink and admin suite members run through it on H2 in `KitchenSinkEngineH2Test` and
   `AdminSuiteEngineH2Test`, against tables of the differences from a browser run; `AbstractEngineSail.engineMember`
   runs a suite member under its suite strategy.
+
+#### Tasks for agents
+
+A module can now declare tasks: named jobs, each a `tasks/<Name>.xml` file of steps (or a Java class implementing
+`TaskImplementation`) with typed inputs and outputs, that an agent runs in one call instead of driving the views step
+by step. A run takes the same tool calls an agent would, as the same user through the same checks, so a task can do
+nothing its caller could not. Three tools are new:
+
+- `searchTasks` (any token): the tasks the user may run, by text, module or effect (at most `reads`, `creates`,
+  `updates`, `deletes` or `external`), a page at a time. A task is listed only to a user who holds one of its roles
+  (when it names any) and can open the document its first step opens.
+- `describeTask` (any token): a task's contract, its inputs and outputs as JSON Schema, each with an `x-skyve` object
+  (the attribute's type, domain and values, document and group) for drawing a form, the confirmations and holds its
+  steps reach, and, for a task that does not validate, its problems under `invalid`.
+- `runTask` (`write` tokens): runs a task with its inputs and answers `{run, status: "done", outputs, saved}`. A step
+  that is refused ends the run `taskFailed`, with the step, the statement and the step's own refusal under `cause`; a
+  bad expression is `taskExpression`, a limit `taskLimit`. The task's `onFailure` steps run after a failure (not after
+  a limit). What it saved before the failure stays saved, and every record it left open is closed. A task that would
+  need a person (a confirmation or a question) fails rather than asking, and a task whose `confirm` is not `none` is
+  refused `unsupported`, for now.
+
+`describeSystem` also lists up to 20 of the user's tasks (`tasks`), and the instructions tell agents to look for a task
+before driving views. A read token now lists six tools and a write token 26. Each step's call is logged as before,
+with the run's id and task (`taskRun`).
+
+A run is bounded by `skyve.json`'s optional `agent.task` block (Skyve's sample has it); each setting must be at least 1,
+or startup fails, and a missing one keeps its default:
+
+```json
+"agent": {
+	"requestsPerMinute": 120,
+	"task": {
+		"maxSteps": 500,
+		"maxIterations": 200,
+		"maxSeconds": 60,
+		"maxDepth": 5,
+		"maxOpenConversations": 10,
+		"stepsPerMinute": 3000
+	}
+},
+```
+
+`maxSteps` counts a run's tool calls, `maxIterations` a `forEach`'s rounds, `maxSeconds` the run's time, `maxDepth`
+the depth of tasks that `call` tasks, and `maxOpenConversations` the records a run has open at once; `stepsPerMinute`
+counts a user's task steps across all their runs on a server. A run counts once against `requestsPerMinute`. Only
+a test that runs tasks through `EXT.getTaskRunner()` needs `TaskRunnerStaticSingleton.set(new DefaultTaskRunner())`.

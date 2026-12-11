@@ -1489,6 +1489,57 @@ flowchart LR
   once and stored as a hash, at most 10 live per user and 90 days each; revoking deletes the row. See
   [The agent service](skyve-12-changes.md#the-agent-service) for switching it on.
 
+#### Tasks
+
+A task is a named, described job an agent runs in one call instead of driving views step by step: a module's
+`tasks/<Name>.xml` file of steps (or a Java class), with typed inputs and outputs. A run takes the same engine calls,
+through the same gate and guard, as the agent would take itself, as the same principal, so a task can do nothing its
+caller could not.
+
+```mermaid
+flowchart LR
+    Tools["searchTasks, describeTask (read)<br/>runTask (write)"] --> Catalogue["TaskCatalogue<br/>(FileTaskCatalogue)"]
+    Tools --> Runner["TaskRunner<br/>(EXT.getTaskRunner)"]
+    Runner --> Interpreter["TaskInterpreter<br/>(statements) / JavaTasks"]
+    Interpreter --> Caller["TaskCaller<br/>(budget, conversations)"]
+    Caller -->|"AgentService.call<br/>(as the principal)"| Service["DefaultAgentService<br/>gate + ConversationEngine"]
+```
+
+- **`TaskCatalogue`** (skyve-ext `org.skyve.agent`; `FileTaskCatalogue` in skyve-web) — the tasks a user may run,
+  keyed `module.Name`, read from the repository (`getTaskNames`, `getTask`). A task is listed only if the user holds
+  one of its roles (when it names any; a role is the task module's or `module.role`) and can open the document of its
+  first `new` or `open` (`AgentDiscovery.canOpen`, the conversation's own check). `search` matches text in the title
+  and description, ignoring case, and filters by module and by effect ("at most", in the order `reads`, `creates`,
+  `updates`, `deletes`, `external`); `find` answers `null` for a task the user may not see, so an agent cannot tell it from one that does not exist.
+  A task's title is its name split at its capitals; its summary is its description's first sentence, at most 200
+  characters.
+- **The tools** (`AgentTasks`, registered in `AgentTools`) — `searchTasks` and `describeTask` are read tools,
+  `runTask` a write tool, so a `read` token lists the first two only. `describeTask` answers the contract: the inputs
+  and outputs as JSON Schema from one mapper (`AttributeSchemas`, the same attribute shapes the runner decodes inputs
+  by, so the two cannot drift), each property with an `x-skyve` object (attribute type, domain type, constant or
+  enumerated values, document, display binding, group and bound attribute) for a form drawn from the contract, plus
+  the confirms and holds the validator's scan finds and, for a task that does not validate, its problems under
+  `invalid`. `describeSystem` lists up to 20 of the user's tasks, and the instructions tell an agent to look for a task
+  before driving views.
+- **`DefaultTaskRunner`** (skyve-web; `EXT.getTaskRunner()`, installed by `SkyveContextListener`) — finds and validates
+  the task, decodes the inputs (unknown, missing or over-long inputs are `badRequest` before any step runs), then runs
+  it under a run id. Every call carries `taskRun` (the run id, then the task's key, at most 254 characters) on a derived
+  principal, so the agent log ties each step to its run. A run answers `{run, status: "done", outputs, saved}`. A
+  refused step ends it `taskFailed` with the step's path (`steps[2]`, `steps[4].body[1]`,
+  `steps[5].call(kitchensink.X).steps[0]`), its statement and the inner refusal under `cause` (because MCP's refusal
+  flattens the detail beside its own code and message); a bad expression is `taskExpression`, a budget limit
+  `taskLimit`. The task's `onFailure` steps run after `taskFailed` and `taskExpression` (a failure there is reported
+  as `cleanup`), never after `taskLimit`. What the run saved before it failed stays saved; every conversation it left
+  open is cancelled. A step that would hold for a person or ask a question fails the run with the hold or question
+  inside and nothing attached: nothing resumes in 3a.
+- **`TaskInterpreter`, `TaskCaller`, `JavaTasks`** — the interpreter walks the statements, keeping a stack of the
+  conversations it opened (shared with a called task) and each task level's variables; `TaskCaller` makes each engine
+  call in-process (JSON round trip, the caller's persistence restored afterwards) and enforces the budget
+  (`skyve.json` `agent.task`: `maxSteps` 500 engine calls, `maxIterations` 200, `maxSeconds` 60, `maxDepth` 5 of
+  `call`, `maxOpenConversations` 10, and `stepsPerMinute` 3,000 per user). A Java task (`TaskImplementation`) gets a
+  `TaskContext` whose `call` is one engine call as the caller; it may not call `runTask`, `answer` or the catalogue
+  tools.
+
 ---
 
 ## 27. Scaffolding & Tooling
