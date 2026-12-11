@@ -7,7 +7,6 @@ import org.skyve.domain.Bean;
 import org.skyve.impl.metadata.repository.behaviour.statement.StatementMetaData;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.util.XMLMetaData;
-import org.skyve.util.ExpressionEvaluator;
 
 import jakarta.annotation.Nonnull;
 import jakarta.xml.bind.annotation.XmlAttribute;
@@ -47,14 +46,16 @@ public class IfStatement extends StatementMetaData {
 	@XmlElementRefs({@XmlElementRef(type = IfStatement.class),
 						@XmlElementRef(type = SetStatement.class),
 						@XmlElementRef(type = InvokeStatement.class),
-						@XmlElementRef(type = InvokeStaticStatement.class)})
+						@XmlElementRef(type = InvokeStaticStatement.class),
+						@XmlElementRef(type = ForEachStatement.class)})
 	private List<StatementMetaData> thenStatements = new ArrayList<>();
 
 	@XmlElementWrapper(namespace = XMLMetaData.BEHAVIOUR_NAMESPACE, name = "else")
 	@XmlElementRefs({@XmlElementRef(type = IfStatement.class),
 						@XmlElementRef(type = SetStatement.class),
 						@XmlElementRef(type = InvokeStatement.class),
-						@XmlElementRef(type = InvokeStaticStatement.class)})
+						@XmlElementRef(type = InvokeStaticStatement.class),
+						@XmlElementRef(type = ForEachStatement.class)})
 	private List<StatementMetaData> elseStatements = new ArrayList<>();
 
 	public @Nonnull String getCondition() {
@@ -74,17 +75,25 @@ public class IfStatement extends StatementMetaData {
 		return elseStatements;
 	}
 
+	/**
+	 * Runs the then statements when the condition evaluates to {@link Boolean#TRUE} against the bean, else the else
+	 * statements, against a {@link BeanHost}.
+	 *
+	 * @param bean	the bean to run against
+	 */
 	@Override
 	public void execute(@Nonnull Bean bean) {
-		if (Boolean.TRUE.equals(ExpressionEvaluator.evaluate(condition, bean))) {
-			for (StatementMetaData statement : thenStatements) {
-				statement.execute(bean);
-			}
-		}
-		else {
-			for (StatementMetaData statement : elseStatements) {
-				statement.execute(bean);
-			}
-		}
+		execute(new BeanHost(bean));
+	}
+
+	/**
+	 * Runs the then statements when the condition holds in the host's scope, else the else statements.
+	 *
+	 * @param host	the host to run against
+	 * @since 12.0
+	 */
+	@Override
+	public void execute(@Nonnull StatementHost host) {
+		StatementHost.runIf(host, condition, thenStatements, elseStatements, (h, s) -> s.execute(h));
 	}
 }

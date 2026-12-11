@@ -4566,7 +4566,7 @@ either passes layer 2.
 | Entry | What | Why, and what is done |
 |---|---|---|
 | `AUDIT_ROW` | the audit row's own `bizId` and `millis` | never the same in two legs; dropped |
-| `AGENT_COLUMNS` | `actedBy`, `actionName`, `conversationId` | filled for an agent's changes only; dropped (the IT checks that every engine row's `actedBy` names this run's token, and that no browser row has one) |
+| `AGENT_COLUMNS` | `actedBy`, `actionName`, `conversationId`, `taskRun` | filled for an agent's changes only; dropped (the IT checks that every engine row's `actedBy` names this run's token, and that no browser row has one) |
 | `RECORD_IDS` | every record id, in the columns and the detail | made afresh for each insert; each becomes `{id}` |
 | `RUN_TOKEN` | the leg's run token in any text | each run has its own; the exact token the leg ran with becomes `{run}` (the engine leg's from its `RunState`, the browser leg's from `TakeRunToken`); any other word stays and is compared |
 | `NOW_TIMES` | a date-time or timestamp within the leg, a minute either side | stamped when the record is made or saved (a created time, a default of now); becomes `{now}`. A typed date-time is far from the run and stays. The limit: two times within the leg compare equal, so a wrong time of the run's own is not seen. The window cannot be the row's own time, as a default of now is stamped when the record is made, which can be long before its save |

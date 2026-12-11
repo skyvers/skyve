@@ -238,10 +238,12 @@ Work through this list. Each item links to the detail.
     holding saves: `create index concurrently IDX_ADM_Audit_archiveTimestamp on ADM_Audit (archiveTimestamp);`).
     Without `ddlSync`, make the first two by hand. `ADM_MessageAuditLog` is new (item 16), so only a database made
     by a pre-release of Skyve 12 lacks its index.
-33. **A new table, `ADM_AgentToken`, and three nullable columns on `ADM_Audit`** (`actedBy`, `actionName`,
-    `conversationId`). With `ddlSync` on they are made at startup; on MySQL 5.7 adding the columns rebuilds
-    `ADM_Audit`, which needs about twice its disk space for a while. Otherwise create them before you start, with
-    the DDL in [The agent service](#the-agent-service): without the columns every audited save fails, not only an
+33. **A new table, `ADM_AgentToken`, and four nullable columns on `ADM_Audit`** (`actedBy`, `actionName`,
+    `conversationId`, `taskRun`). With `ddlSync` on they are made at startup; on MySQL 5.7 adding the columns rebuilds
+    `ADM_Audit`, which needs about twice its disk space for a while, and `ddlSync` adds each column with its own
+    statement, so it rebuilds the table once for each: on a large `ADM_Audit`, run the single MySQL statement there
+    before you start. Otherwise create them before you start, with the DDL in
+    [The agent service](#the-agent-service): without the columns every audited save fails, not only an
     agent's, and without the table no token can be issued or used. A database made by a development build of
     Skyve 12 has `ADM_AgentToken.scope` as `varchar(4)`, too short for the new write scope: widen it to `varchar(5)`
     with the DDL in the same section. Its tokens keep the read scope.
@@ -282,6 +284,12 @@ Work through this list. Each item links to the detail.
     in a report template stored in `admin.ReportTemplate` is refused when the report runs. Metadata, and the report
     template files in your project, are unchanged. Run the SQL in
     [Expressions in stored templates](#expressions-in-stored-templates) to find the rows to check before you upgrade.
+42. **A project that keeps its own copy of `schemas/` must add `task.xsd`, and take the new `behaviour.xsd`.**
+    Without `task.xsd` no metadata loads: startup fails with "Could not initialize one of the metadata JAXB
+    contexts". A module folder called `tasks` is now the module's agent tasks, never a document's, so a document
+    named `tasks` must be renamed; and Java of yours that implements `OnDemandRepository` or `MutableRepository`
+    itself (not by extending Skyve's repositories) must add the task methods. See
+    [Task files and behaviour forEach](#task-files-and-behaviour-foreach).
 
 `skyve:assemble` does items 5 and 6 and most of 11, but it does not merge: it deletes and
 replaces the Skyve files in your project, among them everything under `WEB-INF/pages` (your own
@@ -1843,6 +1851,41 @@ delete from ADM_SecurityUserRole where roleName = 'admin.ConversationEngine';
 delete from ADM_SecurityGroupRole where roleName = 'admin.ConversationEngine';
 ```
 
+### Task files and behaviour forEach
+
+**Task files.** A module's agent tasks are XML files in `modules/<module>/tasks/<Name>.xml`, in the namespace
+`http://www.skyve.org/xml/task` with the schema `schemas/task.xsd`. A customer overrides a module's task, or adds one,
+in `customers/<customer>/modules/<module>/tasks/`; the override or addition is that customer's alone. The task's
+`name` must be its file's name, or the task fails to load with "Task is defined with file name of ... but the name
+attribute is ...". The repository loads, caches, reloads (in dev mode) and evicts tasks as it does metadata actions,
+with the module. The new repository methods are `ProvidedRepository.getTaskNames` and `getTask`,
+`OnDemandRepository.loadTask` and `taskLastModifiedMillis`, and `MutableRepository.putTask`. The kitchen-sink module's
+`tasks/` folder holds examples that between them use every statement.
+
+**Behaviour `forEach`.** A metadata action (`behaviour.xsd`) can loop over a collection of the current bean:
+
+```xml
+<forEach binding="lines" var="line" max="100">
+	<set binding="amount" expression="{el:line.quantity * line.price}"/>
+</forEach>
+```
+
+- The body runs once for each element of a snapshot of the collection, so a body that adds or removes an element
+  neither skips one nor runs one twice. Each element is the body's current bean, as a zoom makes it: the `set` above
+  sets the line's `amount`.
+- `var` (optional) names the element in the body's `{el:...}` expressions, beside `bean`, `user` and `stash`, which it
+  cannot be. Nested loops see the names of the loops around them.
+- `max` defaults to 1,000. A collection with more elements fails the action with a `DomainException` before the body
+  runs. A binding whose value is `null` (through an empty association) runs nothing; one that is not a collection, or
+  holds something other than beans, fails with a `MetaDataException`.
+- `forEach` can go wherever the other statements can: in the action and in an `if`'s `then` and `else`. The fluent
+  class is `FluentForEachStatement`.
+- An action that uses `forEach` does not load on Skyve 10, and Skyve Flows' behaviour editor cannot edit it yet.
+
+`StatementMetaData` gains `execute(StatementHost)`, which the shared statements (`if`, `set`, `forEach`) implement and
+`execute(Bean)` runs against a `BeanHost`. A statement class of your own keeps working unchanged: the new method's
+default runs its `execute(Bean)`.
+
 ### The agent service
 
 An AI agent can act for a user, with the user's own permissions, through a token the user issues, over the Model Context
@@ -2116,27 +2159,40 @@ comes from the user's other roles. `SecurityAdministrator` gains `_R_DC` on `adm
 Tokens" menu item. A user with both holds `CR_DC`, a new `DocumentPermission` (create, read and delete in the
 customer), so a project that keeps a copy of `module.xsd` needs the new one.
 
-**Who acted, in the audit.** `admin.Audit` has three new nullable attributes: `actedBy`, who acted for the user named in
+**Who acted, in the audit.** `admin.Audit` has four new nullable attributes: `actedBy`, who acted for the user named in
 `userName` (such as `agent token Claude Desktop (3f9c1a2b)`); `actionName`, what the agent ran (the action's class name,
-`Save` for a save or an OK, or `Delete`); and `conversationId`, the agent's conversation. An agent's change fills `actedBy` and
-`conversationId`, and `actionName` unless application code changed the data while opening a record or during a `set`
-whose change handlers run no action (only rerenders), which leaves it null; a bizlet that elevates with
-`new SuperUser(user)` keeps `actedBy`. The audit list and the archived audit list show "Acted By"; the default audit
-view shows it under the user, and the desktop view, which has no user row, after the description. Existing audit rows,
-and every change a user makes in a browser, leave them null; archived audit lines read back with nulls, and older
-backups restore into the new columns. A project that overrides `qAudits` keeps its own columns. With `ddlSync` on they
-are added at startup. Without it, add them before you start; without them every audited save fails. Check the type of
-`ADM_Audit.userName` in your database and use the same one (for example `nvarchar` on SQL Server):
+`Save` for a save or an OK, or `Delete`); `conversationId`, the agent's conversation; and `taskRun`, the agent task run
+that made the change (the run's id, then the key of its outermost task), so that a run's rows can be found together. An
+agent's change fills `actedBy` and `conversationId`, and `actionName` unless application code changed the data while
+opening a record or during a `set` whose change handlers run no action (only rerenders), which leaves it null; a bizlet
+that elevates with `new SuperUser(user)` keeps `actedBy`. `taskRun` is filled on the rows written by an operation of an
+agent's call that a task run made (the operations that fill `conversationId`), whichever of the agent's conversations
+the call is on, and is null on every other row. The audit list and the archived audit list show "Acted By"; the default
+audit view shows it under the user, and the desktop view, which has no user row, after the description; both views show
+the action, the conversation and the task run after it. Existing audit rows, and every change a user makes in a browser,
+leave them null; archived audit lines read back with nulls, and older backups restore into the new columns. A project
+that overrides `qAudits` keeps its own columns. With `ddlSync` on they are added at startup. Without it, add them before
+you start; without them every audited save fails. Check the type of `ADM_Audit.userName` in your database and use the
+same one (for example `nvarchar` on SQL Server):
 
 ```sql
 alter table ADM_Audit add actedBy varchar(254);
 alter table ADM_Audit add actionName varchar(128);
 alter table ADM_Audit add conversationId varchar(36);
+alter table ADM_Audit add taskRun varchar(254);
 ```
 
 PostgreSQL, SQL Server, H2 and MySQL 8.0.12 or later change only the table's definition. MySQL 5.7 (and 8.0 before
-8.0.12) rebuilds `ADM_Audit`, which takes a while on a large table and needs about twice its disk space until it is
-done.
+8.0.12) rebuilds `ADM_Audit` for each `alter table`, which takes a while on a large table and needs about twice its
+disk space until it is done. There, add the four in one statement, so that it rebuilds the table once:
+
+```sql
+alter table ADM_Audit add actedBy varchar(254), add actionName varchar(128), add conversationId varchar(36),
+	add taskRun varchar(254);
+```
+
+With `ddlSync` on, Hibernate adds each column with its own `alter table`, so MySQL 5.7 rebuilds the table four times:
+on a large `ADM_Audit`, run the single statement above before you start.
 
 **The table.** `admin.AgentToken` is a new document with the table `ADM_AgentToken`. Generate the domain after
 assembling. With `ddlSync` on it is made at startup. Otherwise create it before you start, as the generated

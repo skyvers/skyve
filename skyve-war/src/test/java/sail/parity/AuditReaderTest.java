@@ -20,6 +20,7 @@ import java.util.Objects;
 import org.junit.jupiter.api.Test;
 import org.skyve.CORE;
 import org.skyve.impl.metadata.user.UserImpl;
+import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.model.document.Document;
 import org.skyve.persistence.Persistence;
@@ -44,6 +45,8 @@ class AuditReaderTest extends AbstractH2Test {
 	private static final String URL = "jdbc:h2:mem:test";
 	/** Who acted for the user in the agent's save. */
 	private static final String ACTED_BY = "agent token parity (3f9c1a2b)";
+	/** The agent task run of the agent's save: the run's id, then its outermost task's key. */
+	private static final String TASK_RUN = "0193a3c5-0000-7000-8000-000000000002 kitchensink.FileClaim";
 
 	/**
 	 * Returns a reader of the test customer's rows.
@@ -80,8 +83,9 @@ class AuditReaderTest extends AbstractH2Test {
 	}
 
 	/**
-	 * The rows of an insert and an agent's update after the watermark are read in order, each with its columns and
-	 * its detail parsed into bindings; the watermark is then the update's time, after which there is nothing.
+	 * The rows of an insert and an agent's update after the watermark are read in order, each with its columns (the
+	 * update's task run included) and its detail parsed into bindings; the watermark is then the update's time, after
+	 * which there is nothing.
 	 *
 	 * @throws Exception if the save fails
 	 */
@@ -90,13 +94,16 @@ class AuditReaderTest extends AbstractH2Test {
 		AuditReader reader = reader();
 		long before = reader.watermark();
 		Contact contact = save(new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.CONTACT));
-		UserImpl user = (UserImpl) CORE.getPersistence().getUser();
+		AbstractPersistence persistence = AbstractPersistence.get();
+		UserImpl user = (UserImpl) persistence.getUser();
 		user.setActedBy(ACTED_BY);
+		persistence.setAuditContext(null, null, TASK_RUN);
 		try {
 			contact.setName("Changed by an agent");
 			contact = save(contact);
 		}
 		finally {
+			persistence.setAuditContext(null, null, null);
 			user.setActedBy(null);
 		}
 		commit();
@@ -116,6 +123,8 @@ class AuditReaderTest extends AbstractH2Test {
 					() -> assertEquals(USER, update.userName()),
 					() -> assertNull(insert.actedBy()),
 					() -> assertEquals(ACTED_BY, update.actedBy()),
+					() -> assertNull(insert.taskRun()),
+					() -> assertEquals(TASK_RUN, update.taskRun()),
 					() -> assertEquals("Changed by an agent", saved.get(Contact.namePropertyName)),
 					() -> assertEquals(bizId, saved.get("bizId")),
 					() -> assertTrue(insert.millis() <= update.millis()),

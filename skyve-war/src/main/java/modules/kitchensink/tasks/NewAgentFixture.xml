@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task xmlns="http://www.skyve.org/xml/task" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.skyve.org/xml/task ../../../schemas/task.xsd"
+	name="NewAgentFixture" effect="creates">
+	<documentation>
+		Fixture: new, set on a field, find through a lookup (binding and search), get into an output, if with then and
+		else, and fail, then save. Bound inputs (an enum and a decimal), typed text inputs, a bound output, examples and
+		a module role. kitchensink.AgentFixture's view has every binding it sets.
+	</documentation>
+	<description>Creates an agent fixture claim with a kind, an amount, a reference and an optional category, and answers its tax.</description>
+	<examples>
+		<example>Record a travel claim of 12.50 with reference T-1</example>
+		<example>New office claim for 80 in the Stationery category</example>
+	</examples>
+	<inputs>
+		<input name="kind" document="AgentFixture" attribute="kind"/>
+		<input name="amount" document="AgentFixture" attribute="amount" required="true"/>
+		<input name="reference" type="text" required="true" label="Reference" help="The claim's reference, as on the receipt"/>
+		<input name="categoryName" type="text" label="Category" help="Part of the category's name; leave empty for none"/>
+	</inputs>
+	<outputs>
+		<output name="tax" document="AgentFixture" attribute="amountTax"/>
+	</outputs>
+	<roles>
+		<role name="dev"/>
+	</roles>
+	<steps>
+		<new document="AgentFixture"/>
+		<set binding="kind" expression="{el:kind}"/>
+		<set binding="amount" expression="{el:amount}"/>
+		<set binding="reference" expression="{el:reference}"/>
+		<if condition="{el:not empty categoryName}">
+			<then>
+				<find binding="category" search="{el:categoryName}" variable="category"/>
+				<set binding="category" expression="{el:category}"/>
+			</then>
+		</if>
+		<get binding="amountTax" variable="tax"/>
+		<if condition="{el:tax lt 0}">
+			<then>
+				<fail message="The tax of the new claim is negative"/>
+			</then>
+			<else>
+				<save/>
+			</else>
+		</if>
+	</steps>
+</task>

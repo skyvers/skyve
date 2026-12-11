@@ -48,6 +48,8 @@ public final class AuditNormaliser {
 	static final String ACTION_NAME = "actionName";
 	/** The agent conversation that made the change. */
 	static final String CONVERSATION_ID = "conversationId";
+	/** The agent task run that made the change. */
+	static final String TASK_RUN = "taskRun";
 
 	/** A record's id: a UUID, as Skyve generates them. */
 	private static final Pattern UUID = Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
@@ -129,13 +131,14 @@ public final class AuditNormaliser {
 			}
 		},
 		/** The agent's audit columns. */
-		AGENT_COLUMNS("actedBy, actionName and conversationId",
-						"filled for an agent's changes only (decision 74): null in the browser leg, the token, action and conversation in the engine leg; dropped (the IT checks the engine leg's rows are the agent's by actedBy)") {
+		AGENT_COLUMNS("actedBy, actionName, conversationId and taskRun",
+						"filled for an agent's changes only (decision 74): null in the browser leg, the token, action and conversation in the engine leg, and the task run (P13: the run's id and outermost task, made afresh for each run) in an engine leg a task runs, which a browser leg never has, so no placeholder could match; dropped (the IT checks the engine leg's rows are the agent's by actedBy)") {
 			@Override
 			void row(@Nonnull Map<String, Object> columns, @Nonnull Map<String, Map<String, Object>> nodes, @Nonnull Leg leg) {
 				columns.remove(ACTED_BY);
 				columns.remove(ACTION_NAME);
 				columns.remove(CONVERSATION_ID);
+				columns.remove(TASK_RUN);
 			}
 		},
 		/** Record ids. */
@@ -288,6 +291,7 @@ public final class AuditNormaliser {
 		result.put(ACTED_BY, row.actedBy());
 		result.put(ACTION_NAME, row.actionName());
 		result.put(CONVERSATION_ID, row.conversationId());
+		result.put(TASK_RUN, row.taskRun());
 		return result;
 	}
 

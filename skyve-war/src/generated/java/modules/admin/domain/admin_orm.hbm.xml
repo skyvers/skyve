@@ -61,6 +61,7 @@
 		<property name="actedBy" length="254" />
 		<property name="actionName" length="128" />
 		<property name="conversationId" length="36" />
+		<property name="taskRun" length="254" />
 		<property name="auditDetail" type="text" />
 		<property name="archiveTimestamp" type="Timestamp" index="IDX_ADM_Audit_archiveTimestamp" />
 		<property name="archiveFilename" length="500" />

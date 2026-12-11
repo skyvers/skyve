@@ -20,6 +20,8 @@ import jakarta.annotation.Nullable;
  * @param actedBy who acted for the user (an agent's token), or {@code null} when the user acted in a browser
  * @param actionName the action that made the change, known for an agent's changes only, or {@code null}
  * @param conversationId the agent conversation that made the change, or {@code null} for none
+ * @param taskRun the agent task run that made the change (its id, then its outermost task's key), or {@code null} for
+ * 			none
  * @param detail the audit detail ({@code AuditJSONGenerator}): each audited bean's binding from the record (the record
  * 			itself is {@code ""}, a collection element {@code rows[0]}) to its audited attribute values, its
  * 			{@code bizId} and its {@code bizKey}; never {@code null}
@@ -35,6 +37,7 @@ public record AuditRow(@Nonnull String bizId,
 						@Nullable String actedBy,
 						@Nullable String actionName,
 						@Nullable String conversationId,
+						@Nullable String taskRun,
 						@Nonnull Map<String, Map<String, Object>> detail) {
 	/**
 	 * Copies the detail, so that the row cannot change after it is read.

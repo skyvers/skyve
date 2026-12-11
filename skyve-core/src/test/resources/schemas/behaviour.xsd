@@ -7,6 +7,8 @@
 
   <xs:element name="bizlet" type="tns:bizlet"/>
 
+  <xs:element name="forEach" type="tns:forEach"/>
+
   <xs:element name="if" type="tns:if"/>
 
   <xs:element name="invoke" type="tns:invoke"/>
@@ -25,6 +27,7 @@
         <xs:element ref="tns:set"/>
         <xs:element ref="tns:invoke"/>
         <xs:element ref="tns:invokeStatic"/>
+        <xs:element ref="tns:forEach"/>
       </xs:choice>
       <xs:element name="properties" type="ns1:propertyMapType" form="qualified" minOccurs="0"/>
     </xs:sequence>
@@ -44,6 +47,7 @@
                   <xs:element ref="tns:set"/>
                   <xs:element ref="tns:invoke"/>
                   <xs:element ref="tns:invokeStatic"/>
+                  <xs:element ref="tns:forEach"/>
                 </xs:choice>
               </xs:sequence>
             </xs:complexType>
@@ -56,6 +60,7 @@
                   <xs:element ref="tns:set"/>
                   <xs:element ref="tns:invoke"/>
                   <xs:element ref="tns:invokeStatic"/>
+                  <xs:element ref="tns:forEach"/>
                 </xs:choice>
               </xs:sequence>
             </xs:complexType>
@@ -110,6 +115,25 @@
       <xs:extension base="tns:invoke">
         <xs:sequence/>
         <xs:attribute name="className" type="xs:string" use="required"/>
+      </xs:extension>
+    </xs:complexContent>
+  </xs:complexType>
+
+  <xs:complexType name="forEach">
+    <xs:complexContent>
+      <xs:extension base="tns:statementMetaData">
+        <xs:sequence>
+          <xs:choice minOccurs="0" maxOccurs="unbounded">
+            <xs:element ref="tns:if"/>
+            <xs:element ref="tns:set"/>
+            <xs:element ref="tns:invoke"/>
+            <xs:element ref="tns:invokeStatic"/>
+            <xs:element ref="tns:forEach"/>
+          </xs:choice>
+        </xs:sequence>
+        <xs:attribute name="binding" type="xs:string" use="required"/>
+        <xs:attribute name="var" type="xs:string"/>
+        <xs:attribute name="max" type="xs:int"/>
       </xs:extension>
     </xs:complexContent>
   </xs:complexType>

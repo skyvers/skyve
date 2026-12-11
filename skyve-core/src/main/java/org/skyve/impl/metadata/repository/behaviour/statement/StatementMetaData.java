@@ -4,9 +4,12 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 import org.skyve.domain.Bean;
+import org.skyve.impl.metadata.behaviour.BeanHost;
+import org.skyve.impl.metadata.behaviour.StatementHost;
 import org.skyve.impl.metadata.repository.PropertyMapAdapter;
 import org.skyve.impl.util.XMLMetaData;
 import org.skyve.metadata.DecoratedMetaData;
+import org.skyve.metadata.MetaDataException;
 
 import jakarta.annotation.Nonnull;
 import jakarta.xml.bind.annotation.XmlElement;
@@ -51,4 +54,22 @@ public abstract class StatementMetaData implements DecoratedMetaData {
 	 * @param bean the current document instance for statement evaluation
 	 */
 	public abstract void execute(@Nonnull Bean bean);
+
+	/**
+	 * Executes this statement against a host. A statement that runs the same in a behaviour and a task ({@code if},
+	 * {@code set}, {@code forEach}) overrides this with the meaning {@link StatementHost} gives it. This default suits
+	 * a statement that runs only against a bean: it executes against a {@link BeanHost}'s current bean.
+	 *
+	 * @param host the host to run against
+	 * @throws MetaDataException when the host is not a {@link BeanHost}
+	 * @since 12.0
+	 */
+	public void execute(@Nonnull StatementHost host) {
+		if (host instanceof BeanHost beanHost) {
+			execute(beanHost.getBean());
+		}
+		else {
+			throw new MetaDataException(getClass().getSimpleName() + " runs only in a behaviour, against a bean");
+		}
+	}
 }
