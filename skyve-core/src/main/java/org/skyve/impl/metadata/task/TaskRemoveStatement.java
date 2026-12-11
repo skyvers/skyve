@@ -4,7 +4,6 @@ import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.util.XMLMetaData;
 
 import jakarta.annotation.Nonnull;
-import jakarta.annotation.Nullable;
 import jakarta.xml.bind.annotation.XmlAttribute;
 import jakarta.xml.bind.annotation.XmlRootElement;
 import jakarta.xml.bind.annotation.XmlType;
@@ -25,8 +24,9 @@ public class TaskRemoveStatement extends TaskStatement {
 	private String binding;
 
 	/**
-	 * The {@code row} attribute: an expression giving the bizId of the row, or {@code null} for the grid's selected
-	 * row.
+	 * The {@code row} attribute, required: an expression giving the bizId of the row. The engine removes a grid's row
+	 * only with both a binding and a row (its other form, the row zoomed into, has neither, which a task cannot write
+	 * as {@code binding} is required).
 	 */
 	private String row;
 
@@ -52,19 +52,19 @@ public class TaskRemoveStatement extends TaskStatement {
 	/**
 	 * Returns the {@code row} attribute.
 	 *
-	 * @return an expression giving the bizId of the row, or {@code null} for the grid's selected row
+	 * @return an expression giving the bizId of the row
 	 */
-	public @Nullable String getRow() {
+	public @Nonnull String getRow() {
 		return row;
 	}
 
 	/**
 	 * Sets the {@code row} attribute, trimmed, a blank value becoming {@code null}.
 	 *
-	 * @param row an expression giving the bizId of the row, or {@code null} for the grid's selected row
+	 * @param row an expression giving the bizId of the row
 	 */
-	@XmlAttribute
-	public void setRow(@Nullable String row) {
+	@XmlAttribute(required = true)
+	public void setRow(@Nonnull String row) {
 		this.row = UtilImpl.processStringValue(row);
 	}
 

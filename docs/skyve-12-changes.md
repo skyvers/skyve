@@ -1910,8 +1910,10 @@ delete from ADM_SecurityGroupRole where roleName = 'admin.ConversationEngine';
 `http://www.skyve.org/xml/task` with the schema `schemas/task.xsd`. A customer overrides a module's task, or adds one,
 in `customers/<customer>/modules/<module>/tasks/`; the override or addition is that customer's alone. The task's
 `name` must be its file's name, or the task fails to load with "Task is defined with file name of ... but the name
-attribute is ...". The repository loads, caches, reloads (in dev mode) and evicts tasks as it does metadata actions,
-with the module. The new repository methods are `ProvidedRepository.getTaskNames` and `getTask`,
+attribute is ...". A required attribute cannot be blank (`binding=""` or `binding=" "` fails as a missing one does), a
+`remove` needs both `binding` and `row`, and a task file that is not valid against the schema fails to load with every
+problem listed by line and column. The repository loads, caches, reloads (in dev mode) and evicts tasks as it does
+metadata actions, with the module. The new repository methods are `ProvidedRepository.getTaskNames` and `getTask`,
 `OnDemandRepository.loadTask` and `taskLastModifiedMillis`, and `MutableRepository.putTask`. The kitchen-sink module's
 `tasks/` folder holds examples that between them use every statement.
 

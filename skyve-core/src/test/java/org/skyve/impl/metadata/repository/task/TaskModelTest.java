@@ -311,8 +311,45 @@ class TaskModelTest {
 
 	@Test
 	void aTaskThatIsNotValidFailsToUnmarshal() {
-		assertThrows(MetaDataException.class,
-						() -> XMLMetaData.unmarshalTaskString("<task xmlns='http://www.skyve.org/xml/task' name='T'/>"));
+		assertAll(() -> assertThrows(MetaDataException.class,
+										() -> XMLMetaData.unmarshalTaskString("<task xmlns='http://www.skyve.org/xml/task' name='T'/>")),
+					() -> assertThrows(MetaDataException.class, () -> XMLMetaData.unmarshalTaskString("<task")));
+	}
+
+	@Test
+	void aBlankRequiredAttributeFailsWithEveryProblemNamed() {
+		String xml = """
+				<task xmlns="http://www.skyve.org/xml/task" name="Blank" effect="updates">
+					<description>Blank attributes.</description>
+					<steps>
+						<set binding="" expression="x"/>
+						<get binding="  " variable="v"/>
+					</steps>
+				</task>
+				""";
+
+		MetaDataException e = assertThrows(MetaDataException.class, () -> XMLMetaData.unmarshalTaskString(xml));
+
+		String message = e.getMessage();
+		assertAll(() -> assertTrue(message.contains("line 4, column "), message),
+					() -> assertTrue(message.contains("The value '' of attribute 'binding' on element 'set' is not valid"), message),
+					() -> assertTrue(message.contains("line 5, column "), message),
+					() -> assertTrue(message.contains("The value '  ' of attribute 'binding' on element 'get' is not valid"), message));
+	}
+
+	@Test
+	void aRemoveWithoutARowIsRefusedByTheSchema() {
+		String xml = """
+				<task xmlns="http://www.skyve.org/xml/task" name="Remove" effect="updates">
+					<description>Removes.</description>
+					<steps><remove binding="rows"/></steps>
+				</task>
+				""";
+
+		MetaDataException e = assertThrows(MetaDataException.class, () -> XMLMetaData.unmarshalTaskString(xml));
+
+		String message = e.getMessage();
+		assertTrue(message.contains("Attribute 'row' must appear on element 'remove'"), message);
 	}
 
 	@Test

@@ -82,7 +82,7 @@
     </xs:sequence>
     <xs:attribute name="confirm" type="tns:confirm"/>
     <xs:attribute name="effect" type="tns:effect" use="required"/>
-    <xs:attribute name="name" type="xs:string" use="required"/>
+    <xs:attribute name="name" type="tns:nonBlank" use="required"/>
     <xs:attribute name="surface" type="tns:surface"/>
   </xs:complexType>
 
@@ -98,7 +98,7 @@
     <xs:attribute name="label" type="xs:string"/>
     <xs:attribute name="max" type="xs:int"/>
     <xs:attribute name="module" type="xs:string"/>
-    <xs:attribute name="name" type="xs:string" use="required"/>
+    <xs:attribute name="name" type="tns:nonBlank" use="required"/>
     <xs:attribute name="required" type="xs:boolean"/>
     <xs:attribute name="type" type="tns:inputType"/>
   </xs:complexType>
@@ -110,13 +110,13 @@
     <xs:attribute name="help" type="xs:string"/>
     <xs:attribute name="label" type="xs:string"/>
     <xs:attribute name="module" type="xs:string"/>
-    <xs:attribute name="name" type="xs:string" use="required"/>
+    <xs:attribute name="name" type="tns:nonBlank" use="required"/>
     <xs:attribute name="type" type="tns:inputType"/>
   </xs:complexType>
 
   <xs:complexType name="role">
     <xs:sequence/>
-    <xs:attribute name="name" type="xs:string" use="required"/>
+    <xs:attribute name="name" type="tns:nonBlank" use="required"/>
   </xs:complexType>
 
   <xs:complexType name="statements">
@@ -147,20 +147,20 @@
 
   <xs:complexType name="new">
     <xs:sequence/>
-    <xs:attribute name="document" type="xs:string" use="required"/>
+    <xs:attribute name="document" type="tns:nonBlank" use="required"/>
     <xs:attribute name="module" type="xs:string"/>
   </xs:complexType>
 
   <xs:complexType name="open">
     <xs:sequence/>
-    <xs:attribute name="document" type="xs:string" use="required"/>
+    <xs:attribute name="document" type="tns:nonBlank" use="required"/>
     <xs:attribute name="module" type="xs:string"/>
-    <xs:attribute name="bizId" type="xs:string" use="required"/>
+    <xs:attribute name="bizId" type="tns:nonBlank" use="required"/>
   </xs:complexType>
 
   <xs:complexType name="zoomIn">
     <xs:sequence/>
-    <xs:attribute name="binding" type="xs:string" use="required"/>
+    <xs:attribute name="binding" type="tns:nonBlank" use="required"/>
     <xs:attribute name="row" type="xs:string"/>
   </xs:complexType>
 
@@ -189,34 +189,34 @@
 
   <xs:complexType name="add">
     <xs:sequence/>
-    <xs:attribute name="binding" type="xs:string" use="required"/>
+    <xs:attribute name="binding" type="tns:nonBlank" use="required"/>
     <xs:attribute name="variable" type="xs:string"/>
   </xs:complexType>
 
   <xs:complexType name="remove">
     <xs:sequence/>
-    <xs:attribute name="binding" type="xs:string" use="required"/>
-    <xs:attribute name="row" type="xs:string"/>
+    <xs:attribute name="binding" type="tns:nonBlank" use="required"/>
+    <xs:attribute name="row" type="tns:nonBlank" use="required"/>
   </xs:complexType>
 
   <xs:complexType name="select">
     <xs:sequence/>
-    <xs:attribute name="binding" type="xs:string" use="required"/>
+    <xs:attribute name="binding" type="tns:nonBlank" use="required"/>
     <xs:attribute name="row" type="xs:string"/>
   </xs:complexType>
 
   <xs:complexType name="set">
     <xs:sequence/>
-    <xs:attribute name="binding" type="xs:string" use="required"/>
-    <xs:attribute name="expression" type="xs:string" use="required"/>
+    <xs:attribute name="binding" type="tns:nonBlank" use="required"/>
+    <xs:attribute name="expression" type="tns:nonBlank" use="required"/>
     <xs:attribute name="grid" type="xs:string"/>
     <xs:attribute name="row" type="xs:string"/>
   </xs:complexType>
 
   <xs:complexType name="get">
     <xs:sequence/>
-    <xs:attribute name="binding" type="xs:string" use="required"/>
-    <xs:attribute name="variable" type="xs:string" use="required"/>
+    <xs:attribute name="binding" type="tns:nonBlank" use="required"/>
+    <xs:attribute name="variable" type="tns:nonBlank" use="required"/>
   </xs:complexType>
 
   <xs:complexType name="find">
@@ -228,19 +228,19 @@
     <xs:attribute name="module" type="xs:string"/>
     <xs:attribute name="query" type="xs:string"/>
     <xs:attribute name="search" type="xs:string"/>
-    <xs:attribute name="variable" type="xs:string" use="required"/>
+    <xs:attribute name="variable" type="tns:nonBlank" use="required"/>
   </xs:complexType>
 
   <xs:complexType name="where">
     <xs:sequence/>
-    <xs:attribute name="column" type="xs:string" use="required"/>
+    <xs:attribute name="column" type="tns:nonBlank" use="required"/>
     <xs:attribute name="expression" type="xs:string"/>
     <xs:attribute name="op" type="tns:whereOperator" use="required"/>
   </xs:complexType>
 
   <xs:complexType name="action">
     <xs:sequence/>
-    <xs:attribute name="name" type="xs:string" use="required"/>
+    <xs:attribute name="name" type="tns:nonBlank" use="required"/>
     <xs:attribute name="confirmed" type="xs:boolean"/>
   </xs:complexType>
 
@@ -249,7 +249,7 @@
       <xs:element name="then" type="tns:statements" form="qualified"/>
       <xs:element name="else" type="tns:statements" form="qualified" minOccurs="0"/>
     </xs:sequence>
-    <xs:attribute name="condition" type="xs:string" use="required"/>
+    <xs:attribute name="condition" type="tns:nonBlank" use="required"/>
   </xs:complexType>
 
   <xs:complexType name="forEach">
@@ -288,29 +288,29 @@
       <xs:element name="with" type="tns:with" form="qualified" minOccurs="0" maxOccurs="unbounded"/>
       <xs:element name="result" type="tns:result" form="qualified" minOccurs="0" maxOccurs="unbounded"/>
     </xs:sequence>
-    <xs:attribute name="task" type="xs:string" use="required"/>
+    <xs:attribute name="task" type="tns:nonBlank" use="required"/>
   </xs:complexType>
 
   <xs:complexType name="with">
     <xs:sequence/>
-    <xs:attribute name="expression" type="xs:string" use="required"/>
-    <xs:attribute name="input" type="xs:string" use="required"/>
+    <xs:attribute name="expression" type="tns:nonBlank" use="required"/>
+    <xs:attribute name="input" type="tns:nonBlank" use="required"/>
   </xs:complexType>
 
   <xs:complexType name="result">
     <xs:sequence/>
-    <xs:attribute name="output" type="xs:string" use="required"/>
-    <xs:attribute name="variable" type="xs:string" use="required"/>
+    <xs:attribute name="output" type="tns:nonBlank" use="required"/>
+    <xs:attribute name="variable" type="tns:nonBlank" use="required"/>
   </xs:complexType>
 
   <xs:complexType name="fail">
     <xs:sequence/>
-    <xs:attribute name="message" type="xs:string" use="required"/>
+    <xs:attribute name="message" type="tns:nonBlank" use="required"/>
   </xs:complexType>
 
   <xs:complexType name="java">
     <xs:sequence/>
-    <xs:attribute name="className" type="xs:string" use="required"/>
+    <xs:attribute name="className" type="tns:nonBlank" use="required"/>
   </xs:complexType>
 
   <xs:simpleType name="inputType">
@@ -367,6 +367,12 @@
   <xs:simpleType name="surface">
     <xs:restriction base="xs:string">
       <xs:enumeration value="tool"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="nonBlank">
+    <xs:restriction base="xs:string">
+      <xs:pattern value="\s*\S[\s\S]*"/>
     </xs:restriction>
   </xs:simpleType>
 </xs:schema>
