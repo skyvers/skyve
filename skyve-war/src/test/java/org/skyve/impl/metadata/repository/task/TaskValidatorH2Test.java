@@ -347,7 +347,7 @@ class TaskValidatorH2Test extends AbstractH2Test {
 									"<zoomIn binding=\"category\" />" +
 									"<add binding=\"rows\" />" +
 									"<select binding=\"rows\" />" +
-									"<remove binding=\"rows\" />" +
+									"<remove binding=\"rows\" row=\"r1\" />" +
 									"<get binding=\"name\" variable=\"v\" />" +
 									"<action name=\"MetaAllow\" />" +
 									"<zoomOut />" +

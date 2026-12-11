@@ -14,6 +14,8 @@ import java.io.Reader;
 import java.io.StringReader;
 import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -67,6 +69,7 @@ import jakarta.xml.bind.JAXBException;
 import jakarta.xml.bind.Marshaller;
 import jakarta.xml.bind.SchemaOutputResolver;
 import jakarta.xml.bind.Unmarshaller;
+import jakarta.xml.bind.ValidationEventLocator;
 
 /**
  * Marshal and unmarshal XML.
@@ -771,18 +774,18 @@ public class XMLMetaData {
 	 *
 	 * @param file	the file's path; never {@code null}
 	 * @return	the task; never {@code null}
-	 * @throws MetaDataException	if the file cannot be read, or is not valid against {@code task.xsd}
+	 * @throws MetaDataException	if the file cannot be read, or is not valid against {@code task.xsd}; the message
+	 * 								lists every problem with its line and column
 	 */
 	public static @Nonnull TaskMetaData unmarshalTaskFile(@Nonnull String file) {
 		// NB Cannot use FileReader in here as it doesn't work with UTF-8 properly on linux.
 		File f = new File(file);
+		List<String> problems = new ArrayList<>();
 		try (FileInputStream fis = new FileInputStream(f)) {
 			try (BufferedInputStream bis = new BufferedInputStream(fis)) {
 				try (InputStreamReader isr = new InputStreamReader(bis, StandardCharsets.UTF_8)) {
 					try (BufferedReader br = new BufferedReader(isr)) {
-						Unmarshaller unmarshaller = TASK_CONTEXT.createUnmarshaller();
-						unmarshaller.setSchema(TASK_SCHEMA);
-						TaskMetaData result = (TaskMetaData) unmarshaller.unmarshal(br);
+						TaskMetaData result = unmarshalTask(br, problems);
 						result.setLastModifiedMillis(f.lastModified());
 						return result;
 					}
@@ -790,7 +793,7 @@ public class XMLMetaData {
 			}
 		}
 		catch (Exception e) {
-			throw new MetaDataException("Could not unmarshal task at " + file, e);
+			throw new MetaDataException("Could not unmarshal task at " + file + problems(problems), e);
 		}
 	}
 
@@ -799,17 +802,54 @@ public class XMLMetaData {
 	 *
 	 * @param xml	the XML; never {@code null}
 	 * @return	the task; never {@code null}
-	 * @throws MetaDataException	if the XML is not valid against {@code task.xsd}
+	 * @throws MetaDataException	if the XML is not valid against {@code task.xsd}; the message lists every problem
+	 * 								with its line and column
 	 */
 	public static @Nonnull TaskMetaData unmarshalTaskString(@Nonnull String xml) {
+		List<String> problems = new ArrayList<>();
 		try (StringReader sr = new StringReader(xml)) {
-			Unmarshaller unmarshaller = TASK_CONTEXT.createUnmarshaller();
-			unmarshaller.setSchema(TASK_SCHEMA);
-			return (TaskMetaData) unmarshaller.unmarshal(sr);
+			return unmarshalTask(sr, problems);
 		}
 		catch (Exception e) {
-			throw new MetaDataException("Could not unmarshal task xml " + xml, e);
+			throw new MetaDataException("Could not unmarshal task xml " + xml + problems(problems), e);
 		}
+	}
+
+	/**
+	 * Unmarshals a task validated against {@code task.xsd}, going on past a schema error so that every problem is
+	 * listed, and failing when there was one. XML that is not well formed stops at its first problem.
+	 *
+	 * @param reader	the XML
+	 * @param problems	receives each problem, with its line and column
+	 * @return	the task
+	 * @throws JAXBException	if the XML cannot be read, or is not valid against {@code task.xsd}
+	 */
+	private static @Nonnull TaskMetaData unmarshalTask(@Nonnull Reader reader, @Nonnull List<String> problems) throws JAXBException {
+		Unmarshaller unmarshaller = TASK_CONTEXT.createUnmarshaller();
+		unmarshaller.setSchema(TASK_SCHEMA);
+		unmarshaller.setEventHandler(event -> {
+			ValidationEventLocator locator = event.getLocator();
+			problems.add((locator == null) ?
+							event.getMessage() :
+							"line " + locator.getLineNumber() + ", column " + locator.getColumnNumber() + ": " + event.getMessage());
+			// JAXB reports a schema error as fatal; go on so every problem is listed, as one is enough to fail
+			return true;
+		});
+		TaskMetaData result = (TaskMetaData) unmarshaller.unmarshal(reader);
+		if (! problems.isEmpty()) {
+			throw new JAXBException("The task is not valid against task.xsd");
+		}
+		return result;
+	}
+
+	/**
+	 * Lists a task's schema problems for a failure's message.
+	 *
+	 * @param problems	the problems; may be empty
+	 * @return	{@code ": "} and the problems, separated by {@code "; "}, or an empty string for none
+	 */
+	private static @Nonnull String problems(@Nonnull List<String> problems) {
+		return problems.isEmpty() ? "" : ": " + String.join("; ", problems);
 	}
 
 	public static @Nonnull String marshalView(@Nonnull ViewMetaData view, boolean customerOverridden, boolean uxuiOverridden) {
@@ -1803,5 +1843,38 @@ public class XMLMetaData {
 		        return result;
 			}
 		});
+		Path task = Path.of("task.xsd");
+		Files.writeString(task, refuseBlankRequiredTaskAttributes(Files.readString(task, StandardCharsets.UTF_8)), StandardCharsets.UTF_8);
+	}
+
+	/**
+	 * The name of task.xsd's simple type for a required attribute: a string with a character that is not white space.
+	 */
+	static final String NON_BLANK_TYPE = "nonBlank";
+
+	/**
+	 * Makes every required string attribute of a generated {@code task.xsd} refuse a blank value, which JAXB's schema
+	 * generator cannot say: each becomes of type {@value #NON_BLANK_TYPE}, which the schema gains. So
+	 * {@code binding=""} fails at load, as a missing {@code binding} does, rather than reaching the validator or the
+	 * runner as {@code null}.
+	 *
+	 * @param xsd	the generated {@code task.xsd}
+	 * @return	the schema with the required string attributes non-blank
+	 * @throws IllegalStateException	if the schema has no required string attribute or no end, so it is not task.xsd
+	 * 									as generated
+	 */
+	static @Nonnull String refuseBlankRequiredTaskAttributes(@Nonnull String xsd) {
+		String required = "type=\"xs:string\" use=\"required\"";
+		int end = xsd.lastIndexOf("</xs:schema>");
+		if ((! xsd.contains(required)) || (end < 0)) {
+			throw new IllegalStateException("task.xsd is not as JAXB generates it: no required string attribute, or no end");
+		}
+		return xsd.substring(0, end).replace(required, "type=\"tns:" + NON_BLANK_TYPE + "\" use=\"required\"") +
+				"\n  <xs:simpleType name=\"" + NON_BLANK_TYPE + "\">\n" +
+				"    <xs:restriction base=\"xs:string\">\n" +
+				"      <xs:pattern value=\"\\s*\\S[\\s\\S]*\"/>\n" +
+				"    </xs:restriction>\n" +
+				"  </xs:simpleType>\n" +
+				xsd.substring(end);
 	}
 }
