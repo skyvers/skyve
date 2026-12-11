@@ -44,6 +44,7 @@ import org.skyve.metadata.view.View;
 import org.skyve.metadata.view.View.ViewType;
 
 import jakarta.annotation.Nonnull;
+import jakarta.annotation.Nullable;
 import util.AbstractH2Test;
 
 /**
@@ -263,7 +264,7 @@ class MetadataExpressionWarningsTreeH2Test extends AbstractH2Test {
 										@Nonnull String body,
 										@Nonnull Document document,
 										@Nonnull Map<String, GateType> names,
-										GateType target) {
+										@Nullable GateType target) {
 		List<GateContext> contexts = checked.get(body);
 		assertEquals(1, contexts.size(), body + " checked once");
 		GateContext context = contexts.get(0);

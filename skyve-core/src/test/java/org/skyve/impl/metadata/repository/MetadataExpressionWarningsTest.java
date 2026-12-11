@@ -26,6 +26,7 @@ import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.model.document.Document;
 
 import jakarta.annotation.Nonnull;
+import jakarta.annotation.Nullable;
 
 /**
  * The EL gate's metadata warnings, with a gate the test gives the answers of: which expressions are checked, in what
@@ -87,7 +88,7 @@ class MetadataExpressionWarningsTest {
 	 * @param message its message
 	 * @return the problem
 	 */
-	private static @Nonnull GateProblem problem(int offset, int length, @Nonnull String rule, String replacement, @Nonnull String message) {
+	private static @Nonnull GateProblem problem(int offset, int length, @Nonnull String rule, @Nullable String replacement, @Nonnull String message) {
 		return new GateProblem(offset, length, 1, offset + 1, rule, "found", "expected", replacement, message);
 	}
 
