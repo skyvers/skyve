@@ -151,7 +151,7 @@ public final class DefaultTaskRunner implements TaskRunner {
 		long started = System.currentTimeMillis();
 		TaskCaller caller = new TaskCaller(principal.withTaskRun(taskRun(run, key)), TaskCaller.Budget.current(), started);
 		TaskInterpreter interpreter = new TaskInterpreter(caller);
-		Frame frame = new Frame(entry, 0, "", variables);
+		Frame frame = new Frame(entry, 0, "", variables, Set.of());
 		AgentAnswer result;
 		String outcome = "failed";
 		try {

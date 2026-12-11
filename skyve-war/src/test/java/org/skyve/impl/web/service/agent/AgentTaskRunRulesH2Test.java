@@ -25,6 +25,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -255,8 +256,9 @@ class AgentTaskRunRulesH2Test extends AbstractSkyveTest {
 
 	/**
 	 * A task file the repository cannot read breaks nothing else: {@code searchTasks} lists the module's other tasks
-	 * and the bad one marked invalid, {@code describeTask} gives its load error (without the file's directories) as a
-	 * problem, a run refuses it {@code taskInvalid}, and so does a run of a task that calls it.
+	 * and the bad one marked invalid, {@code describeTask} gives a problem saying only that its file cannot be read (the
+	 * repository's error goes to the log), a run refuses it {@code taskInvalid}, and so does a run of a task that calls
+	 * it.
 	 */
 	@Test
 	void anUnreadableTaskFileBreaksNothingElse() {
@@ -278,7 +280,7 @@ class AgentTaskRunRulesH2Test extends AbstractSkyveTest {
 					() -> assertEquals(Boolean.TRUE, listed.get(1).get(AgentToolNames.INVALID_KEY), listed.toString()),
 					() -> assertFalse(listed.get(0).containsKey(AgentToolNames.INVALID_KEY), listed.toString()),
 					() -> assertEquals(TaskProblem.LOAD, problem.get(CODE), problem.toString()),
-					() -> assertEquals("Could not unmarshal task at Broken.xml: line 3, column 7: not valid", message),
+					() -> assertEquals(UnreadableTask.LOAD_PROBLEM, message, "what the repository said goes to the log only"),
 					() -> assertEquals(TaskProblem.LOAD, codes(list(refused, DefaultTaskRunner.PROBLEMS_KEY)).get(0), refused.toString()),
 					() -> assertFalse(list(called, DefaultTaskRunner.PROBLEMS_KEY).isEmpty(), called.toString()));
 	}
@@ -507,7 +509,7 @@ class AgentTaskRunRulesH2Test extends AbstractSkyveTest {
 		UtilImpl.AGENT_TASK_MAX_STEPS = 2 * rows;
 		AgentService original = EXT.getAgentService();
 		AgentService spied = spy(original);
-		doAnswer(invocation -> withoutTotals(invocation.callRealMethod(), AgentToolNames.ROWS.equals(invocation.getArgument(1))))
+		doAnswer(invocation -> retotalled(invocation.callRealMethod(), AgentToolNames.ROWS.equals(invocation.getArgument(1)), null))
 			.when(spied).call(any(), any(), any());
 		AgentServiceStaticSingleton.set(spied);
 		AgentAnswer untotalled;
@@ -525,6 +527,164 @@ class AgentTaskRunRulesH2Test extends AbstractSkyveTest {
 		assertAll(() -> assertNull(untotalled.code(), untotalled::message),
 					() -> assertTrue(untotalledLimit.message().contains("has more than " + (rows - 5) + " items"), untotalledLimit.message()),
 					() -> assertTrue(totalledLimit.message().contains("has " + rows + " items"), totalledLimit.message()));
+	}
+
+	/**
+	 * A grid page with no rows ends the snapshot, whatever total the grid says: a grid of three rows that says it has a
+	 * million is read in two pages, and the loop runs over its three rows.
+	 */
+	@Test
+	void anEmptyGridPageEndsTheSnapshot() {
+		AgentGridFixture fixture = AgentGridFixture.newInstance();
+		fixture.setName("Overstated rows");
+		for (int i = 0; i < 3; i++) {
+			AgentGridFixtureRow row = AgentGridFixtureRow.newInstance();
+			row.setName("Row " + i);
+			fixture.addRowsElement(row);
+		}
+		String fixtureId = AgentFixtures.commit(fixture).getBizId();
+		tasks.put("Overstated", task("Overstated", "reads", null, """
+				<description>Reads each row of a grid fixture.</description>
+				<inputs><input name="fixture" type="text" /></inputs>
+				<steps>
+					<open document="AgentGridFixture" bizId="{el:fixture}" />
+					<forEach binding="rows" var="row"><get binding="name" variable="last" /></forEach>
+					<cancel />
+				</steps>
+				"""));
+		AgentService original = EXT.getAgentService();
+		AgentService spied = spy(original);
+		AtomicInteger pages = new AtomicInteger();
+		doAnswer(invocation -> {
+			boolean rows = AgentToolNames.ROWS.equals(invocation.getArgument(1));
+			if (rows) {
+				pages.incrementAndGet();
+			}
+			return retotalled(invocation.callRealMethod(), rows, Integer.valueOf(1_000_000));
+		}).when(spied).call(any(), any(), any());
+		AgentServiceStaticSingleton.set(spied);
+		AgentAnswer answer;
+		try {
+			answer = run("Overstated", Map.of("fixture", fixtureId));
+		}
+		finally {
+			AgentServiceStaticSingleton.set(original);
+		}
+
+		assertAll(() -> assertNull(answer.code(), answer::message),
+					() -> assertEquals(2, pages.get(), "a full page, then an empty one"));
+	}
+
+	/**
+	 * A called task's {@code onFailure} sees no record of its caller's: an {@code ok} there, after the callee closed its
+	 * own record, fails as a cleanup failure and saves nothing of the caller's.
+	 */
+	@Test
+	void aCalleesOnFailureCannotSaveItsCallersRecord() {
+		tasks.put("CalleeOkCleanup", task("CalleeOkCleanup", "updates", null, """
+				<description>Saves a claim, then fails, then OKs on failure.</description>
+				<steps>
+					<new document="AgentFixture" />
+					<set binding="reference" expression="ruleQ1Callee" />
+					<ok />
+					<fail message="ruleQ1" />
+				</steps>
+				<onFailure><ok /></onFailure>
+				"""));
+		tasks.put("CallerHalf", task("CallerHalf", "updates", null, """
+				<description>Starts a claim, calls CalleeOkCleanup, then finishes its claim.</description>
+				<steps>
+					<new document="AgentFixture" />
+					<set binding="reference" expression="ruleQ1CallerHalf" />
+					<call task="CalleeOkCleanup" />
+					<set binding="reference" expression="ruleQ1CallerDone" />
+					<ok />
+				</steps>
+				"""));
+
+		Map<String, Object> failed = assertRefused(run("CallerHalf", Map.of()), TASK_FAILED);
+
+		assertAll(() -> assertEquals(1, claims("ruleQ1Callee").size(), "the callee's own claim is saved"),
+					() -> assertEquals(0, claims("ruleQ1CallerHalf").size(), "the caller's claim is not the callee's to save"),
+					() -> assertTrue(failed.containsKey(DefaultTaskRunner.CLEANUP_KEY), failed.toString()),
+					() -> assertEquals(0, openConversations(client.principal().key()), "nothing is left open"));
+	}
+
+	/**
+	 * A called task's {@code onFailure} {@code cancel}, with none of its own records open, does nothing, so its caller's
+	 * record stays for the caller's own {@code onFailure} to save.
+	 */
+	@Test
+	void aCalleesOnFailureCancelLeavesItsCallersRecord() {
+		tasks.put("CalleeCancelCleanup", task("CalleeCancelCleanup", "creates", null, """
+				<description>Saves a claim, then fails, then cancels on failure.</description>
+				<steps>
+					<new document="AgentFixture" />
+					<set binding="reference" expression="ruleQ2Callee" />
+					<ok />
+					<fail message="ruleQ2" />
+				</steps>
+				<onFailure><cancel /></onFailure>
+				"""));
+		tasks.put("CallerDraft", task("CallerDraft", "creates", null, """
+				<description>Starts a claim, calls CalleeCancelCleanup; on failure saves its own claim as a draft.</description>
+				<steps>
+					<new document="AgentFixture" />
+					<set binding="reference" expression="ruleQ2CallerDraft" />
+					<call task="CalleeCancelCleanup" />
+					<ok />
+				</steps>
+				<onFailure><ok /></onFailure>
+				"""));
+
+		Map<String, Object> failed = assertRefused(run("CallerDraft", Map.of()), TASK_FAILED);
+
+		assertAll(() -> assertEquals(1, claims("ruleQ2CallerDraft").size(), "the caller's onFailure saves its draft"),
+					() -> assertFalse(failed.containsKey(DefaultTaskRunner.CLEANUP_KEY), failed.toString()));
+	}
+
+	/**
+	 * Three levels: the innermost task's {@code onFailure} {@code cancel} does not end the middle task's record, and the
+	 * middle task's {@code onFailure} {@code ok} saves its own record, not the outer task's.
+	 */
+	@Test
+	void eachLevelsOnFailureActsOnItsOwnRecords() {
+		tasks.put("Inner", task("Inner", "creates", null, """
+				<description>Saves a claim, then fails, then cancels on failure.</description>
+				<steps>
+					<new document="AgentFixture" />
+					<set binding="reference" expression="ruleInner" />
+					<ok />
+					<fail message="ruleThree" />
+				</steps>
+				<onFailure><cancel /></onFailure>
+				"""));
+		tasks.put("Middle", task("Middle", "creates", null, """
+				<description>Starts a claim, calls Inner, saves its claim; on failure saves it as a draft.</description>
+				<steps>
+					<new document="AgentFixture" />
+					<set binding="reference" expression="ruleMiddle" />
+					<call task="Inner" />
+					<ok />
+				</steps>
+				<onFailure><ok /></onFailure>
+				"""));
+		tasks.put("Outer", task("Outer", "creates", null, """
+				<description>Starts a claim, calls Middle, saves its claim.</description>
+				<steps>
+					<new document="AgentFixture" />
+					<set binding="reference" expression="ruleOuter" />
+					<call task="Middle" />
+					<ok />
+				</steps>
+				"""));
+
+		Map<String, Object> failed = assertRefused(run("Outer", Map.of()), TASK_FAILED);
+
+		assertAll(() -> assertEquals(1, claims("ruleInner").size(), "the inner claim is saved by its own ok"),
+					() -> assertEquals(1, claims("ruleMiddle").size(), "the middle claim is saved by its own onFailure"),
+					() -> assertEquals(0, claims("ruleOuter").size(), "the outer claim is not the middle task's to save"),
+					() -> assertFalse(failed.containsKey(DefaultTaskRunner.CLEANUP_KEY), failed.toString()));
 	}
 
 	/**
@@ -628,17 +788,26 @@ class AgentTaskRunRulesH2Test extends AbstractSkyveTest {
 	}
 
 	/**
-	 * Returns an answer without the {@code total} of its grids, when asked.
+	 * Returns an answer whose grids say another {@code total}, or none, when asked.
+	 *
+	 * @param answer the real answer
+	 * @param change whether to change it
+	 * @param total the total its grids say, or {@code null} for none
 	 */
 	@SuppressWarnings("unchecked")
-	private static Object withoutTotals(Object answer, boolean strip) {
-		if (strip && (answer instanceof AgentAnswer agentAnswer) && (agentAnswer.result() != null)) {
+	private static Object retotalled(Object answer, boolean change, Integer total) {
+		if (change && (answer instanceof AgentAnswer agentAnswer) && (agentAnswer.result() != null)) {
 			Map<String, Object> result = new LinkedHashMap<>(agentAnswer.result());
 			if (result.get(AgentToolNames.GRIDS_KEY) instanceof List<?> grids) {
 				List<Object> copies = new ArrayList<>();
 				for (Object grid : grids) {
 					Map<String, Object> copy = new LinkedHashMap<>((Map<String, Object>) grid);
-					copy.remove(AgentToolNames.TOTAL_KEY);
+					if (total == null) {
+						copy.remove(AgentToolNames.TOTAL_KEY);
+					}
+					else {
+						copy.put(AgentToolNames.TOTAL_KEY, total);
+					}
 					copies.add(copy);
 				}
 				result.put(AgentToolNames.GRIDS_KEY, copies);

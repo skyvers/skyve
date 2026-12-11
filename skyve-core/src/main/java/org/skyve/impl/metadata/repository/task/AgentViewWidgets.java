@@ -84,6 +84,8 @@ public final class AgentViewWidgets extends NoOpViewVisitor {
 	 * upload, BizPort export or import, report, print) and a built-in action ({@code PolicyGate.refuseUnrunnable}).
 	 */
 	private final @Nonnull Map<String, List<String>> unsupportedActions = new HashMap<>();
+	/** The handler actions the engine refuses as unsupported that each grid's selected handlers run, by its name. */
+	private final @Nonnull Map<String, List<String>> selectedUnsupportedActions = new HashMap<>();
 	/** The bindings of the view's inline data grids. */
 	private final @Nonnull Set<String> inlineGrids = new HashSet<>();
 	/** The view's list grids, by their source (query or model name). */
@@ -154,25 +156,43 @@ public final class AgentViewWidgets extends NoOpViewVisitor {
 	 * 			widget has none or the view has no such widget
 	 */
 	@Nonnull List<String> serverActions(@Nonnull String binding, boolean select) {
-		List<String> result = serverActions.getOrDefault(binding, List.of());
-		List<String> selected = select ? selectedServerActions.get(binding) : null;
-		if (selected != null) {
-			result = new ArrayList<>(result);
-			result.addAll(selected);
-		}
-		return result;
+		return withSelected(serverActions, selectedServerActions, binding, select);
 	}
 
 	/**
-	 * Returns the handler actions of a widget that the engine refuses as unsupported, each as a problem names it.
+	 * Returns the handler actions of a widget that the engine refuses as unsupported, each as a problem names it: a
+	 * grid's selected handlers' only for a {@code select}, as the engine runs them for nothing else.
 	 *
 	 * @param binding the widget's binding, or a list grid's query or model name; never {@code null}
-	 * @return the actions, such as {@code Download (a download action)}, in the view's order; never {@code null}, empty
-	 * 			when the widget has none
+	 * @param select {@code true} for a {@code select}, to include the grid's selected handlers'
+	 * @return the actions, such as {@code Download (a download action)}, in the view's order, the selected handlers'
+	 * 			last; never {@code null}, empty when the widget has none
 	 */
-	@Nonnull List<String> unsupportedActions(@Nonnull String binding) {
-		List<String> result = unsupportedActions.get(binding);
-		return (result == null) ? List.of() : result;
+	@Nonnull List<String> unsupportedActions(@Nonnull String binding, boolean select) {
+		return withSelected(unsupportedActions, selectedUnsupportedActions, binding, select);
+	}
+
+	/**
+	 * Returns a widget's entries of a map by source, then, for a {@code select}, its entries of the matching map of
+	 * selected handlers.
+	 *
+	 * @param all the entries of every handler but the selected ones, by source; never {@code null}
+	 * @param selected the entries of the selected handlers, by source; never {@code null}
+	 * @param binding the widget's binding, or a list grid's query or model name; never {@code null}
+	 * @param select {@code true} for a {@code select}
+	 * @return the entries; never {@code null}
+	 */
+	private static @Nonnull List<String> withSelected(@Nonnull Map<String, List<String>> all,
+														@Nonnull Map<String, List<String>> selected,
+														@Nonnull String binding,
+														boolean select) {
+		List<String> result = all.getOrDefault(binding, List.of());
+		List<String> selectedEntries = select ? selected.get(binding) : null;
+		if (selectedEntries != null) {
+			result = new ArrayList<>(result);
+			result.addAll(selectedEntries);
+		}
+		return result;
 	}
 
 	/**
@@ -614,10 +634,12 @@ public final class AgentViewWidgets extends NoOpViewVisitor {
 				String className = action.getResourceName();
 				if (kind != null) {
 					String article = (kind.charAt(0) == 'u') ? " (an " : " (a ";
-					unsupportedActions.computeIfAbsent(name, k -> new ArrayList<>()).add(actionName + article + kind + " action)");
+					(selecting ? selectedUnsupportedActions : unsupportedActions).computeIfAbsent(name, k -> new ArrayList<>())
+																						.add(actionName + article + kind + " action)");
 				}
 				else if (className == null) {
-					unsupportedActions.computeIfAbsent(name, k -> new ArrayList<>()).add(actionName + " (a built-in action)");
+					(selecting ? selectedUnsupportedActions : unsupportedActions).computeIfAbsent(name, k -> new ArrayList<>())
+																						.add(actionName + " (a built-in action)");
 				}
 				else {
 					(selecting ? selectedServerActions : serverActions).computeIfAbsent(name, k -> new ArrayList<>()).add(className);

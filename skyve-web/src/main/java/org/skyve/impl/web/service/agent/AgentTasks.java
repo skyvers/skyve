@@ -198,7 +198,7 @@ final class AgentTasks {
 
 	/**
 	 * Finds a task's problems, the one check before a run, a {@code call} and in {@code describeTask}: a task whose file
-	 * cannot be read has its load error ({@value TaskProblem#LOAD}); else the validator's problems; else, for a task
+	 * cannot be read has a {@value TaskProblem#LOAD} problem saying only that (the log has why); else the validator's problems; else, for a task
 	 * with steps, the problems of its scan with the policies of Java actions read ({@code TaskValidator.scan(..., true)}),
 	 * which the validator does not read: an effect beyond the declared one, and an effect of deletes or more in a task
 	 * not confirmed {@code human} (a hold always raises the effect so far: a human action's to external); so that a task
@@ -212,8 +212,8 @@ final class AgentTasks {
 	 */
 	static @Nonnull Checked check(@Nonnull Customer customer, @Nonnull TaskEntry entry) {
 		TaskMetaData task = entry.task();
-		if (task instanceof UnreadableTask unreadable) {
-			return new Checked(List.of(new TaskProblem(TASK, TaskProblem.LOAD, unreadable.getLoadError())), null);
+		if (task instanceof UnreadableTask) {
+			return new Checked(List.of(new TaskProblem(TASK, TaskProblem.LOAD, UnreadableTask.LOAD_PROBLEM)), null);
 		}
 		Module module = customer.getModule(entry.module());
 		List<TaskProblem> problems = TaskValidator.validate(customer, module, task, entry.store());

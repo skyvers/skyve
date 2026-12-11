@@ -68,11 +68,13 @@ import jakarta.annotation.Nullable;
  *
  * <p>State: the conversations the run's statements work on, as a stack of keys (the current one on top: the last
  * opened, or the one a list grid's zoom or add moved to; one that ended is popped), each followed by its latest
- * {@code c} and observation in the caller; the task levels ({@link Frame}), each with its inputs and variables; and
- * the problems of each task called, found once a run. A {@code call} runs its task in a new frame, starting with no
- * record of its own (the validator walks it so); when it returns, or fails, every conversation it left open is
- * cancelled ({@link TaskCaller#cancelOpenedSince}), so that its caller's record is current again. What it saved stays
- * saved. The records saved are the caller's ({@link TaskCaller#getSaved()}).
+ * {@code c} and observation in the caller; the task levels ({@link Frame}), each with its inputs and variables and
+ * the conversations open when it started (its base); and the problems of each task called, found once a run. A
+ * {@code call} runs its task in a new frame, starting with no record of its own, as the validator walks it: the
+ * current record of a frame is never one of its base, so neither the called task's steps nor its {@code onFailure}
+ * see or act on its caller's records. When it returns, or fails, every conversation it left open is cancelled
+ * ({@link TaskCaller#cancelOpenedSince}), so that its caller's record is current again. What it saved stays saved. The
+ * records saved are the caller's ({@link TaskCaller#getSaved()}).
  *
  * <p>Statements run against a {@link Host}, the task's {@link StatementHost}: {@code if}, {@code set} and
  * {@code forEach} run through {@link StatementHost#runIf}, {@link StatementHost#set} and
@@ -101,8 +103,8 @@ final class TaskInterpreter implements TaskStatementVisitor {
 	static final String JAVA = "java";
 
 	/**
-	 * A task level of the run: the task, its module, how deep it is called, where its steps' paths start, and its
-	 * inputs and variables.
+	 * A task level of the run: the task, its module, how deep it is called, where its steps' paths start, its inputs
+	 * and variables, the conversations open when it started, and whether its {@code onFailure} is running.
 	 */
 	static final class Frame {
 		/** The task. */
@@ -113,6 +115,10 @@ final class TaskInterpreter implements TaskStatementVisitor {
 		private final @Nonnull String prefix;
 		/** The task's inputs and variables by name. */
 		private final Map<String, Object> variables = new LinkedHashMap<>();
+		/** The keys of the conversations open when the task started, its caller's: never the task's current record. */
+		private final @Nonnull Set<String> base;
+		/** How many of the task's {@code onFailure}s are running: 0 or 1. */
+		private int onFailureDepth = 0;
 
 		/**
 		 * Creates a task level.
@@ -121,12 +127,15 @@ final class TaskInterpreter implements TaskStatementVisitor {
 		 * @param depth how many {@code call}s deep it is
 		 * @param prefix what its steps' paths start with; never {@code null}
 		 * @param inputs its inputs, decoded, by name; never {@code null}
+		 * @param base the keys of the conversations open when it starts, empty for the task the run was asked for;
+		 * 			never {@code null}
 		 */
-		Frame(@Nonnull TaskEntry entry, int depth, @Nonnull String prefix, @Nonnull Map<String, Object> inputs) {
+		Frame(@Nonnull TaskEntry entry, int depth, @Nonnull String prefix, @Nonnull Map<String, Object> inputs, @Nonnull Set<String> base) {
 			this.entry = entry;
 			this.depth = depth;
 			this.prefix = prefix;
 			variables.putAll(inputs);
+			this.base = base;
 		}
 
 		/**
@@ -309,8 +318,6 @@ final class TaskInterpreter implements TaskStatementVisitor {
 	private final Deque<String> conversations = new ArrayDeque<>();
 	/** The problems of each task called so far, by key: a callee is checked once a run, as it cannot change in one. */
 	private final Map<String, List<TaskProblem>> calleeProblems = new HashMap<>();
-	/** How many {@code onFailure}s are running, one inside another's call. */
-	private int onFailureDepth = 0;
 	/** The host the running statement runs against, which knows its task level. */
 	private @Nullable Host host;
 	/** The path of the step running. */
@@ -385,7 +392,7 @@ final class TaskInterpreter implements TaskStatementVisitor {
 			local.put(FAILURE_CODE, DefaultTaskRunner.TASK_EXPRESSION);
 		}
 		local.put(FAILURE_MESSAGE, failure.getMessage());
-		onFailureDepth++;
+		level.onFailureDepth++;
 		try {
 			runAll(new Host(level, null, local), onFailure.getStatements(), level.prefix + "onFailure");
 		}
@@ -393,7 +400,7 @@ final class TaskInterpreter implements TaskStatementVisitor {
 			throw new TaskFailures.CleanupFailedException(failure, e);
 		}
 		finally {
-			onFailureDepth--;
+			level.onFailureDepth--;
 		}
 	}
 
@@ -509,9 +516,10 @@ final class TaskInterpreter implements TaskStatementVisitor {
 	}
 
 	/**
-	 * Returns the key of the current conversation, popping any that ended.
+	 * Returns the key of the running task level's current conversation, popping any that ended: none when the top one
+	 * open is one of the level's base, its caller's.
 	 *
-	 * @return the key, or {@code null} if no conversation is open
+	 * @return the key, or {@code null} if the level has no conversation open
 	 */
 	private @Nullable String currentOrNull() {
 		String result = conversations.peekFirst();
@@ -519,7 +527,7 @@ final class TaskInterpreter implements TaskStatementVisitor {
 			conversations.removeFirst();
 			result = conversations.peekFirst();
 		}
-		return result;
+		return ((result == null) || frame().base.contains(result)) ? null : result;
 	}
 
 	/**
@@ -672,7 +680,7 @@ final class TaskInterpreter implements TaskStatementVisitor {
 	 */
 	@Override
 	public void visit(@Nonnull TaskCancelStatement step) {
-		if ((onFailureDepth > 0) && (currentOrNull() == null)) {
+		if ((frame().onFailureDepth > 0) && (currentOrNull() == null)) {
 			return;
 		}
 		converse(AgentToolNames.CANCEL, onCurrent());
@@ -1098,7 +1106,8 @@ final class TaskInterpreter implements TaskStatementVisitor {
 			offset += AgentToolNames.MAX_ROWS_LIMIT;
 			if ((page != null) && (page.get(AgentToolNames.TOTAL_KEY) instanceof Number number)) {
 				total = Integer.valueOf(number.intValue());
-				more = offset < number.intValue();
+				// an empty page ends the grid, whatever its total says
+				more = (! pageIds.isEmpty()) && (offset < number.intValue());
 			}
 			else {
 				more = pageIds.size() == AgentToolNames.MAX_ROWS_LIMIT;
@@ -1142,9 +1151,9 @@ final class TaskInterpreter implements TaskStatementVisitor {
 		catch (AgentRefusal e) {
 			throw new StepFailedException(e.getCode(), e.getMessage(), e.getDetail(), path, statement);
 		}
-		Frame called = new Frame(callee, depth, path + ".call(" + key + ").", inputs);
 		Host callerHost = host();
 		Set<String> before = caller.openKeys();
+		Frame called = new Frame(callee, depth, path + ".call(" + key + ").", inputs, before);
 		try {
 			run(called);
 		}

@@ -1542,12 +1542,13 @@ flowchart LR
   the hold or question inside and nothing attached: nothing resumes a run. In `onFailure`, a `cancel` with no record
   open does nothing.
 - **`TaskInterpreter`, `TaskCaller`, `JavaTasks`** — the interpreter walks the statements, keeping a stack of the
-  conversations it opened and each task level's variables; a called task starts with no record of its own, and when
-  it returns or fails every conversation it left open is cancelled (`TaskCaller.cancelOpenedSince`), so the caller's
-  record is current again, as the validator models it; a variable a statement assigns is assigned in the innermost
+  conversations it opened and each task level's variables and base (the conversations open when it started); a called
+  task starts with no record of its own: a level's current record is never one of its base, so neither its steps nor
+  its `onFailure` see its caller's records; when it returns or fails every conversation it left open is cancelled
+  (`TaskCaller.cancelOpenedSince`), so the caller's record is current again, as the validator models it; a variable a statement assigns is assigned in the innermost
   scope that defines its name (`onFailure`'s or a `forEach` item's, else the task level's); `if`, `set` and `forEach`
   run against its `StatementHost` through `runIf`, `set` and `runForEach`, as behaviour's do (a grid `forEach`
-  snapshots the rows' bizIds, paging to the grid's `total`, or to a page that is not full, and defines `var` as each,
+  snapshots the rows' bizIds, paging to the grid's `total`, or to a page that is not full or is empty, and defines `var` as each,
   without zooming: the body zooms itself); `TaskCaller` makes each engine
   call in-process (JSON round trip, the caller's persistence restored afterwards) and enforces the budget
   (`skyve.json` `agent.task`: `maxSteps` 500 engine calls, `maxIterations` 200, `maxSeconds` 45 checked before every

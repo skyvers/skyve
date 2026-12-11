@@ -1538,7 +1538,7 @@ final class TaskWalker implements TaskStatementVisitor {
 	private void handlers(@Nonnull String at, @Nonnull Document document, @Nonnull Frame frame, @Nonnull String binding, boolean selecting) {
 		AgentViewWidgets widgets = widgets(at, document, frame);
 		if (widgets != null) {
-			for (String unsupported : widgets.unsupportedActions(binding)) {
+			for (String unsupported : widgets.unsupportedActions(binding, selecting)) {
 				problem(at, TaskProblem.ACTION, binding + HANDLER_RUNS + unsupported + ", which agents cannot run");
 			}
 			for (String className : widgets.serverActions(binding, selecting)) {

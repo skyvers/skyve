@@ -40,7 +40,7 @@ import jakarta.annotation.Nullable;
  *
  * <p>A task whose file the repository cannot read is listed as an {@link UnreadableTask}, logged at WARN, to a user who
  * can reach its module, so that one bad file neither breaks its module's other tasks nor is skipped silently: the
- * catalogue tools mark it invalid and give its load error, and a run refuses it.
+ * catalogue tools mark it invalid and say its file cannot be read (only the log says why), and a run refuses it.
  *
  * <p>A task is the user's to see when the user holds one of its roles (when it names any; a role is the task's
  * module's, or {@code <module>.<role>}) and can open, in the agent UX/UI, the document of its first {@code <new>} or
@@ -179,7 +179,7 @@ final class FileTaskCatalogue implements TaskCatalogue {
 		catch (MetaDataException e) {
 			String error = String.valueOf(e.getMessage());
 			LOGGER.warn("Agent task {}.{} cannot be read: {}", module.getName(), OWASP.sanitiseLog(name), OWASP.sanitiseLog(error));
-			return new UnreadableTask(name, error);
+			return new UnreadableTask(name);
 		}
 	}
 

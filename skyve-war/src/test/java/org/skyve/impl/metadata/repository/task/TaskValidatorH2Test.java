@@ -877,6 +877,31 @@ class TaskValidatorH2Test extends AbstractH2Test {
 	}
 
 	/**
+	 * A grid's selected handler that runs a transfer or built-in action is a problem at a {@code select} of the grid
+	 * only, as the engine runs selected handlers for nothing else: adding a row and setting it are not refused.
+	 */
+	@Test
+	void aGridsSelectedUnsupportedActionIsAProblemOnlyForASelect() {
+		substituteView("AgentGridFixture",
+								"<dataGrid binding=\"rows\" inline=\"true\"><boundColumn binding=\"name\" />" +
+									"<onSelectedHandlers><server action=\"Exporting\" /><server action=\"Saving\" /></onSelectedHandlers></dataGrid>" +
+								"<actions><download className=\"RowsDownload\" name=\"Exporting\" displayName=\"Export\" />" +
+								"<save name=\"Saving\" displayName=\"Save\" /></actions>");
+		List<TaskProblem> sets = validate(steps("reads",
+												"<new document=\"AgentGridFixture\" /><add binding=\"rows\" variable=\"row\" />" +
+												"<set grid=\"rows\" row=\"{el:row}\" binding=\"name\" expression=\"x\" /><cancel />"));
+		List<TaskProblem> selects = validate(steps("reads",
+													"<new document=\"AgentGridFixture\" /><add binding=\"rows\" variable=\"row\" />" +
+													"<select binding=\"rows\" row=\"{el:row}\" /><cancel />"));
+
+		assertAll(() -> assertEquals(List.of(), sets, sets.toString()),
+					() -> assertEquals(List.of("rows's handler runs Exporting (a download action), which agents cannot run",
+												"rows's handler runs Saving (a built-in action), which agents cannot run"),
+										selects.stream().map(TaskProblem::message).toList()),
+					() -> assertEquals(List.of("steps[2].select [action]", "steps[2].select [action]"), heads(selects)));
+	}
+
+	/**
 	 * A handler action the engine refuses as unsupported (a transfer action or a built-in one), or one whose action file
 	 * cannot be read, is a problem at the statement that fires it, and so is an action statement naming an action that
 	 * cannot be read.

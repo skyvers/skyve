@@ -2628,7 +2628,8 @@ nothing its caller could not. Three tools are new:
   (when it names any), can open the document its first step opens, and can open every document an input or output
   is bound to (whose labels and values its contract shows). A task file that cannot be read (in development, a file
   being edited) does not hide the module's other tasks: it is listed with `invalid: true` to a user who can reach its
-  module, logged at WARN, and `describeTask` gives its error (without the server's directories) as a `load` problem.
+  module, logged at WARN with the reason, and `describeTask` gives a `load` problem saying only that its file cannot
+  be read.
 - `describeTask` (any token): a task's contract, its inputs and outputs as JSON Schema, each with an `x-skyve` object
   (the attribute's type, domain and values, document and group) for drawing a form, the confirmations and holds its
   steps reach (with `scanned`, false for a Java task, whose steps cannot be read), and, for a task that does not
@@ -2644,8 +2645,8 @@ nothing its caller could not. Three tools are new:
   bad expression is `taskExpression`, a limit `taskLimit`. The task's `onFailure` steps run after a failure (not after
   a limit); there, a `cancel` with no record open does nothing, so cleanup is safe from any point of failure. What it
   saved before the failure stays saved, and every record it left open is closed. A `call`ed task starts with no record
-  of its own; when it returns (or fails), every record it left open is closed, so its caller's record is current again
-  (what it saved stays saved). A `get`, `find` or `add` into a name that `onFailure` or a `forEach` defines assigns that
+  of its own, and neither its steps nor its `onFailure` see or act on its caller's records; when it returns (or fails),
+  every record it left open is closed, so its caller's record is current again (what it saved stays saved). A `get`, `find` or `add` into a name that `onFailure` or a `forEach` defines assigns that
   name. Every failure after the run starts carries the run's id and `saved` (the records saved so far, a Java task's
   included, `{module, document, bizId}` each, in the order saved, empty for none; a record saved and then deleted stays
   listed) in its detail, so that an agent can tell what to check before it runs the task again. An unexpected server error during a run is `taskFailed` with the cause `exception` (its details are only in
