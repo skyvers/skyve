@@ -204,6 +204,10 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 
 	/** The EL operator of a lambda expression. */
 	private static final String LAMBDA_OPERATOR = "->";
+	/** The start of a nested deferred or immediate expression, and the brace that ends one. */
+	private static final String DOLLAR_BRACE = "${";
+	private static final String HASH_BRACE = "#{";
+	private static final String CLOSING_BRACE = "}";
 
 	// Regex expressions to find the start of an EL expression
 	private static final String[] COMMENCING_REGEX_TOKENS = new String[] {BEAN_VARIABLE + "\\s*\\.",
@@ -410,7 +414,7 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 		ELContext context = new DataContext(processor.getELManager().getELContext(), expression, true);
 		ValueExpression value;
 		try {
-			refuseLambda(expression);
+			refuseUnboundedText(expression);
 			value = ELManager.getExpressionFactory().createValueExpression(context, "${" + expression + '}', Object.class);
 		}
 		catch (RefusedExpressionException e) {
@@ -1156,56 +1160,72 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 	 * @throws RefusedExpressionException when the expression uses a refused form
 	 */
 	private static @Nullable Object evaluateData(@Nonnull ELProcessor processor, @Nonnull String expression, boolean validation) {
-		refuseLambda(expression);
+		refuseUnboundedText(expression);
 		ELContext context = new DataContext(processor.getELManager().getELContext(), expression, validation);
 		return ELManager.getExpressionFactory().createValueExpression(context, "${" + expression + '}', Object.class).getValue(context);
 	}
 
 	/**
-	 * Refuses a lambda expression in text from data. A lambda is invoked without a resolver, so the data mode
-	 * cannot bound what it does: {@code (f -> f(f))(f -> f(f))} never ends.
+	 * Refuses text from data that the data mode cannot bound: a lambda expression, which is invoked without a
+	 * resolver ({@code (f -> f(f))(f -> f(f))} never ends), and text that would leave the <code>${...}</code> that wraps
+	 * the expression, after which composite literal text would hide a lambda from the scan.
 	 *
 	 * @param expression the EL expression without prefix or suffix
-	 * @throws RefusedExpressionException when the expression has {@code ->} outside its string literals
+	 * @throws RefusedExpressionException when {@link #findOutsideStringLiterals(String, String)} finds {@code ->} or
+	 * 			such text
 	 */
-	private static void refuseLambda(@Nonnull String expression) {
-		if (containsOutsideStringLiterals(expression, LAMBDA_OPERATOR)) {
-			throw new RefusedExpressionException(expression, "a lambda expression");
+	private static void refuseUnboundedText(@Nonnull String expression) {
+		String found = findOutsideStringLiterals(expression, LAMBDA_OPERATOR);
+		if (found != null) {
+			String refused = switch (found) {
+				case LAMBDA_OPERATOR -> "a lambda expression";
+				case CLOSING_BRACE -> "a } that ends the expression";
+				default -> "a nested " + found;
+			};
+			throw new RefusedExpressionException(expression, refused);
 		}
 	}
 
 	/**
-	 * Determines whether an EL expression has a token outside its string literals, with a lexical scan:
-	 * a literal is quoted with {@code '} or {@code "}, and a backslash escapes the next character in it.
-	 * Text from data is refused when it has such a token, such as {@code ->} for a lambda.
+	 * Finds, with one lexical scan of an EL expression outside its string literals, the first of: the token; a nested
+	 * <code>${</code> or <code>#{</code>; or a <code>}</code> that closes more braces than were opened, which would end
+	 * the <code>${...}</code> that wraps the expression. A literal is quoted with {@code '} or {@code "}, and a
+	 * backslash escapes the next character in it. Text from data is refused when anything is found, such as
+	 * {@code ->} for a lambda.
 	 *
 	 * @param expression the EL expression without prefix or suffix
 	 * @param token the token to find, such as {@code "->"} or {@code ";"}
-	 * @return {@code true} when the token occurs outside every string literal
+	 * @return the token, <code>"${"</code>, <code>"#{"</code> or <code>"}"</code>, whichever comes first, or
+	 * 			{@code null} when there is none
 	 */
-	public static boolean containsOutsideStringLiterals(@Nonnull String expression, @Nonnull String token) {
-		char quote = 0; // the quote of the literal being scanned, or 0 outside a literal
+	public static @Nullable String findOutsideStringLiterals(@Nonnull String expression, @Nonnull String token) {
+		int depth = 0; // the braces opened outside literals and not yet closed
 		int i = 0;
 		int length = expression.length();
 		while (i < length) {
 			char c = expression.charAt(i);
-			if (quote != 0) {
-				if (c == '\\') {
-					i++; // the escaped character
-				}
-				else if (c == quote) {
-					quote = 0;
-				}
+			if ((c == '\'') || (c == '"')) {
+				i = endOfStringLiteral(expression, i); // just after the literal
+				continue;
 			}
-			else if ((c == '\'') || (c == '"')) {
-				quote = c;
+			if (expression.startsWith(token, i)) {
+				return token;
 			}
-			else if (expression.startsWith(token, i)) {
-				return true;
+			else if (expression.startsWith(DOLLAR_BRACE, i) || expression.startsWith(HASH_BRACE, i)) {
+				return expression.substring(i, i + 2);
+			}
+			else if (c == '{') {
+				depth++;
+			}
+			else if (c == '}') {
+				if (depth == 0) {
+					return CLOSING_BRACE;
+				}
+				depth--;
 			}
 			i++;
 		}
-		return false;
+		return null;
 	}
 
 	/**

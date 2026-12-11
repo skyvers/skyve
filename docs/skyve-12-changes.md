@@ -1329,12 +1329,16 @@ files in your project) keeps the full expression language: nothing changes there
 - the password reset email's subject and body (`admin.Configuration`): checked when saved, and refused when sent;
 - an export column's expression (`admin.ImportExportColumn`): checked when saved, and refused when the spreadsheet is
   exported, as are the other bindings of a spreadsheet export;
-- a tag's condition (`admin.Tag`): checked when saved, and refused when the tag action runs, which then fails that
-  item with the reason. A condition name, its `not` form, a boolean attribute, `true`, `false` and an inline expression
-  that uses none of the refused forms all keep working;
-- the `expression` of a `<@format>` directive in a FreeMarker report template stored in `admin.ReportTemplate`, and in
-  any template it includes: refused only when the report runs, as a report template is not checked when it is saved.
-  A template file in your project is not data, so its `<@format>` expressions keep the full expression language.
+- a tag's condition (`admin.Tag`): checked when saved, in every form the tag action evaluates, and refused when the
+  action runs, which then fails that item with the reason. A condition name, its `not` form, a boolean attribute,
+  `true`, `false` and an inline expression that uses none of the refused forms all keep working;
+- the `expression` of a `<@format>` directive in a FreeMarker report template stored in `admin.ReportTemplate`:
+  refused only when the report runs, as a report template is not checked when it is saved. Only a template file in
+  your project keeps the full expression language, and only when the report's main template is one too. Any other
+  template, such as a stored one, one that a stored template includes or that includes a stored one, or text that a
+  template interprets, is data. One limit: a macro in a project template that passes its parameter to
+  `<@format expression=...>` formats it with full expressions when a stored template, included by a project template,
+  calls it. A project macro must not pass a parameter to `expression`.
 
 Communications that your code sends with a default text, such as `CommunicationUtil.sendFailSafeSystemCommunication`
 or `sendSimpleBeanCommunication`, are formatted as data too, because the text that is sent may be the saved row. A
@@ -1355,6 +1359,8 @@ default text with a bean method call such as `{el:bean.getName()}` is now refuse
   a static field or a constructor, except the constructors and constants of `Decimal2`, `Decimal5` and `Decimal10` and
   the constants of an enumeration;
 - a lambda expression: any `->` outside a quoted string (`'a->b'` is fine);
+- text that would end the expression, outside a quoted string: a `}` that closes more braces than it opened, or a
+  nested `${` or `#{`;
 - the property `class` (or `declaringClass`) of anything, and any property of a class, class loader or reflection
   type;
 - a property of `user` other than `id`, `name`, `contactId`, `contactName`, `customerName`, `dataGroupId`,
@@ -1381,6 +1387,9 @@ from data: it uses the method getClass`. Saving such a text fails validation wit
 running it fails with it. A refusal is not logged as an error. A communication's templates are checked when it is
 saved for refusals and syntax only, as the beans it is sent with are known only when it is sent. Values that users
 type into fields are still shown as they are, never evaluated.
+
+A stored template can read the current user's attributes (`{user:key}` and `user.attributes`), so do not keep secrets
+in user attributes.
 
 This mode restricts Skyve expressions only. A stored report template is also FreeMarker, and FreeMarker's own
 `${...}` member access in it is not restricted by this change.

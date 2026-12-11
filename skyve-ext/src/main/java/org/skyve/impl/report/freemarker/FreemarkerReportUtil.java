@@ -139,7 +139,7 @@ public final class FreemarkerReportUtil {
 		TemplateConfiguration tcHTML = new TemplateConfiguration();
 		tcHTML.setOutputFormat(HTMLOutputFormat.INSTANCE);
 
-		// and mark the templates stored as data, whose directives evaluate expressions in the data mode
+		// and mark the project templates: directives evaluate expressions in the data mode in every other template
 		cfg.setTemplateConfigurations(new MergingTemplateConfigurationFactory(
 				new ConditionalTemplateConfigurationFactory(new OrMatcher(
 						new FileExtensionMatcher("html"),

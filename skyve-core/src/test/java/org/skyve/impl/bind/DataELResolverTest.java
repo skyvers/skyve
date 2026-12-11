@@ -251,10 +251,40 @@ class DataELResolverTest {
 					() -> assertEquals("a->b", evaluator.evaluateDataWithoutPrefixOrSuffix("'a->b'", bean)),
 					() -> assertEquals("x->\"y", evaluator.evaluateDataWithoutPrefixOrSuffix("\"x->\\\"y\"", bean)),
 					() -> assertNull(evaluator.validateDataWithoutPrefixOrSuffix("bean.text == 'a->b'", null, customer, null, document)),
-					() -> assertFalse(ELExpressionEvaluator.containsOutsideStringLiterals("'it\\'s->' + \"->\"", "->")),
-					() -> assertTrue(ELExpressionEvaluator.containsOutsideStringLiterals("'\\\\'->x", "->")),
-					() -> assertTrue(ELExpressionEvaluator.containsOutsideStringLiterals("\"'\" + x -> x", "->")),
-					() -> assertFalse(ELExpressionEvaluator.containsOutsideStringLiterals("bean.text", "->")));
+					() -> assertNull(ELExpressionEvaluator.findOutsideStringLiterals("'it\\'s->' + \"->\"", "->")),
+					() -> assertEquals("->", ELExpressionEvaluator.findOutsideStringLiterals("'\\\\'->x", "->")),
+					() -> assertEquals("->", ELExpressionEvaluator.findOutsideStringLiterals("\"'\" + x -> x", "->")),
+					() -> assertNull(ELExpressionEvaluator.findOutsideStringLiterals("bean.text", "->")),
+					() -> assertEquals(";", ELExpressionEvaluator.findOutsideStringLiterals("x = 1; x", ";")));
+	}
+
+	/**
+	 * A <code>}</code> that ends the wrapping <code>${...}</code>, or a nested <code>${</code> or <code>#{</code>,
+	 * would make the rest composite literal text, whose quotes would hide a lambda from the scan: refused on every
+	 * path, before anything runs, so nothing overflows the stack.
+	 */
+	@Test
+	void textThatLeavesTheExpressionIsRefused() {
+		ELExpressionEvaluator el = new ELExpressionEvaluator(true);
+		ELExpressionEvaluator rtel = new ELExpressionEvaluator(false);
+		DataBean bean = new DataBean();
+		Customer customer = customer();
+		DocumentImpl document = document();
+		String[][] forms = {{"1}'${(f -> f(f))(f -> f(f))}'${1", "a } that ends the expression"},
+							{"1}\"${(x -> 'LAMBDA-RAN')(0)}\"${1", "a } that ends the expression"},
+							{"1}'${(g -> g(g)(16))(f -> n -> n > 0 ? f(f)(n-1) + f(f)(n-1) : 1)}'${1", "a } that ends the expression"},
+							{"'a' + ${1}", "a nested ${"},
+							{"'a' + #{1}", "a nested #{"}};
+		assertAll(Stream.of(forms).flatMap(form -> {
+			String refusal = RefusedExpressionException.message(form[0], form[1]);
+			return Stream.of((Executable) () -> assertEquals(refusal, assertThrows(RefusedExpressionException.class, () -> el.evaluateDataWithoutPrefixOrSuffix(form[0], bean)).getReason()),
+								() -> assertEquals(refusal, el.validateDataWithoutPrefixOrSuffix(form[0], null, customer, null, document)),
+								() -> assertEquals(refusal, el.validateDataWithoutPrefixOrSuffix(form[0], null, customer, null, null)),
+								() -> assertEquals(refusal, rtel.validateDataWithoutPrefixOrSuffix(form[0], null, customer, null, null)));
+		}));
+		assertAll(() -> assertEquals(Long.valueOf(1), el.evaluateDataWithoutPrefixOrSuffix("{'a': 1}['a']", bean)),
+					() -> assertEquals("}{${#{", el.evaluateDataWithoutPrefixOrSuffix("'}{${#{'", bean)),
+					() -> assertEquals("}", ELExpressionEvaluator.findOutsideStringLiterals("{1}}", "->")));
 	}
 
 	/**

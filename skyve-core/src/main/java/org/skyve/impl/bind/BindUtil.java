@@ -565,6 +565,39 @@ public final class BindUtil {
 	}
 
 	/**
+	 * Validates a condition whose text comes from data, such as a tag's condition, as
+	 * {@link #evaluateConditionData(Bean, String)} evaluates it against a bean of the document, so that saving refuses
+	 * what evaluating refuses. {@code true} and {@code false} are valid; an inline condition expression, plain or
+	 * negated, is validated with {@link ExpressionEvaluator#validateData(String, Class, Customer, Module, Document)}
+	 * against the document; a condition that the document declares with an expression is valid, as its expression is
+	 * metadata; and any other name, which evaluation reads as a binding from data, is validated as one without types.
+	 *
+	 * @param condition	The condition to validate.
+	 * @param customer	The customer.
+	 * @param module	The document's module, or {@code null} when it is not known.
+	 * @param document	The document the condition is evaluated against, or {@code null} when it is not known.
+	 * @return	The error, or {@code null} when the condition is valid.
+	 */
+	public static @Nullable String validateConditionData(@Nonnull String condition,
+															@Nonnull Customer customer,
+															@Nullable Module module,
+															@Nullable Document document) {
+		if (String.valueOf(true).equals(condition) || String.valueOf(false).equals(condition)) {
+			return null;
+		}
+		if (isSkyveExpression(condition)) {
+			return ExpressionEvaluator.validateData(condition, null, customer, module, document);
+		}
+		if (isNegatedSkyveExpression(condition)) {
+			return ExpressionEvaluator.validateData(condition.substring(3), null, customer, module, document);
+		}
+		if ((document != null) && (declaredConditionExpression(document, condition) != null)) {
+			return null;
+		}
+		return ExpressionEvaluator.validateData('{' + condition + '}', null, customer, null, null);
+	}
+
+	/**
 	 * Evaluates a condition against a bean.
 	 *
 	 * @param bean	The bean to evaluate against.
@@ -602,25 +635,36 @@ public final class BindUtil {
 	}
 
 	private static boolean evaluateNamedCondition(@Nonnull Bean bean, @Nonnull String condition, boolean data) {
-		boolean negated = condition.startsWith(NOT);
-		String conditionName = negated ? Introspector.decapitalize(condition.substring(3)) : condition;
-		Condition metadataCondition = getBeanCondition(bean, conditionName);
-		String metadataExpression = (metadataCondition == null) ? null : metadataCondition.getExpression();
-		if ((metadataExpression != null) && isSkyveExpression(metadataExpression)) { // null when not declared
+		String metadataExpression = declaredConditionExpression(getBeanDocument(bean), condition);
+		if (metadataExpression != null) {
 			// As the generated accessors do: anything but true is false, and the negated sense is the strict complement
 			boolean value = evaluateConditionExpression(bean, metadataExpression, false);
-			return negated ? (! value) : value;
+			return condition.startsWith(NOT) ? (! value) : value;
 		}
 
 		// a condition implemented in Java, or a boolean attribute; from data, the name is a binding that may not name the class
 		return Boolean.TRUE.equals(data ? ExpressionEvaluator.evaluateData('{' + condition + '}', bean) : BindUtil.get(bean, condition));
 	}
 
-	private static @Nullable Condition getBeanCondition(@Nonnull Bean bean, @Nonnull String conditionName) {
+	/**
+	 * Returns the expression of the condition that the document declares with that name, or with the name a
+	 * {@code not} prefix negates.
+	 *
+	 * @param document	The document.
+	 * @param condition	The condition name, optionally with a {@code not} prefix.
+	 * @return	The condition's Skyve expression, or {@code null} when it is not declared or is implemented in Java.
+	 */
+	private static @Nullable String declaredConditionExpression(@Nonnull Document document, @Nonnull String condition) {
+		String conditionName = condition.startsWith(NOT) ? Introspector.decapitalize(condition.substring(3)) : condition;
+		Condition metadataCondition = document.getCondition(conditionName);
+		String result = (metadataCondition == null) ? null : metadataCondition.getExpression();
+		return ((result != null) && isSkyveExpression(result)) ? result : null;
+	}
+
+	private static @Nonnull Document getBeanDocument(@Nonnull Bean bean) {
 		Customer customer = CORE.getCustomer();
 		Module module = customer.getModule(bean.getBizModule());
-		Document document = module.getDocument(customer, bean.getBizDocument());
-		return document.getCondition(conditionName);
+		return module.getDocument(customer, bean.getBizDocument());
 	}
 
 	/**

@@ -20,7 +20,6 @@ import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.module.Module;
 import org.skyve.persistence.DocumentQuery;
 import org.skyve.persistence.Persistence;
-import org.skyve.util.ExpressionEvaluator;
 import org.skyve.util.OWASP;
 import org.skyve.web.WebContext;
 
@@ -234,10 +233,9 @@ public class TagBizlet extends Bizlet<TagExtension> {
 	}
 
 	/**
-	 * Validates an inline expression in the tag's condition. The condition is text from data, so the expression is
-	 * validated with {@link ExpressionEvaluator#validateData(String, Class, Customer, Module, Document)} against the
-	 * action document when it is chosen: a method call on a bean, a class or an assignment is an error. A condition
-	 * name, a boolean binding, {@code true} or {@code false} is left to the action, which evaluates it.
+	 * Validates the tag's condition. The condition is text from data, so it is validated as the tag action evaluates
+	 * it: an inline expression, or a name that is not one of the action document's conditions with an expression, that
+	 * calls a method on a bean, names a class or assigns is an error.
 	 *
 	 * @param bean The tag.
 	 * @param e Collects the error.
@@ -254,25 +252,21 @@ public class TagBizlet extends Bizlet<TagExtension> {
 	}
 
 	/**
-	 * Validates the tag's condition when it is an inline expression, plain or negated.
+	 * Validates the tag's condition as the tag action evaluates it, with
+	 * {@link BindUtil#validateConditionData(String, Customer, Module, Document)} against the action document.
 	 *
 	 * @param bean	The tag.
-	 * @return	The error, or {@code null} when the condition is valid or not an inline expression.
+	 * @return	The error, or {@code null} when there is no condition or it is valid.
 	 */
 	private static String conditionError(TagExtension bean) {
 		String condition = bean.getDocumentCondition();
 		if (condition == null) {
 			return null;
 		}
-		boolean negated = BindUtil.isNegatedSkyveExpression(condition);
-		if (! (negated || BindUtil.isSkyveExpression(condition))) {
-			return null;
-		}
 		Customer customer = CORE.getCustomer();
 		String moduleName = bean.getActionModuleName();
 		Module module = (moduleName == null) ? null : customer.getModule(moduleName);
-		Document document = actionDocument(customer, module, bean.getActionDocumentName());
-		return ExpressionEvaluator.validateData(negated ? condition.substring(3) : condition, null, customer, module, document);
+		return BindUtil.validateConditionData(condition, customer, module, actionDocument(customer, module, bean.getActionDocumentName()));
 	}
 
 	/**

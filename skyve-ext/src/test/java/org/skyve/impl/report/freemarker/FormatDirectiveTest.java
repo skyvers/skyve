@@ -9,14 +9,17 @@ import static org.mockito.Mockito.when;
 import java.io.StringReader;
 import java.io.StringWriter;
 import java.lang.reflect.Field;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.skyve.domain.DynamicBean;
 import org.skyve.impl.bind.RefusedExpressionException;
 import org.skyve.impl.metadata.model.document.DocumentImpl;
@@ -27,8 +30,12 @@ import org.skyve.metadata.module.Module;
 import org.skyve.metadata.user.User;
 
 import freemarker.cache.ConditionalTemplateConfigurationFactory;
-import freemarker.cache.FileNameGlobMatcher;
+import freemarker.cache.FileExtensionMatcher;
+import freemarker.cache.MergingTemplateConfigurationFactory;
+import freemarker.cache.MultiTemplateLoader;
 import freemarker.cache.StringTemplateLoader;
+import freemarker.cache.TemplateLoader;
+import freemarker.core.HTMLOutputFormat;
 import freemarker.core.TemplateConfiguration;
 import freemarker.template.Configuration;
 import freemarker.template.Template;
@@ -211,27 +218,55 @@ class FormatDirectiveTest {
 		assertEquals("DynamicBean", output);
 	}
 
+	/**
+	 * Through the factory that {@link FreemarkerReportUtil} uses: a stored template that sets the marking attribute in
+	 * its #ftl header, with any value, in a plain or an HTML template, is still data; a project template has full
+	 * expressions; and a template including or included by a stored one, or interpreted in one, is data.
+	 */
 	@Test
-	void aStoredTemplateIncludedByAProjectTemplateRefusesAMethodCall() throws Exception {
+	void onlyTemplatesMarkedByTheFactoryAsProjectTemplatesHaveFullExpressions() throws Exception {
 		bindPersistenceWithCustomer(fixtureCustomer());
 		Map<String, Object> values = new HashMap<>();
 		values.put("name", "Ada");
-		DynamicBean bean = new DynamicBean("sales", "Order", values);
-		StringTemplateLoader loader = new StringTemplateLoader();
-		loader.putTemplate("project", "<#include \"stored\">");
-		loader.putTemplate("stored", "<@format bean=bean expression=\"{el:bean.getClass().getSimpleName()}\" />");
-		TemplateConfiguration stored = new TemplateConfiguration();
-		stored.setCustomAttribute(StoredTemplateConfigurationFactory.STORED_ATTRIBUTE, Boolean.TRUE);
+		Map<String, Object> model = Map.of("bean", new DynamicBean("sales", "Order", values), "format", new FormatDirective());
+		String call = "<@format bean=bean expression=\"{el:bean.getClass().getSimpleName()}\" />";
+		StringTemplateLoader stored = new StringTemplateLoader();
+		StringTemplateLoader project = new StringTemplateLoader();
+		List<String> storedNames = new ArrayList<>();
+		for (String value : new String[] {"false", "true", "\"yes\"", "{\"a\": 1}"}) {
+			for (String extension : new String[] {"", ".html"}) {
+				String name = "header " + value + extension;
+				stored.putTemplate(name, "<#ftl attributes={\"" + StoredTemplateConfigurationFactory.PROJECT_ATTRIBUTE + "\": " + value + "}>" + call);
+				storedNames.add(name);
+			}
+		}
+		stored.putTemplate("old key", "<#ftl attributes={\"skyve.storedTemplate\": false}>" + call);
+		stored.putTemplate("stored includes project", "<#include \"project\">");
+		stored.putTemplate("included", call);
+		stored.putTemplate("interprets", "<#assign t = \"" + call.replace('"', '\'') + "\"?interpret><@t />");
+		storedNames.addAll(List.of("old key", "stored includes project", "interprets"));
+		project.putTemplate("project", call);
+		project.putTemplate("project includes stored", "<#include \"included\">");
+		storedNames.add("project includes stored");
 		Configuration cfg = new Configuration(Configuration.VERSION_2_3_32);
-		cfg.setTemplateLoader(loader);
 		cfg.setLocalizedLookup(false);
-		cfg.setTemplateConfigurations(new ConditionalTemplateConfigurationFactory(new FileNameGlobMatcher("stored"), stored));
-		Template project = cfg.getTemplate("project");
-		Map<String, Object> model = Map.of("bean", bean, "format", new FormatDirective());
+		cfg.setTemplateLoader(new MultiTemplateLoader(new TemplateLoader[] {stored, project}));
+		TemplateConfiguration html = new TemplateConfiguration();
+		html.setOutputFormat(HTMLOutputFormat.INSTANCE);
+		cfg.setTemplateConfigurations(new MergingTemplateConfigurationFactory(new ConditionalTemplateConfigurationFactory(new FileExtensionMatcher("html"), html),
+																				new StoredTemplateConfigurationFactory(stored)));
+		String refusal = "Expression bean.getClass().getSimpleName() is refused in text from data: it uses the method getClass";
 
-		Exception e = assertThrows(Exception.class, () -> project.process(model, new StringWriter()));
-
-		assertEquals("Expression bean.getClass().getSimpleName() is refused in text from data: it uses the method getClass", reason(e), e::toString);
+		assertAll(Stream.concat(storedNames.stream().map(name -> (Executable) () -> {
+										Template template = cfg.getTemplate(name);
+										Exception e = assertThrows(Exception.class, () -> template.process(model, new StringWriter()), name);
+										assertEquals(refusal, reason(e), name);
+									}),
+								Stream.of((Executable) () -> {
+									StringWriter out = new StringWriter();
+									cfg.getTemplate("project").process(model, out);
+									assertEquals("DynamicBean", out.toString());
+								})));
 	}
 
 	private static String reason(Exception e) {
@@ -260,11 +295,14 @@ class FormatDirectiveTest {
 		return process(templateText, model, false);
 	}
 
+	/**
+	 * Processes a template made from the text, marked as a project template unless it is stored.
+	 */
 	private static String process(String templateText, Map<String, Object> model, boolean stored) throws Exception {
 		Configuration cfg = new Configuration(Configuration.VERSION_2_3_32);
 		Template template = new Template("formatDirective", new StringReader(templateText), cfg);
-		if (stored) {
-			template.setCustomAttribute(StoredTemplateConfigurationFactory.STORED_ATTRIBUTE, Boolean.TRUE);
+		if (! stored) {
+			template.setCustomAttribute(StoredTemplateConfigurationFactory.PROJECT_ATTRIBUTE, StoredTemplateConfigurationFactory.PROJECT);
 		}
 		StringWriter out = new StringWriter();
 		template.process(model, out);

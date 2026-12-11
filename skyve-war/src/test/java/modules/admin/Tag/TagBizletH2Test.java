@@ -20,6 +20,7 @@ import org.skyve.impl.sail.mock.MockWebContext;
 import org.skyve.metadata.controller.ImplicitActionName;
 import org.skyve.metadata.model.document.Bizlet.DomainValue;
 import org.skyve.util.DataBuilder;
+import org.skyve.util.OWASP;
 import org.skyve.util.test.SkyveFixture.FixtureType;
 
 import modules.admin.domain.AdminDocument;
@@ -315,6 +316,29 @@ class TagBizletH2Test extends AbstractH2Test {
 																validate(null, null, "not{el:bean.getClass()}")),
 								() -> Assertions.assertEquals("Expression bean.userName == &#39;&lt;b&gt;&#39; ? (f -&gt; f(f))(f -&gt; f(f)) : 1 is refused in text from data: it uses a lambda expression",
 																validate("admin", "User", "{el:bean.userName == '<b>' ? (f -> f(f))(f -> f(f)) : 1}")));
+	}
+
+	/**
+	 * Saving checks every form of condition the tag action evaluates, and refuses exactly what it refuses: names the
+	 * document declares or that are boolean bindings pass, and a prefixed expression without braces, a class segment or
+	 * text that leaves the expression is refused.
+	 */
+	@Test
+	void validateChecksEveryFormTheActionEvaluates() {
+		String leaves = "1}'${(f -> f(f))(f -> f(f))}'${1";
+		String leavesRefusal = OWASP.escapeHtml("Expression " + leaves + " is refused in text from data: it uses a } that ends the expression");
+		Assertions.assertAll(() -> assertNull(validate("admin", "User", "true")),
+								() -> assertNull(validate("admin", "User", "false")),
+								() -> assertNull(validate("admin", "User", "notCreated")),
+								() -> assertNull(validate("admin", "User", "activated")),
+								() -> Assertions.assertEquals("Expression bean.getClass() is refused in text from data: it uses the method getClass",
+																validate("admin", "User", "el:bean.getClass()")),
+								() -> Assertions.assertEquals("Expression class is refused in text from data: it uses the binding segment class",
+																validate("admin", "User", "class")),
+								() -> Assertions.assertEquals(leavesRefusal, validate("admin", "User", "{el:" + leaves + "}")),
+								() -> Assertions.assertEquals(leavesRefusal, validate("admin", "User", "not{el:" + leaves + "}")),
+								() -> Assertions.assertEquals(leavesRefusal, validate("admin", "User", "el:" + leaves)),
+								() -> Assertions.assertEquals(leavesRefusal, validate(null, null, "{rtel:" + leaves + "}")));
 	}
 
 	/**

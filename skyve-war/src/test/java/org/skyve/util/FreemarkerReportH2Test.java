@@ -201,21 +201,34 @@ class FreemarkerReportH2Test extends AbstractH2Test {
 	@Test
 	void formatDirectiveRefusesAMethodCallInAStoredTemplateOnly() throws Exception {
 		String text = "<@format bean=myBean expression=\"{el:bean.getClass().getSimpleName()}\" />";
-		ReportTemplateExtension stored = new DataBuilder().fixture(FixtureType.crud).build(ReportTemplate.MODULE_NAME, ReportTemplate.DOCUMENT_NAME);
-		stored.setName("safeElStoredReport");
-		stored.setReportType(ReportType.freemarker);
-		stored.setEnabled(Boolean.TRUE);
-		stored.setTemplate(text);
-		// saving names the template after the report
-		String storedName = CORE.getPersistence().save(stored).getTemplateName();
+		String storedName = saveStoredTemplate("safeElStoredReport", text);
+		// a stored template cannot mark itself as a project template
+		String headedName = saveStoredTemplate("safeElHeadedReport", "<#ftl attributes={\"skyve.projectTemplate\": true}>" + text);
 		FreemarkerReportUtil.addTemplate("safeElProjectReport.ftlh", text);
 		Map<String, Object> params = Map.of("myBean", testBean);
 
 		Exception e = assertThrows(Exception.class, () -> FreemarkerReportUtil.createReport(storedName, params));
+		Exception headed = assertThrows(Exception.class, () -> FreemarkerReportUtil.createReport(headedName, params));
 
 		assertAll(() -> assertTrue(Stream.iterate((Throwable) e, Objects::nonNull, Throwable::getCause).anyMatch(RefusedExpressionException.class::isInstance),
 									e::toString),
+					() -> assertTrue(Stream.iterate((Throwable) headed, Objects::nonNull, Throwable::getCause).anyMatch(RefusedExpressionException.class::isInstance),
+									headed::toString),
 					() -> assertThat(FreemarkerReportUtil.createReport("safeElProjectReport.ftlh", params), is(testBean.getClass().getSimpleName())));
+	}
+
+	/**
+	 * Saves an enabled FreeMarker report template row.
+	 *
+	 * @return	the template name, which saving derives from the report name
+	 */
+	private static String saveStoredTemplate(String name, String template) {
+		ReportTemplateExtension stored = new DataBuilder().fixture(FixtureType.crud).build(ReportTemplate.MODULE_NAME, ReportTemplate.DOCUMENT_NAME);
+		stored.setName(name);
+		stored.setReportType(ReportType.freemarker);
+		stored.setEnabled(Boolean.TRUE);
+		stored.setTemplate(template);
+		return CORE.getPersistence().save(stored).getTemplateName();
 	}
 
 	// ---- addDirective ----

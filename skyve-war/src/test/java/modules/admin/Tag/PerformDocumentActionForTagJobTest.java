@@ -90,7 +90,13 @@ class PerformDocumentActionForTagJobTest extends AbstractH2Test {
 					() -> assertThat(run("not{el:bean.userName == 'safe'}", user), containsString(unsatisfied)),
 					() -> assertThat(run("{el:bean.getClass() != null}", user),
 										allOf(containsString(" - Unsuccessful"),
-												containsString("Expression bean.getClass() != null is refused in text from data: it uses the method getClass"))));
+												containsString("Expression bean.getClass() != null is refused in text from data: it uses the method getClass"))),
+					() -> assertThat(run("el:bean.getClass()", user),
+										allOf(containsString(" - Unsuccessful"), containsString("it uses the method getClass"))),
+					() -> assertThat(run("{el:1}'${(f -> f(f))(f -> f(f))}'${1}", user),
+										allOf(containsString(" - Unsuccessful"), containsString("it uses a } that ends the expression"))),
+					() -> assertThat(run("not{el:1}'${(f -> f(f))(f -> f(f))}'${1}", user),
+										allOf(containsString(" - Unsuccessful"), containsString("it uses a } that ends the expression"))));
 	}
 
 	/**
