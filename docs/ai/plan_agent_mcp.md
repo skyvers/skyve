@@ -388,10 +388,63 @@ These answer the questions of FOR-MIKE-2c (`~/skyve-sail-work/agent-2/FOR-MIKE-2
 106. **(FOR-MIKE-2c 15) Cancel is never listed disabled and always runs; ZoomOut is refused like any action.**
 107. **(FOR-MIKE-2c 16) `query` reads only a list model on the user's menu.**
 
+### Decisions confirmed by Mike (11 December 2026, phase 3)
+
+Phase 3's plan ([plan_agent_mcp_3.md](plan_agent_mcp_3.md)) asked P1 to P23; Mike answered them all on 11 December.
+The detail is in that plan, under the same P numbers.
+
+108. **(P1) Phase 3 is three sub-phases**: 3a the language and file tasks, 3b waits, preview and saved tasks, 3c save as
+     a task, SAIL conversion and surfaced tasks; each with its own streams, phase gate and report.
+109. **(P2) A task file is `modules/<module>/tasks/<Name>.xml`**, overridden or added per customer under the customer's
+     module folder; the repository reserves the `tasks` folder name.
+110. **(P3) The task namespace has its own `if`, `set` and `forEach`**, sharing meaning and code with the behaviour
+     statements through `StatementHost`, not JAXB classes; `task.xsd` does not import `behaviour.xsd`.
+111. **(P4) Behaviour `forEach`** iterates a snapshot of a collection binding, each element the current bean of the
+     body, `var` naming it and `max` (default 1,000) failing loudly; it ships on the `cockpit`/`skyve12` line only.
+112. **(P5) One restricted expression language for every task**, in either store: inputs and variables by name, `bean`
+     as the fields the view shows, no method calls, static classes, imports, `;`, lambdas, `user` or `stash`; built on
+     the restricted data mode of decision 130, with validation against typed placeholders inside it.
+113. **(P6) `generateDomain` validates tasks and behaviour action files fully**, with one statement walker, every action
+     file of every module loaded.
+114. **(P7) Tasks reach an agent through `searchTasks`, `describeTask` and `runTask` in 3a**; a file task marked
+     `surface="tool"` becomes a tool of its own in 3c. Saved tasks are never surfaced.
+115. **(P8) A run's conversations use the caller's principal key**, with caps per key (2 runs holding conversations, 10
+     run conversations, refused `taskLimit` past 15 of the key's 20) and `taskEnded` when one is evicted.
+116. **(P9) A `read` token cannot run a task**: `runTask` is `write`; `searchTasks` and `describeTask` are `read`.
+117. **(P10) A person confirms a run once for actions, once per record for deletes**, from a scan of what the run can
+     reach; a hold outside what was shown is asked again; the confirmation is bound to the run's conversations.
+118. **(P11) A preview is committed by resuming the run**; the preview boundary is the first committing statement; the
+     cockpit's assistant, not phase 3, replays pending changes into a browser conversation.
+119. **(P12) An `ask` takes a choice among labelled options**; `AgentQuestion` gains options and the `answer` tool takes a
+     run's id and a free code.
+120. **(P13) The audit names a task run in a new `ADM_Audit.taskRun` column**, carried on `AgentPrincipal.taskRun` to
+     the third parameter of `AbstractPersistence.setAuditContext`.
+121. **(P14) The runner's budget is `skyve.json` settings under `agent.task`** (`maxSteps`, `maxIterations`,
+     `maxSeconds`, `maxDepth`, `maxOpenConversations`, `stepsPerMinute`); a value below 1 fails startup.
+122. **(P15) Saved tasks are `admin.Task` (`ADM_Task`) extending an abstract mapped `admin.StoredDefinition`**; F2 adds
+     its own documents on the same base.
+123. **(P16) One share target per row**: the owner shares with a user of their data group or a group they belong to;
+     sharing with a role or the customer needs `admin.AgentAdministrator`.
+124. **(P17) An invalid administrator override is marked invalid and refuses the task**, never falls back to the file,
+     and the server stays up.
+125. **(P18) A saved task may not have a Java implementation, a literal bizId, `confirmed="true"`, `surface`, or be
+     called by a file task**; the validator enforces all five for rows.
+126. **(P19) The session log is in node memory per principal key, always on**, and `draftTask` gives a deterministic
+     skeleton that the agent refines and the person reviews.
+127. **(P20) The SAIL-to-task converter is a static mapper in `skyve-sail`, in 3c**, with its report and the engine
+     executor as its oracle.
+128. **(P21) F3's generic UI is a transient document generated from the task's contract**, drawn by the existing
+     renderers and submitting through `TaskRunner`; `describeTask` carries each input's Skyve shape (`x-skyve`).
+129. **(P22) The contract on an existing action is a task file with two steps** (`open` or `new`, then `action`); no
+     new element.
+130. **(P23) A restricted expression mode for all expressions from data or user entry**, built on `cockpit` ahead of 3a
+     (stream `safe-el`); metadata files keep full EL.
+
 ### Open decisions
 
 None. The statement table's exact names are settled in the phase 3 plan, within decision 44. That plan,
-[plan_agent_mcp_3.md](plan_agent_mcp_3.md), proposes them with P1 to P23, all answered by Mike on 11 December.
+[plan_agent_mcp_3.md](plan_agent_mcp_3.md), proposes them with P1 to P23, all answered by Mike on 11 December and
+recorded above as decisions 108 to 130.
 
 ### Out of scope
 

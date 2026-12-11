@@ -1,9 +1,8 @@
 # Plan: Agent phase 3 - Tasks
 
-11 December 2026. **Mike answered P1 to P23 on 11 December.** Once answered, they become numbered decisions of
-[plan_agent_mcp.md](plan_agent_mcp.md), after those that FOR-MIKE-2c 11 to 16 become when stream 2c-tabs records them
-(Mike answered all six (a) on 11 December; at this plan's base they are not yet numbered in the programme plan, so this
-plan cites them as FOR-MIKE-2c 11 to 16). Research notes, read from `cockpit`
+11 December 2026. **Mike answered P1 to P23 on 11 December.** They are decisions 108 to 130 of
+[plan_agent_mcp.md](plan_agent_mcp.md) (P1 is 108, P23 is 130), after FOR-MIKE-2c 11 to 16, which are decisions 102
+to 107; this plan still cites them by their P and FOR-MIKE-2c numbers. Research notes, read from `cockpit`
 dbe2a428d5: `~/skyve-sail-work/agent-3/research/`, cited below as R1 (task metadata and `generateDomain`), R2 (the
 runner on the conversation engine), R3 (database-stored tasks and runtime validation), R4 (the catalogue over MCP and
 the contract) and R5 (saving a session as a task, and SAIL conversion), with their section numbers (R2.6.3 is section
