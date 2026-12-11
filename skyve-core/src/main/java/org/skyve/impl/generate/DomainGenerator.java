@@ -384,7 +384,8 @@ public abstract class DomainGenerator {
 	 * This mirrors what the server does at startup via SkyveContextListener and is required at
 	 * generate-domain time because that normal startup path is not executed.
 	 * Call this before {@link #generate} or {@link #validate} when the project registers custom
-	 * expression evaluators or formatters.
+	 * expression evaluators, formatters or allowed methods. The allowed methods matter to the validation's EL gate
+	 * warnings, which type a call to an allowed method as the server does at startup.
 	 * @param customisationsClassName fully-qualified class name of a {@link Customisations} implementation,
 	 *                                 or {@code null} to use the default (no customisations) implementation.
 	 */
@@ -400,6 +401,7 @@ public abstract class DomainGenerator {
 		Customisations c = CORE.getCustomisations();
 		c.registerCustomExpressions();
 		c.registerCustomFormatters();
+		c.registerAllowedMethods();
 	}
 
 	/**
