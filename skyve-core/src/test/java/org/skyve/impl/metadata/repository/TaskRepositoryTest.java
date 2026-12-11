@@ -2,6 +2,7 @@ package org.skyve.impl.metadata.repository;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -107,6 +108,33 @@ class TaskRepositoryTest {
 					() -> assertNull(repo.vtable(null, "modules/test/tasks/tasksBizletMetaData"), "no bizlet key"),
 					() -> assertEquals(List.of("tasks", "tasksBizlet"), repo.getTaskNames(null, module)),
 					() -> assertNotNull(repo.getTask(null, module, "tasks")));
+	}
+
+	@Test
+	void aDocumentCalledTasksFailsWithAMessageNamingTheReservation() throws Exception {
+		Path tasks = Files.createDirectories(tempDir.resolve("modules/test/tasks"));
+		Files.writeString(tasks.resolve("tasks.xml"), "<document xmlns='http://www.skyve.org/xml/document' name='tasks'/>");
+		LocalDesignRepository repo = new LocalDesignRepository(basePath);
+		Module module = module(MODULE);
+
+		MetaDataException e = assertThrows(MetaDataException.class, () -> repo.getTask(null, module, "tasks"));
+
+		String message = e.getMessage();
+		assertTrue(message.contains("the tasks folder of module test is reserved for agent task files, " +
+										"so a document called tasks must be renamed"), message);
+	}
+
+	@Test
+	void anInvalidTaskFileNotCalledTasksDoesNotNameTheReservation() throws Exception {
+		Path tasks = Files.createDirectories(tempDir.resolve("modules/test/tasks"));
+		Files.writeString(tasks.resolve("Claim.xml"), "<document xmlns='http://www.skyve.org/xml/document' name='Claim'/>");
+		LocalDesignRepository repo = new LocalDesignRepository(basePath);
+		Module module = module(MODULE);
+
+		MetaDataException e = assertThrows(MetaDataException.class, () -> repo.getTask(null, module, "Claim"));
+
+		String message = e.getMessage();
+		assertFalse(message.contains("reserved"), message);
 	}
 
 	@Test

@@ -992,6 +992,19 @@ public abstract class MutableCachedRepository extends ProvidedRepositoryFactory 
 		return result;
 	}
 
+	/**
+	 * Returns a customer's or a module's task from the cache, loading it on first use.
+	 *
+	 * <p>A key that is not in the cache is no such task, and {@code null} is returned without caching anything. A key
+	 * not yet loaded (an empty value) is loaded, converted and cached. In dev mode, at most once per
+	 * {@code RELOAD_CHECK_THROTTLE_MILLIS}, a cached task whose file is newer than the one it was read from is loaded
+	 * again.
+	 *
+	 * @param customerName the customer name for an override or addition; {@code null} for the module's task
+	 * @param moduleName the module name
+	 * @param taskName the task name
+	 * @return the task, or {@code null} when there is none for the key, or this repository loads none for it
+	 */
 	@SuppressWarnings("java:S2789") // a null Optional is a key that is not in the cache
 	private @Nullable TaskMetaData getTaskInternal(@Nullable String customerName,
 													@Nonnull String moduleName,
@@ -1036,6 +1049,14 @@ public abstract class MutableCachedRepository extends ProvidedRepositoryFactory 
 		return result;
 	}
 
+	/**
+	 * Converts a task, naming it {@code <module>.<name>}, with {@code (<customer>)} after a customer's, in the failures.
+	 *
+	 * @param customerName the customer name for an override or addition; may be {@code null}
+	 * @param moduleName the module name
+	 * @param task the task
+	 * @return the converted task
+	 */
 	private static @Nonnull TaskMetaData convertTask(@Nullable String customerName,
 														@Nonnull String moduleName,
 														@Nonnull TaskMetaData task) {
@@ -1084,6 +1105,14 @@ public abstract class MutableCachedRepository extends ProvidedRepositoryFactory 
 		return putTask(null, module.getName(), task);
 	}
 
+	/**
+	 * Converts a task and caches it under the key of its converted name.
+	 *
+	 * @param customerName the customer name for an override or addition; {@code null} for the module's task
+	 * @param moduleName the module name
+	 * @param task the task
+	 * @return the converted task
+	 */
 	private @Nonnull TaskMetaData putTask(@Nullable String customerName, @Nonnull String moduleName, @Nonnull TaskMetaData task) {
 		TaskMetaData result = convertTask(customerName, moduleName, task);
 		cache.put(taskKey(customerName, moduleName, result.getName()), Optional.of(result));

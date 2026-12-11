@@ -73,6 +73,6 @@ public class SetStatement extends StatementMetaData {
 	 */
 	@Override
 	public void execute(@Nonnull StatementHost host) {
-		StatementHost.runSet(host, binding, expression);
+		host.set(binding, host.evaluate(expression));
 	}
 }

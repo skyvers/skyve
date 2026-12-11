@@ -7,6 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -33,6 +35,12 @@ import org.skyve.metadata.behaviour.fluent.FluentAction;
 import org.skyve.metadata.behaviour.fluent.FluentForEachStatement;
 import org.skyve.metadata.behaviour.fluent.FluentSetStatement;
 import org.skyve.metadata.behaviour.fluent.FluentStatement;
+import org.skyve.metadata.customer.Customer;
+import org.skyve.metadata.model.document.Document;
+import org.skyve.metadata.module.Module;
+import org.skyve.metadata.user.User;
+
+import jakarta.el.ELException;
 
 /**
  * Tests behaviour {@code forEach}, the {@link StatementHost} that {@code if}, {@code set} and {@code forEach} share,
@@ -70,7 +78,7 @@ class ForEachStatementTest {
 		DomainException e = assertThrows(DomainException.class, () -> forEach.execute(order));
 
 		String message = e.getMessage();
-		assertAll(() -> assertTrue(message.contains("has 3 elements, more than its max of 2"), message),
+		assertAll(() -> assertTrue(message.contains("forEach over binding lines has 3 items, more than its max of 2"), message),
 					() -> assertEquals(java.util.Arrays.asList(null, null, null), copies(order), "the body has not run"));
 	}
 
@@ -86,7 +94,7 @@ class ForEachStatementTest {
 	@Test
 	void forEachDefaultsItsMaxToAThousand() {
 		List<Bean> lines = new ArrayList<>();
-		for (int i = 0; i < StatementHost.DEFAULT_FOR_EACH_MAX; i++) {
+		for (int i = 0; i < ForEachStatement.DEFAULT_MAX; i++) {
 			lines.add(line("x"));
 		}
 		DynamicBean order = order("Order 1", lines.toArray(new Bean[0]));
@@ -94,12 +102,12 @@ class ForEachStatementTest {
 		ForEachStatement forEach = forEach("lines", null, null, count);
 
 		forEach.execute(order);
-		assertEquals(StatementHost.DEFAULT_FOR_EACH_MAX, count.count);
+		assertEquals(ForEachStatement.DEFAULT_MAX, count.count);
 
 		lines.add(line("one too many"));
 		DynamicBean tooMany = order("Order 2", lines.toArray(new Bean[0]));
 		assertThrows(DomainException.class, () -> forEach.execute(tooMany));
-		assertEquals(StatementHost.DEFAULT_FOR_EACH_MAX, count.count, "the body has not run again");
+		assertEquals(ForEachStatement.DEFAULT_MAX, count.count, "the body has not run again");
 	}
 
 	@Test
@@ -162,6 +170,19 @@ class ForEachStatementTest {
 	}
 
 	@Test
+	void forEachChecksEveryElementIsABeanBeforeItsBodyRuns() {
+		Map<String, Object> properties = new HashMap<>();
+		properties.put("lines", new ArrayList<>(java.util.Arrays.asList(line("a"), "text")));
+		DynamicBean order = new DynamicBean("test", "Order", properties);
+		CountStatement count = new CountStatement();
+		ForEachStatement forEach = forEach("lines", null, null, count);
+
+		assertThrows(MetaDataException.class, () -> forEach.execute(order));
+
+		assertEquals(0, count.count, "the body has not run for the bean before the string");
+	}
+
+	@Test
 	void forEachOverANullElementFailsLoudly() {
 		Map<String, Object> properties = new HashMap<>();
 		properties.put("lines", new ArrayList<>(java.util.Arrays.asList((Object) null)));
@@ -193,6 +214,69 @@ class ForEachStatementTest {
 	}
 
 	@Test
+	void varIsNotDefinedAfterTheLoop() throws Exception {
+		DynamicBean order = order("Order 1", line("a"));
+		BeanHost host = new BeanHost(order);
+		ForEachStatement forEach = forEach("lines", "line", null, set("copy", "{el:line.text}"));
+
+		withPersistence(() -> {
+			forEach.execute(host);
+			assertUndefined(host, "line");
+		});
+
+		assertEquals(List.of("a"), copies(order));
+	}
+
+	@Test
+	void varIsNotDefinedInASiblingStatement() throws Exception {
+		DynamicBean order = order("Order 1", line("a"));
+		// in one if body, the loop and its sibling run against one host (an action gives each statement its own)
+		IfStatement both = new IfStatement();
+		both.setCondition("{el:true}");
+		both.getThenStatements().add(forEach("lines", "line", null, set("copy", "{el:line.text}")));
+		both.getThenStatements().add(set("name", "{el:line.text}"));
+		ActionMetaData action = action(both);
+
+		withPersistence(() -> {
+			ActionMetaData converted = action.convert("test.Order.Copy");
+			assertThrows(ELException.class, () -> converted.execute(order));
+		});
+
+		assertAll(() -> assertEquals(List.of("a"), copies(order)),
+					() -> assertEquals("Order 1", order.getDynamic("name")));
+	}
+
+	@Test
+	void aNestedLoopReusingAVarHidesTheOuterItemOnlyInItsOwnBody() throws Exception {
+		DynamicBean order = order("Order 1", line("a"), line("b"));
+		order.putDynamic("label", null);
+		Map<String, Object> properties = new HashMap<>();
+		properties.put("orders", new ArrayList<>(List.of(order)));
+		DynamicBean customer = new DynamicBean("test", "Customer", properties);
+		ForEachStatement lines = forEach("lines", "x", null, set("copy", "{el:x.text}"));
+		ForEachStatement orders = forEach("orders", "x", null, lines, set("label", "{el:x.name}"));
+
+		withPersistence(() -> orders.execute(customer));
+
+		assertAll(() -> assertEquals(List.of("a", "b"), copies(order)),
+					() -> assertEquals("Order 1", order.getDynamic("label")));
+	}
+
+	@Test
+	void aNestedLoopWithoutVarKeepsTheOuterVar() throws Exception {
+		DynamicBean order = order("Order 1", line("a"), line("b"));
+		Map<String, Object> properties = new HashMap<>();
+		properties.put("orders", new ArrayList<>(List.of(order)));
+		DynamicBean customer = new DynamicBean("test", "Customer", properties);
+		ForEachStatement lines = forEach("lines", null, null, set("copy", "{el:order.name}"));
+		ForEachStatement orders = forEach("orders", "order", null, lines);
+
+		withPersistence(() -> orders.execute(customer));
+
+		assertEquals(List.of("Order 1", "Order 1"), copies(order));
+	}
+
+	@Test
 	void withoutVariablesAHostEvaluatesAsTheExpressionEvaluatorDoes() throws Exception {
 		DynamicBean order = order("Order 1");
 		BeanHost host = new BeanHost(order);
@@ -211,8 +295,11 @@ class ForEachStatementTest {
 	@Test
 	void anElementsHostEvaluatesOtherExpressionsAsTheExpressionEvaluatorDoes() {
 		DynamicBean order = order("Order 1", line("a"));
+		BeanHost host = new BeanHost(order);
 		List<Object> values = new ArrayList<>();
-		new BeanHost(order).forEach("lines", "line", 1, host -> values.add(host.evaluate("{bean:text}")));
+		for (Object item : host.snapshot("lines")) {
+			host.forItem(item, "line", lineHost -> values.add(lineHost.evaluate("{bean:text}")));
+		}
 
 		assertEquals(List.of("a"), values);
 	}
@@ -249,7 +336,8 @@ class ForEachStatementTest {
 		otherwise.execute(host);
 		forEach.execute(host);
 
-		assertEquals(List.of("then=1", "else=4", "forEach rows row 7", "cell=5", "cell=5"), host.calls);
+		assertEquals(List.of("then=1", "else=4", "snapshot rows", "item r1 row", "cell=5", "end r1", "item r2 row", "cell=5",
+								"end r2"), host.calls);
 	}
 
 	@Test
@@ -486,11 +574,27 @@ class ForEachStatementTest {
 		}
 
 		@Override
-		public void forEach(String binding, String varName, int max, Consumer<StatementHost> body) {
-			calls.add("forEach " + binding + ' ' + varName + ' ' + max);
-			body.accept(this);
-			body.accept(this);
+		public List<Object> snapshot(String binding) {
+			calls.add("snapshot " + binding);
+			return List.of("r1", "r2");
 		}
+
+		@Override
+		public void forItem(Object item, String varName, Consumer<StatementHost> body) {
+			calls.add("item " + item + ' ' + varName);
+			body.accept(this);
+			calls.add("end " + item);
+		}
+	}
+
+	/**
+	 * Asserts that a host's {@code {el:...}} expressions cannot see a name.
+	 *
+	 * @param host	the host
+	 * @param name	the name
+	 */
+	private static void assertUndefined(StatementHost host, String name) {
+		assertThrows(ELException.class, () -> host.evaluate("{el:" + name + ".text}"), name + " is defined");
 	}
 
 	private static ForEachStatement forEach(String binding, String varName, Integer max, StatementMetaData... body) {
@@ -555,6 +659,16 @@ class ForEachStatementTest {
 	private static void withPersistence(Doing work) throws Exception {
 		AbstractPersistence persistence = mock(AbstractPersistence.class);
 		when(persistence.getStash()).thenReturn(new TreeMap<>());
+		// EL looks an unknown name up as an enumeration of a document related to the bean's, through the user's
+		// customer; plain mocks relate to nothing (a deep-stub document would have a base document without end)
+		User user = mock(User.class);
+		Customer customer = mock(Customer.class);
+		Module module = mock(Module.class);
+		Document document = mock(Document.class);
+		when(user.getCustomer()).thenReturn(customer);
+		when(customer.getModule(anyString())).thenReturn(module);
+		when(module.getDocument(any(Customer.class), anyString())).thenReturn(document);
+		when(persistence.getUser()).thenReturn(user);
 		Field field = AbstractPersistence.class.getDeclaredField("threadLocalPersistence");
 		field.setAccessible(true);
 		ThreadLocal<Object> threadLocal = (ThreadLocal<Object>) field.get(null);
