@@ -1848,6 +1848,20 @@ is a problem. A record a `new` or `add` made counts as `creates` when it is save
 `delete` in `onFailure` counts too, so a task whose `onFailure` deletes declares `deletes` with `confirm="human"`.
 These checks run last, after the modules, documents and views have validated.
 
+**A task is held to the agent view, too.** The engine refuses a binding that is on no widget of the agent view
+(`notOnView`) on every run, so validation reports it first: a `set` needs an input widget for the field (one that only
+a label or progress bar shows is read-only), or a bound column of the grid for a cell; a `get` needs an input widget,
+or a label or progress bar; a lookup `find` needs an input widget; an association's `zoomIn` needs a lookup or a
+`zoomIn` widget, and its `add` a lookup; a collection's `zoomIn`, `add`, `remove`, `select` and `forEach` need a data
+grid or repeater of it. Whether a condition hides or disables the widget is still decided at run time. In a file task
+with `confirm="none"`, an `action`, `save` or `ok` that meets a view's confirmation text needs `confirmed="true"`, as
+no person answers it. A plain literal (no `{el:...}`) for a decimal, date, time, date-time, timestamp or geometry field
+is accepted when the runner reads it (`22.50`, `2026-12-31`, `13:45:00`, `2026-12-31T13:45:00`, `POINT (1 2)`), and
+an input's default is read by the same rules, so a decimal default with more places than its type keeps is now a
+problem. An input or output bound to a `secret` attribute, or to one whose usage is `view`, is a problem (`hidden`).
+No input, output or variable may be named `bean`, `user` or `stash`, or like an expression function such as
+`newDateOnly`; the name is reported once, where it is declared.
+
 **What you see.** Every problem of a customer is listed in one exception, one problem a line, rather than the first
 only:
 

@@ -69,10 +69,15 @@ public final class TaskExpressionEvaluator {
 																	ExpressionEvaluator.TIME_EXPRESSION, TimeOnly.class,
 																	ExpressionEvaluator.DATETIME_EXPRESSION, DateTime.class,
 																	ExpressionEvaluator.TIMESTAMP_EXPRESSION, Timestamp.class);
-	/** The names that cannot be inputs or variables. */
-	private static final Set<String> RESERVED_NAMES = Set.of(ELExpressionEvaluator.BEAN_VARIABLE,
-																ELExpressionEvaluator.USER_VARIABLE,
-																ELExpressionEvaluator.STASH_VARIABLE);
+	/**
+	 * The expression context's own names, {@code bean}, {@code user} and {@code stash}, which no input, output or
+	 * variable of a task, and no {@code var} of a behaviour {@code forEach}, may have.
+	 */
+	public static final Set<String> RESERVED_NAMES = Set.of(ELExpressionEvaluator.BEAN_VARIABLE,
+															ELExpressionEvaluator.USER_VARIABLE,
+															ELExpressionEvaluator.STASH_VARIABLE);
+	/** The names of the task mode's fixed functions, such as {@code newDateOnly}, which no input or variable may hide. */
+	public static final Set<String> FUNCTION_NAMES = Set.copyOf(ELExpressionEvaluator.fixedFunctionNames());
 	/** A binding the view can show: names separated by dots. */
 	private static final Pattern BINDING = Pattern.compile("[A-Za-z_$][\\w$]*+(?:\\.[A-Za-z_$][\\w$]*+)*+");
 	/** The start of an {@code el} part's text. */
@@ -152,8 +157,9 @@ public final class TaskExpressionEvaluator {
 	 * typed from the current document's attributes.
 	 *
 	 * @param expression the expression; never {@code null}
-	 * @param variables the types of the task's inputs and variables by name; one named {@code bean}, {@code user} or
-	 * 			{@code stash}, which the validator reports, is left out, so that it shadows nothing; never {@code null}
+	 * @param variables the types of the task's inputs and variables by name; one named like {@link #RESERVED_NAMES}
+	 * 			or {@link #FUNCTION_NAMES}, which the validator reports at its declaration, is left out, so that it hides
+	 * 			nothing; never {@code null}
 	 * @param customer the customer whose metadata types {@code bean}; never {@code null}
 	 * @param document the current document, whose attributes type {@code bean}, or {@code null} when no record is open
 	 * @return the expression's type: {@link String} for literal text or text with parts, {@link BigDecimal} for a
@@ -172,8 +178,9 @@ public final class TaskExpressionEvaluator {
 			Map<String, Object> names = new HashMap<>();
 			for (Map.Entry<String, Class<?>> variable : variables.entrySet()) {
 				String name = variable.getKey();
-				if (! RESERVED_NAMES.contains(name)) { // the validator reports an input or variable named so, and it shadows nothing here
-					names.put(name(name), DataELResolver.placeholder(variable.getValue()));
+				// the validator reports an input or variable named so once, at its declaration; it hides nothing here
+				if ((! RESERVED_NAMES.contains(name)) && (! FUNCTION_NAMES.contains(name))) {
+					names.put(name, DataELResolver.placeholder(variable.getValue()));
 				}
 			}
 			if (document != null) {
@@ -302,15 +309,15 @@ public final class TaskExpressionEvaluator {
 	}
 
 	/**
-	 * Checks the name of an input or variable.
+	 * Checks the name of an input or variable at run time.
 	 *
 	 * @param name the name
 	 * @return the name
-	 * @throws DomainException if the name is {@code bean}, {@code user} or {@code stash}, or a fixed function's, which
-	 * 			it would hide
+	 * @throws DomainException if the name is one of {@link #RESERVED_NAMES} or {@link #FUNCTION_NAMES}, which it would
+	 * 			hide
 	 */
 	private static @Nonnull String name(@Nonnull String name) {
-		if (RESERVED_NAMES.contains(name) || (ELExpressionEvaluator.fixedFunction(name) != null)) {
+		if (RESERVED_NAMES.contains(name) || FUNCTION_NAMES.contains(name)) {
 			throw new DomainException("The name " + name + " is reserved, so no input or variable of a task can have it", false);
 		}
 		return name;

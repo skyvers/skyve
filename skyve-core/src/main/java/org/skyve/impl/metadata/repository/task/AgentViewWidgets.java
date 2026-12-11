@@ -20,8 +20,32 @@ import org.skyve.impl.metadata.view.event.Focusable;
 import org.skyve.impl.metadata.view.event.Removable;
 import org.skyve.impl.metadata.view.event.Selectable;
 import org.skyve.impl.metadata.view.event.ServerSideActionEventAction;
+import org.skyve.impl.metadata.view.widget.bound.Label;
+import org.skyve.impl.metadata.view.widget.bound.ProgressBar;
+import org.skyve.impl.metadata.view.widget.bound.ZoomIn;
+import org.skyve.impl.metadata.view.widget.bound.input.CheckBox;
+import org.skyve.impl.metadata.view.widget.bound.input.CheckMembership;
+import org.skyve.impl.metadata.view.widget.bound.input.ColourPicker;
+import org.skyve.impl.metadata.view.widget.bound.input.Combo;
+import org.skyve.impl.metadata.view.widget.bound.input.Comparison;
+import org.skyve.impl.metadata.view.widget.bound.input.ContentSignature;
+import org.skyve.impl.metadata.view.widget.bound.input.ContentUpload;
+import org.skyve.impl.metadata.view.widget.bound.input.Geometry;
+import org.skyve.impl.metadata.view.widget.bound.input.GeometryMap;
+import org.skyve.impl.metadata.view.widget.bound.input.HTML;
+import org.skyve.impl.metadata.view.widget.bound.input.InputWidget;
+import org.skyve.impl.metadata.view.widget.bound.input.ListMembership;
 import org.skyve.impl.metadata.view.widget.bound.input.LookupDescription;
+import org.skyve.impl.metadata.view.widget.bound.input.Password;
+import org.skyve.impl.metadata.view.widget.bound.input.Radio;
+import org.skyve.impl.metadata.view.widget.bound.input.RichText;
+import org.skyve.impl.metadata.view.widget.bound.input.Slider;
+import org.skyve.impl.metadata.view.widget.bound.input.Spinner;
+import org.skyve.impl.metadata.view.widget.bound.input.TextArea;
+import org.skyve.impl.metadata.view.widget.bound.input.TextField;
 import org.skyve.impl.metadata.view.widget.bound.tabular.DataGrid;
+import org.skyve.impl.metadata.view.widget.bound.tabular.DataGridBoundColumn;
+import org.skyve.impl.metadata.view.widget.bound.tabular.DataRepeater;
 import org.skyve.impl.metadata.view.widget.bound.tabular.ListGrid;
 import org.skyve.metadata.controller.ImplicitActionName;
 import org.skyve.metadata.customer.Customer;
@@ -35,9 +59,12 @@ import jakarta.annotation.Nullable;
 
 /**
  * What the task validator's scan and walk need of a view for the {@code agent} UX/UI: the server actions each widget's
- * event handlers run, by the widget's binding (a list grid's by its query or model name), the inline data grids, and the
- * list grids. Read once per view by a view visitor that resolves nothing against generated classes, so that it works in
- * {@code generateDomain} before the domain compiles.
+ * event handlers run, by the widget's binding (a list grid's by its query or model name), the inline data grids, the
+ * list grids, and the widgets the engine finds a binding on ({@code ViewGuard}): the input widgets and the bound labels
+ * and progress bars outside data widgets, the data grids and repeaters with their bound columns, and the
+ * {@code zoomIn} widgets. Whether a condition hides or disables a widget is left to the run: the validator needs only
+ * whether a widget is there at all. Read once per view by a view visitor that resolves nothing against generated
+ * classes, so that it works in {@code generateDomain} before the domain compiles.
  *
  * <p>Threading: not thread-safe; one instance per view, built and then only read by one validation.
  */
@@ -53,6 +80,18 @@ final class AgentViewWidgets extends NoOpViewVisitor {
 	private final @Nonnull Set<String> inlineGrids = new HashSet<>();
 	/** The view's list grids, by their source (query or model name). */
 	private final @Nonnull Map<String, ListGrid> listGrids = new HashMap<>();
+	/** The bindings of the input widgets outside data widgets, which a {@code set}, {@code get} or {@code find} names. */
+	private final @Nonnull Set<String> fields = new HashSet<>();
+	/** The bindings of the lookups outside data widgets, whose New and Edit an {@code add} and a {@code zoomIn} use. */
+	private final @Nonnull Set<String> lookups = new HashSet<>();
+	/** The bindings that a label or progress bar outside data widgets shows, read-only. */
+	private final @Nonnull Set<String> displays = new HashSet<>();
+	/** The bindings of the {@code zoomIn} widgets outside data widgets. */
+	private final @Nonnull Set<String> zoomIns = new HashSet<>();
+	/** The bindings of the bound columns of each data grid and repeater, by the grid's binding. */
+	private final @Nonnull Map<String, Set<String>> dataGrids = new HashMap<>();
+	/** The bound columns of the data grid or repeater being visited, or {@code null} outside one. */
+	private @Nullable Set<String> columns;
 	/** The source of the event handler being visited, or {@code null} outside one. */
 	private @Nullable String source;
 
@@ -140,6 +179,73 @@ final class AgentViewWidgets extends NoOpViewVisitor {
 	}
 
 	/**
+	 * Returns whether an input widget outside data widgets has a binding, which a {@code set}, {@code get} or
+	 * {@code find} can then use.
+	 *
+	 * @param binding the binding as the view declares it; never {@code null}
+	 * @return {@code true} if the view has such a widget, whatever its conditions
+	 */
+	boolean isField(@Nonnull String binding) {
+		return fields.contains(binding);
+	}
+
+	/**
+	 * Returns whether a lookup outside data widgets has a binding, whose New an {@code add} and whose Edit a
+	 * {@code zoomIn} can use.
+	 *
+	 * @param binding the association's binding; never {@code null}
+	 * @return {@code true} if the view has such a lookup
+	 */
+	boolean isLookup(@Nonnull String binding) {
+		return lookups.contains(binding);
+	}
+
+	/**
+	 * Returns whether a label or progress bar outside data widgets shows a binding, which a {@code get} can read but
+	 * nothing can set.
+	 *
+	 * @param binding the binding; never {@code null}
+	 * @return {@code true} if the view has such a widget
+	 */
+	boolean isDisplay(@Nonnull String binding) {
+		return displays.contains(binding);
+	}
+
+	/**
+	 * Returns whether a {@code zoomIn} widget outside data widgets has a binding.
+	 *
+	 * @param binding the association's binding; never {@code null}
+	 * @return {@code true} if the view has such a widget
+	 */
+	boolean isZoomIn(@Nonnull String binding) {
+		return zoomIns.contains(binding);
+	}
+
+	/**
+	 * Returns whether a data grid or repeater has a binding, which a {@code zoomIn}, {@code add}, {@code remove},
+	 * {@code select} or {@code forEach} names.
+	 *
+	 * @param binding the collection's binding; never {@code null}
+	 * @return {@code true} if the view has such a grid
+	 */
+	boolean isDataGrid(@Nonnull String binding) {
+		return dataGrids.containsKey(binding);
+	}
+
+	/**
+	 * Returns whether a data grid or repeater of a binding has a bound column of another, whose cells a {@code set}
+	 * names.
+	 *
+	 * @param grid the grid's binding; never {@code null}
+	 * @param column the column's binding, on the grid's element document; never {@code null}
+	 * @return {@code true} if a grid of that binding has such a column
+	 */
+	boolean isColumn(@Nonnull String grid, @Nonnull String column) {
+		Set<String> gridColumns = dataGrids.get(grid);
+		return (gridColumns != null) && gridColumns.contains(column);
+	}
+
+	/**
 	 * Returns the view's custom action of a class: the one the engine runs for an {@code action} statement.
 	 *
 	 * @param className the action's class (resource) name; never {@code null}
@@ -171,12 +277,223 @@ final class AgentViewWidgets extends NoOpViewVisitor {
 	}
 
 	/**
-	 * Notes an inline data grid's binding.
+	 * Notes a data grid, whose bound columns follow, and its binding if it is inline.
 	 */
 	@Override
 	public void visitDataGrid(@Nonnull DataGrid grid, boolean parentVisible, boolean parentEnabled) {
+		String binding = grid.getBinding();
 		if (Boolean.TRUE.equals(grid.getInline())) {
-			inlineGrids.add(grid.getBinding());
+			inlineGrids.add(binding);
+		}
+		columns = dataGrids.computeIfAbsent(binding, k -> new HashSet<>());
+	}
+
+	/**
+	 * Leaves a data grid.
+	 */
+	@Override
+	public void visitedDataGrid(@Nonnull DataGrid grid, boolean parentVisible, boolean parentEnabled) {
+		columns = null;
+	}
+
+	/**
+	 * Notes a data repeater, whose bound columns follow.
+	 */
+	@Override
+	public void visitDataRepeater(@Nonnull DataRepeater repeater, boolean parentVisible, boolean parentEnabled) {
+		columns = dataGrids.computeIfAbsent(repeater.getBinding(), k -> new HashSet<>());
+	}
+
+	/**
+	 * Leaves a data repeater.
+	 */
+	@Override
+	public void visitedDataRepeater(@Nonnull DataRepeater repeater, boolean parentVisible, boolean parentEnabled) {
+		columns = null;
+	}
+
+	/**
+	 * Notes a bound column of the data grid or repeater being visited.
+	 */
+	@Override
+	public void visitDataGridBoundColumn(@Nonnull DataGridBoundColumn column, boolean parentVisible, boolean parentEnabled) {
+		Set<String> gridColumns = columns;
+		String binding = column.getBinding();
+		if ((gridColumns != null) && (binding != null)) {
+			gridColumns.add(binding);
+		}
+	}
+
+	/**
+	 * Notes a {@code zoomIn} widget outside data widgets.
+	 */
+	@Override
+	public void visitZoomIn(@Nonnull ZoomIn zoomIn, boolean parentVisible, boolean parentEnabled) {
+		String binding = zoomIn.getBinding();
+		if ((columns == null) && (binding != null)) {
+			zoomIns.add(binding);
+		}
+	}
+
+	/**
+	 * Notes a label's binding, unless the label is for a field.
+	 */
+	@Override
+	public void visitLabel(@Nonnull Label label, boolean parentVisible, boolean parentEnabled) {
+		if (label.getFor() == null) {
+			display(label.getBinding());
+		}
+	}
+
+	/**
+	 * Notes a progress bar's binding.
+	 */
+	@Override
+	public void visitProgressBar(@Nonnull ProgressBar progressBar, boolean parentVisible, boolean parentEnabled) {
+		display(progressBar.getBinding());
+	}
+
+	/** Notes the check box's binding. */
+	@Override
+	public void visitCheckBox(@Nonnull CheckBox checkBox, boolean parentVisible, boolean parentEnabled) {
+		field(checkBox);
+	}
+
+	/** Notes the check membership's binding. */
+	@Override
+	public void visitCheckMembership(@Nonnull CheckMembership membership, boolean parentVisible, boolean parentEnabled) {
+		field(membership);
+	}
+
+	/** Notes the colour picker's binding. */
+	@Override
+	public void visitColourPicker(@Nonnull ColourPicker colour, boolean parentVisible, boolean parentEnabled) {
+		field(colour);
+	}
+
+	/** Notes the combo's binding. */
+	@Override
+	public void visitCombo(@Nonnull Combo combo, boolean parentVisible, boolean parentEnabled) {
+		field(combo);
+	}
+
+	/** Notes the content upload's binding. */
+	@Override
+	public void visitContent(@Nonnull ContentUpload content, boolean parentVisible, boolean parentEnabled) {
+		field(content);
+	}
+
+	/** Notes the content signature's binding. */
+	@Override
+	public void visitContentSignature(@Nonnull ContentSignature signature, boolean parentVisible, boolean parentEnabled) {
+		field(signature);
+	}
+
+	/** Notes the HTML editor's binding. */
+	@Override
+	public void visitHTML(@Nonnull HTML html, boolean parentVisible, boolean parentEnabled) {
+		field(html);
+	}
+
+	/** Notes the list membership's binding. */
+	@Override
+	public void visitListMembership(@Nonnull ListMembership membership, boolean parentVisible, boolean parentEnabled) {
+		field(membership);
+	}
+
+	/** Notes the comparison's binding. */
+	@Override
+	public void visitComparison(@Nonnull Comparison comparison, boolean parentVisible, boolean parentEnabled) {
+		field(comparison);
+	}
+
+	/** Notes the lookup's binding, as a field and as a lookup. */
+	@Override
+	public void visitLookupDescription(@Nonnull LookupDescription lookup, boolean parentVisible, boolean parentEnabled) {
+		String binding = field(lookup);
+		if (binding != null) {
+			lookups.add(binding);
+		}
+	}
+
+	/** Notes the password's binding. */
+	@Override
+	public void visitPassword(@Nonnull Password password, boolean parentVisible, boolean parentEnabled) {
+		field(password);
+	}
+
+	/** Notes the radio's binding. */
+	@Override
+	public void visitRadio(@Nonnull Radio radio, boolean parentVisible, boolean parentEnabled) {
+		field(radio);
+	}
+
+	/** Notes the rich text editor's binding. */
+	@Override
+	public void visitRichText(@Nonnull RichText richText, boolean parentVisible, boolean parentEnabled) {
+		field(richText);
+	}
+
+	/** Notes the slider's binding. */
+	@Override
+	public void visitSlider(@Nonnull Slider slider, boolean parentVisible, boolean parentEnabled) {
+		field(slider);
+	}
+
+	/** Notes the spinner's binding. */
+	@Override
+	public void visitSpinner(@Nonnull Spinner spinner, boolean parentVisible, boolean parentEnabled) {
+		field(spinner);
+	}
+
+	/** Notes the text area's binding. */
+	@Override
+	public void visitTextArea(@Nonnull TextArea text, boolean parentVisible, boolean parentEnabled) {
+		field(text);
+	}
+
+	/** Notes the text field's binding. */
+	@Override
+	public void visitTextField(@Nonnull TextField text, boolean parentVisible, boolean parentEnabled) {
+		field(text);
+	}
+
+	/** Notes the geometry's binding. */
+	@Override
+	public void visitGeometry(@Nonnull Geometry geometry, boolean parentVisible, boolean parentEnabled) {
+		field(geometry);
+	}
+
+	/** Notes the geometry map's binding. */
+	@Override
+	public void visitGeometryMap(@Nonnull GeometryMap geometry, boolean parentVisible, boolean parentEnabled) {
+		field(geometry);
+	}
+
+	/**
+	 * Notes an input widget's binding as a field, outside data widgets, where a column's widget is the rule for its
+	 * cells instead.
+	 *
+	 * @param widget the widget; never {@code null}
+	 * @return the binding noted, or {@code null} for a widget in a data widget or with no binding
+	 */
+	private @Nullable String field(@Nonnull InputWidget widget) {
+		String binding = widget.getBinding();
+		if ((columns != null) || (binding == null)) {
+			return null;
+		}
+		fields.add(binding);
+		return binding;
+	}
+
+	/**
+	 * Notes a binding a display widget outside data widgets shows.
+	 *
+	 * @param binding the binding, or {@code null} for a widget that shows none
+	 */
+	private void display(@Nullable String binding) {
+		if ((columns == null) && (binding != null)) {
+			displays.add(binding);
 		}
 	}
 
