@@ -146,7 +146,8 @@ public final class DefaultTaskRunner implements TaskRunner {
 		TaskCaller caller = new TaskCaller(principal.withTaskRun(taskRun(run, key)), TaskCaller.Budget.current(), started);
 		TaskInterpreter interpreter = new TaskInterpreter(caller);
 		Frame frame = new Frame(entry, 0, "", variables);
-		AgentAnswer result = null;
+		AgentAnswer result;
+		String outcome = "failed";
 		try {
 			interpreter.run(frame);
 			Map<String, Object> done = new LinkedHashMap<>(8);
@@ -155,11 +156,13 @@ public final class DefaultTaskRunner implements TaskRunner {
 			done.put(AgentToolNames.OUTPUTS_KEY, outputs(customer, entry, frame.getVariables()));
 			done.put(AgentToolNames.SAVED_KEY, interpreter.getSaved());
 			result = new AgentAnswer(done, null, null);
+			outcome = AgentToolNames.DONE_STATUS;
 		}
 		catch (StepFailedException | ExpressionFailedException | LimitReachedException e) {
 			Map<String, Object> detail = describe(e);
 			detail.put(AgentToolNames.RUN_KEY, run);
-			result = new AgentAnswer(null, code(e), message(e), detail, null, null);
+			outcome = code(e);
+			result = new AgentAnswer(null, outcome, message(e), detail, null, null);
 		}
 		catch (CleanupFailedException e) {
 			RuntimeException failure = e.getFailure();
@@ -171,6 +174,7 @@ public final class DefaultTaskRunner implements TaskRunner {
 			cleanupDetail.putAll(describe(cleanup));
 			detail.put(CLEANUP_KEY, cleanupDetail);
 			detail.put(AgentToolNames.RUN_KEY, run);
+			outcome = TASK_FAILED;
 			result = new AgentAnswer(null, TASK_FAILED, message(failure) + "; then its onFailure failed too", detail, null, null);
 		}
 		finally {
@@ -180,7 +184,7 @@ public final class DefaultTaskRunner implements TaskRunner {
 							OWASP.sanitiseLog(key),
 							OWASP.sanitiseLog(principal.key()),
 							OWASP.sanitiseLog(user.getName()),
-							(result == null) ? "failed" : ((result.code() == null) ? AgentToolNames.DONE_STATUS : result.code()),
+							outcome,
 							Long.valueOf(System.currentTimeMillis() - started));
 		}
 		return result;
@@ -481,7 +485,7 @@ public final class DefaultTaskRunner implements TaskRunner {
 			};
 		}
 		catch (ClassCastException | IllegalStateException | ArithmeticException e) {
-			throw new ExpressionFailedException("A " + result.getClass().getSimpleName() + " value cannot be given as a " + type, null, null);
+			throw new ExpressionFailedException("A " + result.getClass().getSimpleName() + " value cannot be given as a " + type + ": " + e.getMessage(), null, null);
 		}
 	}
 

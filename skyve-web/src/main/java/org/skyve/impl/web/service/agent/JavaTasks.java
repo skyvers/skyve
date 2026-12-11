@@ -110,7 +110,7 @@ final class JavaTasks {
 	 * @throws StepFailedException {@value DefaultTaskRunner#EXCEPTION_CODE} if the class is not a
 	 * 			{@link TaskImplementation} that can be made
 	 */
-	private @Nonnull TaskImplementation instantiate(@Nonnull String className, @Nonnull String path) {
+	private static @Nonnull TaskImplementation instantiate(@Nonnull String className, @Nonnull String path) {
 		try {
 			Class<?> type = Class.forName(className, true, Thread.currentThread().getContextClassLoader());
 			return (TaskImplementation) type.getDeclaredConstructor().newInstance();

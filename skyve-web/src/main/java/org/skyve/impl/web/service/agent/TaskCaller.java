@@ -365,7 +365,6 @@ final class TaskCaller {
 	 * @return the arguments as JSON reads them; never {@code null}
 	 * @throws IllegalStateException if they cannot be written or read
 	 */
-	@SuppressWarnings("unchecked")
 	static @Nonnull Map<String, Object> json(@Nonnull Map<String, Object> arguments) {
 		try {
 			return Objects.requireNonNull(JSON.unmarshall(JSON.marshall(arguments), Map.class));
@@ -382,14 +381,16 @@ final class TaskCaller {
 	 * @param detail the detail, or {@code null}
 	 * @return a copy without the id, or {@code null} for none
 	 */
-	@SuppressWarnings("unchecked")
 	static @Nullable Map<String, Object> withoutIds(@Nullable Map<String, Object> detail) {
 		if (detail == null) {
 			return null;
 		}
 		Map<String, Object> result = new LinkedHashMap<>(detail);
 		if (result.get(AgentRefusal.PENDING_QUESTION_KEY) instanceof Map<?, ?> question) {
-			Map<String, Object> copy = new LinkedHashMap<>((Map<String, Object>) question);
+			Map<String, Object> copy = new LinkedHashMap<>();
+			for (Map.Entry<?, ?> entry : question.entrySet()) {
+				copy.put(String.valueOf(entry.getKey()), entry.getValue());
+			}
 			copy.remove(AgentToolNames.ID_KEY);
 			result.put(AgentRefusal.PENDING_QUESTION_KEY, copy);
 		}

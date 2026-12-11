@@ -59,7 +59,7 @@ final class FileTaskCatalogue implements TaskCatalogue {
 											@Nullable String module,
 											@Nullable TaskEffect effect) {
 		Customer customer = user.getCustomer();
-		ProvidedRepository repository = ProvidedRepositoryFactory.get();
+		ProvidedRepository repository = ProvidedRepositoryFactory.getNullSafe();
 		String lowerText = (text == null) ? null : text.toLowerCase(Locale.ROOT);
 		List<TaskEntry> result = new ArrayList<>();
 		for (Module candidate : customer.getModules()) {
@@ -106,7 +106,7 @@ final class FileTaskCatalogue implements TaskCatalogue {
 		Customer customer = user.getCustomer();
 		for (Module module : customer.getModules()) {
 			if (module.getName().equals(moduleName)) {
-				TaskMetaData task = ProvidedRepositoryFactory.get().getTask(customer, module, key.substring(dot + 1));
+				TaskMetaData task = ProvidedRepositoryFactory.getNullSafe().getTask(customer, module, key.substring(dot + 1));
 				return ((task != null) && isVisible(user, module, task)) ? entry(moduleName, task) : null;
 			}
 		}

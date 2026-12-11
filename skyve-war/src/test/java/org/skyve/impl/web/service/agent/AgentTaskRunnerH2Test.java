@@ -848,6 +848,7 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 	 * A run's {@code taskRun} is its id, then the task's key, cut to 254 characters with the id kept whole.
 	 */
 	@Test
+	@SuppressWarnings("static-method")
 	void aRunsTaskRunIsItsIdThenItsKey() {
 		String run = "0123456789abcdef0123456789abcdef0123";
 		String longKey = "kitchensink." + "A".repeat(300);
@@ -997,7 +998,7 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 	/**
 	 * Returns the claims in the database with a reference, as committed.
 	 */
-	private List<AgentFixture> claims(String reference) {
+	private static List<AgentFixture> claims(String reference) {
 		Persistence persistence = CORE.getPersistence();
 		persistence.evictAllCached();
 		DocumentQuery query = persistence.newDocumentQuery(AgentFixture.MODULE_NAME, AgentFixture.DOCUMENT_NAME);

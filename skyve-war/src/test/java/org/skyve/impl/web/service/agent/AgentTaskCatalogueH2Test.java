@@ -42,7 +42,6 @@ import modules.test.AbstractSkyveTest;
  */
 @SuppressWarnings("java:S5960") // assertions are test-only
 class AgentTaskCatalogueH2Test extends AbstractSkyveTest {
-	private static final String KITCHEN_SINK = TaskFixtures.KITCHEN_SINK;
 	private static final String NEW_CLAIM = "<steps><new document=\"AgentFixture\" /></steps>";
 	private static final String TASKS = AgentToolNames.TASKS_KEY;
 	private static final String TASK = AgentToolNames.TASK_KEY;
