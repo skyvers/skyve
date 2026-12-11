@@ -1453,15 +1453,24 @@ task mode that is stricter than the data mode above:
 - `bean` is a map of the fields the current view shows, by binding (`bean.contact.name` reads the `contact.name`
   field). A hidden or `secret` field is not in it, and reading one fails. Decimals are `BigDecimal`, dates are Skyve's
   date types, an enumeration is its code, an association its bizId, and a data grid a list of rows.
-- `user` and `stash` are not defined, and no input or variable may be called `bean`, `user` or `stash`.
+- `user` and `stash` are not defined, and no input or variable may be called `bean`, `user`, `stash` or the name of
+  a Skyve function (`newDateOnly`, say).
 - No method call at all, including `size()`, `length()` and the value methods the data mode allows; a property of a
-  value (`'abc'.bytes`) counts as a call. `empty` works. A task cannot count the rows of a grid: use a Java task.
+  value (`'abc'.bytes`) counts as a call. `empty` works. A task cannot count the rows of a grid: use a Java task. One
+  thing converts a value without a call you write: `+=` joins values as text, through their `toString()` (so
+  `bean += ''` is the visible fields as text).
 - No class name, static member or constructor, except the constructors and constants of `Decimal2`, `Decimal5` and
-  `Decimal10`, which give a `BigDecimal`. A bare class name (`Integer`) is refused. The functions `newDecimal2(...)`,
-  `newDecimal5(...)` and `newDecimal10(...)` are refused too: EL computes with a `Decimal` as a whole number, so
-  `newDecimal2(0.5) + newDecimal2(0.5)` is `0`.
-- `;`, `->`, a nested `${` or `#{` and an unbalanced `}` outside a quoted string are refused before the expression is
-  parsed (`'a;b'` is fine).
+  `Decimal10`, which give a `BigDecimal` at the type's scale. A constructor takes one whole number, decimal or numeric
+  string (`Decimal2(1)`, `Decimal2(count)`, `Decimal2('1.5')`, `Decimal2(textInput)`), and a value with more than 64
+  digits before or after the point is refused. A bare class name (`Integer`) is refused. The functions
+  `newDecimal2(...)`, `newDecimal5(...)` and `newDecimal10(...)` and their `From...` forms are refused too: EL
+  computes with a `Decimal` as a whole number, so `newDecimal2(0.5) + newDecimal2(0.5)` is `0`.
+- Before the expression is parsed, these are refused outside a quoted string: `;`, `->`, a nested `${` or `#{`, an
+  unbalanced `}`, a decimal literal (`1.5`, `.5`, `1e3`), more than 4096 characters, and more than 64 levels of `(`,
+  `[` and `{`. `'a;b'` and `'1.5'` are fine.
+- A value that is a binary fraction is refused: EL divides whole numbers and takes a remainder (`/`, `div`, `mod`,
+  `%`) as a `double`, so `count / 2` is `1.5` and `amount mod 3` is a `double` even for a decimal `amount`. Make one
+  operand a decimal (`Decimal2(count) / 2` is `1.50`). A comparison of one (`count / 2 > 1`) is a boolean and works.
 - Prefixes: `{el:...}`, `{binding}` and `{bean:binding}` (read from the same map), `{USER}`, `{USERID}`,
   `{USERNAME}`, `{CONTACTID}`, `{DATAGROUPID}`, `{CUSTOMER}`, `{DATE}`, `{TIME}`, `{DATETIME}`, `{TIMESTAMP}`,
   `{i18n:key}` and `{role:module.role}`, with no format suffix. Any other prefix, including `{rtel:}`, `{stash:}`,
@@ -1470,14 +1479,17 @@ task mode that is stricter than the data mode above:
   string of the text and each part's display text; a part's value is never read as an expression again. `\{` and `\}`
   are literal braces.
 
-A refused form throws `RefusedExpressionException`; anything else that fails (a field the view does not show, a name
-that is not an attribute, no record open) throws a `DomainException` that names the expression. Validation types the
-expression from metadata (the document's attribute types and the declared types of the inputs and variables), so it
-needs no generated class and never runs `ExpressionEvaluator.validate`.
+A refused form throws `RefusedExpressionException`, as does an expression that still overflows the stack; anything
+else that fails (a field the view does not show, a name that is not an attribute, no record open, a constructor of
+text that is not a number) throws a `DomainException` that names the expression. Validation types the expression from
+metadata (the document's attribute types and the declared types of the inputs and variables), so it needs no
+generated class and never runs `ExpressionEvaluator.validate`. A Skyve function or a `Decimal` constructor is typed
+by what it returns and is not run when validating, so `Decimal2(textInput)` validates; a row of a collection
+(`bean.items[0]`) is typed as a map, as a data grid's row is at run.
 
-Keep decimal arithmetic in `BigDecimal` and whole numbers: `{el:bean.amount * 10 / 100}` on `22.00` gives `2.20`, but
-a decimal literal next to a `BigDecimal` makes the result binary (`bean.amount * 0.1` gives
-`2.2000000000000001221...`), which a decimal attribute cannot take.
+Compare decimals with `lt`, `gt`, `le` and `ge` (`<`, `>`, `<=`, `>=`). `==` and `!=` compare a `BigDecimal`'s scale
+too, so `bean.amount == 0` is false when the amount is `0.00`: write `bean.amount ge 0 and bean.amount le 0`, or make
+both sides one type, `Decimal2(bean.amount) == Decimal2(0)`, which compares them rounded to two places.
 
 ### Error messages are markup
 

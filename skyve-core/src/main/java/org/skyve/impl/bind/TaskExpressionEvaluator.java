@@ -12,7 +12,6 @@ import org.skyve.CORE;
 import org.skyve.domain.messages.DomainException;
 import org.skyve.domain.types.DateOnly;
 import org.skyve.domain.types.DateTime;
-import org.skyve.domain.types.Decimal;
 import org.skyve.domain.types.TimeOnly;
 import org.skyve.domain.types.Timestamp;
 import org.skyve.metadata.customer.Customer;
@@ -34,8 +33,12 @@ import jakarta.annotation.Nullable;
  * <li><code>{el:...}</code>: EL in the task mode. Its names are the task's inputs and variables, {@code bean} (the
  * 		current view's visible fields, by binding, a dotted binding read as one) and the fixed Skyve functions but the
  * 		{@code newDecimal} ones. Method calls, class names, static members, constructors (but the {@code Decimal}
- * 		types' constructors and fields), assignment, {@code ;}, lambdas, {@code user} and {@code stash} are refused
- * 		(see {@link DataELResolver}). A decimal is a {@link BigDecimal}, so that EL keeps its scale.</li>
+ * 		types' constructors and fields), assignment, {@code ;}, lambdas, decimal literals, {@code user} and
+ * 		{@code stash} are refused, as are more than {@value TaskExpressionText#MAX_LENGTH} characters, more than
+ * 		{@value TaskExpressionText#MAX_DEPTH} levels of nesting, and a {@code Double} value, which only a division or
+ * 		remainder of whole numbers gives (see {@link DataELResolver} and {@link TaskExpressionText}). A decimal is a
+ * 		{@link BigDecimal}, so that EL keeps its scale. No call is written, but {@code +=} joins values as text
+ * 		through their {@code toString()}, so {@code bean += ''} is the visible fields as text.</li>
  * <li><code>{binding}</code> and <code>{bean:binding}</code>: the field the view shows with that binding.</li>
  * <li><code>{USER}</code>, <code>{USERID}</code>, <code>{USERNAME}</code>, <code>{CONTACTID}</code>,
  * 		<code>{DATAGROUPID}</code>, <code>{CUSTOMER}</code>, <code>{DATE}</code>, <code>{TIME}</code>,
@@ -43,12 +46,14 @@ import jakarta.annotation.Nullable;
  * 		as everywhere in Skyve, with no format suffix.</li>
  * </ul>
  * Any other prefix ({@code stash}, {@code disp}, {@code desc}, {@code rtel}, {@code user} or an application's) is
- * refused. The names {@code bean}, {@code user} and {@code stash} cannot be inputs or variables.
+ * refused. The names {@code bean}, {@code user} and {@code stash}, and the fixed functions' names, cannot be inputs or
+ * variables.
  *
  * <p>Typing evaluates against typed placeholders inside the same task mode: each input and variable is a value of its
  * type, and {@code bean} is the current document, whose attributes (inherited ones too, and implicit ones as text) are
  * typed from metadata, not the generated class, so that a task added with a new document types on its first generate;
- * an association is typed as its bizId, a {@link String}, and a collection as a {@link List}.
+ * an association is typed as its bizId, a {@link String}, a collection as a {@link List} of rows, each a {@link Map}.
+ * A fixed function or a {@code Decimal} constructor gives a value of its type, and is not run.
  *
  * <p>Threading: thread-safe; it keeps no state.
  */
@@ -119,15 +124,26 @@ public final class TaskExpressionEvaluator {
 				return evaluatePart(only.text(), names, bean);
 			}
 			StringBuilder result = new StringBuilder();
-			Customer customer = CORE.getCustomer();
+			Customer customer = null; // only text with parts needs it
 			for (Part part : parts) {
 				String text = part.text();
-				result.append(part.braced() ? BindUtil.toDisplay(customer, evaluatePart(text, names, bean)) : text);
+				if (part.braced()) {
+					if (customer == null) {
+						customer = CORE.getCustomer();
+					}
+					result.append(BindUtil.toDisplay(customer, evaluatePart(text, names, bean)));
+				}
+				else {
+					result.append(text);
+				}
 			}
 			return result.toString();
 		}
 		catch (RuntimeException e) {
 			throw failure(expression, e);
+		}
+		catch (@SuppressWarnings("unused") StackOverflowError e) {
+			throw tooDeep(expression);
 		}
 	}
 
@@ -136,7 +152,8 @@ public final class TaskExpressionEvaluator {
 	 * typed from the current document's attributes.
 	 *
 	 * @param expression the expression; never {@code null}
-	 * @param variables the types of the task's inputs and variables by name; never {@code null}
+	 * @param variables the types of the task's inputs and variables by name; one named {@code bean}, {@code user} or
+	 * 			{@code stash}, which the validator reports, is left out, so that it shadows nothing; never {@code null}
 	 * @param customer the customer whose metadata types {@code bean}; never {@code null}
 	 * @param document the current document, whose attributes type {@code bean}, or {@code null} when no record is open
 	 * @return the expression's type: {@link String} for literal text or text with parts, {@link BigDecimal} for a
@@ -154,7 +171,10 @@ public final class TaskExpressionEvaluator {
 			List<Part> parts = parts(expression);
 			Map<String, Object> names = new HashMap<>();
 			for (Map.Entry<String, Class<?>> variable : variables.entrySet()) {
-				names.put(name(variable.getKey()), placeholder(variable.getValue()));
+				String name = variable.getKey();
+				if (! RESERVED_NAMES.contains(name)) { // the validator reports an input or variable named so, and it shadows nothing here
+					names.put(name(name), DataELResolver.placeholder(variable.getValue()));
+				}
 			}
 			if (document != null) {
 				names.put(ELExpressionEvaluator.BEAN_VARIABLE, document);
@@ -169,6 +189,9 @@ public final class TaskExpressionEvaluator {
 		}
 		catch (RuntimeException e) {
 			throw failure(expression, e);
+		}
+		catch (@SuppressWarnings("unused") StackOverflowError e) {
+			throw tooDeep(expression);
 		}
 	}
 
@@ -254,8 +277,9 @@ public final class TaskExpressionEvaluator {
 	 *
 	 * @param placeholder what an expression evaluated to against typed placeholders
 	 * @param names the names it was evaluated with, whose {@code bean} is the current document
-	 * @return {@link Map} for {@code bean} itself, {@link String} for another document (an association, read as its
-	 * 			bizId), {@link List} for a list (a collection), the class itself for a class, {@link Object} for
+	 * @return {@link Map} for {@code bean} itself and for a row of a collection, {@link String} for another document (an
+	 * 			association, read as its bizId), {@link List} for a list (a collection), the class itself for a class,
+	 * 			{@link Object} for
 	 * 			{@code null}, and otherwise the placeholder's class
 	 */
 	private static @Nonnull Class<?> type(@Nullable Object placeholder, @Nonnull Map<String, Object> names) {
@@ -268,6 +292,9 @@ public final class TaskExpressionEvaluator {
 		if (placeholder instanceof Document) {
 			return String.class;
 		}
+		if (placeholder instanceof DataELResolver.TaskRow) {
+			return Map.class;
+		}
 		if (placeholder instanceof List<?>) {
 			return List.class;
 		}
@@ -275,32 +302,29 @@ public final class TaskExpressionEvaluator {
 	}
 
 	/**
-	 * Returns the typed placeholder that stands for an input or variable of a type: a {@link BigDecimal} for a decimal
-	 * and a string for an enumeration (its code), as an expression sees them at run time, and otherwise what
-	 * validation evaluates against (see {@link ValidationELResolver#mock(Class)}).
-	 *
-	 * @param type the type
-	 * @return the placeholder
-	 */
-	private static @Nonnull Object placeholder(@Nonnull Class<?> type) {
-		if (Decimal.class.isAssignableFrom(type) || BigDecimal.class.equals(type)) {
-			return BigDecimal.ONE;
-		}
-		return type.isEnum() ? "" : ValidationELResolver.mock(type);
-	}
-
-	/**
 	 * Checks the name of an input or variable.
 	 *
 	 * @param name the name
 	 * @return the name
-	 * @throws DomainException if the name is {@code bean}, {@code user} or {@code stash}
+	 * @throws DomainException if the name is {@code bean}, {@code user} or {@code stash}, or a fixed function's, which
+	 * 			it would hide
 	 */
 	private static @Nonnull String name(@Nonnull String name) {
-		if (RESERVED_NAMES.contains(name)) {
+		if (RESERVED_NAMES.contains(name) || (ELExpressionEvaluator.fixedFunction(name) != null)) {
 			throw new DomainException("The name " + name + " is reserved, so no input or variable of a task can have it", false);
 		}
 		return name;
+	}
+
+	/**
+	 * Returns the refusal of an expression whose evaluation overflowed the stack, which the lexical limits make rare
+	 * ({@code - - - ... 1}, say) but which must not leave the evaluator as an {@link Error}.
+	 *
+	 * @param expression the expression
+	 * @return the refusal
+	 */
+	private static @Nonnull RefusedExpressionException tooDeep(@Nonnull String expression) {
+		return new RefusedExpressionException(expression, "more nesting than the stack can evaluate");
 	}
 
 	/**

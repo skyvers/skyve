@@ -1,6 +1,7 @@
 package org.skyve.impl.bind;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -52,6 +53,12 @@ import jakarta.el.ELResolver;
 class TaskExpressionEvaluatorTest {
 	private static final String REFUSED = " is refused in text from data: it uses ";
 	private static final String NOT_SHOWN = "which the view does not show";
+	private static final String DECIMAL_LITERAL = "a decimal literal, which EL reads as a binary double";
+	private static final String WHOLE_DIVISION = "a division or remainder of whole numbers";
+	private static final String DECIMAL_BEYOND = "a Decimal2 beyond 64 digits";
+	private static final String NESTING = "more than 64 levels of nesting";
+	private static final String NUMBER_TEXT = "numberText";
+	private static final String DATE_TEXT = "dateText";
 	private static final String TEST = "test";
 	private static final String ROLE = "Role";
 	private static final String FRED = "Fred";
@@ -101,7 +108,22 @@ class TaskExpressionEvaluatorTest {
 		// what a task does not have
 		{"{el:user.name}", "user, which a task does not have"},
 		{"{el:stash['k']}", "stash, which a task does not have"},
-		{"{el:newDecimal2(0.5)}", "the function newDecimal2"},
+		{"{el:newDecimal2FromString('0.5')}", "the function newDecimal2FromString"},
+		// decimal literals, which EL reads as binary doubles, and a whole-number division or remainder (a Double)
+		{"{el:count * 1.5}", DECIMAL_LITERAL},
+		{"{el:.5}", DECIMAL_LITERAL},
+		{"{el:1e3}", DECIMAL_LITERAL},
+		{"{el:1.eq 1}", DECIMAL_LITERAL},
+		{"{el:Decimal2(0.5)}", DECIMAL_LITERAL},
+		{"{el:count / 2}", WHOLE_DIVISION},
+		{"{el:amount mod 3}", WHOLE_DIVISION},
+		// what cannot be bounded: a decimal's size, the text's length and its nesting
+		{"{el:Decimal2('1e9999999')}", DECIMAL_BEYOND},
+		{"{el:Decimal2('1e-9999999')}", DECIMAL_BEYOND},
+		{"{el:Decimal2('" + "9".repeat(1000) + "')}", DECIMAL_BEYOND},
+		{"{el:" + "1 + ".repeat(1100) + "1}", "more than 4096 characters"},
+		{"{el:" + "(".repeat(65) + "1" + ")".repeat(65) + "}", NESTING},
+		{"{el:" + "[".repeat(65) + "1" + "]".repeat(65) + "}", NESTING},
 		// every prefix but el, bean, i18n and role
 		{"{stash:k}", "the prefix stash"},
 		{"{disp:text}", "the prefix disp"},
@@ -203,6 +225,15 @@ class TaskExpressionEvaluatorTest {
 			{"{el:Decimal2.ONE}", new BigDecimal("1.00"), BigDecimal.class},
 			{"{el:bean.amount + 1}", new BigDecimal("23.00"), BigDecimal.class},
 			{"{el:count * 2}", Long.valueOf(6), Long.class},
+			// a Decimal of a whole number, of a whole-number variable and of a text input, and a division made decimal
+			{"{el:Decimal2(1)}", new BigDecimal("1.00"), BigDecimal.class},
+			{"{el:Decimal5(count)}", new BigDecimal("3.00000"), BigDecimal.class},
+			{"{el:Decimal2(numberText)}", new BigDecimal("12.50"), BigDecimal.class},
+			{"{el:Decimal2(count) / 2}", new BigDecimal("1.50"), BigDecimal.class},
+			{"{el:Decimal2(amount * 10 / 100)}", new BigDecimal("2.20"), BigDecimal.class},
+			{"{el:count / 2 > 1}", Boolean.TRUE, Boolean.class},
+			// a row of a data grid
+			{"{el:bean.items[0]}", Map.of(Bean.DOCUMENT_ID, "i1"), Map.class},
 			// fact 1: the flat map's dotted walk and empty
 			{"{el:bean.contact.name}", FRED, String.class},
 			{"{el:bean['contact.name']}", FRED, String.class},
@@ -236,13 +267,19 @@ class TaskExpressionEvaluatorTest {
 					() -> assertInstanceOf(DateOnly.class, TaskExpressionEvaluator.evaluate("{DATE}", variables, bean)),
 					() -> assertEquals(DateOnly.class, TaskExpressionEvaluator.typeOf("{DATE}", types, customer, document)),
 					() -> assertEquals(Map.class, TaskExpressionEvaluator.typeOf("{el:bean}", types, customer, document)),
-					() -> assertEquals(List.class, TaskExpressionEvaluator.typeOf("{el:bean.items}", types, customer, document)));
+					() -> assertEquals(List.class, TaskExpressionEvaluator.typeOf("{el:bean.items}", types, customer, document)),
+					() -> assertEquals(String.class, TaskExpressionEvaluator.typeOf("{el:bean.items[0].name}", types, customer, document)),
+					() -> assertInstanceOf(DateOnly.class,
+											TaskExpressionEvaluator.evaluate("{el:newDateOnlyFromSerializedForm(dateText)}", variables, bean)),
+					() -> assertEquals(DateOnly.class,
+										TaskExpressionEvaluator.typeOf("{el:newDateOnlyFromSerializedForm(dateText)}", types, customer, document)));
 	}
 
 	/**
 	 * What cannot be evaluated or typed, and is not a refused form, is a {@link DomainException} that is not a refusal:
 	 * a field the view does not show, a name that is not an attribute, an undefined name, {@code bean} with no record
-	 * open, a reserved name, and malformed text.
+	 * open, a reserved name (when typed, {@code bean}, {@code user} and {@code stash} are the validator's to report,
+	 * and are left out, so that they shadow nothing), and malformed text.
 	 */
 	@Test
 	void whatIsNotRefusedButFailsIsADomainException() {
@@ -251,11 +288,15 @@ class TaskExpressionEvaluatorTest {
 		Map<String, Class<?>> types = types();
 		Map<String, Object> reserved = Map.of(ELExpressionEvaluator.USER_VARIABLE, "x");
 		Map<String, Class<?>> reservedType = Map.of(ELExpressionEvaluator.BEAN_VARIABLE, String.class);
+		Map<String, Object> function = Map.of("newDecimal2", BigDecimal.ONE);
+		Map<String, Class<?>> functionType = Map.of("newDateOnly", String.class);
 		String[][] evaluated = {{"{el:bean.notes}", NOT_SHOWN},
 								{"{notes}", NOT_SHOWN},
 								{"{el:bean.notes.x}", NOT_SHOWN},
 								{"{el:missing}", "cannot be evaluated"},
 								{"{el:java.lang.Math.max(1, 2)}", "cannot be evaluated"},
+								{"{el:Decimal2(name)}", "from Ann, which is not a number"},
+								{"{el:Decimal2(1, 2)}", "from other than one value"},
 								{"{el:1", "no } closes"},
 								{"{text", "no } closes"},
 								{"{a{b}}", "inside a part"},
@@ -271,7 +312,9 @@ class TaskExpressionEvaluatorTest {
 							{"{el:bean['contact.nothing']}", "which is not an attribute of test.Child"},
 							{"{el:bean['text.x']}", "whose x follows no reference"},
 							{"{el:bean.textCondition}", "which is not an attribute of test.Data"},
-							{"{role:test.}", "needs a role"}};
+							{"{role:test.}", "needs a role"},
+							{"{el:newDateOnly(1)}", "specifies 0 params, but 1 were supplied"},
+							{"{el:newDateOnly}", "names a function without calling it"}};
 		assertAll(Stream.concat(Stream.of(evaluated).map(form -> (Executable) () -> assertNotRefused(form[1],
 																		() -> TaskExpressionEvaluator.evaluate(form[0], variables, bean))),
 								Stream.of(typed).map(form -> (Executable) () -> assertNotRefused(form[1],
@@ -279,7 +322,10 @@ class TaskExpressionEvaluatorTest {
 		assertAll(() -> assertNotRefused("no record is open", () -> TaskExpressionEvaluator.typeOf("{el:bean.text}", types, customer, null)),
 					() -> assertNotRefused("no record is open", () -> TaskExpressionEvaluator.typeOf("{text}", types, customer, null)),
 					() -> assertNotRefused("is reserved", () -> TaskExpressionEvaluator.evaluate("{el:1}", reserved, bean)),
-					() -> assertNotRefused("is reserved", () -> TaskExpressionEvaluator.typeOf("{el:1}", reservedType, customer, document)));
+					() -> assertEquals(Map.class, TaskExpressionEvaluator.typeOf("{el:bean}", reservedType, customer, document)),
+					() -> assertNotRefused("The name newDecimal2 is reserved", () -> TaskExpressionEvaluator.evaluate("{el:1}", function, bean)),
+					() -> assertNotRefused("The name newDateOnly is reserved",
+											() -> TaskExpressionEvaluator.typeOf("{el:1}", functionType, customer, document)));
 	}
 
 	/**
@@ -301,6 +347,20 @@ class TaskExpressionEvaluatorTest {
 	}
 
 	/**
+	 * Literal text and a single part need no user: only text with parts reads the customer, to write display text.
+	 *
+	 * @throws Exception if the persistence cannot be cleared
+	 */
+	@Test
+	void literalTextNeedsNoUser() throws Exception {
+		ThreadLocalPersistenceTestUtil.clearThreadLocalPersistence();
+		Map<String, Object> none = Map.of();
+		assertAll(() -> assertEquals("plain text", TaskExpressionEvaluator.evaluate("plain text", none, none)),
+					() -> assertEquals("a {b}", TaskExpressionEvaluator.evaluate("a \\{b\\}", none, none)),
+					() -> assertEquals(Long.valueOf(2), TaskExpressionEvaluator.evaluate("{el:1 + 1}", none, none)));
+	}
+
+	/**
 	 * A Skyve decimal given as a variable is a {@link BigDecimal} in the expression, so EL keeps its scale; computed as
 	 * EL computes a {@code Decimal2} itself, {@code 0.5 + 0.5} would be {@code 0} (fact 2).
 	 */
@@ -317,18 +377,99 @@ class TaskExpressionEvaluatorTest {
 	 */
 	@Test
 	void dottedBindingsAreBracketed() {
-		assertAll(() -> assertEquals("bean['contact.name']", ELExpressionEvaluator.bracketBeanBindings("bean.contact.name", Set.of(CONTACT, CONTACT_NAME))),
-					() -> assertEquals("bean['contact'].name", ELExpressionEvaluator.bracketBeanBindings("bean.contact.name", Set.of(CONTACT))),
-					() -> assertEquals("bean['contact.name']", ELExpressionEvaluator.bracketBeanBindings("bean.contact.name", Set.of())),
-					() -> assertEquals("bean['a'] + 1", ELExpressionEvaluator.bracketBeanBindings("bean . a + 1", Set.of("a"))),
-					() -> assertEquals("bean.getClass()", ELExpressionEvaluator.bracketBeanBindings("bean.getClass()", Set.of())),
-					() -> assertEquals("bean['a'].b()", ELExpressionEvaluator.bracketBeanBindings("bean.a.b()", Set.of("a"))),
-					() -> assertEquals("'bean.x' + x.bean.y", ELExpressionEvaluator.bracketBeanBindings("'bean.x' + x.bean.y", Set.of("x"))),
-					() -> assertEquals("bean['a'].b", ELExpressionEvaluator.bracketBeanBindings("bean['a'].b", Set.of("a"))),
-					() -> assertEquals("bean. ", ELExpressionEvaluator.bracketBeanBindings("bean. ", Set.of())),
-					() -> assertEquals("bean.1", ELExpressionEvaluator.bracketBeanBindings("bean.1", Set.of())),
+		assertAll(() -> assertEquals("bean['contact.name']", TaskExpressionText.bracketBeanBindings("bean.contact.name", Set.of(CONTACT, CONTACT_NAME))),
+					() -> assertEquals("bean['contact'].name", TaskExpressionText.bracketBeanBindings("bean.contact.name", Set.of(CONTACT))),
+					() -> assertEquals("bean['contact.name']", TaskExpressionText.bracketBeanBindings("bean.contact.name", Set.of())),
+					() -> assertEquals("bean['a'] + 1", TaskExpressionText.bracketBeanBindings("bean . a + 1", Set.of("a"))),
+					() -> assertEquals("bean.getClass()", TaskExpressionText.bracketBeanBindings("bean.getClass()", Set.of())),
+					() -> assertEquals("bean['a'].b()", TaskExpressionText.bracketBeanBindings("bean.a.b()", Set.of("a"))),
+					() -> assertEquals("'bean.x' + x.bean.y", TaskExpressionText.bracketBeanBindings("'bean.x' + x.bean.y", Set.of("x"))),
+					() -> assertEquals("bean['a'].b", TaskExpressionText.bracketBeanBindings("bean['a'].b", Set.of("a"))),
+					() -> assertEquals("bean. ", TaskExpressionText.bracketBeanBindings("bean. ", Set.of())),
+					() -> assertEquals("bean.1", TaskExpressionText.bracketBeanBindings("bean.1", Set.of())),
 					() -> assertEquals("empty bean['lines'] and bean['x'].y > 1",
-										ELExpressionEvaluator.bracketBeanBindings("empty bean.lines and bean.x.y > 1", Set.of("lines", "x"))));
+										TaskExpressionText.bracketBeanBindings("empty bean.lines and bean.x.y > 1", Set.of("lines", "x"))));
+	}
+
+	/**
+	 * The scan refuses a <code>}</code> that would end the <code>${...}</code> wrapping the text, which a task's part
+	 * scanner never passes on (it ends the part there) but the scan does not rely on; a brace it opened may close.
+	 */
+	@Test
+	void theScanRefusesABraceThatEndsTheWrapper() {
+		assertAll(() -> assertEquals(RefusedExpressionException.message("1 } + 1", "a } that ends the expression"),
+										assertThrows(RefusedExpressionException.class, () -> TaskExpressionText.refuse("1 } + 1")).getReason()),
+					() -> assertDoesNotThrow(() -> TaskExpressionText.refuse("{'a': '}'}['a']")));
+	}
+
+	/**
+	 * A chain as long as an expression may be is bracketed right whichever key it finds: the shortest, a longer one, or
+	 * none. The rewrite is one pass, comparing a chain with the keys only while it is no longer than the longest.
+	 */
+	@Test
+	void aLongChainIsBracketedInOnePass() {
+		String chain = "bean" + ".a".repeat(2000);
+		assertAll(() -> assertEquals("bean['a']" + ".a".repeat(1999), TaskExpressionText.bracketBeanBindings(chain, Set.of("a"))),
+					() -> assertEquals("bean['a.a']" + ".a".repeat(1998), TaskExpressionText.bracketBeanBindings(chain, Set.of("a", "a.a"))),
+					() -> assertEquals("bean['" + "a.".repeat(1999) + "a']", TaskExpressionText.bracketBeanBindings(chain, Set.of("b"))));
+	}
+
+	/**
+	 * Decimals compare by value with {@code lt}, {@code gt}, {@code le} and {@code ge}, but {@code ==} and {@code !=}
+	 * compare a {@link BigDecimal}'s scale too, so {@code 0.00 == 0} is false; both sides made one {@code Decimal} type
+	 * have one scale. Pinned so that it is not changed unknowingly: the release note tells task authors.
+	 */
+	@Test
+	void decimalEqualityComparesScale() {
+		Map<String, Object> bean = Map.of(AMOUNT, new BigDecimal("0.00"));
+		Map<String, Object> variables = Map.of();
+		assertAll(() -> assertEquals(Boolean.FALSE, TaskExpressionEvaluator.evaluate("{el:bean.amount == 0}", variables, bean)),
+					() -> assertEquals(Boolean.TRUE, TaskExpressionEvaluator.evaluate("{el:bean.amount != 0}", variables, bean)),
+					() -> assertEquals(Boolean.TRUE, TaskExpressionEvaluator.evaluate("{el:bean.amount ge 0 and bean.amount le 0}", variables, bean)),
+					() -> assertEquals(Boolean.TRUE, TaskExpressionEvaluator.evaluate("{el:Decimal2(bean.amount) == Decimal2(0)}", variables, bean)),
+					() -> assertEquals(Boolean.FALSE, TaskExpressionEvaluator.evaluate("{el:Decimal5(bean.amount) == Decimal2(0)}", variables, bean)));
+	}
+
+	/**
+	 * An expression within the limits that still overflows the stack, here on a thread with a small one, is refused at
+	 * run and when typed, and never leaves the evaluator as a {@link StackOverflowError}.
+	 *
+	 * @throws InterruptedException if the test is interrupted
+	 */
+	@Test
+	void aStackOverflowIsRefused() throws InterruptedException {
+		String expression = "{el:" + "- ".repeat(2000) + "1}";
+		Map<String, Object> variables = variables();
+		Map<String, Object> bean = bean();
+		Map<String, Class<?>> types = types();
+		Throwable[] thrown = new Throwable[2];
+		Thread thread = new Thread(null, () -> {
+			thrown[0] = thrown(() -> TaskExpressionEvaluator.evaluate(expression, variables, bean));
+			thrown[1] = thrown(() -> TaskExpressionEvaluator.typeOf(expression, types, customer, document));
+		}, "small stack", 128L * 1024L);
+		thread.start();
+		thread.join();
+		assertAll(Stream.of(thrown).map(t -> (Executable) () -> {
+			RefusedExpressionException refusal = assertInstanceOf(RefusedExpressionException.class, t);
+			assertTrue(refusal.getReason().contains("more nesting than the stack can evaluate"), refusal.getReason());
+		}));
+	}
+
+	/**
+	 * Runs something and returns what it throws.
+	 *
+	 * @param executable what to run
+	 * @return what it threw, or {@code null}
+	 */
+	@SuppressWarnings("java:S1181") // a test of what escapes, an Error included
+	private static Throwable thrown(Executable executable) {
+		try {
+			executable.execute();
+			return null;
+		}
+		catch (Throwable t) {
+			return t;
+		}
 	}
 
 	/**
@@ -378,6 +519,8 @@ class TaskExpressionEvaluatorTest {
 		result.put(COUNT, Long.valueOf(3));
 		result.put(ITEMS, List.of("a", "b"));
 		result.put(NAME, "Ann");
+		result.put(NUMBER_TEXT, "12.5");
+		result.put(DATE_TEXT, "2026-12-11");
 		return result;
 	}
 
@@ -393,6 +536,8 @@ class TaskExpressionEvaluatorTest {
 		result.put(COUNT, Long.class);
 		result.put(ITEMS, List.class);
 		result.put(NAME, String.class);
+		result.put(NUMBER_TEXT, String.class);
+		result.put(DATE_TEXT, String.class);
 		return result;
 	}
 

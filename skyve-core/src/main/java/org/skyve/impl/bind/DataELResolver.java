@@ -25,6 +25,7 @@ import jakarta.annotation.Nullable;
 import jakarta.el.ELClass;
 import jakarta.el.ELContext;
 import jakarta.el.ELResolver;
+import jakarta.el.LambdaExpression;
 
 /**
  * Restricts the resolution of an EL expression whose text comes from data, such as a template stored in a
@@ -69,7 +70,9 @@ import jakarta.el.ELResolver;
  * 		document, nor implicit).</li>
  * </ul>
  * A {@code Decimal} that a constructor or a static field gives is a {@link BigDecimal}, as every decimal of a task is,
- * so that EL keeps its scale.
+ * so that EL keeps its scale; a constructor parses its one argument exactly, and refuses one beyond
+ * {@link #MAX_DECIMAL_DIGITS} digits before or after the point. When validating, a constructor and a fixed function
+ * give a placeholder of their type and are not run, and a row of a collection is a {@link TaskRow}.
  *
  * <p>Threading: not thread-safe; one instance belongs to one evaluation of one expression.
  */
@@ -84,6 +87,8 @@ final class DataELResolver extends ELResolver {
 	private static final Set<String> USER_PROPERTIES = Set.of("id", "name", "contactId", "contactName", "customerName",
 																"dataGroupId", "homeModuleName", "languageTag", "attributes");
 	private static final String CONSTRUCTOR = "<init>";
+	/** The most digits a {@code Decimal} constructed in the task mode may have before the point, and after it. */
+	static final int MAX_DECIMAL_DIGITS = 64;
 	/** The start of the names of the fixed functions that make a Skyve decimal, refused in the task mode. */
 	private static final String DECIMAL_FUNCTION_PREFIX = "newDecimal";
 
@@ -185,26 +190,21 @@ final class DataELResolver extends ELResolver {
 	}
 
 	/**
-	 * Invokes a constructor of a Skyve {@code Decimal} type in the task mode, which allows no other call, and returns
-	 * the result as a {@link java.math.BigDecimal}.
+	 * Constructs a Skyve {@code Decimal} type in the task mode, which allows no other call, as a {@link BigDecimal}
+	 * (see {@link #constructDecimal(ELContext, Class, Object[])}).
 	 *
 	 * @param context	the EL context
 	 * @param base	the receiver, or an {@link ELClass} for a static method or constructor
 	 * @param name	the method name, {@code <init>} for a constructor
-	 * @param paramTypes	the parameter types, or {@code null}
 	 * @param params	the arguments, or {@code null}
-	 * @return the constructed value as a {@link java.math.BigDecimal}
+	 * @return the constructed value as a {@link BigDecimal}, or when validating its placeholder
 	 * @throws RefusedExpressionException	when the call is anything else
 	 */
-	private @Nullable Object invokeTask(@Nonnull ELContext context,
-											@Nullable Object base,
-											@Nonnull String name,
-											@Nullable Class<?>[] paramTypes,
-											@Nullable Object[] params) {
+	private @Nonnull Object invokeTask(@Nonnull ELContext context, @Nullable Object base, @Nonnull String name, @Nullable Object[] params) {
 		if (base instanceof ELClass elClass) {
 			Class<?> type = elClass.getKlass();
 			if (CONSTRUCTOR.equals(name) && DECIMAL_TYPES.contains(type)) {
-				return bigDecimal(resolver.invoke(context, base, name, paramTypes, params));
+				return constructDecimal(context, type, params);
 			}
 			String typeName = type.getName();
 			throw new RefusedExpressionException(expression, CONSTRUCTOR.equals(name) ?
@@ -212,6 +212,97 @@ final class DataELResolver extends ELResolver {
 																"the static method " + name + " of " + typeName);
 		}
 		throw new RefusedExpressionException(expression, "the method " + name + " on " + receiver(base));
+	}
+
+	/**
+	 * Constructs a Skyve {@code Decimal} type from one argument, as a {@link BigDecimal} at the type's scale: a whole
+	 * number, a {@link BigDecimal}, a Skyve decimal, a {@code double} (by its decimal text) or a numeric string. The
+	 * argument is parsed exactly, without the type's own constructors, which cannot choose for a whole number, and is
+	 * refused when it is beyond {@link #MAX_DECIMAL_DIGITS} digits before or after the point, as scaling a value such as
+	 * {@code '1e9999999'} would take minutes and much of the heap. When validating, nothing is constructed: the result is
+	 * a placeholder, after the same bound on an argument that parses as a number.
+	 *
+	 * @param context	the EL context
+	 * @param type	{@link Decimal2}, {@link Decimal5} or {@link Decimal10}
+	 * @param params	the arguments, or {@code null}
+	 * @return	the value, or when validating its placeholder
+	 * @throws RefusedExpressionException	when the argument is beyond the bound
+	 * @throws DomainException	when there is not one argument, or it is not a number
+	 */
+	private @Nonnull Object constructDecimal(@Nonnull ELContext context, @Nonnull Class<?> type, @Nullable Object[] params) {
+		context.setPropertyResolved(true);
+		String typeName = type.getSimpleName();
+		if ((params == null) || (params.length != 1)) {
+			throw new DomainException("Expression " + expression + " constructs a " + typeName + " from other than one value", false);
+		}
+		BigDecimal value = decimalArgument(params[0]);
+		if (value != null) {
+			if ((value.precision() - value.scale() > MAX_DECIMAL_DIGITS) || (Math.abs(value.scale()) > MAX_DECIMAL_DIGITS)) {
+				throw new RefusedExpressionException(expression, "a " + typeName + " beyond " + MAX_DECIMAL_DIGITS +
+																	" digits before or after the point");
+			}
+		}
+		if (validation) {
+			return placeholder(type);
+		}
+		if (value == null) {
+			throw new DomainException("Expression " + expression + " constructs a " + typeName + " from " + params[0] + ", which is not a number", false);
+		}
+		Decimal result;
+		if (Decimal2.class.equals(type)) {
+			result = new Decimal2(value);
+		}
+		else if (Decimal5.class.equals(type)) {
+			result = new Decimal5(value);
+		}
+		else {
+			result = new Decimal10(value);
+		}
+		return result.bigDecimalValue();
+	}
+
+	/**
+	 * Parses the argument of a {@code Decimal} constructor exactly.
+	 *
+	 * @param argument	the argument
+	 * @return	the number, or {@code null} when it is not one
+	 */
+	private static @Nullable BigDecimal decimalArgument(@Nullable Object argument) {
+		try {
+			if (argument instanceof BigDecimal decimal) {
+				return decimal;
+			}
+			if (argument instanceof Decimal decimal) {
+				return decimal.bigDecimalValue();
+			}
+			if ((argument instanceof Long) || (argument instanceof Integer) || (argument instanceof Short) || (argument instanceof Byte)) {
+				return BigDecimal.valueOf(((Number) argument).longValue());
+			}
+			if (argument instanceof BigInteger integer) {
+				return new BigDecimal(integer);
+			}
+			if ((argument instanceof Double) || (argument instanceof Float)) {
+				return BigDecimal.valueOf(((Number) argument).doubleValue());
+			}
+			return (argument instanceof String text) ? new BigDecimal(text.trim()) : null;
+		}
+		catch (@SuppressWarnings("unused") NumberFormatException e) {
+			return null;
+		}
+	}
+
+	/**
+	 * Returns the placeholder that types a value of a type when validating in the task mode: a {@link BigDecimal} for
+	 * a decimal, the empty string for an enumeration (a code), and otherwise {@link ValidationELResolver}'s placeholder.
+	 *
+	 * @param type	the type
+	 * @return	the placeholder
+	 */
+	static @Nonnull Object placeholder(@Nonnull Class<?> type) {
+		if (Decimal.class.isAssignableFrom(type) || BigDecimal.class.equals(type)) {
+			return BigDecimal.ONE;
+		}
+		return type.isEnum() ? "" : ValidationELResolver.mock(type);
 	}
 
 	/**
@@ -227,7 +318,7 @@ final class DataELResolver extends ELResolver {
 									@Nullable Object[] params) {
 		String name = String.valueOf(method);
 		if (taskNames != null) {
-			return invokeTask(context, base, name, paramTypes, params);
+			return invokeTask(context, base, name, params);
 		}
 		if (REFUSED_METHODS.contains(name) || name.startsWith(SETTER_PREFIX)) {
 			throw new RefusedExpressionException(expression, "the method " + name);
@@ -298,6 +389,9 @@ final class DataELResolver extends ELResolver {
 		if (base instanceof DocumentImpl document) {
 			return getField(context, document, name);
 		}
+		if (base instanceof TaskRow row) {
+			return getField(context, row.document(), name);
+		}
 		if ((base == names.get(ELExpressionEvaluator.BEAN_VARIABLE)) && (! ((Map<?, ?>) base).containsKey(name))) {
 			throw new DomainException("Expression " + expression + " reads bean." + name + ", which the view does not show", false);
 		}
@@ -308,8 +402,9 @@ final class DataELResolver extends ELResolver {
 	}
 
 	/**
-	 * Resolves a name in the task mode: an input or variable, or {@code bean}; a name the task mode does not define is
-	 * left to the processor, which resolves a fixed function or one of the {@code Decimal} types, or fails.
+	 * Resolves a name in the task mode: an input or variable, or {@code bean}; when validating, a fixed function, as a
+	 * {@link TypedFunction} that gives a placeholder of its type and does not run; a name the task mode does not define
+	 * is left to the processor, which resolves a fixed function or one of the {@code Decimal} types, or fails.
 	 *
 	 * @param context	the evaluation context
 	 * @param names	the names of the task mode
@@ -324,15 +419,22 @@ final class DataELResolver extends ELResolver {
 			context.setPropertyResolved(null, name);
 			return names.get(name);
 		}
+		if (name.startsWith(DECIMAL_FUNCTION_PREFIX)) {
+			throw new RefusedExpressionException(expression, "the function " + name + ", whose decimal EL computes with as a whole number: " +
+																"write Decimal2(...), Decimal5(...) or Decimal10(...) of a number or a string, such as Decimal2('1.5')");
+		}
+		if (validation) {
+			Method function = ELExpressionEvaluator.fixedFunction(name);
+			if (function != null) {
+				context.setPropertyResolved(null, name);
+				return new TypedFunction(function);
+			}
+		}
 		if (ELExpressionEvaluator.BEAN_VARIABLE.equals(name)) {
 			throw new DomainException("Expression " + expression + " reads bean, but no record is open", false);
 		}
 		if (ELExpressionEvaluator.USER_VARIABLE.equals(name) || ELExpressionEvaluator.STASH_VARIABLE.equals(name)) {
 			throw new RefusedExpressionException(expression, name + ", which a task does not have");
-		}
-		if (name.startsWith(DECIMAL_FUNCTION_PREFIX)) {
-			throw new RefusedExpressionException(expression, "the function " + name +
-																", whose decimal EL computes with as a whole number: write Decimal2(...), Decimal5(...) or Decimal10(...)");
 		}
 		Class<?> type = context.getImportHandler().resolveClass(name);
 		if ((type != null) && (! DECIMAL_TYPES.contains(type))) {
@@ -344,7 +446,8 @@ final class DataELResolver extends ELResolver {
 	/**
 	 * Resolves, when validating in the task mode, a property of a bean of the document as the view would show it: an
 	 * attribute (inherited ones too) typed as its value on the wire decodes (a decimal as a {@link BigDecimal}, an
-	 * enumeration as its code), or an implicit attribute, which the view shows as text. A dotted binding
+	 * enumeration as its code, a collection as a list of one {@link TaskRow}), or an implicit attribute, which the view
+	 * shows as text. A dotted binding
 	 * ({@code bean['contact.name']}) is walked through the documents its references name.
 	 *
 	 * @param context	the evaluation context
@@ -373,6 +476,9 @@ final class DataELResolver extends ELResolver {
 				result = bigDecimal(resolver.getValue(context, current, name));
 			}
 		}
+		if ((result instanceof List<?> list) && (! list.isEmpty()) && (list.get(0) instanceof DocumentImpl element)) {
+			return List.of(new TaskRow(element)); // the rows of a data grid, each a map at run
+		}
 		return (result instanceof Enum<?>) ? "" : result;
 	}
 
@@ -396,6 +502,53 @@ final class DataELResolver extends ELResolver {
 	 */
 	static @Nullable Object bigDecimal(@Nullable Object value) {
 		return (value instanceof Decimal decimal) ? decimal.bigDecimalValue() : value;
+	}
+
+	/**
+	 * The placeholder of a row of a collection when validating in the task mode: at run, a data grid's row is a map of
+	 * its columns by binding, so a property of the row is an attribute of the collection's document.
+	 *
+	 * @param document	the collection's document
+	 */
+	record TaskRow(@Nonnull DocumentImpl document) {
+		// a placeholder
+	}
+
+	/**
+	 * A fixed function when validating in the task mode: invoked as EL invokes a lambda that a name resolves to, it
+	 * gives a placeholder of the function's return type, and never runs the function on placeholders. EL checks the
+	 * number of arguments when it parses the call.
+	 *
+	 * <p>Threading: thread-safe; it is immutable.
+	 */
+	static final class TypedFunction extends LambdaExpression {
+		private final Class<?> type;
+
+		/**
+		 * Creates the placeholder.
+		 *
+		 * @param function	the fixed function
+		 */
+		TypedFunction(@Nonnull Method function) {
+			super(List.of(), null);
+			type = function.getReturnType();
+		}
+
+		/**
+		 * Gives the placeholder of the function's return type.
+		 */
+		@Override
+		public @Nonnull Object invoke(@Nullable ELContext context, @Nullable Object... args) {
+			return placeholder(type);
+		}
+
+		/**
+		 * Gives the placeholder of the function's return type.
+		 */
+		@Override
+		public @Nonnull Object invoke(@Nullable Object... args) {
+			return placeholder(type);
+		}
 	}
 
 	/**
