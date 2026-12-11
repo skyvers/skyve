@@ -38,6 +38,7 @@ import org.skyve.impl.util.UtilImpl;
 import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.repository.ProvidedRepository;
 
+import modules.kitchensink.domain.ActionsFixture;
 import modules.kitchensink.domain.ConditionsFixture;
 import modules.kitchensink.domain.ListAttributes;
 import modules.kitchensink.domain.LookupDescription;
@@ -49,7 +50,8 @@ import modules.test.AbstractSkyveTest;
  * a list of bizIds its candidates give (a lookup value's list), in the given order for an ordered collection, and
  * refused one they do not give; a geometry is set and read as WKT through its converter, and malformed WKT refused; and
  * blurbs, labels, links and progress bars are shown in the observation's {@value AgentToolNames#DISPLAY_KEY}, as plain
- * text, and refused to {@code set}.
+ * text, and refused to {@code set}; and the view's tabs are listed in its {@value AgentToolNames#TABS_KEY}, with their
+ * state.
  */
 @SuppressWarnings("java:S5960") // assertions are test-only
 class AgentWidgetsH2Test extends AbstractSkyveTest {
@@ -303,7 +305,58 @@ class AgentWidgetsH2Test extends AbstractSkyveTest {
 										"Show hides some: " + hiddenDisplays));
 	}
 
+	/**
+	 * The observation lists the visible tabs, in view order, an outer tab before the tabs inside it, each with its title
+	 * and its group, which tells the four inner tabs titled "tab" apart by their outer tab. Allow unticked disables the
+	 * inner tabs and their tab panes, which are then listed {@code disabled}; Show unticked hides them, and they are
+	 * left out; the Actions Fixture's Disable Tab disables its tab by the tab's own condition; and a view with no tab
+	 * has no {@value AgentToolNames#TABS_KEY}.
+	 */
+	@Test
+	void theObservationListsTheVisibleTabsWithTheirState() {
+		String conversation = client.conversation(CONDITIONS);
+		Map<String, Object> observed = ok(client.observe(conversation));
+		Map<String, Object> disallowed = ok(client.set(conversation, ConditionsFixture.allowPropertyName, Boolean.FALSE));
+		Map<String, Object> hidden = ok(client.set(c(disallowed), ConditionsFixture.showPropertyName, Boolean.FALSE));
+		String actions = client.conversation(ActionsFixture.DOCUMENT_NAME);
+		Map<String, Object> tabEnabled = ok(client.observe(actions));
+		Map<String, Object> tabDisabled = ok(client.set(actions, ActionsFixture.disableTabPropertyName, Boolean.TRUE));
+		Map<String, Object> noTabs = ok(client.observe(client.conversation(LookupDescription.DOCUMENT_NAME)));
+
+		String positive = "Positive attributes, condition names";
+		String positiveInline = "Positive attributes, inline expressions";
+		String negative = "Negative attributes, condition names";
+		String negativeInline = "Negative attributes, inline expressions";
+		String forms = "Condition forms";
+		Map<String, Object> enabledInner = Map.of(AgentToolNames.TITLE_KEY, "tab", AgentToolNames.GROUP_KEY, List.of(positive));
+		Map<String, Object> disabledInner = Map.of(AgentToolNames.TITLE_KEY, "tab", AgentToolNames.GROUP_KEY, List.of(positive), AgentToolNames.DISABLED_KEY, Boolean.TRUE);
+		List<Map<String, Object>> tabs = list(observed, AgentToolNames.TABS_KEY);
+		List<Map<String, Object>> disallowedTabs = list(disallowed, AgentToolNames.TABS_KEY);
+		assertAll(() -> assertEquals(List.of(positive, "tab", positiveInline, "tab", negative, "tab", negativeInline, "tab", forms), titles(tabs)),
+					() -> assertEquals(Map.of(AgentToolNames.TITLE_KEY, positive), tabs.get(0), "an outer tab has no group"),
+					() -> assertEquals(enabledInner, tabs.get(1)),
+					() -> assertEquals(List.of(negativeInline), tabs.get(7).get(AgentToolNames.GROUP_KEY)),
+					() -> assertEquals(titles(tabs), titles(disallowedTabs)),
+					() -> assertEquals(Map.of(AgentToolNames.TITLE_KEY, positive), disallowedTabs.get(0), "its outer tab stays enabled"),
+					() -> assertEquals(disabledInner, disallowedTabs.get(1)),
+					() -> assertEquals(Boolean.TRUE, disallowedTabs.get(7).get(AgentToolNames.DISABLED_KEY)),
+					() -> assertEquals(List.of(positive, positiveInline, negative, negativeInline, forms), titles(list(hidden, AgentToolNames.TABS_KEY))),
+					() -> assertEquals(Map.of(AgentToolNames.TITLE_KEY, "Tab button"), list(tabEnabled, AgentToolNames.TABS_KEY).get(0)),
+					() -> assertEquals(Map.of(AgentToolNames.TITLE_KEY, "Tab button", AgentToolNames.DISABLED_KEY, Boolean.TRUE),
+										list(tabDisabled, AgentToolNames.TABS_KEY).get(0)),
+					() -> assertFalse(noTabs.containsKey(AgentToolNames.TABS_KEY), noTabs.keySet().toString()));
+	}
+
 	// harness
+
+	/** Returns the titles of observed tabs, in order. */
+	private static List<Object> titles(List<Map<String, Object>> tabs) {
+		List<Object> result = new ArrayList<>(tabs.size());
+		for (Map<String, Object> tab : tabs) {
+			result.add(tab.get(AgentToolNames.TITLE_KEY));
+		}
+		return result;
+	}
 
 	/** Commits a lookup value, a membership candidate, and returns its bizId. */
 	private static String lookupValue(String description) {

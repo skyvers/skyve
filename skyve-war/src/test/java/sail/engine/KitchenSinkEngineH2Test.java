@@ -21,8 +21,6 @@ import static sail.engine.KnownDifferences.OUT_ROW_LINK;
 import static sail.engine.KnownDifferences.OUT_SCRIPT;
 import static sail.engine.KnownDifferences.OUT_TREE_MAP_CALENDAR;
 import static sail.engine.KnownDifferences.OUT_UPLOAD_ACTION;
-import static sail.engine.KnownDifferences.TAB_SELECT_STATE;
-import static sail.engine.KnownDifferences.TAB_STATE;
 import static sail.engine.KnownDifferences.TRANSFER_ACTION_STATE;
 
 import java.util.Map;
@@ -53,7 +51,6 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 			.opCode("listMembershipMove", OUT_MOVE)
 			.opCode("lookupDescriptionAutoComplete", IN_A_CELL)
 			.opCode("navigateLink", OUT_LINK)
-			.opCode("testWidget", TAB_STATE)
 			.opCode("upload", OUT_UPLOAD_ACTION)
 			.after("lookupDescriptionAutoComplete", AFTER_IN_A_CELL)
 			.after("upload", AFTER_OUT_OF_SCOPE)
@@ -103,10 +100,8 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 			.opCode("navigateCalendar", OUT_TREE_MAP_CALENDAR)
 			.opCode("navigateLink", OUT_LINK)
 			.opCode("navigateTree", OUT_TREE_MAP_CALENDAR)
-			.opCode("tabSelect", TAB_SELECT_STATE)
 			.opCode("testMenu", MENU_TREE_CALENDAR)
 			.opCode("testScript", OUT_SCRIPT)
-			.opCode("testWidget", TAB_STATE)
 			.opCode("upload", OUT_UPLOAD_ACTION)
 			.opCode("waitFor", OUT_SCRIPT)
 			.after("dataGridLink", AFTER_OUT_OF_SCOPE)
@@ -156,7 +151,7 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 
 	@Test
 	void thePrimeFacesConformanceScriptMeetsItsKnownDifferences() {
-		assertKnown(engineMember(SUITE, "pf/pf-kitchensink-sail.xml", VARIABLES), PF, 672, 16, 16, 118, 16);
+		assertKnown(engineMember(SUITE, "pf/pf-kitchensink-sail.xml", VARIABLES), PF, 673, 16, 13, 118, 18);
 	}
 
 	@Test
@@ -166,7 +161,7 @@ class KitchenSinkEngineH2Test extends AbstractEngineSail {
 
 	@Test
 	void theSmartClientConformanceScriptMeetsItsKnownDifferences() {
-		assertKnown(engineMember(SUITE, "sc/sc-kitchensink-sail.xml", VARIABLES), SC, 307, 13, 23, 91, 2);
+		assertKnown(engineMember(SUITE, "sc/sc-kitchensink-sail.xml", VARIABLES), SC, 310, 13, 20, 91, 2);
 	}
 
 	@Test

@@ -55,7 +55,7 @@ import com.lowagie.text.pdf.BaseFont;
 import freemarker.cache.ClassTemplateLoader;
 import freemarker.cache.ConditionalTemplateConfigurationFactory;
 import freemarker.cache.FileExtensionMatcher;
-import freemarker.cache.MultiTemplateLoader;
+import freemarker.cache.MergingTemplateConfigurationFactory;
 import freemarker.cache.OrMatcher;
 import freemarker.cache.StringTemplateLoader;
 import freemarker.cache.TemplateLoader;
@@ -103,6 +103,10 @@ public final class FreemarkerReportUtil {
 		ClassLoader cl = Thread.currentThread().getContextClassLoader();
 		ClassTemplateLoader ctl = new ClassTemplateLoader(cl, "/modules");
 		ClassTemplateLoader ctl2 = new ClassTemplateLoader(cl, "/templates");
+		// FreeMarker turns URL connection caching off only for loaders inside its own MultiTemplateLoader,
+		// so do it here, or a redeploy can read stale or locked jars
+		ctl.setURLConnectionUsesCaches(Boolean.FALSE);
+		ctl2.setURLConnectionUsesCaches(Boolean.FALSE);
 		SkyveDatastoreTemplateLoader sdtl = new SkyveDatastoreTemplateLoader();
 		strl = new StringTemplateLoader();
 
@@ -110,8 +114,8 @@ public final class FreemarkerReportUtil {
 		resolver = new PathMatchingResourcePatternResolver(cl);
 
 		// Define a multi-template loader in the order we want templates discovered
-		MultiTemplateLoader mtl = new MultiTemplateLoader(new TemplateLoader[] { strl, sdtl, ctl, ctl2 });
-		cfg.setTemplateLoader(mtl);
+		// (the sources record their loader, so that templates stored as data are marked by what was loaded)
+		cfg.setTemplateLoader(new SkyveTemplateLoader(new TemplateLoader[] { strl, sdtl, ctl, ctl2 }, sdtl));
 
 		// From here we will set the settings recommended for new projects. These
 		// aren't the defaults for backward compatibilty.
@@ -138,11 +142,13 @@ public final class FreemarkerReportUtil {
 		TemplateConfiguration tcHTML = new TemplateConfiguration();
 		tcHTML.setOutputFormat(HTMLOutputFormat.INSTANCE);
 
-		cfg.setTemplateConfigurations(
+		// and mark the project templates: directives evaluate expressions in the data mode in every other template
+		cfg.setTemplateConfigurations(new MergingTemplateConfigurationFactory(
 				new ConditionalTemplateConfigurationFactory(new OrMatcher(
 						new FileExtensionMatcher("html"),
 						new FileExtensionMatcher("htm")),
-						tcHTML));
+						tcHTML),
+				new StoredTemplateConfigurationFactory()));
 
 		// define shared variables for custom directives
 		cfg.setSharedVariable("content", new ContentDirective());

@@ -49,10 +49,13 @@ import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 import jakarta.el.ELClass;
 import jakarta.el.ELContext;
+import jakarta.el.ELException;
 import jakarta.el.ELManager;
 import jakarta.el.ELProcessor;
 import jakarta.el.ELResolver;
 import jakarta.el.FunctionMapper;
+import jakarta.el.ImportHandler;
+import jakarta.el.ValueExpression;
 import jakarta.el.VariableMapper;
 
 /**
@@ -154,6 +157,57 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 			return variables;
 		}
 	}
+
+	/**
+	 * Evaluates an expression whose text comes from data within a processor's context, with every resolution
+	 * restricted by a {@link DataELResolver}. The functions, variables and imports are the processor's.
+	 *
+	 * <p>Threading: not thread-safe; one instance belongs to one evaluation of one expression.
+	 */
+	private static final class DataContext extends ELContext {
+		private final ELContext context;
+		private final ELResolver resolver;
+
+		/**
+		 * Creates the context.
+		 *
+		 * @param context	the processor's context
+		 * @param expression	the expression to be evaluated, for refusal messages
+		 * @param validation	{@code true} when the processor's beans are typed placeholders
+		 */
+		private DataContext(@Nonnull ELContext context, @Nonnull String expression, boolean validation) {
+			this.context = context;
+			resolver = new DataELResolver(context.getELResolver(), expression, validation);
+			setLocale(context.getLocale());
+		}
+
+		@Override
+		public @Nonnull ELResolver getELResolver() {
+			return resolver;
+		}
+
+		@Override
+		public @Nonnull FunctionMapper getFunctionMapper() {
+			return context.getFunctionMapper();
+		}
+
+		@Override
+		public @Nonnull VariableMapper getVariableMapper() {
+			return context.getVariableMapper();
+		}
+
+		@Override
+		public @Nonnull ImportHandler getImportHandler() {
+			return context.getImportHandler();
+		}
+	}
+
+	/** The EL operator of a lambda expression. */
+	private static final String LAMBDA_OPERATOR = "->";
+	/** The start of a nested deferred or immediate expression, and the brace that ends one. */
+	private static final String DOLLAR_BRACE = "${";
+	private static final String HASH_BRACE = "#{";
+	private static final String CLOSING_BRACE = "}";
 
 	// Regex expressions to find the start of an EL expression
 	private static final String[] COMMENCING_REGEX_TOKENS = new String[] {BEAN_VARIABLE + "\\s*\\.",
@@ -295,19 +349,117 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 	 *         otherwise {@code null}
 	 */
 	@Override
-	@SuppressWarnings("java:S3776") // Complexity OK
 	public @Nullable String validateWithoutPrefixOrSuffix(@Nonnull String expression,
 																@Nullable Class<?> returnType,
 																@Nullable Customer customer,
 																@Nullable Module module,
 																@Nullable Document document) {
+		return validateTypesafe(expression, returnType, customer, document, false);
+	}
+
+	/**
+	 * Evaluates an expression whose text comes from data, refusing the forms that {@link DataELResolver} refuses.
+	 *
+	 * @param expression the EL expression without prefix or suffix
+	 * @param bean the bean used as the EL {@code bean} variable; may be {@code null}
+	 * @return the evaluated value, or {@code null} when the expression resolves to null
+	 * @throws RefusedExpressionException when the expression uses a refused form
+	 */
+	@Override
+	public @Nullable Object evaluateDataWithoutPrefixOrSuffix(@Nonnull String expression, @Nullable Bean bean) {
+		return evaluateData(newSkyveEvaluationProcessor(bean), expression, false);
+	}
+
+	/**
+	 * Formats an expression whose text comes from data for display, refusing the forms that {@link DataELResolver} refuses.
+	 *
+	 * @param expression the EL expression without prefix or suffix
+	 * @param bean the bean used as the EL {@code bean} variable; may be {@code null}
+	 * @return the display text derived from the evaluated value
+	 * @throws RefusedExpressionException when the expression uses a refused form
+	 */
+	@Override
+	public @Nonnull String formatDataWithoutPrefixOrSuffix(@Nonnull String expression, @Nullable Bean bean) {
+		return BindUtil.toDisplay(CORE.getCustomer(), evaluateDataWithoutPrefixOrSuffix(expression, bean));
+	}
+
+	/**
+	 * Validates an expression whose text comes from data, a refused form being an error.
+	 *
+	 * <p>With a document, an {@code el} expression is validated against it as {@link #validateWithoutPrefixOrSuffix}
+	 * does. Without one, and always for {@code rtel}, which is not typed, the expression is evaluated against
+	 * placeholders of unknown type, so only a syntax error or a refused form is an error. A call on the bean itself is
+	 * refused, but a call on one of its properties, of unknown type, or a name that only a document could resolve, is
+	 * checked when the expression is evaluated.
+	 *
+	 * @param expression the EL expression without prefix or suffix
+	 * @param returnType the required result type, or {@code null} when unconstrained; used only with a document
+	 * @param customer the customer metadata context
+	 * @param module the module metadata context
+	 * @param document the document metadata context, or {@code null} to check without types
+	 * @return the error, or {@code null} when the expression is valid
+	 */
+	@Override
+	public @Nullable String validateDataWithoutPrefixOrSuffix(@Nonnull String expression,
+																@Nullable Class<?> returnType,
+																@Nullable Customer customer,
+																@Nullable Module module,
+																@Nullable Document document) {
+		if (typesafe && (document != null)) {
+			return validateTypesafe(expression, returnType, customer, document, true);
+		}
+
+		ELProcessor processor = newSkyveValidationProcessor(customer, null);
+		processor.defineBean(BEAN_VARIABLE, Bean.class); // a bean of unknown document
+		ELContext context = new DataContext(processor.getELManager().getELContext(), expression, true);
+		ValueExpression value;
+		try {
+			refuseUnboundedText(expression);
+			value = ELManager.getExpressionFactory().createValueExpression(context, "${" + expression + '}', Object.class);
+		}
+		catch (RefusedExpressionException e) {
+			return e.getReason();
+		}
+		catch (ELException e) {
+			return expression + " is malformed: " + e.getMessage();
+		}
+		try {
+			value.getValue(context);
+		}
+		catch (RefusedExpressionException e) {
+			return e.getReason();
+		}
+		catch (@SuppressWarnings("unused") ELException e) {
+			// Without types, a property or method not found is one that only evaluation against a real bean can decide
+		}
+		return null;
+	}
+
+	/**
+	 * Validates a type-safe EL expression by evaluating it against typed placeholders; an {@code rtel} expression,
+	 * which is not type-safe, is not validated.
+	 *
+	 * @param expression the EL expression without prefix or suffix
+	 * @param returnType the required result type, or {@code null} when unconstrained
+	 * @param customer the customer metadata context
+	 * @param document the document metadata context; without one, {@code bean} is not defined
+	 * @param data {@code true} when the expression text comes from data, so that a refused form is an error
+	 * @return a validation message when the expression is malformed, refused or of an incompatible type;
+	 *         otherwise {@code null}
+	 */
+	@SuppressWarnings("java:S3776") // Complexity OK
+	private @Nullable String validateTypesafe(@Nonnull String expression,
+												@Nullable Class<?> returnType,
+												@Nullable Customer customer,
+												@Nullable Document document,
+												boolean data) {
 		String result = null;
 
 		if (typesafe) {
 			try {
 				// type-safe (el) starts with the document, if no document, no bean defined in the context
 				ELProcessor elp = newSkyveValidationProcessor(customer, document);
-				Object evaluation = elp.eval(expression);
+				Object evaluation = data ? evaluateData(elp, expression, true) : elp.eval(expression);
 				if (returnType != null) {
 					Class<?> type = null;
 					if (evaluation instanceof DocumentImpl evaluationDocument) {
@@ -328,6 +480,10 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 								" that is incompatible with required return type of " + returnType;
 					}
 				}
+			}
+			catch (RefusedExpressionException e) {
+				// expected for refused text from data, so not logged
+				result = e.getReason();
 			}
 			catch (Exception e) {
 				LOGGER.error(e.getMessage(), e);
@@ -383,9 +539,9 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 																lastDelimiterIndex + 1 :
 																lastDelimiterIndex);
 				try {
-					// Evaluate the penultimate expression
+					// Evaluate the penultimate expression, as data: the fragment is typed by a user
 					ELProcessor elp = newSkyveValidationProcessor(customer, document);
-					Object lastEvaluation = elp.eval(lastExpression);
+					Object lastEvaluation = evaluateData(elp, lastExpression, true);
 					if (lastEvaluation != null) { // valid penultimate expression
 						String baseExpression = null;
 						// We are continuing the expression with a dot operator
@@ -478,6 +634,9 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 							newExpression(input, result);
 						}
 					}
+				}
+				catch (@SuppressWarnings("unused") RefusedExpressionException e) {
+					// a refused penultimate expression has no completions
 				}
 				catch (Exception e) {
 				    LOGGER.warn("{} is malformed and caused exception {} :- {}", input, e.getClass(), e.getMessage());
@@ -988,6 +1147,85 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 		manager.importClass(Decimal5.class.getCanonicalName());
 		manager.importClass(Decimal10.class.getCanonicalName());
 		return result;
+	}
+
+	/**
+	 * Evaluates an expression whose text comes from data with a processor's beans, functions and imports,
+	 * through a {@link DataContext}, so that the forms {@link DataELResolver} refuses throw.
+	 *
+	 * @param processor the evaluation or validation processor
+	 * @param expression the EL expression without prefix or suffix
+	 * @param validation {@code true} when the processor is a validation processor, whose beans are typed placeholders
+	 * @return the evaluated value, or {@code null} when the expression resolves to null
+	 * @throws RefusedExpressionException when the expression uses a refused form
+	 */
+	private static @Nullable Object evaluateData(@Nonnull ELProcessor processor, @Nonnull String expression, boolean validation) {
+		refuseUnboundedText(expression);
+		ELContext context = new DataContext(processor.getELManager().getELContext(), expression, validation);
+		return ELManager.getExpressionFactory().createValueExpression(context, "${" + expression + '}', Object.class).getValue(context);
+	}
+
+	/**
+	 * Refuses text from data that the data mode cannot bound: a lambda expression, which is invoked without a
+	 * resolver ({@code (f -> f(f))(f -> f(f))} never ends), and text that would leave the <code>${...}</code> that wraps
+	 * the expression, after which composite literal text would hide a lambda from the scan.
+	 *
+	 * @param expression the EL expression without prefix or suffix
+	 * @throws RefusedExpressionException when {@link #findOutsideStringLiterals(String, String)} finds {@code ->} or
+	 * 			such text
+	 */
+	private static void refuseUnboundedText(@Nonnull String expression) {
+		String found = findOutsideStringLiterals(expression, LAMBDA_OPERATOR);
+		if (found != null) {
+			String refused = switch (found) {
+				case LAMBDA_OPERATOR -> "a lambda expression";
+				case CLOSING_BRACE -> "a } that ends the expression";
+				default -> "a nested " + found;
+			};
+			throw new RefusedExpressionException(expression, refused);
+		}
+	}
+
+	/**
+	 * Finds, with one lexical scan of an EL expression outside its string literals, the first of: the token; a nested
+	 * <code>${</code> or <code>#{</code>; or a <code>}</code> that closes more braces than were opened, which would end
+	 * the <code>${...}</code> that wraps the expression. A literal is quoted with {@code '} or {@code "}, and a
+	 * backslash escapes the next character in it. Text from data is refused when anything is found, such as
+	 * {@code ->} for a lambda.
+	 *
+	 * @param expression the EL expression without prefix or suffix
+	 * @param token the token to find, such as {@code "->"} or {@code ";"}
+	 * @return the token, <code>"${"</code>, <code>"#{"</code> or <code>"}"</code>, whichever comes first, or
+	 * 			{@code null} when there is none
+	 */
+	public static @Nullable String findOutsideStringLiterals(@Nonnull String expression, @Nonnull String token) {
+		int depth = 0; // the braces opened outside literals and not yet closed
+		int i = 0;
+		int length = expression.length();
+		while (i < length) {
+			char c = expression.charAt(i);
+			if ((c == '\'') || (c == '"')) {
+				i = endOfStringLiteral(expression, i); // just after the literal
+				continue;
+			}
+			if (expression.startsWith(token, i)) {
+				return token;
+			}
+			else if (expression.startsWith(DOLLAR_BRACE, i) || expression.startsWith(HASH_BRACE, i)) {
+				return expression.substring(i, i + 2);
+			}
+			else if (c == '{') {
+				depth++;
+			}
+			else if (c == '}') {
+				if (depth == 0) {
+					return CLOSING_BRACE;
+				}
+				depth--;
+			}
+			i++;
+		}
+		return null;
 	}
 
 	/**

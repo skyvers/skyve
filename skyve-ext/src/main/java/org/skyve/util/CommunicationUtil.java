@@ -127,7 +127,8 @@ public class CommunicationUtil {
 	}
 
 	/**
-	 * actionCommunicationRequest
+	 * Sends, writes or tests a communication. Its sender, addressees, subject, body and calendar texts are data, so they
+	 * are formatted with {@link Binder#formatMessageData(String, Bean...)}.
 	 * 
 	 * @param communication
 	 * @param runMode
@@ -168,7 +169,7 @@ public class CommunicationUtil {
 			sendFrom = UtilImpl.SMTP_SENDER;
 		} else {
 			// resolve binding expression
-			sendFrom = Binder.formatMessage(sendFromExpression, specificBeans);
+			sendFrom = Binder.formatMessageData(sendFromExpression, specificBeans);
 		}
 
 		// handle addressee with optional override
@@ -850,15 +851,14 @@ public class CommunicationUtil {
 	}
 
 	/**
-	 * formatCommunicationMessage
+	 * Formats a communication template: replaces the special logout, bean URL and context tokens, then formats the
+	 * expressions with {@link Binder#formatMessageData(String, Bean...)}, as a communication's template is data.
 	 * 
-	 * Special case handling of Binder.formatMessage for communications
-	 * 
-	 * @param customer
-	 * @param expression
-	 * @param beans
-	 * @return
-	 * @throws Exception
+	 * @param customer	not used
+	 * @param expression	the template, or null
+	 * @param beans	the beans to format against; the first one's URL replaces the bean URL token
+	 * @return	the formatted template, or null when the template is null
+	 * @throws org.skyve.domain.messages.DomainException	when the template uses an expression refused in text from data
 	 */
 	public static @Nullable String formatCommunicationMessage(@Nullable Customer customer, @Nullable String expression, @Nullable Bean... beans) {
 		String result = expression;
@@ -875,7 +875,7 @@ public class CommunicationUtil {
 				result = result.replace(SPECIAL_BEAN_URL, Util.getDocumentUrl(beans[0]));
 				result = result.replace(SPECIAL_CONTEXT, Util.getBaseUrl());
 			}
-			result = Binder.formatMessage(result, beans);
+			result = Binder.formatMessageData(result, beans);
 		}
 		return result;
 	}

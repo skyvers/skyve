@@ -1,8 +1,10 @@
 package org.skyve.impl.bizport;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -18,6 +20,7 @@ import org.junit.jupiter.api.Test;
 import org.skyve.content.MimeType;
 import org.skyve.domain.Bean;
 import org.skyve.domain.DynamicBean;
+import org.skyve.impl.bind.RefusedExpressionException;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.metadata.controller.Download;
 import org.skyve.metadata.customer.Customer;
@@ -188,6 +191,25 @@ class POISheetGeneratorTest {
 		try (XSSFWorkbook workbook = new XSSFWorkbook(new ByteArrayInputStream(download.getBytes()))) {
 			assertEquals("Widget", workbook.getSheetAt(0).getRow(1).getCell(0).getStringCellValue());
 		}
+	}
+
+	@Test
+	void getDownloadRefusesAnExpressionThatReadsTheClass() throws Exception {
+		Bean bean = new DynamicBean("sales", "Order",
+				new java.util.HashMap<>(java.util.Map.of(Bean.DOCUMENT_ID, "order-1")));
+		bindPersistenceWithCustomer(customer(), List.of(bean));
+		POISheetGenerator gen = new POISheetGenerator("sales", "Order");
+		gen.setDownloadName("orders");
+		gen.addField("Identifier", "Order {class.name}");
+		POISheetGenerator call = new POISheetGenerator("sales", "Order");
+		call.setDownloadName("orders");
+		call.addField("Identifier", "Order {el:bean.getClass()}");
+
+		RefusedExpressionException segment = assertThrows(RefusedExpressionException.class, gen::getDownload);
+		RefusedExpressionException method = assertThrows(RefusedExpressionException.class, call::getDownload);
+
+		assertAll(() -> assertEquals("Expression class.name is refused in text from data: it uses the binding segment class", segment.getReason()),
+					() -> assertEquals("Expression bean.getClass() is refused in text from data: it uses the method getClass", method.getReason()));
 	}
 
 	private static Customer customer() {

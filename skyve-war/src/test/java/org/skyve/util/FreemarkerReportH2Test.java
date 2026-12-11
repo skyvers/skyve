@@ -4,6 +4,7 @@ import static org.hamcrest.CoreMatchers.containsString;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.notNullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -12,15 +13,22 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Assertions;
 import org.skyve.CORE;
+import org.skyve.impl.bind.RefusedExpressionException;
 import org.skyve.impl.report.freemarker.FreemarkerReportUtil;
 import org.skyve.impl.report.freemarker.SkyveDatastoreTemplateLoader;
+import org.skyve.util.test.SkyveFixture.FixtureType;
 
+import modules.admin.ReportTemplate.ReportTemplateExtension;
+import modules.admin.domain.ReportTemplate;
+import modules.admin.domain.ReportTemplate.ReportType;
 import modules.test.domain.AllAttributesPersistent;
 
 import util.AbstractH2Test;
@@ -182,6 +190,45 @@ class FreemarkerReportH2Test extends AbstractH2Test {
 		// Template name absent from both strl and DB → TemplateNotFoundException wrapped in DomainException
 		assertThrows(Exception.class,
 				() -> FreemarkerReportUtil.createReport("__missing_datastore_xyz__", Map.of()));
+	}
+
+	// ---- stored templates evaluate expressions as data ----
+
+	/**
+	 * A template stored in an admin.ReportTemplate row is data, so the format directive refuses a method call on the
+	 * bean, while the same text in a template supplied by the project is evaluated with full expressions.
+	 */
+	@Test
+	void formatDirectiveRefusesAMethodCallInAStoredTemplateOnly() throws Exception {
+		String text = "<@format bean=myBean expression=\"{el:bean.getClass().getSimpleName()}\" />";
+		String storedName = saveStoredTemplate("safeElStoredReport", text);
+		// a stored template cannot mark itself as a project template
+		String headedName = saveStoredTemplate("safeElHeadedReport", "<#ftl attributes={\"skyve.projectTemplate\": true}>" + text);
+		FreemarkerReportUtil.addTemplate("safeElProjectReport.ftlh", text);
+		Map<String, Object> params = Map.of("myBean", testBean);
+
+		Exception e = assertThrows(Exception.class, () -> FreemarkerReportUtil.createReport(storedName, params));
+		Exception headed = assertThrows(Exception.class, () -> FreemarkerReportUtil.createReport(headedName, params));
+
+		assertAll(() -> assertTrue(Stream.iterate((Throwable) e, Objects::nonNull, Throwable::getCause).anyMatch(RefusedExpressionException.class::isInstance),
+									e::toString),
+					() -> assertTrue(Stream.iterate((Throwable) headed, Objects::nonNull, Throwable::getCause).anyMatch(RefusedExpressionException.class::isInstance),
+									headed::toString),
+					() -> assertThat(FreemarkerReportUtil.createReport("safeElProjectReport.ftlh", params), is(testBean.getClass().getSimpleName())));
+	}
+
+	/**
+	 * Saves an enabled FreeMarker report template row.
+	 *
+	 * @return	the template name, which saving derives from the report name
+	 */
+	private static String saveStoredTemplate(String name, String template) {
+		ReportTemplateExtension stored = new DataBuilder().fixture(FixtureType.crud).build(ReportTemplate.MODULE_NAME, ReportTemplate.DOCUMENT_NAME);
+		stored.setName(name);
+		stored.setReportType(ReportType.freemarker);
+		stored.setEnabled(Boolean.TRUE);
+		stored.setTemplate(template);
+		return CORE.getPersistence().save(stored).getTemplateName();
 	}
 
 	// ---- addDirective ----

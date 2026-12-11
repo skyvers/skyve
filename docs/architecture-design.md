@@ -1310,7 +1310,12 @@ flowchart LR
   (`ConversationEngine.answered`), and a handler list ending in a rerender or server action skips its client-only
   actions. A `listMembership` or `checkMembership` is set by `members` (bizIds, each a member or one of the domain's
   candidates), a geometry as WKT, and the view's visible blurbs, labels, links and progress bars are observed,
-  read-only, as `display` (`ViewGuard.Display`). Around each operation the engine sets the persistence's audit context
+  read-only, as `display` (`ViewGuard.Display`). The view's visible tabs are listed in view order as `tabs`
+  (`ViewGuard.TabState`, collected in the same walk): each with its title, its group and `disabled: true` when it,
+  its tab pane or an enclosing tab or tab pane is disabled, as SmartClient disables a tab (a box passes enabled
+  through); a tab hidden by itself, its tab pane or an enclosing tab, tab pane or box is left out. The engine shows every tab's fields at once, so a tab's state changes nothing an agent can do; it tells
+  the SAIL engine executor's `tabSelect` and `testWidget` of a tab what the renderer would do. Client-only event
+  actions target a binding, never a tab, so they never change one. Around each operation the engine sets the persistence's audit context
   (`AbstractPersistence.setAuditContext`), from which `RDBMSAuditInterceptor` fills `ADM_Audit.actionName` (the action's
   class name, `Save` for both `save` and `ok`, or `Delete`; none for `open`, or for a `set` whose change handlers run
   no action) and

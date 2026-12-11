@@ -79,6 +79,52 @@ public class Binder {
 	}
 
 	/**
+	 * Evaluates all Skyve expressions embedded in a message template whose text comes from data, such as a
+	 * template stored in a database row and edited by users of the application.
+	 *
+	 * <p>Use this rather than {@link #formatMessage(String, Bean...)} for any text that is not written by developers:
+	 * an expression may then not call methods on beans, name classes or assign, as described for
+	 * {@link ExpressionEvaluator}.
+	 *
+	 * @param message	message text that may contain {@code {...}} expressions
+	 * @param beans	bean context used when resolving expressions
+	 * @return the formatted message with all resolvable expressions substituted
+	 * @throws org.skyve.domain.messages.DomainException	when an expression uses a refused form; the message names it
+	 */
+	public static @Nonnull String formatMessageData(@Nonnull String message, @Nonnull Bean... beans) {
+		return BindUtil.formatMessageData(message, beans);
+	}
+
+	/**
+	 * Validates all expressions embedded in a message template whose text comes from data, a form refused for such
+	 * text being an error (see {@link #formatMessageData(String, Bean...)}).
+	 *
+	 * <p>With documents, each expression must be valid against one of them. With none, as for a template whose beans
+	 * are only known when it is used, each expression is checked without types: its prefix, its format suffix and the
+	 * refused forms, but not its bindings.
+	 *
+	 * @param message	message text that may contain {@code {...}} expressions
+	 * @param documents	document metadata used for binding validation; none to validate without types
+	 * @return {@code null} when valid, otherwise a human-readable validation error
+	 */
+	public static @Nullable String validateMessageData(@Nonnull String message, @Nonnull Document... documents) {
+		return BindUtil.validateMessageExpressionsData(message, CORE.getCustomer(), documents);
+	}
+
+	/**
+	 * Validates all expressions embedded in a message template whose text comes from data against the referenced
+	 * document; a typed shortcut for {@link #validateMessageData(String, Document...)}.
+	 *
+	 * @param message	message text that may contain {@code {...}} expressions
+	 * @param document	compile-time reference to the document used for expression validation context
+	 * @return {@code null} when valid, otherwise a human-readable validation error
+	 */
+	public static @Nullable String validateMessageData(@Nonnull String message, @Nonnull ModuleDocument document) {
+		Customer c = CORE.getCustomer();
+		return BindUtil.validateMessageExpressionsData(message, c, document.toDocument(c));
+	}
+
+	/**
 	 * Validates all expressions embedded in a message template against one or more documents.
 	 *
 	 * @param message	message text that may contain {@code {...}} expressions

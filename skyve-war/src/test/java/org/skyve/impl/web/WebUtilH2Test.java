@@ -33,6 +33,7 @@ import org.skyve.CORE;
 import org.skyve.EXT;
 import org.skyve.dataaccess.sql.SQLDataAccess;
 import org.skyve.domain.PersistentBean;
+import org.skyve.domain.messages.DomainException;
 import org.skyve.domain.messages.SessionEndedException;
 import org.skyve.domain.types.Timestamp;
 import org.skyve.impl.cache.StateUtil;
@@ -157,6 +158,29 @@ class WebUtilH2Test extends AbstractH2Test {
 			assertThat(matchingLog.getBodyExcerpt(), is("[REDACTED]"));
 			assertNotNull(matchingLog.getBizUserId());
 		}
+	}
+
+	/** The reset subject is data, so a method call in it fails the request with the reason and sends nothing. */
+	@SuppressWarnings("null") // a null here fails the test
+	@Test
+	void requestPasswordResetRefusesAMethodCallInTheSubject() throws Exception {
+		UserExtension user = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.USER);
+		String email = "refused-reset-" + System.nanoTime() + "@skyve.org";
+		user.setUserName("refused.reset." + System.nanoTime());
+		user.getContact().setEmail1(email);
+		useDirectBasicUserRole(user);
+		CORE.getPersistence().save(user);
+		applyTestUser();
+		ensurePasswordResetExpiryMinutes(60);
+		// the request rolls back its transaction, and this update with it
+		CORE.getPersistence().newSQL("update ADM_Configuration set passwordResetEmailSubject = :subject")
+				.putParameter("subject", "Reset {el:bean.getClass().getName()}", false)
+				.execute();
+
+		DomainException e = assertThrows(DomainException.class, () -> WebUtil.requestPasswordReset(CUSTOMER, email));
+
+		assertEquals("Expression bean.getClass().getName() is refused in text from data: it uses the method getClass", e.getMessage());
+		assertEquals(0, capture.getSent().size());
 	}
 
 	@Test

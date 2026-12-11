@@ -641,7 +641,7 @@ public class WebUtil {
 				if (subject == null) { // should never happen
 					throw new IllegalStateException(AppConstants.ADMIN_MODULE_NAME + '.' + AppConstants.CONFIGURATION_DOCUMENT_NAME + '.' + AppConstants.PASSWORD_RESET_EMAIL_SUBJECT_ATTRIBUTE_NAME + " is null.");
 				}
-				subject = Binder.formatMessage(subject, firstUser);
+				subject = Binder.formatMessageData(subject, firstUser);
 				String body = (String) Binder.get(configuration, AppConstants.PASSWORD_RESET_EMAIL_BODY_ATTRIBUTE_NAME); 
 				if (body == null) { // should never happen
 					throw new IllegalStateException(AppConstants.ADMIN_MODULE_NAME + '.' + AppConstants.CONFIGURATION_DOCUMENT_NAME + '.' + AppConstants.PASSWORD_RESET_EMAIL_BODY_ATTRIBUTE_NAME + " is null.");
@@ -651,7 +651,7 @@ public class WebUtil {
 				// keeping this for backwards compatibility
 				body = body.replace("{url}", Util.getSkyveContextUrl());
 				
-				body = Binder.formatMessage(body, firstUser);
+				body = Binder.formatMessageData(body, firstUser);
 				String fromEmail = (String) Binder.get(configuration, AppConstants.FROM_EMAIL_ATTRIBUTE_NAME);
 				// only once the token is committed, so the mail never carries a token that was not saved
 				EXT.getMailService().sendMailAfterCommit(new Mail().addTo(email).from(fromEmail).subject(subject).body(body));

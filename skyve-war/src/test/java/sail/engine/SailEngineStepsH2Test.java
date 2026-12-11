@@ -41,6 +41,8 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 	private static final String LOGIN = "<login user=\"admin\" password=\"admin\" />";
 	/** The step that opens a new Actions Fixture. */
 	private static final String ACTIONS = "<navigateEdit module=\"kitchensink\" document=\"ActionsFixture\" />";
+	/** The step that opens a new Conditions Fixture. */
+	private static final String CONDITIONS = "<navigateEdit module=\"kitchensink\" document=\"ConditionsFixture\" />";
 	/** The step that opens a new lookup value. */
 	private static final String LOOKUP_VALUE = "<navigateEdit module=\"kitchensink\" document=\"LookupDescription\" />";
 
@@ -83,28 +85,103 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 		assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED), run.outcomes(), run.table());
 	}
 
+	/**
+	 * SmartClient's {@code tabSelect} selects a shown, enabled tab, and fails a disabled one as its executor does (a
+	 * DomainException that the tab was not selected); PrimeFaces selects a disabled tab, as its executor clicks the
+	 * header that is still there, and fails when no tab of the title is shown; and either fails a tab it would not find
+	 * on the view, PrimeFaces finding a tab by its title only, never by a path.
+	 */
 	@Test
-	void tabSelectFindsATabAsTheRendererDoesAndDoesNotSelectOneAConditionMayStop() {
-		// SmartClient fails a disabled tab, and the Tab button tab has a disabled condition, which the engine does not
-		// observe; PrimeFaces selects a disabled tab, but finds a tab by its title only, never by a path. A tab select
-		// changes nothing the engine answers, so a check after one that did nothing is not vacuous
-		String conditions = "<navigateEdit module=\"kitchensink\" document=\"ConditionsFixture\" />";
+	void tabSelectSelectsATabAsTheRendererWould() {
+		String disableTab = "<dataEnter binding=\"disableTab\" value=\"true\" />";
 		EngineRun desktop = engineString("tabSelect desktop", signedInteractions("desktop", ACTIONS + "<tabSelect path=\"Rows\" />",
 																			ACTIONS + "<tabSelect path=\"Tab button\" /><action name=\"RunFromTabButton\" />" +
 																				"<testValue binding=\"outcome\" value=\"Run From Tab Button ran\" />",
+																			ACTIONS + disableTab + "<tabSelect path=\"Tab button\" /><testValue binding=\"outcome\" value=\"\" />",
 																			ACTIONS + "<tabSelect path=\"No such tab\" />"));
-		EngineRun tablet = engineString("tabSelect tablet", signedInteractions("tablet", ACTIONS + "<tabSelect path=\"Tab button\" />",
-																			conditions + "<tabSelect path=\"Positive attributes, condition names::tab\" />"));
+		EngineRun tablet = engineString("tabSelect tablet", signedInteractions("tablet", ACTIONS + disableTab + "<tabSelect path=\"Tab button\" />",
+																			CONDITIONS + "<tabSelect path=\"tab\" />",
+																			CONDITIONS + "<dataEnter binding=\"show\" value=\"false\" /><tabSelect path=\"tab\" />",
+																			CONDITIONS + "<tabSelect path=\"Positive attributes, condition names::tab\" />"));
 		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED,
-												Outcome.PASSED, Outcome.PASSED, Outcome.NOT_SUPPORTED, Outcome.PASSED, Outcome.PASSED,
+												Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED,
+												Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.FAILED, Outcome.NOT_RUN,
 												Outcome.PASSED, Outcome.PASSED, Outcome.FAILED),
 										desktop.outcomes(), desktop.table()),
-					reasonHas(desktop, 5, "not yet supported: tabSelect of tab [Tab button], which a condition may disable or hide"),
-					reasonHas(desktop, 10, "<tabSelect /> with path [No such tab] is not valid or is not on the agent view of kitchensink.ActionsFixture (no tab [No such tab])"),
-					() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED,
+					reasonHas(desktop, 11, "DomainException: Tab [Tab button] not selected"),
+					reasonHas(desktop, 15, "<tabSelect /> with path [No such tab] is not valid or is not on the agent view of kitchensink.ActionsFixture (no tab [No such tab])"),
+					() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED,
+												Outcome.PASSED, Outcome.PASSED, Outcome.PASSED,
+												Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.FAILED,
 												Outcome.PASSED, Outcome.PASSED, Outcome.FAILED),
 										tablet.outcomes(), tablet.table()),
-					reasonHas(tablet, 5, "(no tab [Positive attributes, condition names::tab])"));
+					reasonHas(tablet, 10, "DomainException: Tab not selected"),
+					reasonHas(tablet, 13, "(no tab [Positive attributes, condition names::tab])"));
+	}
+
+	/**
+	 * SmartClient's {@code tabSelect} clicks each tab of a path in turn: an enabled inner tab is selected; one disabled
+	 * by its tab pane and itself fails as not selected, once its outer tab was selected; a hidden one is never found
+	 * shown; and a path whose first tab is not on the view fails there.
+	 */
+	@Test
+	void tabSelectFindsANestedTabByItsPath() {
+		String path = "<tabSelect path=\"Positive attributes, condition names::tab\" />";
+		EngineRun run = engineString("nested tab", signedInteractions("desktop", CONDITIONS + "<tabSelect path=\"Positive attributes, condition names\" />",
+																CONDITIONS + path,
+																CONDITIONS + "<dataEnter binding=\"allow\" value=\"false\" />" + path,
+																CONDITIONS + "<dataEnter binding=\"show\" value=\"false\" />" + path,
+																CONDITIONS + "<tabSelect path=\"No such tab::tab\" />"));
+		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED,
+												Outcome.PASSED, Outcome.PASSED, Outcome.PASSED,
+												Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.FAILED,
+												Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.FAILED,
+												Outcome.PASSED, Outcome.PASSED, Outcome.FAILED),
+										run.outcomes(), run.table()),
+					reasonHas(run, 9, "DomainException: Tab [Positive attributes, condition names::tab] not selected"),
+					reasonHas(run, 13, "IllegalStateException: The tab [Positive attributes, condition names::tab] is on the view but not shown (hidden)"),
+					reasonHas(run, 16, "(no tab [No such tab])"));
+	}
+
+	/**
+	 * {@code testWidget} of a tab reads the observation's tabs as each browser executor reads a tab: shown when it is
+	 * listed, enabled when it is not {@code disabled}; with {@code enabled} given it must be shown too. SmartClient
+	 * reads a path's last tab, whatever the tabs before it; PrimeFaces finds the path as one title, so a nested path is
+	 * not on its view.
+	 */
+	@Test
+	void testWidgetOfATabChecksItIsShownAndEnabled() {
+		String nested = "Positive attributes, condition names::tab";
+		EngineRun desktop = engineString("testWidget tab desktop", signedInteractions("desktop", ACTIONS + "<testWidget tab=\"Tab button\" enabled=\"true\" />" +
+																						"<dataEnter binding=\"disableTab\" value=\"true\" />" +
+																						"<testWidget tab=\"Tab button\" enabled=\"false\" />" +
+																						"<testWidget tab=\"Tab button\" />" +
+																						"<testWidget tab=\"Tab button\" enabled=\"true\" />",
+																					CONDITIONS + "<testWidget tab=\"" + nested + "\" />" +
+																						"<testWidget tab=\"No such tab::tab\" />" +
+																						"<dataEnter binding=\"show\" value=\"false\" />" +
+																						"<testWidget tab=\"" + nested + "\" visible=\"false\" />" +
+																						"<testWidget tab=\"" + nested + "\" enabled=\"false\" />" +
+																						"<testWidget tab=\"" + nested + "\" />",
+																					CONDITIONS + "<testWidget tab=\"No such tab\" />"));
+		EngineRun tablet = engineString("testWidget tab tablet", signedInteractions("tablet", CONDITIONS + "<testWidget tab=\"tab\" enabled=\"true\" />" +
+																						"<dataEnter binding=\"allow\" value=\"false\" />" +
+																						"<testWidget tab=\"tab\" enabled=\"false\" />" +
+																						"<testWidget tab=\"tab\" visible=\"false\" />",
+																					CONDITIONS + "<testWidget tab=\"" + nested + "\" />"));
+		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.FAILED,
+												Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.FAILED, Outcome.FAILED,
+												Outcome.PASSED, Outcome.PASSED, Outcome.FAILED),
+										desktop.outcomes(), desktop.table()),
+					reasonHas(desktop, 6, "expected the tab [Tab button] to be shown and enabled but it is disabled"),
+					reasonHas(desktop, 13, "expected the tab [" + nested + "] to be shown and disabled but it is not shown"),
+					reasonHas(desktop, 14, "expected the tab [" + nested + "] to be shown but it is not shown"),
+					reasonHas(desktop, 17, "(no tab [No such tab])"),
+					() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.FAILED,
+												Outcome.PASSED, Outcome.PASSED, Outcome.FAILED),
+										tablet.outcomes(), tablet.table()),
+					reasonHas(tablet, 5, "expected the tab [tab] to be hidden but it is shown"),
+					reasonHas(tablet, 8, "(no tab [" + nested + "])"));
 	}
 
 	@Test
@@ -147,7 +224,7 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED,
 												Outcome.PASSED, Outcome.PASSED, Outcome.FAILED,
 												Outcome.PASSED, Outcome.PASSED, Outcome.FAILED,
-												Outcome.PASSED, Outcome.PASSED, Outcome.NOT_SUPPORTED,
+												Outcome.PASSED, Outcome.PASSED, Outcome.PASSED,
 												Outcome.PASSED, Outcome.PASSED, Outcome.FAILED,
 												Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.FAILED,
 												Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.FAILED,
@@ -156,7 +233,6 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 										run.outcomes(), run.table()),
 					reasonHas(run, 8, "expected the action RunWithoutTrigger to be visible but the view does not show it"),
 					reasonHas(run, 11, "The agent view has no action NoSuchAction"),
-					reasonHas(run, 14, "not yet supported: testWidget of a tab's state"),
 					reasonHas(run, 17, "expected the action RunFromToolbar to be hidden but the view shows it"),
 					reasonHas(run, 21, "expected the action RunFromToolbar to be enabled but it is disabled"),
 					reasonHas(run, 25, "expected the action RunFromToolbar to be hidden but the view shows it, disabled"),
@@ -358,7 +434,7 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 																	"<testValue binding=\"outcome\" value=\"Run From Toolbar ran\" />",
 																ACTIONS + "<testValue binding=\"outcome\" value=\"\" />",
 																ACTIONS + "<upload action=\"ActionsUpload\" file=\"sail/files/sail-upload.txt\" /><testSuccess />",
-																ACTIONS + "<testWidget tab=\"Tab button\" enabled=\"true\" /><pause millis=\"1\" />" +
+																ACTIONS + "<testWidget action=\"ActionsUpload\" enabled=\"true\" /><pause millis=\"1\" />" +
 																	"<testValue binding=\"outcome\" value=\"\" />"));
 		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.NOT_SUPPORTED, Outcome.VACUOUS, Outcome.PASSED, Outcome.PASSED, Outcome.VACUOUS,
 												Outcome.PASSED, Outcome.PASSED, Outcome.PASSED,
@@ -386,21 +462,6 @@ class SailEngineStepsH2Test extends AbstractEngineSail {
 		public @Nullable String call(@Nonnull Map<String, String> parameters, @Nonnull Executor executor) {
 			return null;
 		}
-	}
-
-	@Test
-	void tabSelectFindsANestedTabByItsPath() {
-		// the inner tab and its tab pane have conditions, which may hide the tab or disable it
-		String conditions = "<navigateEdit module=\"kitchensink\" document=\"ConditionsFixture\" />";
-		EngineRun run = engineString("nested tab", signedInteractions("desktop", conditions + "<tabSelect path=\"Positive attributes, condition names\" />",
-																conditions + "<tabSelect path=\"Positive attributes, condition names::tab\" />",
-																conditions + "<tabSelect path=\"No such tab::tab\" />"));
-		assertAll(() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED,
-												Outcome.PASSED, Outcome.PASSED, Outcome.NOT_SUPPORTED,
-												Outcome.PASSED, Outcome.PASSED, Outcome.FAILED),
-										run.outcomes(), run.table()),
-					reasonHas(run, 5, "tabSelect of tab [Positive attributes, condition names::tab], which a condition may disable or hide"),
-					reasonHas(run, 8, "(no tab [No such tab])"));
 	}
 
 	@Test

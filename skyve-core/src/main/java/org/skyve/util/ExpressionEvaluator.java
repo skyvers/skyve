@@ -43,6 +43,16 @@ import jakarta.annotation.Nullable;
  * <p>This class is also responsible for optional format-suffix handling using
  * {@link org.skyve.domain.types.formatters.Formatter} resolution.
  *
+ * <p>Which methods to use depends on where the expression text comes from. Text written by developers in
+ * metadata or code uses {@link #format}, {@link #evaluate} and {@link #validate}, which allow the full
+ * expression language. Text that comes from data, such as a template stored in a database row and edited by
+ * users of the application, uses {@link #formatData}, {@link #evaluateData} and {@link #validateData}: an
+ * {@code el} or {@code rtel} expression may then call no method on a bean, {@code user} or {@code stash},
+ * name no class other than {@code Decimal2}, {@code Decimal5} and {@code Decimal10}, read no {@code class}
+ * property and assign nothing, and a binding may have no segment named {@code class}. A refused expression
+ * throws a {@link DomainException} naming it, and is an error when validated. The other built-in prefixes
+ * read a key or a role name and are the same in both, as are the prefixes an application registers.
+ *
  * <p>Threading: evaluator registration is expected during startup; read operations
  * ({@link #evaluate}, {@link #format}, {@link #validate}) are thread-safe for runtime use.
  */
@@ -111,8 +121,33 @@ public abstract class ExpressionEvaluator {
 	 * @return	The evaluated formatted expression.
 	 */
 	public static @Nonnull String format(@Nonnull String expression, @Nullable Bean bean) {
+		return format(expression, bean, false);
+	}
+
+	/**
+	 * Formats a Skyve expression whose text comes from data, such as a stored template, refusing the forms
+	 * described for this class.
+	 *
+	 * @param expression	The expression to format optionally including the prefix and/or suffix.
+	 * @param bean	The bean to use for context in expression evaluation.
+	 * @return	The evaluated formatted expression.
+	 * @throws DomainException	when the expression uses a refused form; the message names it.
+	 */
+	public static @Nonnull String formatData(@Nonnull String expression, @Nullable Bean bean) {
+		return format(expression, bean, true);
+	}
+
+	/**
+	 * Formats a Skyve expression.
+	 *
+	 * @param expression	The expression to format optionally including the prefix and/or suffix.
+	 * @param bean	The bean to use for context in expression evaluation.
+	 * @param data	{@code true} when the expression text comes from data.
+	 * @return	The evaluated formatted expression.
+	 */
+	private static @Nonnull String format(@Nonnull String expression, @Nullable Bean bean, boolean data) {
 		// Formatting always produces a String
-		String result = (String) process(expression, bean, true);
+		String result = (String) process(expression, bean, true, data);
 		if (result == null) {
 			throw new IllegalStateException("Formatting expression " + expression + " produced null");
 		}
@@ -135,7 +170,20 @@ public abstract class ExpressionEvaluator {
 	 * @return	The evaluated expression.
 	 */
 	public static @Nullable Object evaluate(@Nonnull String expression, @Nullable Bean bean) {
-		return process(expression, bean, false);
+		return process(expression, bean, false, false);
+	}
+
+	/**
+	 * Evaluates a Skyve expression whose text comes from data, such as a stored template, refusing the forms
+	 * described for this class.
+	 *
+	 * @param expression	The expression to evaluate optionally including the prefix and/or suffix.
+	 * @param bean	The bean to use for context in expression evaluation.
+	 * @return	The evaluated expression.
+	 * @throws DomainException	when the expression uses a refused form; the message names it.
+	 */
+	public static @Nullable Object evaluateData(@Nonnull String expression, @Nullable Bean bean) {
+		return process(expression, bean, false, true);
 	}
 
 	/**
@@ -181,12 +229,55 @@ public abstract class ExpressionEvaluator {
 	 * @param document	The document to validate for.
 	 * @return	null if valid or the error message if not.
 	 */
-	@SuppressWarnings("java:S3776") // Complexity OK
 	public static @Nullable String validate(@Nonnull String expression,
 												@Nullable Class<?> returnType,
 												@Nullable Customer customer,
 												@Nullable Module module,
 												@Nullable Document document) {
+		return validate(expression, returnType, customer, module, document, false);
+	}
+
+	/**
+	 * Validates a Skyve expression whose text comes from data, such as a stored template; a form refused as
+	 * described for this class is an error.
+	 *
+	 * <p>With a document, the expression is validated against it as {@link #validate(String, Class, Customer, Module, Document)}
+	 * does. Without one, nothing is checked against bindings or types: the prefix, the format suffix, a binding segment
+	 * named {@code class}, and for {@code el} and {@code rtel} the syntax and the refused forms are, so that text whose
+	 * beans are only known when it is used, such as a communication's, can be checked when it is saved.
+	 *
+	 * @param expression	The expression to validate optionally including the prefix and/or suffix.
+	 * @param returnType A return type to assert - the expression evaluation must be assignable to the return type.
+	 * @param customer	The customer to validate for.
+	 * @param module	The module to validate for, or {@code null} without a document.
+	 * @param document	The document to validate for, or {@code null} to validate without types.
+	 * @return	null if valid or the error message if not.
+	 */
+	public static @Nullable String validateData(@Nonnull String expression,
+													@Nullable Class<?> returnType,
+													@Nullable Customer customer,
+													@Nullable Module module,
+													@Nullable Document document) {
+		return validate(expression, returnType, customer, module, document, true);
+	}
+
+	/**
+	 * Validate a Skyve expression.
+	 * @param expression	The expression to format optionally including the prefix and/or suffix.
+	 * @param returnType A return type to assert - the expression evaluation must be assignable to the return type.
+	 * @param customer	The customer to validate for.
+	 * @param module	The module to validate for.
+	 * @param document	The document to validate for.
+	 * @param data	{@code true} when the expression text comes from data.
+	 * @return	null if valid or the error message if not.
+	 */
+	@SuppressWarnings("java:S3776") // Complexity OK
+	private static @Nullable String validate(@Nonnull String expression,
+												@Nullable Class<?> returnType,
+												@Nullable Customer customer,
+												@Nullable Module module,
+												@Nullable Document document,
+												boolean data) {
 		String expressionWithoutSuffix = expression; // curly braces
 		String formatName = null; // The format name in the format suffix
 		Formatter<?> formatter = null; // The formatter in the format suffix
@@ -242,12 +333,11 @@ public abstract class ExpressionEvaluator {
 			}
 			// Binding expression
 			else {
-				result = DEFAULT_EVALUATOR.validateWithoutPrefixOrSuffix(expressionWithoutPrefixOrSuffix,
-																			// Ensure the expression matches the formatter type (if defined) or otherwise the returnType to assert
-																			(formatter == null) ? returnType : formatter.getValueType(),
-																			customer,
-																			module,
-																			document);
+				// Ensure the expression matches the formatter type (if defined) or otherwise the returnType to assert
+				Class<?> type = (formatter == null) ? returnType : formatter.getValueType();
+				result = data ?
+							DEFAULT_EVALUATOR.validateDataWithoutPrefixOrSuffix(expressionWithoutPrefixOrSuffix, type, customer, module, document) :
+							DEFAULT_EVALUATOR.validateWithoutPrefixOrSuffix(expressionWithoutPrefixOrSuffix, type, customer, module, document);
 			}
 		}
 		else {
@@ -264,12 +354,11 @@ public abstract class ExpressionEvaluator {
 				result = MISSING_EVALUATOR_PREFIX + prefix;
 			}
 			else {
-				result = eval.validateWithoutPrefixOrSuffix(expressionWithoutPrefixOrSuffix,
-																// Ensure the expression matches the formatter type (if defined) or otherwise the returnType to assert
-																(formatter == null) ? returnType : formatter.getValueType(),
-																customer,
-																module,
-																document);
+				// Ensure the expression matches the formatter type (if defined) or otherwise the returnType to assert
+				Class<?> type = (formatter == null) ? returnType : formatter.getValueType();
+				result = data ?
+							eval.validateDataWithoutPrefixOrSuffix(expressionWithoutPrefixOrSuffix, type, customer, module, document) :
+							eval.validateWithoutPrefixOrSuffix(expressionWithoutPrefixOrSuffix, type, customer, module, document);
 			}
 		}
 		
@@ -539,10 +628,11 @@ public abstract class ExpressionEvaluator {
 	 * @param expression The expression to evaluate
 	 * @param bean The context bean
 	 * @param format Whether this is called by format(), otherwise called by evaluate().
+	 * @param data Whether the expression text comes from data.
 	 * @return The evaluated expression.
 	 */
 	@SuppressWarnings("java:S3776") // Complexity OK
-	private static @Nullable Object process(@Nonnull String expression, @Nullable Bean bean, boolean format) {
+	private static @Nullable Object process(@Nonnull String expression, @Nullable Bean bean, boolean format, boolean data) {
 		String expressionWithoutSuffix = expression;
 		String formatName = null;
 		
@@ -670,13 +760,7 @@ public abstract class ExpressionEvaluator {
 				return Util.getDocumentUrl(bean);
 			}
 
-			if (formatName != null) {
-				return CORE.format(formatName, DEFAULT_EVALUATOR.evaluateWithoutPrefixOrSuffix(expressionWithoutPrefixOrSuffix, bean));
-			}
-			if (format) {
-				return DEFAULT_EVALUATOR.formatWithoutPrefixOrSuffix(expressionWithoutPrefixOrSuffix, bean);
-			}
-			return DEFAULT_EVALUATOR.evaluateWithoutPrefixOrSuffix(expressionWithoutPrefixOrSuffix, bean);
+			return DEFAULT_EVALUATOR.processWithoutPrefixOrSuffix(expressionWithoutPrefixOrSuffix, bean, formatName, format, data);
 		}
 		
 		String prefix = expressionWithoutSuffix.substring(1, colonIndex).trim();
@@ -687,13 +771,27 @@ public abstract class ExpressionEvaluator {
 			throw new DomainException(MISSING_EVALUATOR_PREFIX + prefix);
 		}
 		
+		return eval.processWithoutPrefixOrSuffix(expressionWithoutPrefixOrSuffix, bean, formatName, format, data);
+	}
+
+	/**
+	 * Evaluates or formats an expression with this evaluator.
+	 *
+	 * @param expression The expression without its prefix or suffix.
+	 * @param bean The context bean.
+	 * @param formatName The name of the formatter in the format suffix, or {@code null} when there is none.
+	 * @param format Whether this is called by format(), otherwise called by evaluate().
+	 * @param data Whether the expression text comes from data.
+	 * @return The evaluated expression.
+	 */
+	private @Nullable Object processWithoutPrefixOrSuffix(@Nonnull String expression, @Nullable Bean bean, @Nullable String formatName, boolean format, boolean data) {
 		if (formatName != null) {
-			return CORE.format(formatName, eval.evaluateWithoutPrefixOrSuffix(expressionWithoutPrefixOrSuffix, bean));
+			return CORE.format(formatName, data ? evaluateDataWithoutPrefixOrSuffix(expression, bean) : evaluateWithoutPrefixOrSuffix(expression, bean));
 		}
 		if (format) {
-			return eval.formatWithoutPrefixOrSuffix(expressionWithoutPrefixOrSuffix, bean);
+			return data ? formatDataWithoutPrefixOrSuffix(expression, bean) : formatWithoutPrefixOrSuffix(expression, bean);
 		}
-		return eval.evaluateWithoutPrefixOrSuffix(expressionWithoutPrefixOrSuffix, bean);
+		return data ? evaluateDataWithoutPrefixOrSuffix(expression, bean) : evaluateWithoutPrefixOrSuffix(expression, bean);
 	}
 	
 	public abstract @Nonnull String formatWithoutPrefixOrSuffix(@Nonnull String expression, @Nullable Bean bean);
@@ -708,4 +806,54 @@ public abstract class ExpressionEvaluator {
 																			@Nonnull Module module,
 																			@Nonnull Document document);
 	public abstract void prefixBindingWithoutPrefixOrSuffix(@Nonnull StringBuilder expression, @Nonnull String binding);
+
+	/**
+	 * Formats an expression whose text comes from data, refusing what this evaluator does not allow for such text.
+	 *
+	 * @implSpec The default formats as {@link #formatWithoutPrefixOrSuffix} does, which suits an evaluator that
+	 * 				reads only keys; an evaluator that reads bindings or evaluates a language overrides it.
+	 *
+	 * @param expression	The expression without its prefix or suffix.
+	 * @param bean	The bean to use for context in expression evaluation.
+	 * @return	The formatted expression.
+	 */
+	public @Nonnull String formatDataWithoutPrefixOrSuffix(@Nonnull String expression, @Nullable Bean bean) {
+		return formatWithoutPrefixOrSuffix(expression, bean);
+	}
+
+	/**
+	 * Evaluates an expression whose text comes from data, refusing what this evaluator does not allow for such text.
+	 *
+	 * @implSpec The default evaluates as {@link #evaluateWithoutPrefixOrSuffix} does, which suits an evaluator that
+	 * 				reads only keys; an evaluator that reads bindings or evaluates a language overrides it.
+	 *
+	 * @param expression	The expression without its prefix or suffix.
+	 * @param bean	The bean to use for context in expression evaluation.
+	 * @return	The evaluated expression.
+	 */
+	public @Nullable Object evaluateDataWithoutPrefixOrSuffix(@Nonnull String expression, @Nullable Bean bean) {
+		return evaluateWithoutPrefixOrSuffix(expression, bean);
+	}
+
+	/**
+	 * Validates an expression whose text comes from data, what this evaluator does not allow for such text being an error.
+	 *
+	 * @implSpec The default validates as {@link #validateWithoutPrefixOrSuffix} does, which suits an evaluator that
+	 * 				reads only keys; an evaluator that reads bindings or evaluates a language overrides it, and
+	 * 				validates without types when there is no document.
+	 *
+	 * @param expression	The expression without its prefix or suffix.
+	 * @param returnType	A return type to assert, or {@code null}.
+	 * @param customer	The customer to validate for.
+	 * @param module	The module to validate for, or {@code null} without a document.
+	 * @param document	The document to validate for, or {@code null} to validate without types.
+	 * @return	null if valid or the error message if not.
+	 */
+	public @Nullable String validateDataWithoutPrefixOrSuffix(@Nonnull String expression,
+																@Nullable Class<?> returnType,
+																@Nullable Customer customer,
+																@Nullable Module module,
+																@Nullable Document document) {
+		return validateWithoutPrefixOrSuffix(expression, returnType, customer, module, document);
+	}
 }

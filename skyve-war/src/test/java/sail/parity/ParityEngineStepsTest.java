@@ -64,8 +64,8 @@ class ParityEngineStepsTest {
 	}
 
 	/**
-	 * Returns a run shaped as the admin PrimeFaces 02 member's layer 1 run: 75 passed, 5 not supported (a tab
-	 * selection twice, a tab's state, an upload, and the upload action) and 2 vacuous checks after the upload action.
+	 * Returns a run shaped as the admin PrimeFaces 02 member's layer 1 run: 78 passed, 2 not supported (an upload and
+	 * the upload action) and 2 vacuous checks after the upload action.
 	 *
 	 * @param uploadAction the number of the step pressing the upload action, which layer 1 names as step 22
 	 * @return the steps; never {@code null}
@@ -74,14 +74,7 @@ class ParityEngineStepsTest {
 		List<EngineStepResult> result = new ArrayList<>();
 		for (int i = 1; i <= 82; i++) {
 			EngineStepResult step;
-			if ((i == 5) || (i == 6)) {
-				step = step(COMMUNICATIONS, i, "tabSelect", Outcome.NOT_SUPPORTED,
-								"not yet supported: tabSelect of tab [Details], which a condition may hide, a state the engine does not observe");
-			}
-			else if (i == 7) {
-				step = step(COMMUNICATIONS, i, "testWidget", Outcome.NOT_SUPPORTED, "not yet supported: testWidget of a tab's state");
-			}
-			else if (i == 8) {
+			if (i == 8) {
 				step = step(COMMUNICATIONS, i, "upload", Outcome.NOT_SUPPORTED, "not yet supported: upload");
 			}
 			else if (i == uploadAction) {

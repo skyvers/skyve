@@ -289,7 +289,9 @@ public class ConfigurationBizlet extends SingletonCachedBizlet<ConfigurationExte
 	}
 
 	/**
-	 * Performs the validate operation.
+	 * Validates the password reset and two-factor email templates. The password reset subject and body are data, so
+	 * their expressions are validated against the user with {@link Binder#validateMessageData(String, org.skyve.domain.types.ModuleDocument)},
+	 * which also refuses method calls and reflection.
 	 * @param bean the bean value
 	 * @param e the e value
 	 * @throws Exception if the operation fails
@@ -298,7 +300,7 @@ public class ConfigurationBizlet extends SingletonCachedBizlet<ConfigurationExte
 	public void validate(ConfigurationExtension bean, ValidationException e) throws Exception {
 		String expression = bean.getPasswordResetEmailSubject();
 		if (expression != null) {
-			String error = Binder.validateMessage(expression, AdminDocument.USER);
+			String error = Binder.validateMessageData(expression, AdminDocument.USER);
 			if (error != null) {
 				// the error quotes the expression the administrator typed
 				e.getMessages().add(new Message(Configuration.passwordResetEmailSubjectPropertyName, Objects.requireNonNull(OWASP.escapeHtml(error))));
@@ -307,7 +309,7 @@ public class ConfigurationBizlet extends SingletonCachedBizlet<ConfigurationExte
 
 		expression = bean.getPasswordResetEmailBody();
 		if (expression != null) {
-			String error = Binder.validateMessage(expression.replace(RESET_PASSWORD_URL_EXPRESSION, ""), AdminDocument.USER);
+			String error = Binder.validateMessageData(expression.replace(RESET_PASSWORD_URL_EXPRESSION, ""), AdminDocument.USER);
 			if (error != null) {
 				e.getMessages().add(new Message(Configuration.passwordResetEmailBodyPropertyName, Objects.requireNonNull(OWASP.escapeHtml(error))));
 			}

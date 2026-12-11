@@ -10,6 +10,7 @@ import org.skyve.domain.Bean;
 import org.skyve.domain.PersistentBean;
 import org.skyve.domain.messages.MessageSeverity;
 import org.skyve.domain.messages.NoResultsException;
+import org.skyve.impl.bind.BindUtil;
 import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.job.Job;
 import org.skyve.metadata.controller.ServerSideAction;
@@ -62,7 +63,9 @@ public class PerformDocumentActionForTagJob extends Job {
 	}
 
 	/**
-	 * Executes the configured action against each tagged bean in scope.
+	 * Executes the configured action against each tagged bean in scope that meets the tag's condition.
+	 * The condition is text from data, so it is evaluated with {@link BindUtil#evaluateConditionData(Bean, String)}:
+	 * an inline expression that is refused fails that item with the reason.
 	 *
 	 * @throws Exception If metadata lookup or action execution fails.
 	 */
@@ -83,6 +86,9 @@ public class PerformDocumentActionForTagJob extends Job {
 			Customer customer = user.getCustomer();
 			Module module = customer.getModule(tag.getActionModuleName());
 			Document document = module.getDocument(customer, tag.getActionDocumentName());
+
+			// The condition is data (the server does not check the combo's dynamic domain), so it is evaluated as data
+			String condition = tag.getDocumentCondition();
 
 			// get action from actionname
 			ServerSideAction<Bean> act = null;
@@ -106,8 +112,8 @@ public class PerformDocumentActionForTagJob extends Job {
 				StringBuilder sb = new StringBuilder();
 				sb.append("Action request for [").append(tag.getDocumentAction());
 				sb.append("] for document [").append(tag.getActionDocumentName()).append("] - ");
-				if (tag.getDocumentCondition() != null) {
-					sb.append(" with condition [").append(tag.getDocumentCondition()).append("] - ");
+				if (condition != null) {
+					sb.append(" with condition [").append(condition).append("] - ");
 				} else {
 					sb.append(" unconditionally ");
 				}
@@ -118,8 +124,8 @@ public class PerformDocumentActionForTagJob extends Job {
 					// Inside the try, since a bizKey can lazy load
 					sb.append("'").append(pb.getBizKey()).append("'");
 					boolean conditionSatisfied = true;
-					if (tag.getDocumentCondition() != null) {
-						conditionSatisfied = conditionSatisfied && pb.evaluateCondition(tag.getDocumentCondition());
+					if (condition != null) {
+						conditionSatisfied = BindUtil.evaluateConditionData(pb, condition);
 					}
 					if (conditionSatisfied) {
 						if (act != null) {

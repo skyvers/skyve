@@ -178,9 +178,9 @@ public final class AgentToolNames {
 	public static final String MESSAGES_KEY = "messages";
 	/** The field {@value} of an observed field: its help text. */
 	public static final String HELP_KEY = "help";
-	/** The field {@value} of an observed field: the titles of the borders and tabs it sits in. */
+	/** The field {@value} of an observed field, display widget or tab: the titles of the borders and tabs it sits in. */
 	public static final String GROUP_KEY = "group";
-	/** The field {@value} of an observed field or action: whether it is disabled. */
+	/** The field {@value} of an observed field, action or tab: whether it is disabled. */
 	public static final String DISABLED_KEY = "disabled";
 	/** The field {@value} of an observed field: the values a combo or radio group offers. */
 	public static final String OPTIONS_KEY = "options";
@@ -213,6 +213,12 @@ public final class AgentToolNames {
 	 * view order, each with its kind, its binding when it shows a binding's value, its text and its group; read only.
 	 */
 	public static final String DISPLAY_KEY = "display";
+	/**
+	 * The observation field {@value}: the view's visible tabs, in view order, each with its title, its group (the
+	 * titles of the tabs and titled boxes around it, outermost first) and {@value #DISABLED_KEY} when it is disabled;
+	 * absent when the view shows no tab. A hidden tab is left out.
+	 */
+	public static final String TABS_KEY = "tabs";
 	/**
 	 * The argument, or field of an observed membership ({@code listMembership} or {@code checkMembership}), {@value}:
 	 * its members' bizIds, in order; the field's options are its candidates.

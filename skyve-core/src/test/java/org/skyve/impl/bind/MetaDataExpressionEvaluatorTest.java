@@ -1,8 +1,10 @@
 package org.skyve.impl.bind;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.doReturn;
@@ -12,8 +14,10 @@ import static org.mockito.Mockito.when;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.skyve.domain.Bean;
 import org.skyve.domain.ChildBean;
 import org.skyve.domain.HierarchicalBean;
@@ -59,6 +63,28 @@ class MetaDataExpressionEvaluatorTest {
 				() -> evaluator.validateWithoutPrefixOrSuffix("a", null, customer, null, document));
 		assertThrows(IllegalArgumentException.class,
 				() -> evaluator.validateWithoutPrefixOrSuffix("a", null, customer, module, null));
+	}
+
+	@Test
+	void dataMethodsRefuseTheClassSegment() {
+		TestEvaluator evaluator = new TestEvaluator();
+		Customer customer = mock(Customer.class);
+		Module module = mock(Module.class);
+		Document document = mock(Document.class);
+		assertAll(Stream.of("class", " class ", "items[0].class", "a.class.name", "a.class(1)", "class[0]")
+						.flatMap(binding -> Stream.<Executable> of(
+							() -> assertEquals(RefusedExpressionException.message(binding, "the binding segment class"),
+												assertThrows(RefusedExpressionException.class, () -> evaluator.formatDataWithoutPrefixOrSuffix(binding, null)).getMessage()),
+							() -> assertThrows(RefusedExpressionException.class, () -> evaluator.evaluateDataWithoutPrefixOrSuffix(binding, null), binding),
+							() -> assertEquals(RefusedExpressionException.message(binding, "the binding segment class"),
+												evaluator.validateDataWithoutPrefixOrSuffix(binding, null, customer, module, document)))));
+		assertAll(Stream.of("classification", "a.myclass", "a.classes.name", "").map(binding -> (Executable) () -> {
+			assertEquals(binding, evaluator.formatDataWithoutPrefixOrSuffix(binding, null));
+			assertEquals(binding, evaluator.evaluateDataWithoutPrefixOrSuffix(binding, null));
+			assertNull(evaluator.validateDataWithoutPrefixOrSuffix(binding, null, customer, null, null));
+		}));
+		// with a document, the binding is validated as in metadata
+		assertThrows(IllegalArgumentException.class, () -> evaluator.validateDataWithoutPrefixOrSuffix("a", null, customer, null, document));
 	}
 
 	@Test

@@ -639,7 +639,10 @@ phase gate; streams touch only the files they own.
       SmartClient 77 / 0 / 3 / 0 / 0; admin 03 PrimeFaces 43 / 7 / 0 / 65 / 0, SmartClient 45 / 8 / 0 / 81 / 0; admin 08
       PrimeFaces 44 / 7 / 0 / 200 / 0, SmartClient 43 / 8 / 0 / 259 / 0; admin 11 PrimeFaces 76 / 11 / 0 / 113 / 0,
       SmartClient 77 / 11 / 0 / 116 / 0. The converters scripts all pass, except PrimeFaces' numbers script (1330
-      passed, 6 failed).*
+      passed, 6 failed). After phase 2, the observation lists tabs with their state and `tabSelect` and `testWidget` of
+      a tab are checked as the renderer would (decision 102, stream 2c-tabs): kitchen sink PrimeFaces 673 / 16 / 13 /
+      118 / 18, SmartClient 310 / 13 / 20 / 91 / 2; admin 02 PrimeFaces 78 / 0 / 2 / 0 / 2, SmartClient
+      80 / 0 / 0 / 0 / 0.*
 - [x] Layer 2 compares the browser and engine legs' audit rows for the chosen members on a deployed server, with no
       unexpected difference. *Four members: converters dates, the kitchen-sink scenario, and admin 02 in PrimeFaces and
       in SmartClient. The accepted differences are the two-state check boxes that PrimeFaces saves false (FOR-MIKE-2c

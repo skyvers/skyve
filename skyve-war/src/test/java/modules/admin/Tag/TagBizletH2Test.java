@@ -6,6 +6,7 @@ import static org.hamcrest.CoreMatchers.nullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
@@ -13,10 +14,13 @@ import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Assertions;
+import org.skyve.domain.messages.Message;
+import org.skyve.domain.messages.ValidationException;
 import org.skyve.impl.sail.mock.MockWebContext;
 import org.skyve.metadata.controller.ImplicitActionName;
 import org.skyve.metadata.model.document.Bizlet.DomainValue;
 import org.skyve.util.DataBuilder;
+import org.skyve.util.OWASP;
 import org.skyve.util.test.SkyveFixture.FixtureType;
 
 import modules.admin.domain.AdminDocument;
@@ -292,5 +296,68 @@ class TagBizletH2Test extends AbstractH2Test {
 	void preRerenderWithUnknownSourceDoesNotThrow() {
 		Assertions.assertDoesNotThrow(() -> bizlet.preRerender("unknownSource", bean, webContext));
 		// no exception expected
+	}
+
+	// ---- validate ----
+
+	/**
+	 * The condition is validated as data against the action document, or untyped without one: a named condition or a
+	 * safe expression passes, and a method call on the bean or a lambda is an error on the condition, escaped.
+	 */
+	@Test
+	void validateChecksAnInlineConditionAsData() {
+		Assertions.assertAll(() -> assertNull(validate("admin", "User", null)),
+								() -> assertNull(validate("admin", "User", "created")),
+								() -> assertNull(validate("admin", "User", "{el:bean.userName == 'x'}")),
+								() -> assertNull(validate(null, null, "{el:bean.userName == 'x'}")),
+								() -> Assertions.assertEquals("Expression bean.isPersisted() is refused in text from data: it uses the method isPersisted on a bean of admin.User",
+																validate("admin", "User", "{el:bean.isPersisted()}")),
+								() -> Assertions.assertEquals("Expression bean.getClass() is refused in text from data: it uses the method getClass",
+																validate(null, null, "not{el:bean.getClass()}")),
+								() -> Assertions.assertEquals("Expression bean.userName == &#39;&lt;b&gt;&#39; ? (f -&gt; f(f))(f -&gt; f(f)) : 1 is refused in text from data: it uses a lambda expression",
+																validate("admin", "User", "{el:bean.userName == '<b>' ? (f -> f(f))(f -> f(f)) : 1}")));
+	}
+
+	/**
+	 * Saving checks every form of condition the tag action evaluates, and refuses exactly what it refuses: names the
+	 * document declares or that are boolean bindings pass, and a prefixed expression without braces, a class segment or
+	 * text that leaves the expression is refused.
+	 */
+	@Test
+	void validateChecksEveryFormTheActionEvaluates() {
+		String leaves = "1}'${(f -> f(f))(f -> f(f))}'${1";
+		String leavesRefusal = OWASP.escapeHtml("Expression " + leaves + " is refused in text from data: it uses a } that ends the expression");
+		Assertions.assertAll(() -> assertNull(validate("admin", "User", "true")),
+								() -> assertNull(validate("admin", "User", "false")),
+								() -> assertNull(validate("admin", "User", "notCreated")),
+								() -> assertNull(validate("admin", "User", "activated")),
+								() -> Assertions.assertEquals("Expression bean.getClass() is refused in text from data: it uses the method getClass",
+																validate("admin", "User", "el:bean.getClass()")),
+								() -> Assertions.assertEquals("Expression class is refused in text from data: it uses the binding segment class",
+																validate("admin", "User", "class")),
+								() -> Assertions.assertEquals(leavesRefusal, validate("admin", "User", "{el:" + leaves + "}")),
+								() -> Assertions.assertEquals(leavesRefusal, validate("admin", "User", "not{el:" + leaves + "}")),
+								() -> Assertions.assertEquals(leavesRefusal, validate("admin", "User", "el:" + leaves)),
+								() -> Assertions.assertEquals(leavesRefusal, validate(null, null, "{rtel:" + leaves + "}")));
+	}
+
+	/**
+	 * Validates the tag with the action document and condition.
+	 *
+	 * @return	the text of the condition's error, or {@code null} when there is none
+	 */
+	private String validate(String moduleName, String documentName, String condition) throws Exception {
+		bean.setActionModuleName(moduleName);
+		bean.setActionDocumentName(documentName);
+		bean.setDocumentCondition(condition);
+		ValidationException e = new ValidationException();
+		bizlet.validate(bean, e);
+		List<Message> messages = e.getMessages();
+		if (messages.isEmpty()) {
+			return null;
+		}
+		Message message = messages.get(0);
+		Assertions.assertEquals(Tag.documentConditionPropertyName, message.getBindings().iterator().next());
+		return message.getText();
 	}
 }

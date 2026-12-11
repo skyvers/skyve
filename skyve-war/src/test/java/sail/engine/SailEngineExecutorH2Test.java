@@ -369,18 +369,19 @@ class SailEngineExecutorH2Test extends AbstractEngineSail {
 	}
 
 	/**
-	 * Under None a tab's testWidget and a testGridRows do nothing, as in a browser: a tab's state, which the engine cannot
-	 * check, and a grid the view does not have pass, where under Verify each fails the step.
+	 * Under None a tab's testWidget and a testGridRows do nothing, as in a browser: a shown tab checked hidden and a grid
+	 * the view does not have pass, where under Verify each fails the step.
 	 */
 	@Test
 	void noneChecksNoTabAndNoGridRows() {
-		String tab = "<testWidget tab=\"Bound Content\" />";
+		String tab = "<testWidget tab=\"Bound Content\" visible=\"false\" />";
 		String rows = "<testGridRows binding=\"noSuchGrid\" minRows=\"1\" />";
 		EngineRun none = engineString("strategy", automation(TestStrategy.None, LOGIN, NEW_UPLOAD_FIXTURE, tab, rows));
 		EngineRun verify = engineString("strategy", automation(TestStrategy.Verify, LOGIN, NEW_UPLOAD_FIXTURE, tab, rows));
 		assertAll(() -> assertNull(none.failure(), none.table()),
 					() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.PASSED, Outcome.PASSED), none.outcomes(), none.table()),
-					() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.NOT_SUPPORTED, Outcome.FAILED), verify.outcomes(), verify.table()));
+					() -> assertEquals(List.of(Outcome.PASSED, Outcome.PASSED, Outcome.FAILED, Outcome.FAILED), verify.outcomes(), verify.table()),
+					reasonThat(verify, 2, r -> r.contains("expected the tab [Bound Content] to be hidden but it is shown")));
 	}
 
 	@Test

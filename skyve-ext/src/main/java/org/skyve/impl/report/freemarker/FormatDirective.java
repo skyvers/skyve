@@ -35,7 +35,16 @@ import jakarta.annotation.Nullable;
  * <ul>
  * <li><code>bean</code>: The bean which the attribute to format belongs to
  * <li><code>binding</code>: The attribute name to format, can be a compound binding
- * <li><code>expression</code>: The expression to format, must supply either expression or <code>binding</code>, not both
+ * <li><code>expression</code>: The expression to format, must supply either expression or <code>binding</code>, not both.
+ * The expression is formatted with full expressions by
+ * {@link org.skyve.util.Binder#formatMessage(String, org.skyve.domain.Bean...)} only when the main template and the
+ * template that calls the directive are both project templates, as {@link StoredTemplateConfigurationFactory} marks
+ * them. In any other template, such as one stored as data in an <code>admin.ReportTemplate</code> row, it is formatted
+ * with {@link org.skyve.util.Binder#formatMessageData(String, org.skyve.domain.Bean...)}, which refuses method calls
+ * and reflection in <code>el:</code> and <code>rtel:</code> expressions and the binding segment <code>class</code>.
+ * Limit: a macro in a project template that passes its parameter to <code>expression</code> formats it with full
+ * expressions when a project template is the main template, even if a stored template it includes calls the macro, so
+ * a project macro must not pass a parameter to <code>expression</code>.
  * <li><code>escape</code>: Boolean (Optional), to explicitly turn off HTML escaping on (on by default)
  * </ul>
  * <p>
@@ -54,6 +63,12 @@ public class FormatDirective implements TemplateDirectiveModel {
 	private static final String PARAM_NAME_EXPRESSION = "expression";
 	private static final String PARAM_ESCAPE = "escape";
 
+	/**
+	 * Writes the bean's display value of the binding, or the bean formatted with the expression (in the data mode
+	 * unless the main and the current template are both project templates).
+	 *
+	 * @throws org.skyve.impl.bind.RefusedExpressionException	when the expression is refused in a stored template
+	 */
 	@SuppressWarnings({"rawtypes", "java:S3776"}) // Complexity OK
 	@Override
 	public void execute(@SuppressWarnings("null") @Nonnull Environment env,
@@ -133,8 +148,11 @@ public class FormatDirective implements TemplateDirectiveModel {
 				if(bindingParam != null) {
 					display = Binder.getDisplay(CORE.getCustomer(), beanParam, bindingParam);
 				} else if (expressionParam != null) {
-					// format message based on expression
-					display = Binder.formatMessage(expressionParam, beanParam);
+					// format message based on expression, as data unless both templates are project templates
+					display = (StoredTemplateConfigurationFactory.isStored(env.getMainTemplate()) ||
+									StoredTemplateConfigurationFactory.isStored(env.getCurrentTemplate())) ?
+								Binder.formatMessageData(expressionParam, beanParam) :
+								Binder.formatMessage(expressionParam, beanParam);
 				}
 
 				if (display != null) {

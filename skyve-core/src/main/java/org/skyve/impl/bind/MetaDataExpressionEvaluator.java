@@ -22,8 +22,18 @@ import org.skyve.util.ExpressionEvaluator;
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 
+/**
+ * Evaluates expressions that name a binding of the context bean's document: the plain binding, {@code disp}
+ * and {@code desc} prefixes. They are validated and completed against the document's metadata.
+ *
+ * <p>For text from data, a binding with a segment named {@code class} is refused.
+ *
+ * <p>Threading: stateless and thread-safe.
+ */
 abstract class MetaDataExpressionEvaluator extends ExpressionEvaluator {
 	private static final String BINDING_DESCRIPTION = "Binding ";
+	private static final String CLASS_SEGMENT = "class";
+	private static final String CLASS_SEGMENT_REFUSED = "the binding segment " + CLASS_SEGMENT;
 
 	@SuppressWarnings("static-method")
 	protected @Nullable Attribute obtainAttribute(@Nonnull String expression, @Nonnull Bean bean) {
@@ -32,6 +42,98 @@ abstract class MetaDataExpressionEvaluator extends ExpressionEvaluator {
 		Document d = m.getDocument(c, bean.getBizDocument());
 		TargetMetaData target = BindUtil.getMetaDataForBinding(c, m, d, expression);
 		return target.getAttribute();
+	}
+
+	/**
+	 * Formats a binding from data, as {@link #formatWithoutPrefixOrSuffix} does, unless a segment is named {@code class}.
+	 *
+	 * @param expression	the binding
+	 * @param bean	the bean to bind to
+	 * @return	the formatted value
+	 * @throws RefusedExpressionException	when a segment of the binding is named {@code class}
+	 */
+	@Override
+	public @Nonnull String formatDataWithoutPrefixOrSuffix(@Nonnull String expression, @Nullable Bean bean) {
+		refuseClassSegment(expression);
+		return formatWithoutPrefixOrSuffix(expression, bean);
+	}
+
+	/**
+	 * Evaluates a binding from data, as {@link #evaluateWithoutPrefixOrSuffix} does, unless a segment is named {@code class}.
+	 *
+	 * @param expression	the binding
+	 * @param bean	the bean to bind to
+	 * @return	the value
+	 * @throws RefusedExpressionException	when a segment of the binding is named {@code class}
+	 */
+	@Override
+	public @Nullable Object evaluateDataWithoutPrefixOrSuffix(@Nonnull String expression, @Nullable Bean bean) {
+		refuseClassSegment(expression);
+		return evaluateWithoutPrefixOrSuffix(expression, bean);
+	}
+
+	/**
+	 * Validates a binding from data: a segment named {@code class} is an error, and with a document, the binding is
+	 * validated against it as {@link #validateWithoutPrefixOrSuffix} does.
+	 *
+	 * @param expression	the binding
+	 * @param returnType	a return type to assert, or {@code null}
+	 * @param customer	the customer to validate for
+	 * @param module	the module to validate for, or {@code null} without a document
+	 * @param document	the document to validate for, or {@code null} to check only the segment names
+	 * @return	null if valid or the error message if not
+	 */
+	@Override
+	public @Nullable String validateDataWithoutPrefixOrSuffix(@Nonnull String expression,
+																@Nullable Class<?> returnType,
+																@Nullable Customer customer,
+																@Nullable Module module,
+																@Nullable Document document) {
+		if (hasClassSegment(expression)) {
+			return RefusedExpressionException.message(expression, CLASS_SEGMENT_REFUSED);
+		}
+		return (document == null) ? null : validateWithoutPrefixOrSuffix(expression, returnType, customer, module, document);
+	}
+
+	/**
+	 * Throws when a segment of the binding is named {@code class}.
+	 *
+	 * @param binding	the binding
+	 * @throws RefusedExpressionException	when a segment is named {@code class}
+	 */
+	private static void refuseClassSegment(@Nonnull String binding) {
+		if (hasClassSegment(binding)) {
+			throw new RefusedExpressionException(binding, CLASS_SEGMENT_REFUSED);
+		}
+	}
+
+	/**
+	 * Determines whether a segment of a binding is named {@code class}, ignoring an index ({@code [0]}) or an
+	 * argument list ({@code ElementById(id)}) after the name.
+	 *
+	 * <p>Complexity: O(n) in the length of the binding.
+	 *
+	 * @param binding	the binding
+	 * @return	{@code true} when a segment is named {@code class}
+	 */
+	private static boolean hasClassSegment(@Nonnull String binding) {
+		int length = binding.length();
+		int start = 0;
+		while (start <= length) {
+			int end = binding.indexOf('.', start);
+			if (end < 0) {
+				end = length;
+			}
+			int nameEnd = start;
+			while ((nameEnd < end) && (binding.charAt(nameEnd) != '[') && (binding.charAt(nameEnd) != '(')) {
+				nameEnd++;
+			}
+			if (CLASS_SEGMENT.equals(binding.substring(start, nameEnd).trim())) {
+				return true;
+			}
+			start = end + 1;
+		}
+		return false;
 	}
 
 	@Override
