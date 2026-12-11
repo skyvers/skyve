@@ -18,14 +18,14 @@ import jakarta.annotation.Nullable;
  * <p>A behaviour's host is a {@link BeanHost}: what it holds current is a bean, a {@code set} assigns the bean, and a
  * {@code forEach} item is an element bean of a collection binding. A task's host calls the conversation engine, so
  * that a task's {@code set} passes the view guard as a person's edit does; its {@code forEach} items are a grid's row
- * bizIds (the host zooms into the row for the body and out after it), or the items of an input or a variable (which
- * make nothing current and are only named by {@code var}).
+ * bizIds, or the items of an input or a variable, and none makes anything current: the item is only named by
+ * {@code var}. A task body over a grid runs at the grid's record, so it can {@code select} or {@code remove} rows, and
+ * zooms into a row itself when it needs one ({@code <zoomIn binding="rows" row="{el:row}"/> ... <zoomOut/>}).
  *
  * <p>Variable scope: a {@code forEach}'s {@code var} is defined for the host that
  * {@link #forItem(Object, String, Consumer)} runs the body against, so for the body and its nested bodies, and for
- * nothing else. The host the {@code forEach} ran against does not
- * change, so the name is not defined after the loop or in a sibling statement, and a nested loop that reuses the name
- * hides the outer item only inside its own body.
+ * nothing else. The host the {@code forEach} ran against does not change, so the name is not defined after the loop or
+ * in a sibling statement, and a nested loop that reuses the name hides the outer item only inside its own body.
  *
  * <p>Threading: a host is used by one thread, for one run.
  *
@@ -60,10 +60,10 @@ public interface StatementHost {
 
 	/**
 	 * Runs a {@code forEach} body for one item, against a host for the item. This host decides what the item makes
-	 * current, and for how long (a behaviour's element bean; a task's row, zoomed into for the body and out after it;
-	 * nothing, for a task's input or variable item). The host the body runs against defines {@code varName} as the
-	 * item, beside the variables this host already defines, for its expressions and those of the hosts it gives nested
-	 * bodies. This host does not change.
+	 * current: a behaviour's element bean; nothing, for a task's item (a grid row's bizId, or an input's or a
+	 * variable's item), whose body stays where the {@code forEach} is and zooms into a row itself when it needs one.
+	 * The host the body runs against defines {@code varName} as the item, beside the variables this host already
+	 * defines, for its expressions and those of the hosts it gives nested bodies. This host does not change.
 	 *
 	 * @param item	an item of the snapshot
 	 * @param varName	the name the body's expressions give the item, or {@code null} for none
