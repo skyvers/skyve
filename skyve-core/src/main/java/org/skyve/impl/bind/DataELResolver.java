@@ -70,8 +70,9 @@ import jakarta.el.LambdaExpression;
  * 		document, nor implicit).</li>
  * </ul>
  * A {@code Decimal} that a constructor or a static field gives is a {@link BigDecimal}, as every decimal of a task is,
- * so that EL keeps its scale; a constructor parses its one argument exactly, and refuses one beyond
- * {@link #MAX_DECIMAL_DIGITS} digits before or after the point. When validating, a constructor and a fixed function
+ * so that EL keeps its scale; a constructor parses its one argument exactly, and refuses a binary fraction and one
+ * beyond {@link #MAX_DECIMAL_DIGITS} digits before or after the point. A refusal in the task mode says so
+ * ({@link RefusedExpressionException#inTask(String, String)}). When validating, a constructor and a fixed function
  * give a placeholder of their type and are not run, and a row of a collection is a {@link TaskRow}.
  *
  * <p>Threading: not thread-safe; one instance belongs to one evaluation of one expression.
@@ -152,12 +153,12 @@ final class DataELResolver extends ELResolver {
 		if (base != null) {
 			String name = String.valueOf(property);
 			if (REFUSED_PROPERTIES.contains(name)) {
-				throw new RefusedExpressionException(expression, "the property " + name);
+				throw refused("the property " + name);
 			}
 			if (base instanceof ELClass elClass) {
 				Class<?> type = elClass.getKlass();
 				if (! isAllowedStaticField(type, name)) {
-					throw new RefusedExpressionException(expression, "the static field " + name + " of " + type.getName());
+					throw refused("the static field " + name + " of " + type.getName());
 				}
 			}
 			else if (validation && Bean.class.equals(base)) {
@@ -182,10 +183,10 @@ final class DataELResolver extends ELResolver {
 	private void refuseInstanceProperty(@Nonnull Object base, @Nonnull String name) {
 		Class<?> type = typeOf(base);
 		if (isReflective(type)) {
-			throw new RefusedExpressionException(expression, "the property " + name + " of " + type.getName());
+			throw refused("the property " + name + " of " + type.getName());
 		}
 		if (User.class.isAssignableFrom(type) && (! USER_PROPERTIES.contains(name))) {
-			throw new RefusedExpressionException(expression, "the property " + name + " of the user");
+			throw refused("the property " + name + " of the user");
 		}
 	}
 
@@ -207,26 +208,27 @@ final class DataELResolver extends ELResolver {
 				return constructDecimal(context, type, params);
 			}
 			String typeName = type.getName();
-			throw new RefusedExpressionException(expression, CONSTRUCTOR.equals(name) ?
-																"a constructor of " + typeName :
-																"the static method " + name + " of " + typeName);
+			throw refused(CONSTRUCTOR.equals(name) ?
+								"a constructor of " + typeName :
+								"the static method " + name + " of " + typeName);
 		}
-		throw new RefusedExpressionException(expression, "the method " + name + " on " + receiver(base));
+		throw refused("the method " + name + " on " + receiver(base));
 	}
 
 	/**
 	 * Constructs a Skyve {@code Decimal} type from one argument, as a {@link BigDecimal} at the type's scale: a whole
-	 * number, a {@link BigDecimal}, a Skyve decimal, a {@code double} (by its decimal text) or a numeric string. The
-	 * argument is parsed exactly, without the type's own constructors, which cannot choose for a whole number, and is
-	 * refused when it is beyond {@link #MAX_DECIMAL_DIGITS} digits before or after the point, as scaling a value such as
-	 * {@code '1e9999999'} would take minutes and much of the heap. When validating, nothing is constructed: the result is
-	 * a placeholder, after the same bound on an argument that parses as a number.
+	 * number, a {@link BigDecimal}, a Skyve decimal or a numeric string. The argument is parsed exactly, without the
+	 * type's own constructors, which cannot choose for a whole number. It is refused when it is a binary fraction
+	 * ({@link TaskExpressionText#isBinaryFraction(Object)}), which rounding would hide, and when it is beyond
+	 * {@link #MAX_DECIMAL_DIGITS} digits before or after the point, as scaling a value such as {@code '1e9999999'} would
+	 * take minutes and much of the heap. When validating, nothing is constructed: the result is a placeholder, after the
+	 * same checks on an argument that parses as a number.
 	 *
 	 * @param context	the EL context
 	 * @param type	{@link Decimal2}, {@link Decimal5} or {@link Decimal10}
 	 * @param params	the arguments, or {@code null}
 	 * @return	the value, or when validating its placeholder
-	 * @throws RefusedExpressionException	when the argument is beyond the bound
+	 * @throws RefusedExpressionException	when the argument is a binary fraction or beyond the bound
 	 * @throws DomainException	when there is not one argument, or it is not a number
 	 */
 	private @Nonnull Object constructDecimal(@Nonnull ELContext context, @Nonnull Class<?> type, @Nullable Object[] params) {
@@ -235,18 +237,19 @@ final class DataELResolver extends ELResolver {
 		if ((params == null) || (params.length != 1)) {
 			throw new DomainException("Expression " + expression + " constructs a " + typeName + " from other than one value", false);
 		}
-		BigDecimal value = decimalArgument(params[0]);
-		if (value != null) {
-			if ((value.precision() - value.scale() > MAX_DECIMAL_DIGITS) || (Math.abs(value.scale()) > MAX_DECIMAL_DIGITS)) {
-				throw new RefusedExpressionException(expression, "a " + typeName + " beyond " + MAX_DECIMAL_DIGITS +
-																	" digits before or after the point");
-			}
+		Object argument = params[0];
+		if (TaskExpressionText.isBinaryFraction(argument)) {
+			throw refused(TaskExpressionText.BINARY_FRACTION);
+		}
+		BigDecimal value = decimalArgument(argument);
+		if ((value != null) && isBeyondDecimalDigits(value)) {
+			throw refused("a " + typeName + " beyond " + MAX_DECIMAL_DIGITS + " digits before or after the point");
 		}
 		if (validation) {
 			return placeholder(type);
 		}
 		if (value == null) {
-			throw new DomainException("Expression " + expression + " constructs a " + typeName + " from " + params[0] + ", which is not a number", false);
+			throw new DomainException("Expression " + expression + " constructs a " + typeName + " from " + argument + ", which is not a number", false);
 		}
 		Decimal result;
 		if (Decimal2.class.equals(type)) {
@@ -262,7 +265,18 @@ final class DataELResolver extends ELResolver {
 	}
 
 	/**
-	 * Parses the argument of a {@code Decimal} constructor exactly.
+	 * Determines whether a number has more than {@link #MAX_DECIMAL_DIGITS} digits before the point, or after it.
+	 *
+	 * @param value	the number
+	 * @return	{@code true} when it is beyond the bound
+	 */
+	private static boolean isBeyondDecimalDigits(@Nonnull BigDecimal value) {
+		int scale = value.scale();
+		return (value.precision() - scale > MAX_DECIMAL_DIGITS) || (Math.abs(scale) > MAX_DECIMAL_DIGITS);
+	}
+
+	/**
+	 * Parses the argument of a {@code Decimal} constructor exactly. A binary fraction is refused before.
 	 *
 	 * @param argument	the argument
 	 * @return	the number, or {@code null} when it is not one
@@ -280,9 +294,6 @@ final class DataELResolver extends ELResolver {
 			}
 			if (argument instanceof BigInteger integer) {
 				return new BigDecimal(integer);
-			}
-			if ((argument instanceof Double) || (argument instanceof Float)) {
-				return BigDecimal.valueOf(((Number) argument).doubleValue());
 			}
 			return (argument instanceof String text) ? new BigDecimal(text.trim()) : null;
 		}
@@ -321,7 +332,7 @@ final class DataELResolver extends ELResolver {
 			return invokeTask(context, base, name, params);
 		}
 		if (REFUSED_METHODS.contains(name) || name.startsWith(SETTER_PREFIX)) {
-			throw new RefusedExpressionException(expression, "the method " + name);
+			throw refused("the method " + name);
 		}
 		if (base instanceof ELClass elClass) {
 			Class<?> type = elClass.getKlass();
@@ -334,7 +345,7 @@ final class DataELResolver extends ELResolver {
 			}
 		}
 		else if ((base == null) || (! isAllowedCall(base, name))) {
-			throw new RefusedExpressionException(expression, "the method " + name + " on " + receiver(base));
+			throw refused("the method " + name + " on " + receiver(base));
 		}
 		else {
 			refuseStaticCall(base, name, params);
@@ -353,7 +364,7 @@ final class DataELResolver extends ELResolver {
 	private void refuseStaticCall(@Nonnull Object base, @Nonnull String name, @Nullable Object[] params) {
 		Class<?> type = typeOf(base);
 		if (isStaticMethod(type, name, (params == null) ? 0 : params.length)) {
-			throw new RefusedExpressionException(expression, "the static method " + name + " of " + type.getName());
+			throw refused("the static method " + name + " of " + type.getName());
 		}
 	}
 
@@ -377,12 +388,12 @@ final class DataELResolver extends ELResolver {
 			return getTaskName(context, names, name);
 		}
 		if (REFUSED_PROPERTIES.contains(name)) {
-			throw new RefusedExpressionException(expression, "the property " + name);
+			throw refused("the property " + name);
 		}
 		if (base instanceof ELClass elClass) {
 			Class<?> type = elClass.getKlass();
 			if (! DECIMAL_TYPES.contains(type)) {
-				throw new RefusedExpressionException(expression, "the static field " + name + " of " + type.getName());
+				throw refused("the static field " + name + " of " + type.getName());
 			}
 			return bigDecimal(resolver.getValue(context, base, property));
 		}
@@ -396,7 +407,7 @@ final class DataELResolver extends ELResolver {
 			throw new DomainException("Expression " + expression + " reads bean." + name + ", which the view does not show", false);
 		}
 		if (! ((base instanceof Map<?, ?>) || (base instanceof List<?>) || isUnknown(base))) {
-			throw new RefusedExpressionException(expression, "the property " + name + " of " + typeOf(base).getName());
+			throw refused("the property " + name + " of " + typeOf(base).getName());
 		}
 		return resolver.getValue(context, base, property);
 	}
@@ -420,8 +431,8 @@ final class DataELResolver extends ELResolver {
 			return names.get(name);
 		}
 		if (name.startsWith(DECIMAL_FUNCTION_PREFIX)) {
-			throw new RefusedExpressionException(expression, "the function " + name + ", whose decimal EL computes with as a whole number: " +
-																"write Decimal2(...), Decimal5(...) or Decimal10(...) of a number or a string, such as Decimal2('1.5')");
+			throw refused("the function " + name + ", whose decimal EL computes with as a whole number: " +
+								"write Decimal2(...), Decimal5(...) or Decimal10(...) of a number or a string, such as Decimal2('1.5')");
 		}
 		if (validation) {
 			Method function = ELExpressionEvaluator.fixedFunction(name);
@@ -434,11 +445,11 @@ final class DataELResolver extends ELResolver {
 			throw new DomainException("Expression " + expression + " reads bean, but no record is open", false);
 		}
 		if (ELExpressionEvaluator.USER_VARIABLE.equals(name) || ELExpressionEvaluator.STASH_VARIABLE.equals(name)) {
-			throw new RefusedExpressionException(expression, name + ", which a task does not have");
+			throw refused(name + ", which a task does not have");
 		}
 		Class<?> type = context.getImportHandler().resolveClass(name);
 		if ((type != null) && (! DECIMAL_TYPES.contains(type))) {
-			throw new RefusedExpressionException(expression, "the class " + type.getName());
+			throw refused("the class " + type.getName());
 		}
 		return resolver.getValue(context, null, name);
 	}
@@ -561,7 +572,7 @@ final class DataELResolver extends ELResolver {
 							@Nullable Object base,
 							@Nullable Object property,
 							@Nullable Object value) {
-		throw new RefusedExpressionException(expression, "an assignment to " + property);
+		throw refused("an assignment to " + property);
 	}
 
 	/**
@@ -571,7 +582,7 @@ final class DataELResolver extends ELResolver {
 	 */
 	@Override
 	public @Nullable Class<?> getType(@SuppressWarnings("null") @Nonnull ELContext context, @Nullable Object base, @Nullable Object property) {
-		throw new RefusedExpressionException(expression, "an assignment to " + property);
+		throw refused("an assignment to " + property);
 	}
 
 	/**
@@ -684,6 +695,16 @@ final class DataELResolver extends ELResolver {
 			}
 		}
 		return typeOf(base).getName();
+	}
+
+	/**
+	 * Creates the refusal of a form, worded for the task mode or the data mode.
+	 *
+	 * @param what	what was refused, such as {@code "the method getClass on java.lang.String"}
+	 * @return	the exception to throw
+	 */
+	private @Nonnull RefusedExpressionException refused(@Nonnull String what) {
+		return (taskNames == null) ? new RefusedExpressionException(expression, what) : RefusedExpressionException.inTask(expression, what);
 	}
 
 	/**

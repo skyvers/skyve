@@ -35,10 +35,14 @@ import jakarta.annotation.Nullable;
  * 		{@code newDecimal} ones. Method calls, class names, static members, constructors (but the {@code Decimal}
  * 		types' constructors and fields), assignment, {@code ;}, lambdas, decimal literals, {@code user} and
  * 		{@code stash} are refused, as are more than {@value TaskExpressionText#MAX_LENGTH} characters, more than
- * 		{@value TaskExpressionText#MAX_DEPTH} levels of nesting, and a {@code Double} value, which only a division or
- * 		remainder of whole numbers gives (see {@link DataELResolver} and {@link TaskExpressionText}). A decimal is a
- * 		{@link BigDecimal}, so that EL keeps its scale. No call is written, but {@code +=} joins values as text
- * 		through their {@code toString()}, so {@code bean += ''} is the visible fields as text.</li>
+ * 		{@value TaskExpressionText#MAX_DEPTH} levels of nesting, and a binary fraction as a value or a {@code Decimal}
+ * 		argument: a {@code Double}, which a division of whole numbers, a remainder of a decimal or arithmetic on text
+ * 		gives, or a decimal of more than {@value TaskExpressionText#MAX_SCALE} places, which a double's expansion in
+ * 		decimal arithmetic gives (see {@link DataELResolver} and {@link TaskExpressionText}). A decimal is a
+ * 		{@link BigDecimal}, so that EL keeps its scale; dividing one rounds half up to the scale of the dividend
+ * 		({@code 22.00 / 7} is {@code 3.14}). Whole numbers are {@code long}s, whose arithmetic wraps past
+ * 		{@link Long#MAX_VALUE}. No call is written, but {@code +=} joins values as text through their
+ * 		{@code toString()}, so {@code bean += ''} is the visible fields as text.</li>
  * <li><code>{binding}</code> and <code>{bean:binding}</code>: the field the view shows with that binding.</li>
  * <li><code>{USER}</code>, <code>{USERID}</code>, <code>{USERNAME}</code>, <code>{CONTACTID}</code>,
  * 		<code>{DATAGROUPID}</code>, <code>{CUSTOMER}</code>, <code>{DATE}</code>, <code>{TIME}</code>,
@@ -224,7 +228,7 @@ public final class TaskExpressionEvaluator {
 				checkRole(body);
 				yield ExpressionEvaluator.evaluate('{' + prefix + ':' + body + '}');
 			}
-			default -> throw new RefusedExpressionException(content, "the prefix " + prefix);
+			default -> throw RefusedExpressionException.inTask(content, "the prefix " + prefix);
 		};
 	}
 
@@ -256,7 +260,7 @@ public final class TaskExpressionEvaluator {
 				checkRole(body);
 				yield Boolean.class;
 			}
-			default -> throw new RefusedExpressionException(content, "the prefix " + prefix);
+			default -> throw RefusedExpressionException.inTask(content, "the prefix " + prefix);
 		};
 	}
 
@@ -324,7 +328,7 @@ public final class TaskExpressionEvaluator {
 	 * @return the refusal
 	 */
 	private static @Nonnull RefusedExpressionException tooDeep(@Nonnull String expression) {
-		return new RefusedExpressionException(expression, "more nesting than the stack can evaluate");
+		return RefusedExpressionException.inTask(expression, "more nesting than the stack can evaluate");
 	}
 
 	/**

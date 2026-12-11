@@ -14,11 +14,11 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterEach;
@@ -51,10 +51,13 @@ import jakarta.el.ELResolver;
  */
 @SuppressWarnings("static-method")
 class TaskExpressionEvaluatorTest {
-	private static final String REFUSED = " is refused in text from data: it uses ";
+	private static final String REFUSED = " is refused in a task expression: it uses ";
+	private static final String REFUSED_X = "Expression x" + REFUSED;
 	private static final String NOT_SHOWN = "which the view does not show";
 	private static final String DECIMAL_LITERAL = "a decimal literal, which EL reads as a binary double";
-	private static final String WHOLE_DIVISION = "a division or remainder of whole numbers";
+	private static final String BINARY = "a binary fraction (a double, or a decimal of more than 10 places), " +
+											"which a division of whole numbers, a remainder of a decimal or arithmetic on text gives: " +
+											"make an operand of a division a decimal, such as Decimal2(count) / 3";
 	private static final String DECIMAL_BEYOND = "a Decimal2 beyond 64 digits";
 	private static final String NESTING = "more than 64 levels of nesting";
 	private static final String NUMBER_TEXT = "numberText";
@@ -109,14 +112,24 @@ class TaskExpressionEvaluatorTest {
 		{"{el:user.name}", "user, which a task does not have"},
 		{"{el:stash['k']}", "stash, which a task does not have"},
 		{"{el:newDecimal2FromString('0.5')}", "the function newDecimal2FromString"},
-		// decimal literals, which EL reads as binary doubles, and a whole-number division or remainder (a Double)
+		// decimal literals, which EL reads as binary doubles
 		{"{el:count * 1.5}", DECIMAL_LITERAL},
 		{"{el:.5}", DECIMAL_LITERAL},
 		{"{el:1e3}", DECIMAL_LITERAL},
+		{"{el:1e-3}", DECIMAL_LITERAL},
+		{"{el:2E+3}", DECIMAL_LITERAL},
 		{"{el:1.eq 1}", DECIMAL_LITERAL},
 		{"{el:Decimal2(0.5)}", DECIMAL_LITERAL},
-		{"{el:count / 2}", WHOLE_DIVISION},
-		{"{el:amount mod 3}", WHOLE_DIVISION},
+		// a binary fraction as the value or a Decimal's argument: a whole-number division, a decimal's remainder and
+		// arithmetic on text give a Double, and its expansion in decimal arithmetic more than 10 places (D-G)
+		{"{el:count / 2}", BINARY},
+		{"{el:amount mod 3}", BINARY},
+		{"{el:count / 7 * amount}", BINARY},
+		{"{el:amount * (1 / 10)}", BINARY},
+		{"{el:amount * ('0.1' + 0)}", BINARY},
+		{"{el:Decimal2(count / 7)}", BINARY},
+		{"{el:Decimal5(1 / 3)}", BINARY},
+		{"{el:Decimal2(count / 7 * amount)}", BINARY},
 		// what cannot be bounded: a decimal's size, the text's length and its nesting
 		{"{el:Decimal2('1e9999999')}", DECIMAL_BEYOND},
 		{"{el:Decimal2('1e-9999999')}", DECIMAL_BEYOND},
@@ -230,6 +243,10 @@ class TaskExpressionEvaluatorTest {
 			{"{el:Decimal5(count)}", new BigDecimal("3.00000"), BigDecimal.class},
 			{"{el:Decimal2(numberText)}", new BigDecimal("12.50"), BigDecimal.class},
 			{"{el:Decimal2(count) / 2}", new BigDecimal("1.50"), BigDecimal.class},
+			{"{el:Decimal2(count) / 3 * amount}", new BigDecimal("22.0000"), BigDecimal.class},
+			{"{el:Decimal10('1.5')}", new BigDecimal("1.5000000000"), BigDecimal.class},
+			{"{el:Decimal5(Decimal10('1.5')) * amount}", new BigDecimal("33.0000000"), BigDecimal.class},
+			{"{el:count mod 2}", Long.valueOf(1), Long.class},
 			{"{el:Decimal2(amount * 10 / 100)}", new BigDecimal("2.20"), BigDecimal.class},
 			{"{el:count / 2 > 1}", Boolean.TRUE, Boolean.class},
 			// a row of a data grid
@@ -372,23 +389,52 @@ class TaskExpressionEvaluatorTest {
 
 	/**
 	 * A chain of dotted names after {@code bean} becomes the longest bracketed binding the map has, and the rest of the
-	 * chain reads that value; with none, the whole chain; a method ends the chain; string literals, a property called
-	 * {@code bean} and the bracket form are left alone.
+	 * chain reads that value when it is a map; with none, or past a value that is not a map, the whole chain; a method
+	 * ends the chain; string literals, a property called {@code bean} and the bracket form are left alone.
 	 */
 	@Test
 	void dottedBindingsAreBracketed() {
-		assertAll(() -> assertEquals("bean['contact.name']", TaskExpressionText.bracketBeanBindings("bean.contact.name", Set.of(CONTACT, CONTACT_NAME))),
-					() -> assertEquals("bean['contact'].name", TaskExpressionText.bracketBeanBindings("bean.contact.name", Set.of(CONTACT))),
-					() -> assertEquals("bean['contact.name']", TaskExpressionText.bracketBeanBindings("bean.contact.name", Set.of())),
-					() -> assertEquals("bean['a'] + 1", TaskExpressionText.bracketBeanBindings("bean . a + 1", Set.of("a"))),
-					() -> assertEquals("bean.getClass()", TaskExpressionText.bracketBeanBindings("bean.getClass()", Set.of())),
-					() -> assertEquals("bean['a'].b()", TaskExpressionText.bracketBeanBindings("bean.a.b()", Set.of("a"))),
-					() -> assertEquals("'bean.x' + x.bean.y", TaskExpressionText.bracketBeanBindings("'bean.x' + x.bean.y", Set.of("x"))),
-					() -> assertEquals("bean['a'].b", TaskExpressionText.bracketBeanBindings("bean['a'].b", Set.of("a"))),
-					() -> assertEquals("bean. ", TaskExpressionText.bracketBeanBindings("bean. ", Set.of())),
-					() -> assertEquals("bean.1", TaskExpressionText.bracketBeanBindings("bean.1", Set.of())),
-					() -> assertEquals("empty bean['lines'] and bean['x'].y > 1",
-										TaskExpressionText.bracketBeanBindings("empty bean.lines and bean.x.y > 1", Set.of("lines", "x"))));
+		Map<String, Object> row = Map.of(CONTACT, Map.of(NAME, FRED));
+		assertAll(() -> assertEquals("bean['contact.name']", TaskExpressionText.bracketBeanBindings("bean.contact.name", fields(CONTACT, CONTACT_NAME))),
+					() -> assertEquals("bean['contact.name']", TaskExpressionText.bracketBeanBindings("bean.contact.name", fields(CONTACT))),
+					() -> assertEquals("bean['contact'].name", TaskExpressionText.bracketBeanBindings("bean.contact.name", row)),
+					() -> assertEquals("bean['contact.name']", TaskExpressionText.bracketBeanBindings("bean.contact.name", fields())),
+					() -> assertEquals("bean['a'] + 1", TaskExpressionText.bracketBeanBindings("bean . a + 1", fields("a"))),
+					() -> assertEquals("bean.getClass()", TaskExpressionText.bracketBeanBindings("bean.getClass()", fields())),
+					() -> assertEquals("bean['a'].b()", TaskExpressionText.bracketBeanBindings("bean.a.b()", fields("a"))),
+					() -> assertEquals("'bean.x' + x.bean.y", TaskExpressionText.bracketBeanBindings("'bean.x' + x.bean.y", fields("x"))),
+					() -> assertEquals("bean['a'].b", TaskExpressionText.bracketBeanBindings("bean['a'].b", fields("a"))),
+					() -> assertEquals("bean. ", TaskExpressionText.bracketBeanBindings("bean. ", fields())),
+					() -> assertEquals("bean.1", TaskExpressionText.bracketBeanBindings("bean.1", fields())),
+					() -> assertEquals("empty bean['lines'] and bean['x.y'] > 1",
+										TaskExpressionText.bracketBeanBindings("empty bean.lines and bean.x.y > 1", fields("lines", "x"))));
+	}
+
+	/**
+	 * A dotted read past a field the view shows as one value, such as {@code bean.contact.name} when the view shows the
+	 * contact but not its name, fails as a field the view does not show, not as a refused property of a string; past a
+	 * value that is a map, it reads the map (Opus NIT 3).
+	 */
+	@Test
+	void aChainPastAShownValueIsAFieldTheViewDoesNotShow() {
+		Map<String, Object> variables = variables();
+		assertAll(() -> assertNotRefused("Expression bean.contact.name reads bean.contact.name, which the view does not show",
+											() -> TaskExpressionEvaluator.evaluate("{el:bean.contact.name}", variables, Map.of(CONTACT, "c1"))),
+					() -> assertEquals(FRED, TaskExpressionEvaluator.evaluate("{el:bean.contact.name}", variables, Map.of(CONTACT, Map.of(NAME, FRED)))));
+	}
+
+	/**
+	 * Builds a view's map of bindings, each to a value that is not a map.
+	 *
+	 * @param bindings the bindings
+	 * @return the map
+	 */
+	private static Map<String, Object> fields(String... bindings) {
+		Map<String, Object> result = new HashMap<>();
+		for (String binding : bindings) {
+			result.put(binding, TEXT);
+		}
+		return result;
 	}
 
 	/**
@@ -397,21 +443,23 @@ class TaskExpressionEvaluatorTest {
 	 */
 	@Test
 	void theScanRefusesABraceThatEndsTheWrapper() {
-		assertAll(() -> assertEquals(RefusedExpressionException.message("1 } + 1", "a } that ends the expression"),
+		assertAll(() -> assertEquals("Expression 1 } + 1 is refused in a task expression: it uses a } that ends the expression",
 										assertThrows(RefusedExpressionException.class, () -> TaskExpressionText.refuse("1 } + 1")).getReason()),
 					() -> assertDoesNotThrow(() -> TaskExpressionText.refuse("{'a': '}'}['a']")));
 	}
 
 	/**
-	 * A chain as long as an expression may be is bracketed right whichever key it finds: the shortest, a longer one, or
-	 * none. The rewrite is one pass, comparing a chain with the keys only while it is no longer than the longest.
+	 * A chain as long as an expression may be is bracketed right whichever key it finds: the shortest, a longer one, one
+	 * whose value is not a map, or none. The rewrite is one pass, comparing a chain with the keys only while it is no longer than the longest.
 	 */
 	@Test
 	void aLongChainIsBracketedInOnePass() {
 		String chain = "bean" + ".a".repeat(2000);
-		assertAll(() -> assertEquals("bean['a']" + ".a".repeat(1999), TaskExpressionText.bracketBeanBindings(chain, Set.of("a"))),
-					() -> assertEquals("bean['a.a']" + ".a".repeat(1998), TaskExpressionText.bracketBeanBindings(chain, Set.of("a", "a.a"))),
-					() -> assertEquals("bean['" + "a.".repeat(1999) + "a']", TaskExpressionText.bracketBeanBindings(chain, Set.of("b"))));
+		Map<String, Object> map = Map.of();
+		assertAll(() -> assertEquals("bean['a']" + ".a".repeat(1999), TaskExpressionText.bracketBeanBindings(chain, Map.of("a", map))),
+					() -> assertEquals("bean['a.a']" + ".a".repeat(1998), TaskExpressionText.bracketBeanBindings(chain, Map.of("a", map, "a.a", map))),
+					() -> assertEquals("bean['" + "a.".repeat(1999) + "a']", TaskExpressionText.bracketBeanBindings(chain, fields("a"))),
+					() -> assertEquals("bean['" + "a.".repeat(1999) + "a']", TaskExpressionText.bracketBeanBindings(chain, fields("b"))));
 	}
 
 	/**
@@ -428,6 +476,87 @@ class TaskExpressionEvaluatorTest {
 					() -> assertEquals(Boolean.TRUE, TaskExpressionEvaluator.evaluate("{el:bean.amount ge 0 and bean.amount le 0}", variables, bean)),
 					() -> assertEquals(Boolean.TRUE, TaskExpressionEvaluator.evaluate("{el:Decimal2(bean.amount) == Decimal2(0)}", variables, bean)),
 					() -> assertEquals(Boolean.FALSE, TaskExpressionEvaluator.evaluate("{el:Decimal5(bean.amount) == Decimal2(0)}", variables, bean)));
+	}
+
+	/**
+	 * A binary fraction is refused at run where typing's placeholders cannot see it: a product of more than 10 places,
+	 * also of exact decimals (round an operand, such as {@code Decimal5(rate) * amount}), and an argument of a
+	 * {@code Decimal} that is a {@code double}. A comparison over a binary fraction gives a boolean, which the check of
+	 * the value cannot see: pinned, as the release note says so (D-G).
+	 */
+	@Test
+	void binaryFractionsAreRefusedAtRun() {
+		Map<String, Object> variables = new HashMap<>(variables());
+		variables.put("ratio", Double.valueOf(0.5));
+		Map<String, Object> bean = bean();
+		Map<String, Class<?>> types = types();
+		String product = "{el:Decimal10('1.5') * amount}";
+		assertAll(() -> assertEquals(BigDecimal.class, TaskExpressionEvaluator.typeOf(product, types, customer, document)),
+					() -> assertRefused(BINARY, () -> TaskExpressionEvaluator.evaluate(product, variables, bean)),
+					() -> assertRefused(BINARY, () -> TaskExpressionEvaluator.evaluate("{el:ratio}", variables, bean)),
+					() -> assertRefused(BINARY, () -> TaskExpressionEvaluator.evaluate("{el:Decimal2(ratio)}", variables, bean)),
+					() -> assertEquals(Boolean.TRUE, TaskExpressionEvaluator.evaluate("{el:amount * (1 / 10) gt Decimal2('2.2')}", variables, bean)));
+	}
+
+	/**
+	 * Decimal division rounds half up to the scale of the dividend, as EL divides a {@link BigDecimal}: pinned, as the
+	 * release note says so (Opus NIT 5).
+	 */
+	@Test
+	void decimalDivisionRoundsHalfUpToTheDividendsScale() {
+		Map<String, Object> variables = variables();
+		Map<String, Object> bean = bean();
+		assertAll(() -> assertEquals(new BigDecimal("3.14"), TaskExpressionEvaluator.evaluate("{el:amount / 7}", variables, bean)),
+					() -> assertEquals(new BigDecimal("0.03"), TaskExpressionEvaluator.evaluate("{el:Decimal2('0.05') / 2}", variables, bean)),
+					() -> assertEquals(new BigDecimal("3.14286"), TaskExpressionEvaluator.evaluate("{el:Decimal5(amount) / 7}", variables, bean)));
+	}
+
+	/**
+	 * Whole numbers are {@code long}s, whose arithmetic wraps past {@link Long#MAX_VALUE} as EL computes it: pinned, as
+	 * the release note says so (Opus NIT 2); a decimal does not wrap.
+	 */
+	@Test
+	void wholeArithmeticWrapsPastTheLongRange() {
+		Map<String, Object> variables = Map.of("big", Long.valueOf(4_000_000_000L));
+		Map<String, Object> bean = Map.of();
+		assertAll(() -> assertEquals(Long.valueOf(-2_446_744_073_709_551_616L), TaskExpressionEvaluator.evaluate("{el:big * big}", variables, bean)),
+					() -> assertEquals(new BigDecimal("16000000000000000000.00"), TaskExpressionEvaluator.evaluate("{el:Decimal2(big) * big}", variables, bean)));
+	}
+
+	/**
+	 * A {@code Decimal} takes any number a caller may give as a value: a Skyve decimal or a {@link BigInteger} as well
+	 * as a whole number, a decimal or a string.
+	 */
+	@Test
+	void aDecimalTakesEveryExactNumberType() {
+		Map<String, Object> variables = Map.of("huge", BigInteger.TEN.pow(20));
+		Map<String, Object> bean = Map.of(AMOUNT, new Decimal2("1.5"));
+		assertAll(() -> assertEquals(new BigDecimal("100000000000000000000.00"), TaskExpressionEvaluator.evaluate("{el:Decimal2(huge)}", variables, bean)),
+					() -> assertEquals(new BigDecimal("1.50000"), TaskExpressionEvaluator.evaluate("{el:Decimal5(bean.amount)}", variables, bean)));
+	}
+
+	/**
+	 * A fixed function's placeholder gives its type however EL invokes it, with or without a context.
+	 *
+	 * @throws NoSuchMethodException if the method is not there
+	 */
+	@Test
+	void aTypedFunctionGivesItsPlaceholder() throws NoSuchMethodException {
+		DataELResolver.TypedFunction function = new DataELResolver.TypedFunction(Object.class.getMethod("toString"));
+		Object placeholder = DataELResolver.placeholder(String.class);
+		assertAll(() -> assertEquals(placeholder, function.invoke()),
+					() -> assertEquals(placeholder, function.invoke((ELContext) null)));
+	}
+
+	/**
+	 * Asserts that something is refused for a reason.
+	 *
+	 * @param reason what the reason holds after the refusal's wording
+	 * @param executable what is refused
+	 */
+	private static void assertRefused(String reason, Executable executable) {
+		String actual = assertThrows(RefusedExpressionException.class, executable).getReason();
+		assertTrue(actual.contains(REFUSED + reason), actual);
 	}
 
 	/**
@@ -485,12 +614,12 @@ class TaskExpressionEvaluatorTest {
 		ELClass integer = new ELClass(Integer.class);
 		ELClass decimal = new ELClass(Decimal2.class);
 		Object[] one = {Integer.valueOf(1)};
-		assertAll(() -> assertEquals(RefusedExpressionException.message("x", "the static field MAX_VALUE of java.lang.Integer"),
+		assertAll(() -> assertEquals(REFUSED_X + "the static field MAX_VALUE of java.lang.Integer",
 										assertThrows(RefusedExpressionException.class, () -> resolver.getValue(context, integer, "MAX_VALUE")).getReason()),
-					() -> assertEquals(RefusedExpressionException.message("x", "a constructor of java.lang.Integer"),
+					() -> assertEquals(REFUSED_X + "a constructor of java.lang.Integer",
 										assertThrows(RefusedExpressionException.class,
 														() -> resolver.invoke(context, integer, "<init>", null, one)).getReason()),
-					() -> assertEquals(RefusedExpressionException.message("x", "the static method valueOf of " + Decimal2.class.getName()),
+					() -> assertEquals(REFUSED_X + "the static method valueOf of " + Decimal2.class.getName(),
 										assertThrows(RefusedExpressionException.class,
 														() -> resolver.invoke(context, decimal, "valueOf", null, new Object[] {"1"})).getReason()));
 	}
