@@ -1614,7 +1614,12 @@ filter calendar takes the column's converter format, so the harness types the
 value as written (read and written again by the converter: `5/6/2026` is typed
 `05/06/2026`). A number column's filter is a text field that sends the text as
 typed. A data table filters each column one way, chosen by the server; the step
-opens the filter row with Toggle filters when it is hidden.
+opens the filter row with Toggle filters when it is hidden. A data table's text
+filter is typed over (select all, then the value), and the step waits until
+the table has answered a filter request carrying the typed text, or no text
+when it deletes the filter. PrimeFaces filters on the select-all key up too, so
+on a slow machine a request carrying the old text can be answered first; that
+answer does not end the step.
 
 **SC details.** The filter row is used for the operators it applies:
 `contains` on text, `equals` on anything else, and clearing. Other operators,
