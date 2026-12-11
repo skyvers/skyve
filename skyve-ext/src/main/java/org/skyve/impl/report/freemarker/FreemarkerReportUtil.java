@@ -9,6 +9,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.StringWriter;
+import java.io.Writer;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -17,6 +18,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import javax.annotation.ParametersAreNonnullByDefault;
 
@@ -35,6 +37,7 @@ import org.skyve.domain.app.admin.ReportTemplate;
 import org.skyve.domain.messages.DomainException;
 import org.skyve.domain.types.DateOnly;
 import org.skyve.domain.types.converters.Converter;
+import org.skyve.metadata.controller.AllowedMethods;
 import org.skyve.metadata.controller.Download;
 import org.skyve.metadata.controller.DownloadAction;
 import org.skyve.metadata.user.DocumentPermissionScope;
@@ -59,14 +62,19 @@ import freemarker.cache.MergingTemplateConfigurationFactory;
 import freemarker.cache.OrMatcher;
 import freemarker.cache.StringTemplateLoader;
 import freemarker.cache.TemplateLoader;
+import freemarker.core.Environment;
 import freemarker.core.HTMLOutputFormat;
+import freemarker.core.InvalidReferenceException;
 import freemarker.core.TemplateConfiguration;
 import freemarker.core.TemplateClassResolver;
 import freemarker.template.Configuration;
+import freemarker.template.DefaultObjectWrapper;
 import freemarker.template.Template;
 import freemarker.template.TemplateException;
 import freemarker.template.TemplateExceptionHandler;
 import freemarker.template.TemplateModel;
+import freemarker.template.TemplateModelException;
+import freemarker.template.Version;
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 
@@ -76,7 +84,27 @@ import jakarta.annotation.Nullable;
 public final class FreemarkerReportUtil {
     private static final Logger LOGGER = SkyveLoggerFactory.getLogger(FreemarkerReportUtil.class);
 
+	/**
+	 * The FreeMarker version whose fixes that are not backward compatible apply.
+	 */
+	private static final Version VERSION = Configuration.VERSION_2_3_29;
+
+	/**
+	 * The configuration of project templates.
+	 */
 	private static Configuration cfg;
+	/**
+	 * The configuration of templates stored in <code>admin.ReportTemplate</code> rows, and of what they include.
+	 */
+	private static Configuration storedCfg;
+	/**
+	 * The object wrapper of {@link #storedCfg}, which applies {@link StoredTemplateMemberAccessPolicy}.
+	 */
+	private static DefaultObjectWrapper storedWrapper;
+	/**
+	 * The {@link AllowedMethods#version()} that {@link #storedWrapper}'s class introspection was last cleared for.
+	 */
+	private static final AtomicInteger STORED_WRAPPER_METHODS_VERSION = new AtomicInteger();
 	private static PathMatchingResourcePatternResolver resolver;
 	private static StringTemplateLoader strl;
 
@@ -85,20 +113,24 @@ public final class FreemarkerReportUtil {
 	}
 
 	/**
-	 * Initializes FreeMarker configuration, template loaders, and shared directives.
+	 * Initializes the FreeMarker configurations, template loaders, and shared directives.
+	 *
+	 * <p>There are two configurations, alike but for where templates come from and how much of Java they reach:
+	 * <ul>
+	 * <li>The project configuration loads only project templates: those added in code, then those on the class path
+	 * under <code>/modules</code> and <code>/templates</code>. They are rendered as before, with FreeMarker's default
+	 * member access.</li>
+	 * <li>The stored configuration also loads the templates stored as data in <code>admin.ReportTemplate</code> rows,
+	 * which application users edit, ahead of the class path, as before. Everything rendered from one of its templates,
+	 * the project templates it includes or imports and their macros included, reads Java objects through
+	 * {@link StoredTemplateMemberAccessPolicy}, with <code>?new</code> and <code>?api</code> off.</li>
+	 * </ul>
+	 * FreeMarker fixes the object wrapper for a whole rendering from its main template, so a project template, which
+	 * the project configuration renders, can never include or import a stored template, and a stored template never
+	 * runs with the project's member access. {@link #getTemplate(String)} gives the stored template when a row is found
+	 * under the name, and the project template otherwise.
 	 */
 	public static void init() {
-		// Create your Configuration instance, and specify if up to what FreeMarker
-		// version (here 2.3.29) do you want to apply the fixes that are not 100%
-		// backward-compatible. See the Configuration JavaDoc for details.
-		cfg = new Configuration(Configuration.VERSION_2_3_29);
-
-		// Security: restrict the ?new built-in so attacker-controlled report templates
-		// (admin.ReportTemplate documents, editable by the BasicUser role) cannot
-		// instantiate arbitrary classes such as freemarker.template.utility.Execute
-		// and achieve remote code execution.
-		cfg.setNewBuiltinClassResolver(TemplateClassResolver.ALLOWS_NOTHING_RESOLVER);
-
 		// Specify the source where the template files come from
 		ClassLoader cl = Thread.currentThread().getContextClassLoader();
 		ClassTemplateLoader ctl = new ClassTemplateLoader(cl, "/modules");
@@ -113,37 +145,93 @@ public final class FreemarkerReportUtil {
 		// Use a resolver based on the context class loader
 		resolver = new PathMatchingResourcePatternResolver(cl);
 
-		// Define a multi-template loader in the order we want templates discovered
+		// Define multi-template loaders in the order we want templates discovered
 		// (the sources record their loader, so that templates stored as data are marked by what was loaded)
-		cfg.setTemplateLoader(new SkyveTemplateLoader(new TemplateLoader[] { strl, sdtl, ctl, ctl2 }, sdtl));
+		cfg = newConfiguration(new SkyveTemplateLoader(new TemplateLoader[] { strl, ctl, ctl2 }, null));
+		storedCfg = newConfiguration(new SkyveTemplateLoader(new TemplateLoader[] { strl, sdtl, ctl, ctl2 }, sdtl));
+
+		// Security: stored templates read only what StoredTemplateMemberAccessPolicy allows, and cannot reach the
+		// wrapper's API. The wrapper is made with a public constructor so that its class introspection cache is its own,
+		// and can be cleared when an application allows another method.
+		storedWrapper = new DefaultObjectWrapper(VERSION);
+		storedWrapper.setMemberAccessPolicy(new StoredTemplateMemberAccessPolicy());
+		storedWrapper.writeProtect();
+		STORED_WRAPPER_METHODS_VERSION.set(AllowedMethods.version());
+		storedCfg.setObjectWrapper(storedWrapper);
+		storedCfg.setAPIBuiltinEnabled(false);
+		storedCfg.setTemplateExceptionHandler(FreemarkerReportUtil::handleStoredTemplateException);
+	}
+
+	/**
+	 * Fails a stored template's rendering with FreeMarker's error, adding, when the error is a member that could not
+	 * be read, how a stored template may reach a method.
+	 *
+	 * @param e	The error, whose message names the member.
+	 * @param env	The rendering.
+	 * @param out	The output, which is not written to.
+	 * @throws TemplateException	Always: the error, or an error with its message and the advice, caused by it.
+	 */
+	private static void handleStoredTemplateException(@Nonnull TemplateException e, @Nonnull Environment env, @Nonnull Writer out)
+	throws TemplateException {
+		String blamed = e.getBlamedExpressionString();
+		if ((blamed != null) && ((e instanceof InvalidReferenceException) || (e instanceof TemplateModelException)) &&
+				((blamed.indexOf('.', 1) >= 0) || (blamed.indexOf('[', 1) >= 0))) {
+			throw new TemplateException(e.getMessageWithoutStackTop() +
+											"\n\nA report template stored in admin.ReportTemplate reads only the properties of Skyve beans. If " +
+											blamed + " names a method, it is refused unless the application allows it with " +
+											"AllowedMethods.allow() in Customisations.registerAllowedMethods().",
+											e,
+											env);
+		}
+		throw e;
+	}
+
+	/**
+	 * Creates a configuration with Skyve's settings and directives, over a template loader.
+	 *
+	 * @param loader	The loader.
+	 * @return	The configuration.
+	 */
+	private static @Nonnull Configuration newConfiguration(@Nonnull SkyveTemplateLoader loader) {
+		// Specify up to what FreeMarker version (here 2.3.29) to apply the fixes that are not 100%
+		// backward-compatible. See the Configuration JavaDoc for details.
+		Configuration result = new Configuration(VERSION);
+
+		// Security: restrict the ?new built-in so attacker-controlled report templates
+		// (admin.ReportTemplate documents, editable by the BasicUser role) cannot
+		// instantiate arbitrary classes such as freemarker.template.utility.Execute
+		// and achieve remote code execution.
+		result.setNewBuiltinClassResolver(TemplateClassResolver.ALLOWS_NOTHING_RESOLVER);
+
+		result.setTemplateLoader(loader);
 
 		// From here we will set the settings recommended for new projects. These
 		// aren't the defaults for backward compatibilty.
 
 		// Set the preferred charset template files are stored in. UTF-8 is
 		// a good choice in most applications:
-		cfg.setDefaultEncoding(StandardCharsets.UTF_8.name());
+		result.setDefaultEncoding(StandardCharsets.UTF_8.name());
 
 		// Sets how errors will appear.
 		// During web page *development* TemplateExceptionHandler.HTML_DEBUG_HANDLER is better.
-		// cfg.setTemplateExceptionHandler(TemplateExceptionHandler.RETHROW_HANDLER);
-		cfg.setTemplateExceptionHandler(TemplateExceptionHandler.HTML_DEBUG_HANDLER);
+		// result.setTemplateExceptionHandler(TemplateExceptionHandler.RETHROW_HANDLER);
+		result.setTemplateExceptionHandler(TemplateExceptionHandler.HTML_DEBUG_HANDLER);
 
 		// Don't log exceptions inside FreeMarker that it will thrown at you anyway:
-		cfg.setLogTemplateExceptions(false);
+		result.setLogTemplateExceptions(false);
 
 		// Wrap unchecked exceptions thrown during template processing into TemplateException-s:
-		cfg.setWrapUncheckedExceptions(true);
+		result.setWrapUncheckedExceptions(true);
 
 		// Do not fall back to higher scopes when reading a null loop variable:
-		cfg.setFallbackOnNullLoopVariable(false);
+		result.setFallbackOnNullLoopVariable(false);
 
 		// associate all templates with the HTML extension to the HTML output format
 		TemplateConfiguration tcHTML = new TemplateConfiguration();
 		tcHTML.setOutputFormat(HTMLOutputFormat.INSTANCE);
 
 		// and mark the project templates: directives evaluate expressions in the data mode in every other template
-		cfg.setTemplateConfigurations(new MergingTemplateConfigurationFactory(
+		result.setTemplateConfigurations(new MergingTemplateConfigurationFactory(
 				new ConditionalTemplateConfigurationFactory(new OrMatcher(
 						new FileExtensionMatcher("html"),
 						new FileExtensionMatcher("htm")),
@@ -151,14 +239,14 @@ public final class FreemarkerReportUtil {
 				new StoredTemplateConfigurationFactory()));
 
 		// define shared variables for custom directives
-		cfg.setSharedVariable("content", new ContentDirective());
-		cfg.setSharedVariable("description", new DescriptionDirective());
-		cfg.setSharedVariable("displayName", new DisplayNameDirective());
-		cfg.setSharedVariable("dynamicImage", new DynamicImageDirective());
-		cfg.setSharedVariable("format", new FormatDirective());
-		cfg.setSharedVariable("image", new ImageDirective());
-		cfg.setSharedVariable("resource", new ResourceDirective());
-		cfg.setSharedVariable("sqlformat", new SqlFormatDirective());
+		result.setSharedVariable("content", new ContentDirective());
+		result.setSharedVariable("description", new DescriptionDirective());
+		result.setSharedVariable("displayName", new DisplayNameDirective());
+		result.setSharedVariable("dynamicImage", new DynamicImageDirective());
+		result.setSharedVariable("format", new FormatDirective());
+		result.setSharedVariable("image", new ImageDirective());
+		result.setSharedVariable("resource", new ResourceDirective());
+		result.setSharedVariable("sqlformat", new SqlFormatDirective());
 
 		// define alias skyve date formats
 		// Map<String, TemplateDateFormatFactory> customDateFormats = new HashMap<String, TemplateDateFormatFactory>();
@@ -167,7 +255,8 @@ public final class FreemarkerReportUtil {
 		// customDateFormats.put("skyveDate", new AliasTemplateDateFormatFactory("dd-MMM-yyyy"));
 		// customDateFormats.put("skyveDateTime", new AliasTemplateDateFormatFactory("dd-MMM-yyyy hh:mm"));
 		// customDateFormats.put("skyveTimestamp", new AliasTemplateDateFormatFactory("dd-MMM-yyyy HH:mm:ss a"));
-		// cfg.setCustomDateFormats(customDateFormats);
+		// result.setCustomDateFormats(customDateFormats);
+		return result;
 	}
 
 	/**
@@ -189,6 +278,7 @@ public final class FreemarkerReportUtil {
 	 */
 	public static void addDirective(@Nonnull final String directiveName, @Nonnull final TemplateModel directive) {
 		cfg.setSharedVariable(directiveName, directive);
+		storedCfg.setSharedVariable(directiveName, directive);
 	}
 
 	/**
@@ -398,25 +488,91 @@ public final class FreemarkerReportUtil {
 	public static @Nonnull Template getBeanReport(final @Nonnull Bean bean, final @Nonnull String reportName)
 	throws Exception {
 		final String templateName = String.format("%s/%s/reports/%s", bean.getBizModule(), bean.getBizDocument(), reportName);
-		return cfg.getTemplate(templateName);
+		return lookUpTemplate(templateName);
 	}
 
 	/**
-	 * Retrieves a template by name with customer permission scope applied.
+	 * Retrieves a template by name with customer permission scope applied: the template stored in an enabled
+	 * <code>admin.ReportTemplate</code> row of that name, rendered with the stored templates' restricted member
+	 * access, or else the project template of that name.
 	 *
 	 * @param templateName Template name/path.
 	 * @return The resolved template.
-	 * @throws Exception If template lookup fails.
+	 * @throws DomainException If template lookup fails.
 	 */
 	public static @Nonnull Template getTemplate(final @Nonnull String templateName) {
 		return CORE.getPersistence().withDocumentPermissionScopes(DocumentPermissionScope.customer, p -> {
 			try {
-				return cfg.getTemplate(templateName);
+				return lookUpTemplate(templateName);
 			}
 			catch (IOException e) {
 				throw new DomainException(e);
 			}
 		});
+	}
+
+	/**
+	 * Looks a template up: the stored configuration's template when a stored row gave it, and the project
+	 * configuration's template of that name otherwise.
+	 *
+	 * <p>The stored configuration decides by the source it loaded (see {@link StoredTemplateConfigurationFactory}), so a
+	 * row that goes away meanwhile gives the project template, and a row that appears meanwhile cannot reach the project
+	 * configuration, which has no stored loader.
+	 *
+	 * <p>Side effects: clears the stored wrapper's class introspection cache when an application has allowed another
+	 * method since it was last cleared.
+	 *
+	 * @param templateName	The template name.
+	 * @return	The template.
+	 * @throws IOException	When no template has the name, or it cannot be loaded or parsed.
+	 */
+	private static @Nonnull Template lookUpTemplate(final @Nonnull String templateName) throws IOException {
+		int methodsVersion = AllowedMethods.version();
+		if (STORED_WRAPPER_METHODS_VERSION.getAndSet(methodsVersion) != methodsVersion) {
+			storedWrapper.clearClassIntrospectionCache();
+		}
+
+		Template result = storedCfg.getTemplate(templateName);
+		return StoredTemplateConfigurationFactory.isStored(result) ? result : cfg.getTemplate(templateName);
+	}
+
+	/**
+	 * Lists what a report template stored in an <code>admin.ReportTemplate</code> row uses that stored templates are
+	 * refused, without rendering it. The scan job calls this for each stored row.
+	 *
+	 * <p>It finds, by FreeMarker's own parse of the text:
+	 * <ul>
+	 * <li>a template that does not parse;</li>
+	 * <li>every method called after a dot, <code>x.name(...)</code>, whose name cannot be allowed on any class: not a
+	 * getter name (<code>getX</code>, <code>isX</code>, or the dyna bean's <code>get</code>) and not a name allowed with
+	 * {@link AllowedMethods#allow(Class, String)};</li>
+	 * <li>every method called through a key, <code>x[key](...)</code>, which cannot be checked;</li>
+	 * <li>every use of <code>?new</code> and <code>?api</code>.</li>
+	 * </ul>
+	 *
+	 * <p>It cannot find what depends on the type of a value at run time, because FreeMarker resolves members when it
+	 * renders. A report that renders can still fail, naming the member, for:
+	 * <ul>
+	 * <li>a getter-named or allowed method called on an object that is not a Skyve bean, or not of the allowed class,
+	 * such as <code>bean.geometry.getArea()</code>;</li>
+	 * <li>a property read, <code>x.name</code>, on an object that is not a Skyve bean or a dyna bean (it may name a
+	 * method, as in <code>&lt;#assign m = bean.save&gt;</code>, which is refused as well);</li>
+	 * <li>text run with <code>?interpret</code> or <code>?eval</code>, which is made at run time (it renders with the
+	 * same restrictions).</li>
+	 * </ul>
+	 *
+	 * @param templateName	The template's name, for the messages.
+	 * @param templateText	The template's markup.
+	 * @return	One message per problem, each naming the template, the line and column, and the member, in the order
+	 * 			found; empty when nothing is found.
+	 * @throws IllegalStateException	When {@link #init()} has not been called, or this FreeMarker version cannot be
+	 * 									checked.
+	 */
+	public static @Nonnull List<String> refusedMembers(final @Nonnull String templateName, final @Nonnull String templateText) {
+		if (storedCfg == null) {
+			throw new IllegalStateException("FreemarkerReportUtil.init() has not been called");
+		}
+		return StoredTemplateCheck.check(templateName, templateText, storedCfg);
 	}
 
 	/**

@@ -1,0 +1,175 @@
+package org.skyve.impl.report.freemarker;
+
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.List;
+import java.util.Map;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
+import org.skyve.metadata.controller.AllowedMethods;
+
+import freemarker.cache.TemplateConfigurationFactory;
+import freemarker.cache.TemplateConfigurationFactoryException;
+import freemarker.core.TemplateConfiguration;
+import freemarker.template.Configuration;
+
+/**
+ * {@link FreemarkerReportUtil#refusedMembers(String, String)} finds, without rendering, the method calls, built-ins and
+ * parse errors that stored report templates are refused, and nothing in clean templates.
+ */
+@SuppressWarnings("static-method")
+class StoredTemplateCheckTest {
+	private static final String ADVICE = ", which a stored report template may not call. It may read bean properties, " +
+											"and call a method an application allows with AllowedMethods.allow() in " +
+											"Customisations.registerAllowedMethods()";
+
+	/**
+	 * A method a test allows, by name.
+	 */
+	public interface Allowed {
+		/**
+		 * @return	a value
+		 */
+		String allowedByStoredTemplateCheckTest();
+	}
+
+	@BeforeEach
+	void setUp() {
+		FreemarkerReportUtil.init();
+	}
+
+	/**
+	 * Clean templates give nothing: the template Skyve generates for a new stored report, the reads and built-ins Apps'
+	 * stored and project templates use, getters called as methods, a dyna bean's get, macros, and interpolations in
+	 * strings.
+	 */
+	@Test
+	void cleanTemplatesHaveNoRefusedMembers() {
+		Map<String, String> clean = Map.of(
+			"generated.ftlh", """
+				<!-- report header and styles -->
+				<#include "templates/headerPortrait.ftlh">
+
+				<!-- report body -->
+				\t<#list records>
+				\t\t<table class="table">
+				\t\t\t<thead><tr><th>Name</th></tr></thead>
+				\t\t\t<tbody>
+				\t\t\t<#items as bean>
+				\t\t\t\t<tr><td><@format bean=bean binding="name" /></td></tr>
+				\t\t\t</#items>
+				\t\t\t</tbody>
+				\t\t</table>
+				\t<#else>
+				\t\tNo records.
+				\t</#list>
+				</body>
+				</html>""",
+			"apps.ftlh", "<#list bean.agreements as agreement>${agreement.supportAgreement} ${agreement.parent.name}" +
+							"<#list agreement.timesheetLines as tl>${tl.effortDate?date} ${tl.task.taskCode!} ${tl.description}</#list>" +
+							"<#if ticket.statusDate?is_date>${ticket.statusDate?string('dd/MM/yyyy')}</#if>${(parm.formattedInputValue)!}" +
+							"${startDate!?date?string('dd/MM/yyyy')} ${rows?size} ${rows?first.name} ${.now}</#list>",
+			"getters.ftlh", "${bean.getName()} ${bean.isActive()?c} ${row.get('name')} ${row.getAmount()?string('0.00')}",
+			"macros.ftlh", "<#macro line r>${r.name} ${\"${r.code}\"}</#macro><@line r=bean /><#function f x><#return x.name></#function>${f(bean)}",
+			"allowed.ftlh", "${bean.allowedByStoredTemplateCheckTest()}");
+		AllowedMethods.allow(Allowed.class, "allowedByStoredTemplateCheckTest");
+
+		assertAll(clean.entrySet().stream().map(e -> (Executable) () ->
+						assertEquals(List.of(), FreemarkerReportUtil.refusedMembers(e.getKey(), e.getValue()), e.getKey())));
+	}
+
+	/**
+	 * Every method call that cannot be allowed is found, with its line and column, wherever it is: an interpolation, a
+	 * directive argument, a string interpolation, a macro, an assignment; a call through a key, and ?new and ?api.
+	 * The Apps methods are found until Apps allows them.
+	 */
+	@Test
+	void refusedMembersAreFoundWithTheirPositions() {
+		String text = """
+						<#list rows as r>${r.foo(1)} ${r.getName()} ${r['bar']()}
+						${"${r.baz()}"} <@format bean=r expression=r.qux() /><#assign s = r.save()>
+						<#macro m a>${a.quux()}</#macro>${x?new()} ${y?api.z}</#list>
+						${agreement.timesheetLineInRange(startDate, endDate)}""";
+
+		List<String> found = FreemarkerReportUtil.refusedMembers("check.ftlh", text);
+
+		assertEquals(List.of("check.ftlh at line 1, column 20: calls the method foo()" + ADVICE,
+								"check.ftlh at line 1, column 47: calls a method named by an expression, r['bar'], which cannot be checked. Name the method after a dot",
+								"check.ftlh at line 2, column 6: calls the method baz()" + ADVICE,
+								"check.ftlh at line 2, column 44: calls the method qux()" + ADVICE,
+								"check.ftlh at line 2, column 67: calls the method save()" + ADVICE,
+								"check.ftlh at line 3, column 15: calls the method quux()" + ADVICE,
+								"check.ftlh at line 3, column 35: uses ?new, which cannot create objects in a report template",
+								"check.ftlh at line 3, column 46: uses ?api, which is off in stored report templates",
+								"check.ftlh at line 4, column 3: calls the method timesheetLineInRange()" + ADVICE),
+						found);
+	}
+
+	/**
+	 * A template that does not parse is a problem, with FreeMarker's position and message; so is a #setting that
+	 * would change the wrapper.
+	 */
+	@Test
+	void aTemplateThatDoesNotParseIsAProblem() {
+		List<String> unclosed = FreemarkerReportUtil.refusedMembers("broken.ftlh", "<#list rows as>");
+		List<String> setting = FreemarkerReportUtil.refusedMembers("setting.ftlh", "<#setting object_wrapper=\"DefaultObjectWrapper(2.3.29)\">");
+
+		assertAll(() -> assertEquals(1, unclosed.size(), unclosed::toString),
+					() -> assertEquals(1, setting.size(), setting::toString),
+					() -> assertTrue(unclosed.get(0).startsWith("broken.ftlh at line 1, column 15: the template does not parse: "), unclosed::toString),
+					() -> assertTrue(setting.get(0).startsWith("setting.ftlh at line 1, column 11: the template does not parse: "), setting::toString));
+	}
+
+	/**
+	 * When FreeMarker's tree cannot be read, or a template configuration cannot be made, the check fails loudly
+	 * rather than passing the template.
+	 */
+	@Test
+	void aTreeThatCannotBeReadFailsTheCheck() throws Exception {
+		Method parseInt = Integer.class.getMethod("parseInt", String.class);
+		Configuration broken = new Configuration(Configuration.VERSION_2_3_29);
+		broken.setTemplateConfigurations(new TemplateConfigurationFactory() {
+			@Override
+			public TemplateConfiguration get(String sourceName, Object templateSource) throws TemplateConfigurationFactoryException {
+				throw new TemplateConfigurationFactoryException("broken");
+			}
+
+			@Override
+			protected void setConfigurationOfChildren(Configuration cfg) {
+				// no children
+			}
+		});
+
+		IllegalStateException missing = assertThrows(IllegalStateException.class, () -> StoredTemplateCheck.treeMethod("missingForStoredTemplateCheckTest"));
+		IllegalStateException throwing = assertThrows(IllegalStateException.class, () -> StoredTemplateCheck.invoke(parseInt, "", "not a number"));
+		IllegalStateException factory = assertThrows(IllegalStateException.class, () -> StoredTemplateCheck.check("t.ftlh", "text", broken));
+
+		assertAll(() -> assertEquals("This FreeMarker version cannot be checked for stored report templates", missing.getMessage()),
+					() -> assertEquals("Cannot read the FreeMarker template tree", throwing.getMessage()),
+					() -> assertTrue(factory.getCause() instanceof TemplateConfigurationFactoryException, factory::toString));
+	}
+
+	/**
+	 * Checking before FreeMarker is initialised fails loudly.
+	 */
+	@Test
+	void checkingBeforeInitialisationFails() throws Exception {
+		Field field = FreemarkerReportUtil.class.getDeclaredField("storedCfg");
+		field.setAccessible(true);
+		Configuration storedCfg = (Configuration) field.get(null);
+		field.set(null, null);
+		try {
+			assertThrows(IllegalStateException.class, () -> FreemarkerReportUtil.refusedMembers("t.ftlh", "text"));
+		}
+		finally {
+			field.set(null, storedCfg);
+		}
+	}
+}
