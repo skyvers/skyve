@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.sql.Connection;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
@@ -67,19 +68,21 @@ class AuditActedByH2Test extends AbstractH2Test {
 	 * The DDL sync adds {@code taskRun} to an {@code ADM_Audit} without it, as on a database made before P13: the
 	 * update DDL it makes ({@link DDL#sync(boolean)}: the schema migration a {@code ddlSync} startup runs, then Skyve's
 	 * own) adds the nullable column of 254 characters, and once it has run nothing is left to add. The DDL runs on a
-	 * connection of its own, as {@code DDL.sync(true)} would commit the test's transaction, and the column is put back
-	 * whatever fails.
+	 * connection of its own, as {@code DDL.sync(true)} would commit the test's transaction (which the count of committed
+	 * test users, before and after, would show), and the column is put back whatever fails.
 	 */
 	@Test
 	void theDdlSyncAddsTheTaskRunColumnToATableWithoutIt() throws Exception {
 		List<String> added;
 		List<String> column;
 		List<String> after;
-		int committedUsers;
+		int committedBefore;
+		int committedAfter;
 		String userName = CORE.getPersistence().getUser().getName();
 		try (Connection connection = EXT.getDataStoreConnection(); Statement statement = connection.createStatement()) {
 			connection.setAutoCommit(true);
 			try {
+				committedBefore = committedUsers(statement, userName);
 				statement.execute("alter table ADM_Audit drop column taskRun");
 				added = taskRunDDL(DDL.sync(false));
 				for (String update : added) {
@@ -88,11 +91,8 @@ class AuditActedByH2Test extends AbstractH2Test {
 				column = values("select IS_NULLABLE, CHARACTER_MAXIMUM_LENGTH from INFORMATION_SCHEMA.COLUMNS " +
 									"where upper(TABLE_NAME) = 'ADM_AUDIT' and upper(COLUMN_NAME) = 'TASKRUN'");
 				after = taskRunDDL(DDL.sync(false));
-				// the test's user, saved in the test's transaction, is still not seen outside it
-				try (ResultSet users = statement.executeQuery("select count(*) from ADM_SecurityUser where userName = '" + userName + "'")) {
-					users.next();
-					committedUsers = users.getInt(1);
-				}
+				// the test's user, saved in the test's transaction, is seen outside it no more than before the DDL
+				committedAfter = committedUsers(statement, userName);
 			}
 			finally {
 				statement.execute("alter table ADM_Audit add column if not exists taskRun varchar(254)");
@@ -101,7 +101,17 @@ class AuditActedByH2Test extends AbstractH2Test {
 		assertAll(() -> assertEquals(List.of("alter table adm_audit add column taskrun varchar(254)"), added),
 					() -> assertEquals(List.of("YES", "254"), column),
 					() -> assertEquals(List.of(), after),
-					() -> assertEquals(0, committedUsers, "the DDL committed the test's transaction"));
+					() -> assertEquals(committedBefore, committedAfter, "the DDL committed the test's transaction"));
+	}
+
+	/**
+	 * Counts the users of a name that a connection other than the test's sees: those committed.
+	 */
+	private static int committedUsers(Statement statement, String userName) throws SQLException {
+		try (ResultSet users = statement.executeQuery("select count(*) from ADM_SecurityUser where userName = '" + userName + "'")) {
+			users.next();
+			return users.getInt(1);
+		}
 	}
 
 	/**

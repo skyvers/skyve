@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeout;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.AGENT_USER;
@@ -492,7 +493,8 @@ class AgentConversationAgentFixtureH2Test extends AbstractSkyveTest {
 	 * Every write of a call made with a principal of a task run records the run, whatever conversation of the agent
 	 * made it: a save, an action that saves in another conversation, a new record and a save of a list grid's record
 	 * opened in its conversation, and a delete held for the person and then confirmed. A call made with a principal of
-	 * none records none, the next save on a conversation whose last call had one included.
+	 * none records none, the next save on a conversation whose last call had one included: the run is taken from each
+	 * call's own principal, never from an earlier call's.
 	 */
 	@Test
 	void everyWriteOfACallOfATaskRunRecordsTheRunAndACallOfNoneRecordsNone() throws Exception {
@@ -534,6 +536,38 @@ class AgentConversationAgentFixtureH2Test extends AbstractSkyveTest {
 					() -> assertEquals(List.of("I SaveThenAsk " + TASK_RUN + " false"), taskRuns(dialogsBizId)),
 					() -> assertEquals(List.of("I Save " + TASK_RUN + " false"), taskRuns(gridBizId)),
 					() -> assertEquals(List.of("U Save " + TASK_RUN + " false"), taskRuns(listedId)));
+	}
+
+	/**
+	 * A task run as long as the audit's column is recorded whole; one character longer is refused before the call
+	 * runs, naming both lengths, and the call writes nothing.
+	 */
+	@Test
+	void aTaskRunAsLongAsTheColumnIsRecordedWholeAndALongerOneIsRefused() throws Exception {
+		String bizId = claim(category("Long", AgentFixtureCategory.Kind.travel, true, true)).getBizId();
+		String longest = TASK_RUN + " " + "x".repeat(254 - TASK_RUN.length() - 1);
+		CustomerImpl customer = (CustomerImpl) c;
+		InterceptorMetaDataImpl interceptor = new InterceptorMetaDataImpl();
+		interceptor.setClassName(RDBMSAuditInterceptor.class.getName());
+		customer.putInterceptor(interceptor);
+		AgentPrincipal plain = client.principal();
+		IllegalArgumentException refused;
+		try {
+			String conversation = client.setOk(c(ok(client.open(open(KITCHEN_SINK, AGENT_FIXTURE, bizId)))), AgentFixture.referencePropertyName, "R-LONG");
+			client.actAs(plain.withTaskRun(longest));
+			conversation = c(ok(client.call(AgentToolNames.SAVE, args(conversation))));
+			String changed = client.setOk(conversation, AgentFixture.referencePropertyName, "R-TOO-LONG");
+			client.actAs(plain.withTaskRun(longest + "x"));
+			refused = assertThrows(IllegalArgumentException.class, () -> client.call(AgentToolNames.SAVE, args(changed)));
+		}
+		finally {
+			client.actAs(plain);
+			removeInterceptor(customer, interceptor);
+		}
+		String message = refused.getMessage();
+		assertAll(() -> assertEquals(254, longest.length()),
+					() -> assertEquals(List.of("U Save " + longest + " false"), taskRuns(bizId)),
+					() -> assertEquals("The task run is 255 characters; admin.Audit.taskRun holds 254", message));
 	}
 
 	/**
