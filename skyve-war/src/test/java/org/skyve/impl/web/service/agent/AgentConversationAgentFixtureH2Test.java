@@ -558,7 +558,8 @@ class AgentConversationAgentFixtureH2Test extends AbstractSkyveTest {
 			conversation = c(ok(client.call(AgentToolNames.SAVE, args(conversation))));
 			String changed = client.setOk(conversation, AgentFixture.referencePropertyName, "R-TOO-LONG");
 			client.actAs(plain.withTaskRun(longest + "x"));
-			refused = assertThrows(IllegalArgumentException.class, () -> client.call(AgentToolNames.SAVE, args(changed)));
+			Map<String, Object> save = args(changed);
+			refused = assertThrows(IllegalArgumentException.class, () -> client.call(AgentToolNames.SAVE, save));
 		}
 		finally {
 			client.actAs(plain);
