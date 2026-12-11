@@ -11,6 +11,7 @@ import org.skyve.domain.ChildBean;
 import org.skyve.domain.types.formatters.Formatter;
 import org.skyve.domain.types.formatters.Formatters;
 import org.skyve.impl.bind.BindUtil;
+import org.skyve.impl.bind.gate.GateType;
 import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.model.document.DocumentImpl;
 import org.skyve.impl.metadata.module.ModuleImpl;
@@ -170,6 +171,9 @@ class ViewValidator extends ViewVisitor {
 
 	private String viewIdentifier;
 
+	/** Where the view is, without its UX/UI, for the EL gate's warnings, which are reported once for every UX/UI. */
+	private String viewWhere;
+
 	// These 2 variables are used when validating the contents of a data grid / data repeater
 	private String dataWidgetIdentifier;
 	private String dataWidgetBinding;
@@ -181,7 +185,10 @@ class ViewValidator extends ViewVisitor {
 					@Nonnull String uxui) {
 		super(customer, (ModuleImpl) Objects.requireNonNull(repository.getModule(customer, document.getOwningModuleName())), document, view, uxui);
 		this.repository = repository;
-		viewIdentifier = view.getName() + " view for UX/UI " + uxui + " for document " + module.getName() + '.' + document.getName();
+		String viewName = view.getName();
+		String documentName = module.getName() + '.' + document.getName();
+		viewIdentifier = viewName + " view for UX/UI " + uxui + " for document " + documentName;
+		viewWhere = "document " + documentName + ", view " + viewName;
 	}
 
 	/**
@@ -343,6 +350,7 @@ class ViewValidator extends ViewVisitor {
 					throw new MetaDataException(widgetIdentifier + IN + viewIdentifier +
 													" has an inline condition " + expression + " with an error : " + error);
 				}
+				MetadataExpressionWarnings.checkExpression(where(widgetIdentifier), expression, customer, document, GateType.BOOLEAN);
 				return;
 			}
 
@@ -454,7 +462,19 @@ class ViewValidator extends ViewVisitor {
 				throw new MetaDataException(widgetIdentifier + IN + viewIdentifier +
 												HAS + description + " containing malformed binding expressions: " + error);
 			}
+			MetadataExpressionWarnings.checkMessage(where(widgetIdentifier) + " (" + description + ')', message, customer, testDocument);
 		}
+	}
+
+	/**
+	 * Says where a widget's expression is, for the EL gate's warnings: the view without its UX/UI, and the widget unless
+	 * it is the view itself.
+	 *
+	 * @param widgetIdentifier	The widget, as the validation's exceptions name it.
+	 * @return	Where the widget is.
+	 */
+	private @Nonnull String where(@Nonnull String widgetIdentifier) {
+		return viewIdentifier.equals(widgetIdentifier) ? viewWhere : (viewWhere + ", " + widgetIdentifier);
 	}
 
 	private void validateNoColonInParameter(@Nullable List<Parameter> parameters, @Nonnull String widgetIdentifier) {

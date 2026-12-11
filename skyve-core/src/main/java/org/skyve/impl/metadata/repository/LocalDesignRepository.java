@@ -15,6 +15,7 @@ import org.skyve.domain.Bean;
 import org.skyve.domain.types.formatters.Formatter;
 import org.skyve.domain.types.formatters.Formatters;
 import org.skyve.impl.bind.BindUtil;
+import org.skyve.impl.bind.gate.GateType;
 import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.model.document.AbstractInverse;
 import org.skyve.impl.metadata.model.document.DocumentImpl;
@@ -116,6 +117,8 @@ public class LocalDesignRepository extends FileSystemRepository {
 	private static final String MENU_PREFIX = "Menu [";
 	private static final String HAS_GEOMETRY_BINDING_OF = " has a geometryBinding of ";
 	private static final String DEFAULT_VALUE_PREFIX = "The default value ";
+	/** The start of where a document's expression is, for the EL gate's warnings. */
+	private static final String DOCUMENT_WHERE = "document ";
 	private static final String TARGET_DOCUMENT_NAME_OF = "The target [documentName] of ";
 	private static final String TARGET_REFERENCE_NAME_OF = "The target [referenceName] of ";
 	private static final String QUERY_PREFIX = "Query ";
@@ -518,6 +521,7 @@ public class LocalDesignRepository extends FileSystemRepository {
 											@Nonnull ActionMetaData action,
 											@Nonnull String prefix,
 											@Nonnull List<String> problems) {
+		MetadataExpressionWarnings.file(prefix.trim());
 		try {
 			for (TaskProblem problem : TaskValidator.validateAction(customer, document, action)) {
 				problems.add(prefix + line(problem));
@@ -525,6 +529,9 @@ public class LocalDesignRepository extends FileSystemRepository {
 		}
 		catch (RuntimeException e) {
 			problems.add(prefix + "action [" + TaskProblem.FAILED + "] " + failure(e));
+		}
+		finally {
+			MetadataExpressionWarnings.file(null);
 		}
 	}
 
@@ -1077,6 +1084,11 @@ public class LocalDesignRepository extends FileSystemRepository {
 				if (error != null) {
 					throw new MetaDataException("Condition " + conditionName + IN_DOCUMENT + documentIdentifier + " with expression " + expression + " has an error : " + error);
 				}
+				MetadataExpressionWarnings.checkExpression(DOCUMENT_WHERE + documentIdentifier + ", condition " + conditionName,
+															expression,
+															customer,
+															document,
+															GateType.BOOLEAN);
 			}
 		}
 
@@ -1087,6 +1099,7 @@ public class LocalDesignRepository extends FileSystemRepository {
 			if (error != null) {
 				throw new MetaDataException("The biz key [expression] defined contains malformed binding expressions in document " + documentIdentifier + ": " + error);
 			}
+			MetadataExpressionWarnings.checkMessage(DOCUMENT_WHERE + documentIdentifier + ", bizKey", bizKeyExpression, customer, document);
 		}
 
 		// If document has a parentDocument defined, ensure that it exists in the document's module.
@@ -1111,6 +1124,7 @@ public class LocalDesignRepository extends FileSystemRepository {
 				// Check the default value expressions, if defined
 				String defaultValue = field.getDefaultValue();
 				if (defaultValue != null) {
+					String where = DOCUMENT_WHERE + documentIdentifier + ", attribute " + field.getName() + " default value";
 					// We can get a MetaDataException out of this when an enumeration that have not been generated previously is asked for its type
 					// In this case, we can only validate so far as we don;t have the Java type
 					Class<?> type = null;
@@ -1130,6 +1144,7 @@ public class LocalDesignRepository extends FileSystemRepository {
 								throw new MetaDataException(DEFAULT_VALUE_PREFIX + defaultValue + " is not a valid expression for attribute " +
 																module.getName() + '.' + document.getName() + '.' + attribute.getName() + ": " + error);
 							}
+							MetadataExpressionWarnings.checkMessage(where, defaultValue, customer, document);
 						}
 						// NB nothing to do here as its a string already
 					}
@@ -1140,6 +1155,7 @@ public class LocalDesignRepository extends FileSystemRepository {
 								throw new MetaDataException(DEFAULT_VALUE_PREFIX + defaultValue + " is not a valid expression for attribute " +
 																module.getName() + '.' + document.getName() + '.' + attribute.getName() + ": " + error);
 							}
+							MetadataExpressionWarnings.checkExpression(where, defaultValue, customer, document, (type == null) ? null : GateType.of(type));
 						}
 						else {
 							// Don't test enumerations that have not been generated previously - their default value should be the enumeration name constant.
@@ -1293,6 +1309,10 @@ public class LocalDesignRepository extends FileSystemRepository {
 				throw new MetaDataException("The unique constraint [message] contains malformed binding expressions in constraint " +
 												constraint.getName() + IN_DOCUMENT + documentIdentifier + ": " + error);
 			}
+			MetadataExpressionWarnings.checkMessage(DOCUMENT_WHERE + documentIdentifier + ", unique constraint " + constraint.getName() + " message",
+														message,
+														customer,
+														document);
 		}
 		// TODO check binding in uniqueConstraint.fieldReference.ref as above and ensure the binding is persistent
 	}

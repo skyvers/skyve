@@ -19,6 +19,7 @@ import org.skyve.impl.metadata.behaviour.MethodArgument;
 import org.skyve.impl.metadata.behaviour.SetStatement;
 import org.skyve.impl.metadata.model.document.field.Enumeration;
 import org.skyve.impl.metadata.model.document.field.Enumeration.EnumeratedValue;
+import org.skyve.impl.metadata.repository.MetadataExpressionWarnings;
 import org.skyve.impl.metadata.repository.behaviour.ActionMetaData;
 import org.skyve.impl.metadata.repository.behaviour.statement.StatementMetaData;
 import org.skyve.impl.metadata.task.TaskStatements;
@@ -391,6 +392,9 @@ public final class TaskValidator {
 		}
 		if (error != null) {
 			result.add(new TaskProblem(path, TaskProblem.EXPRESSION, expression + " is not valid: " + error));
+		}
+		else {
+			MetadataExpressionWarnings.checkBehaviour(path, expression, customer, document, variables, returnType);
 		}
 	}
 

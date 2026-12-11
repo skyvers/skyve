@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!-- A fixture of the EL gate's metadata warnings tests: a customer with a module of its own whose metadata expressions break each wrong-answer rule (elwarn), and a module whose expressions break none (elclean) -->
+<customer name="elwarn"
+			xmlns="http://www.skyve.org/xml/customer"
+			xsi:schemaLocation="http://www.skyve.org/xml/customer ../../schemas/customer.xsd"
+			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<uiResources logo="skyve-logo-black.png" />
+	<defaultDateConverter>DD_MMM_YYYY</defaultDateConverter>
+	<defaultTimeConverter>HH24_MI</defaultTimeConverter>
+	<defaultDateTimeConverter>DD_MMM_YYYY_HH24_MI</defaultDateTimeConverter>
+	<defaultTimestampConverter>DD_MMM_YYYY_HH24_MI_SS</defaultTimestampConverter>
+	<modules homeModule="admin">
+		<module name="admin" />
+		<module name="elwarn" />
+		<module name="elclean" />
+	</modules>
+</customer>

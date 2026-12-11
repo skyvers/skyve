@@ -14,6 +14,7 @@ import org.skyve.CORE;
 import org.skyve.domain.messages.SkyveException;
 import org.skyve.impl.metadata.controller.CustomisationsStaticSingleton;
 import org.skyve.impl.metadata.repository.LocalDesignRepository;
+import org.skyve.impl.metadata.repository.MetadataExpressionWarnings;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.repository.router.Router;
 import org.skyve.impl.metadata.repository.router.UxUiMetadata;
@@ -239,14 +240,39 @@ public abstract class DomainGenerator {
 	 * agent tasks and behaviour action files are validated
 	 * ({@link ProvidedRepository#validateTasksForGenerateDomain}), as their checks rely on the rest.
 	 *
+	 * <p>Where the validation validates a metadata {@code {el:...}} or {@code {rtel:...}} expression, the EL gate checks
+	 * it too ({@link MetadataExpressionWarnings}). When the validation succeeds, the gate's warnings are written to
+	 * standard output, one a line, and a last line counts them by rule. Warnings never fail the validation.
+	 *
 	 * <p>Side effects: loads metadata through the configured repository and may populate repository
 	 * caches. When debug mode is enabled, progress is written to standard output.
 	 *
 	 * @param customerName repository customer name; must not be {@code null}
 	 * @throws MetaDataException if required customer or router metadata is absent or inconsistent
 	 */
-	@SuppressWarnings({"java:S3776", "java:S106"}) // Complexity OK, no logger coz command line
+	@SuppressWarnings("java:S106") // no logger coz command line
 	public void validateCustomer(@Nonnull String customerName) {
+		MetadataExpressionWarnings warnings = new MetadataExpressionWarnings(customerName);
+		warnings.start();
+		try {
+			validateCustomerMetaData(customerName);
+		}
+		finally {
+			MetadataExpressionWarnings.stop();
+		}
+		for (String line : warnings.lines()) {
+			System.out.println(line);
+		}
+	}
+
+	/**
+	 * Validates one customer's complete metadata graph, as {@link #validateCustomer(String)} says.
+	 *
+	 * @param customerName repository customer name; must not be {@code null}
+	 * @throws MetaDataException if required customer or router metadata is absent or inconsistent
+	 */
+	@SuppressWarnings({"java:S3776", "java:S106"}) // Complexity OK, no logger coz command line
+	private void validateCustomerMetaData(@Nonnull String customerName) {
 		if (debug) System.out.println("Get customer " + customerName);
 		Customer customer = repository.getCustomer(customerName);
 		if (customer == null) {
