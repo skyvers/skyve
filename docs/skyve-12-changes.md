@@ -1479,12 +1479,17 @@ task mode that is stricter than the data mode above:
   `amount` is `22.00`. A task's decimals have at most 10 places, so a decimal with more is refused as such an
   expansion. Make an operand of a division a decimal:
   `Decimal2(count) / 3` is `1.00` when `count` is 3, and `Decimal2(count / 3)` is refused. A remainder of whole
-  numbers (`count mod 2`) is a whole number and works. The check is of the value only, so it has three gaps:
+  numbers (`count mod 2`) is a whole number and works. The check is of the value only, so it has two gaps:
   - A comparison over a binary fraction (`count / 2 > 1`, or `amount * (1 / 10) gt Decimal2('2.2')`, which is true)
     gives a boolean, and the check does not protect it.
   - The expansion of a large quotient can have 10 places or fewer, so it is not caught.
-  - An exact product of more than 10 places is refused too (`Decimal10(rate) * amount`). Round an operand first:
-    `Decimal5(rate) * amount`.
+- An exact product of more than 10 places is refused too (`Decimal10(rate) * amount`, or `rate * amount` for a
+  `decimal10` input `rate`). Round an operand first: `Decimal5(rate) * amount`. Validation refuses such a product, as
+  it types each decimal at its type's scale: a `Decimal` constructor's, an input's type's, and a field's, read by
+  `bean` or by a `get`. A division keeps its dividend's scale and a sum the larger, as at run. A variable set from an
+  expression, and a called task's output, have no known scale and are typed at none, so a product over one is refused
+  only at run.
+  `Decimal10(a) * Decimal10(b)` cannot be written.
 - Dividing a decimal rounds half up to the scale of the dividend: `amount / 7` is `3.14` when `amount` is `22.00`,
   and `Decimal2('0.05') / 2` is `0.03`. Give the dividend the places you want: `Decimal5(amount) / 7` is `3.14286`.
 - Whole numbers are `long`s, and EL's arithmetic on them wraps past `Long.MAX_VALUE` silently: `big * big` is

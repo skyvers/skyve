@@ -83,6 +83,14 @@ final class DataELResolver extends ELResolver {
 	private static final Set<String> REFUSED_PROPERTIES = Set.of("class", "declaringClass");
 	private static final Set<String> COLLECTION_METHODS = Set.of("size", "isEmpty", "contains", "containsKey");
 	private static final Set<Class<?>> DECIMAL_TYPES = Set.of(Decimal2.class, Decimal5.class, Decimal10.class);
+	/**
+	 * The typing placeholder of each {@code Decimal} type: one at the type's scale, so that EL's arithmetic on the
+	 * placeholders gives the scale the values will have at run, which {@link TaskExpressionText#isBinaryFraction(Object)}
+	 * checks.
+	 */
+	private static final Map<Class<?>, BigDecimal> DECIMAL_PLACEHOLDERS = Map.of(Decimal2.class, BigDecimal.ONE.setScale(Decimal2.ZERO.scale()),
+																				Decimal5.class, BigDecimal.ONE.setScale(Decimal5.ZERO.scale()),
+																				Decimal10.class, BigDecimal.ONE.setScale(Decimal10.ZERO.scale()));
 	private static final Set<Class<?>> NUMBER_TYPES = Set.of(Integer.class, Long.class, Short.class, Byte.class,
 																Double.class, Float.class, BigInteger.class, BigDecimal.class);
 	private static final Set<String> USER_PROPERTIES = Set.of("id", "name", "contactId", "contactName", "customerName",
@@ -303,13 +311,19 @@ final class DataELResolver extends ELResolver {
 	}
 
 	/**
-	 * Returns the placeholder that types a value of a type when validating in the task mode: a {@link BigDecimal} for
-	 * a decimal, the empty string for an enumeration (a code), and otherwise {@link ValidationELResolver}'s placeholder.
+	 * Returns the placeholder that types a value of a type when validating in the task mode: for a {@code Decimal} type,
+	 * a {@link BigDecimal} one at the type's scale ({@code 1.00} for {@link Decimal2}), and for a decimal of no known
+	 * scale ({@link BigDecimal} itself), one at scale 0, so that typing never refuses what a run would not; the empty
+	 * string for an enumeration (a code); and otherwise {@link ValidationELResolver}'s placeholder.
 	 *
 	 * @param type	the type
 	 * @return	the placeholder
 	 */
 	static @Nonnull Object placeholder(@Nonnull Class<?> type) {
+		BigDecimal decimal = DECIMAL_PLACEHOLDERS.get(type);
+		if (decimal != null) {
+			return decimal;
+		}
 		if (Decimal.class.isAssignableFrom(type) || BigDecimal.class.equals(type)) {
 			return BigDecimal.ONE;
 		}

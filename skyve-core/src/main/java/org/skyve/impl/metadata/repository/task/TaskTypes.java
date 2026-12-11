@@ -12,6 +12,10 @@ import org.locationtech.jts.geom.Geometry;
 import org.skyve.domain.Bean;
 import org.skyve.domain.types.DateOnly;
 import org.skyve.domain.types.DateTime;
+import org.skyve.domain.types.Decimal;
+import org.skyve.domain.types.Decimal10;
+import org.skyve.domain.types.Decimal2;
+import org.skyve.domain.types.Decimal5;
 import org.skyve.domain.types.TimeOnly;
 import org.skyve.domain.types.Timestamp;
 import org.skyve.impl.bind.BindUtil;
@@ -28,8 +32,10 @@ import jakarta.annotation.Nullable;
  * The types the task validator gives inputs, outputs and variables, and the rules for what a statement takes, from
  * attribute types in metadata (never the generated classes, so that a task added with a new document validates on the
  * first generate). A value is typed as the wire carries it ({@code AgentValues.decode}): an association or an
- * enumeration as its {@link String} bizId or code, a decimal as a {@link BigDecimal}, a collection as a {@link List},
- * and a content input as a {@link Map} (its file's name, type and bytes). {@link Object} means "not known", which every
+ * enumeration as its {@link String} bizId or code, a decimal as its {@code Decimal} type ({@link Decimal2},
+ * {@link Decimal5} or {@link Decimal10}, a {@link BigDecimal} at that scale on the wire, so that an expression is typed
+ * at the scale it will have at run), a collection as a {@link List}, and a content input as a {@link Map} (its file's
+ * name, type and bytes). {@link Object} means "not known", which every
  * check accepts.
  *
  * <p>Threading: thread-safe; it keeps no state.
@@ -70,7 +76,9 @@ final class TaskTypes {
 		return switch (type) {
 			case text, memo, markup, colour, id, association, inverseOne, enumeration, content, image -> String.class;
 			case collection, inverseMany -> List.class;
-			case decimal2, decimal5, decimal10 -> BigDecimal.class;
+			case decimal2 -> Decimal2.class;
+			case decimal5 -> Decimal5.class;
+			case decimal10 -> Decimal10.class;
 			case integer -> Integer.class;
 			case longInteger -> Long.class;
 			case bool -> Boolean.class;
@@ -100,7 +108,8 @@ final class TaskTypes {
 	}
 
 	/**
-	 * Returns the types of a task's outputs, by name.
+	 * Returns the types of a task's outputs, by name. A decimal output is a {@link BigDecimal}, of no known scale: an
+	 * output is the callee's variable as it is, which an expression may have set at another scale than the type's.
 	 *
 	 * @param customer the customer; never {@code null}
 	 * @param module the task's module; never {@code null}
@@ -121,7 +130,7 @@ final class TaskTypes {
 					outputType = variableType(attribute.getAttributeType());
 				}
 			}
-			result.put(output.getName(), outputType);
+			result.put(output.getName(), Decimal.class.isAssignableFrom(outputType) ? BigDecimal.class : outputType);
 		}
 		return result;
 	}
@@ -202,7 +211,7 @@ final class TaskTypes {
 		if ((expected == Object.class) || (actual == Object.class) || (actual == Void.class)) {
 			return true;
 		}
-		if (expected == BigDecimal.class) {
+		if ((expected == BigDecimal.class) || Decimal.class.isAssignableFrom(expected)) {
 			return Number.class.isAssignableFrom(actual);
 		}
 		if ((expected == Integer.class) || (expected == Long.class)) {
