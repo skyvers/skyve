@@ -731,11 +731,33 @@ public final class TaskValidator {
 				result.add(new TaskProblem(at, TaskProblem.OUTPUT, name + " is bound (document and attribute) and typed (type) both: give one"));
 			}
 			else if (bound) {
-				boundTarget(customer, module, at, moduleName, documentName, binding, null, result);
+				TaskBindings.Target target = boundTarget(customer, module, at, moduleName, documentName, binding, null, result);
+				Attribute attribute = (target == null) ? null : target.attribute();
+				if (attribute != null) {
+					outputAttribute(at, attribute, result);
+				}
 			}
 			else if (type == null) {
 				result.add(new TaskProblem(at, TaskProblem.OUTPUT, name + " is neither bound (document and attribute) nor typed (type)"));
 			}
+		}
+	}
+
+	/**
+	 * Checks that a bound output's attribute is one value a run can return: not a collection or an inverse, which the
+	 * runner cannot return (a list of records, or records that point at this one).
+	 *
+	 * @param at the output's path; never {@code null}
+	 * @param attribute the output's attribute; never {@code null}
+	 * @param result the problems found so far, added to; never {@code null}
+	 */
+	private static void outputAttribute(@Nonnull String at, @Nonnull Attribute attribute, @Nonnull List<TaskProblem> result) {
+		AttributeType type = attribute.getAttributeType();
+		if ((type == AttributeType.collection) || (type == AttributeType.inverseOne) || (type == AttributeType.inverseMany)) {
+			String kind = (type == AttributeType.collection) ? "a collection" : "an inverse";
+			result.add(new TaskProblem(at + "@attribute",
+										TaskProblem.TYPE,
+										attribute.getName() + " is " + kind + ", which an output cannot be: a run returns one value for an output, such as a field or an association's bizId"));
 		}
 	}
 
