@@ -116,7 +116,6 @@ public class POISheetGenerator {
 		fields.add(new DataFileExportField(fieldTitle, binding));
 	}
 
-	@SuppressWarnings("java:S3776") // Complexity OK
 	/**
 	 * Builds the spreadsheet of the document's instances, one column per field. Text-like fields and compound
 	 * expressions are formatted with {@link Binder#formatMessageData(String, Bean...)}, as the
@@ -125,6 +124,7 @@ public class POISheetGenerator {
 	 * @return	the spreadsheet download
 	 * @throws Exception	when the instances cannot be read or a field's expression is refused
 	 */
+	@SuppressWarnings("java:S3776") // Complexity OK
 	public @Nullable Download getDownload() throws Exception {
 
 		Download result= null;

@@ -544,6 +544,35 @@ public final class BindUtil {
 	 * @throws MetaDataException	When the condition does not exist or cannot be evaluated.
 	 */
 	public static boolean evaluateCondition(@Nonnull Bean bean, @Nonnull String condition) {
+		return evaluateCondition(bean, condition, false);
+	}
+
+	/**
+	 * Evaluates a condition whose text comes from data, such as a tag's condition, against a bean.
+	 *
+	 * <p>It accepts what {@link #evaluateCondition(Bean, String)} does, but an inline condition expression is
+	 * evaluated with {@link ExpressionEvaluator#evaluateData(String, Bean)}, so it may not call methods on beans,
+	 * name classes or assign. A named condition is the document's, so its expression is evaluated as metadata.
+	 *
+	 * @param bean	The bean to evaluate against.
+	 * @param condition	The condition to evaluate.
+	 * @return	The result of the condition.
+	 * @throws RefusedExpressionException	When the inline expression is refused in text from data.
+	 * @throws MetaDataException	When the condition does not exist or cannot be evaluated.
+	 */
+	public static boolean evaluateConditionData(@Nonnull Bean bean, @Nonnull String condition) {
+		return evaluateCondition(bean, condition, true);
+	}
+
+	/**
+	 * Evaluates a condition against a bean.
+	 *
+	 * @param bean	The bean to evaluate against.
+	 * @param condition	The condition to evaluate.
+	 * @param data	{@code true} when the condition's text comes from data.
+	 * @return	The result of the condition.
+	 */
+	private static boolean evaluateCondition(@Nonnull Bean bean, @Nonnull String condition, boolean data) {
 		if (String.valueOf(true).equals(condition)) {
 			return true;
 		}
@@ -553,33 +582,38 @@ public final class BindUtil {
 
 		try {
 			if (isSkyveExpression(condition)) {
-				return evaluateConditionExpression(bean, condition);
+				return evaluateConditionExpression(bean, condition, data);
 			}
 			if (isNegatedSkyveExpression(condition)) {
-				return (! evaluateConditionExpression(bean, condition.substring(3)));
+				return (! evaluateConditionExpression(bean, condition.substring(3), data));
 			}
-			return evaluateNamedCondition(bean, condition);
+			return evaluateNamedCondition(bean, condition, data);
+		}
+		catch (RefusedExpressionException e) {
+			throw e;
 		}
 		catch (Exception e) {
 			throw new MetaDataException("Condition " + bean.getBizModule() + "." + bean.getBizDocument() + "." + condition + " is not valid", e);
 		}
 	}
 
-	private static boolean evaluateConditionExpression(@Nonnull Bean bean, @Nonnull String expression) {
-		return Boolean.TRUE.equals(ExpressionEvaluator.evaluate(expression, bean));
+	private static boolean evaluateConditionExpression(@Nonnull Bean bean, @Nonnull String expression, boolean data) {
+		return Boolean.TRUE.equals(data ? ExpressionEvaluator.evaluateData(expression, bean) : ExpressionEvaluator.evaluate(expression, bean));
 	}
 
-	private static boolean evaluateNamedCondition(@Nonnull Bean bean, @Nonnull String condition) {
+	private static boolean evaluateNamedCondition(@Nonnull Bean bean, @Nonnull String condition, boolean data) {
 		boolean negated = condition.startsWith(NOT);
 		String conditionName = negated ? Introspector.decapitalize(condition.substring(3)) : condition;
 		Condition metadataCondition = getBeanCondition(bean, conditionName);
-		if ((metadataCondition != null) && isSkyveExpression(metadataCondition.getExpression())) {
+		String metadataExpression = (metadataCondition == null) ? null : metadataCondition.getExpression();
+		if ((metadataExpression != null) && isSkyveExpression(metadataExpression)) { // null when not declared
 			// As the generated accessors do: anything but true is false, and the negated sense is the strict complement
-			boolean value = evaluateConditionExpression(bean, metadataCondition.getExpression());
+			boolean value = evaluateConditionExpression(bean, metadataExpression, false);
 			return negated ? (! value) : value;
 		}
 
-		return Boolean.TRUE.equals(BindUtil.get(bean, condition));
+		// a condition implemented in Java, or a boolean attribute; from data, the name is a binding that may not name the class
+		return Boolean.TRUE.equals(data ? ExpressionEvaluator.evaluateData('{' + condition + '}', bean) : BindUtil.get(bean, condition));
 	}
 
 	private static @Nullable Condition getBeanCondition(@Nonnull Bean bean, @Nonnull String conditionName) {

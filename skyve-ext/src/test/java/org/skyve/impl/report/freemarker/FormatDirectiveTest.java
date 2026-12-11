@@ -1,8 +1,8 @@
 package org.skyve.impl.report.freemarker;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -18,7 +18,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.skyve.domain.DynamicBean;
-import org.skyve.domain.messages.DomainException;
+import org.skyve.impl.bind.RefusedExpressionException;
 import org.skyve.impl.metadata.model.document.DocumentImpl;
 import org.skyve.impl.metadata.model.document.field.Text;
 import org.skyve.impl.persistence.AbstractPersistence;
@@ -26,6 +26,10 @@ import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.module.Module;
 import org.skyve.metadata.user.User;
 
+import freemarker.cache.ConditionalTemplateConfigurationFactory;
+import freemarker.cache.FileNameGlobMatcher;
+import freemarker.cache.StringTemplateLoader;
+import freemarker.core.TemplateConfiguration;
 import freemarker.template.Configuration;
 import freemarker.template.Template;
 import freemarker.template.TemplateBooleanModel;
@@ -166,19 +170,76 @@ class FormatDirectiveTest {
 	}
 
 	@Test
-	void templateRefusesAnExpressionThatReadsTheClass() throws Exception {
+	void aStoredTemplateRefusesAnExpressionThatReadsTheClass() throws Exception {
 		bindPersistenceWithCustomer(fixtureCustomer());
 		Map<String, Object> values = new HashMap<>();
 		values.put("name", "Ada");
 		DynamicBean bean = new DynamicBean("sales", "Order", values);
 		Map<String, Object> model = Map.of("bean", bean, "format", new FormatDirective());
 
-		Exception e = assertThrows(Exception.class, () -> process("<@format bean=bean expression=\"Hello {class.name}\" />", model));
+		Exception segment = assertThrows(Exception.class, () -> process("<@format bean=bean expression=\"Hello {class.name}\" />", model, true));
+		Exception call = assertThrows(Exception.class, () -> process("<@format bean=bean expression=\"{el:bean.getClass().getSimpleName()}\" />", model, true));
 
-		assertTrue(Stream.iterate((Throwable) e, Objects::nonNull, Throwable::getCause)
-							.anyMatch(t -> (t instanceof DomainException) &&
-											"Expression class.name is refused in text from data: it uses the binding segment class".equals(t.getMessage())),
-					e::toString);
+		assertAll(() -> assertEquals("Expression class.name is refused in text from data: it uses the binding segment class", reason(segment), segment::toString),
+					() -> assertEquals("Expression bean.getClass().getSimpleName() is refused in text from data: it uses the method getClass", reason(call), call::toString));
+	}
+
+	@Test
+	void aStoredTemplateFormatsAnAllowedExpression() throws Exception {
+		bindPersistenceWithCustomer(fixtureCustomer());
+		Map<String, Object> values = new HashMap<>();
+		values.put("name", "Ada");
+		DynamicBean bean = new DynamicBean("sales", "Order", values);
+
+		String output = process("<@format bean=bean expression=\"Hello {name}\" />",
+				Map.of("bean", bean, "format", new FormatDirective()),
+				true);
+
+		assertEquals("Hello Ada", output);
+	}
+
+	@Test
+	void aProjectTemplateFormatsAnExpressionWithFullExpressions() throws Exception {
+		bindPersistenceWithCustomer(fixtureCustomer());
+		Map<String, Object> values = new HashMap<>();
+		values.put("name", "Ada");
+		DynamicBean bean = new DynamicBean("sales", "Order", values);
+
+		String output = process("<@format bean=bean expression=\"{el:bean.getClass().getSimpleName()}\" />",
+				Map.of("bean", bean, "format", new FormatDirective()));
+
+		assertEquals("DynamicBean", output);
+	}
+
+	@Test
+	void aStoredTemplateIncludedByAProjectTemplateRefusesAMethodCall() throws Exception {
+		bindPersistenceWithCustomer(fixtureCustomer());
+		Map<String, Object> values = new HashMap<>();
+		values.put("name", "Ada");
+		DynamicBean bean = new DynamicBean("sales", "Order", values);
+		StringTemplateLoader loader = new StringTemplateLoader();
+		loader.putTemplate("project", "<#include \"stored\">");
+		loader.putTemplate("stored", "<@format bean=bean expression=\"{el:bean.getClass().getSimpleName()}\" />");
+		TemplateConfiguration stored = new TemplateConfiguration();
+		stored.setCustomAttribute(StoredTemplateConfigurationFactory.STORED_ATTRIBUTE, Boolean.TRUE);
+		Configuration cfg = new Configuration(Configuration.VERSION_2_3_32);
+		cfg.setTemplateLoader(loader);
+		cfg.setLocalizedLookup(false);
+		cfg.setTemplateConfigurations(new ConditionalTemplateConfigurationFactory(new FileNameGlobMatcher("stored"), stored));
+		Template project = cfg.getTemplate("project");
+		Map<String, Object> model = Map.of("bean", bean, "format", new FormatDirective());
+
+		Exception e = assertThrows(Exception.class, () -> project.process(model, new StringWriter()));
+
+		assertEquals("Expression bean.getClass().getSimpleName() is refused in text from data: it uses the method getClass", reason(e), e::toString);
+	}
+
+	private static String reason(Exception e) {
+		return Stream.iterate((Throwable) e, Objects::nonNull, Throwable::getCause)
+						.filter(RefusedExpressionException.class::isInstance)
+						.map(t -> ((RefusedExpressionException) t).getReason())
+						.findFirst()
+						.orElse(null);
 	}
 
 	private static TemplateScalarModel scalar(String value) {
@@ -196,8 +257,15 @@ class FormatDirectiveTest {
 	}
 
 	private static String process(String templateText, Map<String, Object> model) throws Exception {
+		return process(templateText, model, false);
+	}
+
+	private static String process(String templateText, Map<String, Object> model, boolean stored) throws Exception {
 		Configuration cfg = new Configuration(Configuration.VERSION_2_3_32);
 		Template template = new Template("formatDirective", new StringReader(templateText), cfg);
+		if (stored) {
+			template.setCustomAttribute(StoredTemplateConfigurationFactory.STORED_ATTRIBUTE, Boolean.TRUE);
+		}
 		StringWriter out = new StringWriter();
 		template.process(model, out);
 		return out.toString();

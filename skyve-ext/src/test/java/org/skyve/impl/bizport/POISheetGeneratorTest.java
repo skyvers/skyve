@@ -1,5 +1,6 @@
 package org.skyve.impl.bizport;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -19,7 +20,7 @@ import org.junit.jupiter.api.Test;
 import org.skyve.content.MimeType;
 import org.skyve.domain.Bean;
 import org.skyve.domain.DynamicBean;
-import org.skyve.domain.messages.DomainException;
+import org.skyve.impl.bind.RefusedExpressionException;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.metadata.controller.Download;
 import org.skyve.metadata.customer.Customer;
@@ -200,10 +201,15 @@ class POISheetGeneratorTest {
 		POISheetGenerator gen = new POISheetGenerator("sales", "Order");
 		gen.setDownloadName("orders");
 		gen.addField("Identifier", "Order {class.name}");
+		POISheetGenerator call = new POISheetGenerator("sales", "Order");
+		call.setDownloadName("orders");
+		call.addField("Identifier", "Order {el:bean.getClass()}");
 
-		DomainException e = assertThrows(DomainException.class, gen::getDownload);
+		RefusedExpressionException segment = assertThrows(RefusedExpressionException.class, gen::getDownload);
+		RefusedExpressionException method = assertThrows(RefusedExpressionException.class, call::getDownload);
 
-		assertEquals("Expression class.name is refused in text from data: it uses the binding segment class", e.getMessage());
+		assertAll(() -> assertEquals("Expression class.name is refused in text from data: it uses the binding segment class", segment.getReason()),
+					() -> assertEquals("Expression bean.getClass() is refused in text from data: it uses the method getClass", method.getReason()));
 	}
 
 	private static Customer customer() {

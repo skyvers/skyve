@@ -3,10 +3,14 @@ package modules.admin.Tag;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Objects;
 
 import org.skyve.CORE;
 import org.skyve.EXT;
 import org.skyve.domain.Bean;
+import org.skyve.domain.messages.Message;
+import org.skyve.domain.messages.ValidationException;
+import org.skyve.impl.bind.BindUtil;
 import org.skyve.metadata.controller.ImplicitActionName;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.model.Attribute;
@@ -16,6 +20,8 @@ import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.module.Module;
 import org.skyve.persistence.DocumentQuery;
 import org.skyve.persistence.Persistence;
+import org.skyve.util.ExpressionEvaluator;
+import org.skyve.util.OWASP;
 import org.skyve.web.WebContext;
 
 import modules.admin.Jobs.JobsBizlet;
@@ -225,5 +231,59 @@ public class TagBizlet extends Bizlet<TagExtension> {
 				break;
 		}
 		super.preRerender(source, bean, webContext);
+	}
+
+	/**
+	 * Validates an inline expression in the tag's condition. The condition is text from data, so the expression is
+	 * validated with {@link ExpressionEvaluator#validateData(String, Class, Customer, Module, Document)} against the
+	 * action document when it is chosen: a method call on a bean, a class or an assignment is an error. A condition
+	 * name, a boolean binding, {@code true} or {@code false} is left to the action, which evaluates it.
+	 *
+	 * @param bean The tag.
+	 * @param e Collects the error.
+	 * @throws Exception If the metadata cannot be read.
+	 */
+	@Override
+	public void validate(TagExtension bean, ValidationException e) throws Exception {
+		String error = conditionError(bean);
+		if (error != null) {
+			// the error quotes the expression the user typed
+			e.getMessages().add(new Message(Tag.documentConditionPropertyName, Objects.requireNonNull(OWASP.escapeHtml(error))));
+		}
+		super.validate(bean, e);
+	}
+
+	/**
+	 * Validates the tag's condition when it is an inline expression, plain or negated.
+	 *
+	 * @param bean	The tag.
+	 * @return	The error, or {@code null} when the condition is valid or not an inline expression.
+	 */
+	private static String conditionError(TagExtension bean) {
+		String condition = bean.getDocumentCondition();
+		if (condition == null) {
+			return null;
+		}
+		boolean negated = BindUtil.isNegatedSkyveExpression(condition);
+		if (! (negated || BindUtil.isSkyveExpression(condition))) {
+			return null;
+		}
+		Customer customer = CORE.getCustomer();
+		String moduleName = bean.getActionModuleName();
+		Module module = (moduleName == null) ? null : customer.getModule(moduleName);
+		Document document = actionDocument(customer, module, bean.getActionDocumentName());
+		return ExpressionEvaluator.validateData(negated ? condition.substring(3) : condition, null, customer, module, document);
+	}
+
+	/**
+	 * Returns the tag action's document, when its module and name are chosen.
+	 *
+	 * @param customer	The customer.
+	 * @param module	The action module, or {@code null}.
+	 * @param documentName	The action document name, or {@code null}.
+	 * @return	The document, or {@code null} when it is not chosen.
+	 */
+	private static Document actionDocument(Customer customer, Module module, String documentName) {
+		return ((module == null) || (documentName == null)) ? null : module.getDocument(customer, documentName);
 	}
 }

@@ -5,9 +5,9 @@ import java.util.List;
 
 import org.skyve.CORE;
 import org.skyve.domain.Bean;
-import org.skyve.domain.messages.DomainException;
 import org.skyve.domain.messages.Message;
 import org.skyve.domain.messages.ValidationException;
+import org.skyve.impl.bind.RefusedExpressionException;
 import org.skyve.metadata.controller.ImplicitActionName;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.model.Attribute;
@@ -162,16 +162,19 @@ public class ImportExportColumnBizlet extends Bizlet<ImportExportColumn> {
 
 			Persistence pers = CORE.getPersistence();
 			Customer customer = pers.getUser().getCustomer();
-			Module module = customer.getModule(bean.getParent().getModuleName());
-			Document document = module.getDocument(customer, bean.getParent().getDocumentName());
+			ImportExportExtension parent = bean.getParent();
+			@SuppressWarnings("null") // a column is always in its import/export
+			Module module = customer.getModule(parent.getModuleName());
+			Document document = module.getDocument(customer, parent.getDocumentName());
+			String bindingExpression = bean.getBindingExpression();
 
 			String resolvedBinding = bean.getBindingName();
 			if (bean.isShowExpression()) {
-				resolvedBinding = bean.getBindingExpression();
+				resolvedBinding = bindingExpression;
 			}
 
 			if (resolvedBinding != null && resolvedBinding.startsWith("{") && resolvedBinding.endsWith("}")) {
-				resolvedBinding = bean.getBindingExpression().substring(1, bean.getBindingExpression().length() - 1);
+				resolvedBinding = bindingExpression.substring(1, bindingExpression.length() - 1);
 			}
 
 			if (resolvedBinding != null) {
@@ -185,7 +188,7 @@ public class ImportExportColumnBizlet extends Bizlet<ImportExportColumn> {
 
 				} catch (@SuppressWarnings("unused") Exception e) {
 
-					if (Mode.importData.equals(bean.getParent().getMode())) {
+					if (Mode.importData.equals(parent.getMode())) {
 
 						StringBuilder sb = new StringBuilder(64);
 						sb.append("The binding '").append(OWASP.escapeHtml(resolvedBinding)).append("' is invalid or can't be processed");
@@ -199,16 +202,16 @@ public class ImportExportColumnBizlet extends Bizlet<ImportExportColumn> {
 						// validate the compound Expression
 						Bean b = document.newInstance(CORE.getUser());
 						@SuppressWarnings("unused")
-						String attempt = Binder.formatMessageData(bean.getBindingExpression(), b);
+						String attempt = Binder.formatMessageData(bindingExpression, b);
 
 					} catch (Exception e2) {
 						StringBuilder sb = new StringBuilder(64);
 						sb.append("The expression '")
-								.append(OWASP.escapeHtml(bean.getBindingExpression()))
+								.append(OWASP.escapeHtml(bindingExpression))
 								.append("' is invalid or can't be processed");
-						// a refusal says which method or member the expression may not use
-						if (e2 instanceof DomainException) {
-							sb.append(": ").append(OWASP.escapeHtml(e2.getMessage()));
+						// a refusal says which method or member the expression may not use; its message is escaped
+						if (e2 instanceof RefusedExpressionException) {
+							sb.append(": ").append(e2.getMessage());
 						}
 
 						throw new ValidationException(new Message(sb.toString()));

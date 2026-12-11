@@ -4,6 +4,7 @@ import static org.hamcrest.CoreMatchers.containsString;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.notNullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -43,6 +44,7 @@ import org.skyve.domain.messages.DomainException;
 import org.skyve.domain.messages.MessageSeverity;
 import org.skyve.domain.messages.ValidationException;
 import org.skyve.domain.types.DateTime;
+import org.skyve.impl.bind.RefusedExpressionException;
 import org.skyve.impl.content.AbstractContentManager;
 import org.skyve.impl.content.NoOpContentManager;
 import org.skyve.impl.mail.CaptureMailService;
@@ -185,12 +187,15 @@ class CommunicationUtilTest {
 
 	@SuppressWarnings("static-method")
 	@Test
-	void testFormatCommunicationMessageRefusesAnExpressionThatReadsTheClass() {
+	void testFormatCommunicationMessageRefusesAnExpressionThatReadsTheClass() throws Exception {
+		bindMockPersistenceWithUser();
 		Bean bean = mock(Bean.class);
 
-		DomainException e = assertThrows(DomainException.class, () -> CommunicationUtil.formatCommunicationMessage(null, "Dear {class.name}", bean));
+		RefusedExpressionException segment = assertThrows(RefusedExpressionException.class, () -> CommunicationUtil.formatCommunicationMessage(null, "Dear {class.name}", bean));
+		RefusedExpressionException call = assertThrows(RefusedExpressionException.class, () -> CommunicationUtil.formatCommunicationMessage(null, "Dear {el:bean.getClass()}", bean));
 
-		assertThat(e.getMessage(), is("Expression class.name is refused in text from data: it uses the binding segment class"));
+		assertAll(() -> assertThat(segment.getReason(), is("Expression class.name is refused in text from data: it uses the binding segment class")),
+					() -> assertThat(call.getReason(), is("Expression bean.getClass() is refused in text from data: it uses the method getClass")));
 	}
 
 	@SuppressWarnings("static-method")

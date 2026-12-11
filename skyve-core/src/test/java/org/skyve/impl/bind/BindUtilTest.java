@@ -2081,6 +2081,34 @@ class BindUtilTest {
 
 	@Test
 	@SuppressWarnings("static-method")
+	void evaluateConditionDataEvaluatesSafeExpressionsAndRefusesCalls() {
+		Map<String, Object> properties = new HashMap<>();
+		properties.put("flag", Boolean.TRUE);
+		properties.put("text", "hello");
+		DynamicBean bean = new DynamicBean("test", "Doc", properties);
+		User user = mock(User.class);
+		Customer customer = mock(Customer.class);
+		doReturn(customer).when(user).getCustomer();
+		Module module = mock(Module.class);
+		doReturn(module).when(customer).getModule("test");
+		doReturn(mock(Document.class)).when(module).getDocument(customer, "Doc");
+		String call = "{el:bean.getClass() != null}";
+
+		withThreadLocalUser(user, () -> assertAll(
+			() -> assertTrue(BindUtil.evaluateConditionData(bean, "true")),
+			() -> assertTrue(BindUtil.evaluateConditionData(bean, "{flag}")),
+			() -> assertTrue(BindUtil.evaluateConditionData(bean, "flag")),
+			() -> assertFalse(BindUtil.evaluateConditionData(bean, "text")),
+			() -> assertThrows(RefusedExpressionException.class, () -> BindUtil.evaluateConditionData(bean, "class")),
+			() -> assertFalse(BindUtil.evaluateConditionData(bean, "not{flag}")),
+			() -> assertTrue(BindUtil.evaluateConditionData(bean, "{el:bean.text == 'hello'}")),
+			() -> assertThrows(RefusedExpressionException.class, () -> BindUtil.evaluateConditionData(bean, call)),
+			() -> assertThrows(RefusedExpressionException.class, () -> BindUtil.evaluateConditionData(bean, "not" + call)),
+			() -> assertTrue(BindUtil.evaluateCondition(bean, call))));
+	}
+
+	@Test
+	@SuppressWarnings("static-method")
 	void evaluateConditionSkyveExpressionReturnsFalse() {
 		Map<String, Object> properties = new HashMap<>();
 		properties.put("flag", Boolean.FALSE);

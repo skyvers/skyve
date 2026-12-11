@@ -1,15 +1,21 @@
 package org.skyve.impl.bind;
 
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.util.Collection;
 import java.util.Date;
 import java.util.Map;
 import java.util.Set;
 
 import org.skyve.domain.Bean;
+import org.skyve.domain.types.Decimal;
 import org.skyve.domain.types.Decimal10;
 import org.skyve.domain.types.Decimal2;
 import org.skyve.domain.types.Decimal5;
 import org.skyve.impl.metadata.model.document.DocumentImpl;
+import org.skyve.metadata.user.User;
 
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
@@ -25,14 +31,18 @@ import jakarta.el.ELResolver;
  * <ul>
  * <li>a method called {@code getClass}, {@code getDeclaringClass}, {@code wait}, {@code notify} or
  * 		{@code notifyAll}, or whose name starts with {@code set}, whatever the receiver;</li>
- * <li>any other method call, except on a value ({@code String}, {@code Boolean}, {@code Character}, a
- * 		{@code Number}, a {@code java.util.Date} or a {@code java.time} type), and {@code size},
- * 		{@code isEmpty}, {@code contains} and {@code containsKey} on a {@code Collection} or {@code Map};</li>
- * <li>a static method, static field or constructor of a class, except the constructors and static fields
- * 		of the imported {@code Decimal2}, {@code Decimal5} and {@code Decimal10}, and the constants of an
- * 		enumeration;</li>
- * <li>reading the property {@code class} or {@code declaringClass} of anything, and any property of a
- * 		{@code Class}, a {@code ClassLoader} or a type from {@code java.lang.reflect} or {@code java.lang.invoke};</li>
+ * <li>any other method call, except on a value ({@code String}, {@code Boolean}, {@code Character}, an
+ * 		immutable number ({@code Integer}, {@code Long}, {@code Short}, {@code Byte}, {@code Double},
+ * 		{@code Float}, {@code BigInteger}, {@code BigDecimal} or a {@code Decimal}), a {@code java.util.Date} or a
+ * 		type in {@code java.time} or its sub-packages), and {@code size}, {@code isEmpty}, {@code contains} and {@code containsKey} on a
+ * 		{@code Collection} or {@code Map}; {@code repeat} on a {@code String} and {@code pow} on a number are
+ * 		refused, as they can exhaust memory;</li>
+ * <li>a static method, whatever the receiver, and a static field or constructor of a class, except the
+ * 		constructors and static fields of the imported {@code Decimal2}, {@code Decimal5} and {@code Decimal10},
+ * 		and the constants of an enumeration;</li>
+ * <li>reading the property {@code class} or {@code declaringClass} of anything, any property of a
+ * 		{@code Class}, a {@code ClassLoader} or a type from {@code java.lang.reflect} or {@code java.lang.invoke},
+ * 		and any property of a {@link User} but its identity properties;</li>
  * <li>assignment.</li>
  * </ul>
  * The functions of {@link ELFunctions} are not resolved here and stay allowed.
@@ -50,8 +60,11 @@ final class DataELResolver extends ELResolver {
 	private static final Set<String> REFUSED_PROPERTIES = Set.of("class", "declaringClass");
 	private static final Set<String> COLLECTION_METHODS = Set.of("size", "isEmpty", "contains", "containsKey");
 	private static final Set<Class<?>> DECIMAL_TYPES = Set.of(Decimal2.class, Decimal5.class, Decimal10.class);
+	private static final Set<Class<?>> NUMBER_TYPES = Set.of(Integer.class, Long.class, Short.class, Byte.class,
+																Double.class, Float.class, BigInteger.class, BigDecimal.class);
+	private static final Set<String> USER_PROPERTIES = Set.of("id", "name", "contactId", "contactName", "customerName",
+																"dataGroupId", "homeModuleName", "languageTag", "attributes");
 	private static final String CONSTRUCTOR = "<init>";
-	private static final String OF_INFIX = " of ";
 
 	private final ELResolver resolver;
 	private final String expression;
@@ -72,7 +85,9 @@ final class DataELResolver extends ELResolver {
 
 	/**
 	 * Resolves a property, unless it is {@code class} or {@code declaringClass}, a property of a reflective
-	 * type, or a static field other than a {@code Decimal} one or an enumeration constant. When validating, a
+	 * type, a property of a user other than its identity ({@code id}, {@code name}, {@code contactId},
+	 * {@code contactName}, {@code customerName}, {@code dataGroupId}, {@code homeModuleName}, {@code languageTag} and
+	 * {@code attributes}), or a static field other than a {@code Decimal} one or an enumeration constant. When validating, a
 	 * property of the {@code Bean} placeholder, a bean of unknown document, is of unknown type ({@code Object.class}).
 	 *
 	 * @throws RefusedExpressionException	when the property is refused
@@ -87,7 +102,7 @@ final class DataELResolver extends ELResolver {
 			if (base instanceof ELClass elClass) {
 				Class<?> type = elClass.getKlass();
 				if (! isAllowedStaticField(type, name)) {
-					throw new RefusedExpressionException(expression, "the static field " + name + OF_INFIX + type.getName());
+					throw new RefusedExpressionException(expression, "the static field " + name + " of " + type.getName());
 				}
 			}
 			else if (validation && Bean.class.equals(base)) {
@@ -96,13 +111,27 @@ final class DataELResolver extends ELResolver {
 				return Object.class;
 			}
 			else {
-				Class<?> type = typeOf(base);
-				if (isReflective(type)) {
-					throw new RefusedExpressionException(expression, "the property " + name + OF_INFIX + type.getName());
-				}
+				refuseInstanceProperty(base, name);
 			}
 		}
 		return resolver.getValue(context, base, property);
+	}
+
+	/**
+	 * Refuses a property of a reflective type, and a property of a user other than its identity.
+	 *
+	 * @param base	the object whose property is read, or when validating, a typed placeholder
+	 * @param name	the property name
+	 * @throws RefusedExpressionException	when the property is refused
+	 */
+	private void refuseInstanceProperty(@Nonnull Object base, @Nonnull String name) {
+		Class<?> type = typeOf(base);
+		if (isReflective(type)) {
+			throw new RefusedExpressionException(expression, "the property " + name + " of " + type.getName());
+		}
+		if (User.class.isAssignableFrom(type) && (! USER_PROPERTIES.contains(name))) {
+			throw new RefusedExpressionException(expression, "the property " + name + " of the user");
+		}
 	}
 
 	/**
@@ -127,13 +156,31 @@ final class DataELResolver extends ELResolver {
 				throw new RefusedExpressionException(expression,
 														constructor ?
 															"a constructor of " + type.getName() :
-															"the static method " + name + OF_INFIX + type.getName());
+															"the static method " + name + " of " + type.getName());
 			}
 		}
-		else if (! isAllowedCall(base, name)) {
+		else if ((base == null) || (! isAllowedCall(base, name))) {
 			throw new RefusedExpressionException(expression, "the method " + name + " on " + receiver(base));
 		}
+		else {
+			refuseStaticCall(base, name, params);
+		}
 		return resolver.invoke(context, base, method, paramTypes, params);
+	}
+
+	/**
+	 * Refuses a call that could reach a static method of the receiver's type, as a call through an instance does.
+	 *
+	 * @param base	the receiver, or when validating, a typed placeholder
+	 * @param name	the method name
+	 * @param params	the arguments, or {@code null} for none
+	 * @throws RefusedExpressionException	when the call could reach a static method
+	 */
+	private void refuseStaticCall(@Nonnull Object base, @Nonnull String name, @Nullable Object[] params) {
+		Class<?> type = typeOf(base);
+		if (isStaticMethod(type, name, (params == null) ? 0 : params.length)) {
+			throw new RefusedExpressionException(expression, "the static method " + name + " of " + type.getName());
+		}
 	}
 
 	/**
@@ -198,13 +245,10 @@ final class DataELResolver extends ELResolver {
 	 *
 	 * @param base	the receiver, or when validating, a typed placeholder
 	 * @param name	the method name, already checked against the names refused on any receiver
-	 * @return	{@code true} for a value type, a collection's size and membership methods,
-	 * 			and when validating, a receiver of unknown type
+	 * @return	{@code true} for a value type (but {@code repeat} on a {@code String} and {@code pow} on a number),
+	 * 			a collection's size and membership methods, and when validating, a receiver of unknown type
 	 */
-	private boolean isAllowedCall(@Nullable Object base, @Nonnull String name) {
-		if (base == null) {
-			return false;
-		}
+	private boolean isAllowedCall(@Nonnull Object base, @Nonnull String name) {
 		if (validation) {
 			if (base instanceof DocumentImpl) {
 				return false;
@@ -217,12 +261,39 @@ final class DataELResolver extends ELResolver {
 		if (Collection.class.isAssignableFrom(type) || Map.class.isAssignableFrom(type)) {
 			return COLLECTION_METHODS.contains(name);
 		}
-		return String.class.equals(type) ||
-				Boolean.class.equals(type) ||
+		if (String.class.equals(type)) {
+			return ! "repeat".equals(name);
+		}
+		if (NUMBER_TYPES.contains(type) || Decimal.class.isAssignableFrom(type)) {
+			return ! "pow".equals(name);
+		}
+		String packageName = type.getPackageName();
+		return Boolean.class.equals(type) ||
 				Character.class.equals(type) ||
-				Number.class.isAssignableFrom(type) ||
 				Date.class.isAssignableFrom(type) ||
-				"java.time".equals(type.getPackageName());
+				"java.time".equals(packageName) ||
+				packageName.startsWith("java.time.");
+	}
+
+	/**
+	 * Determines whether a call of the name and number of arguments could reach a static method of the type,
+	 * which a call through an instance dispatches to.
+	 *
+	 * @param type	the receiver's type
+	 * @param name	the method name
+	 * @param arguments	the number of arguments
+	 * @return	{@code true} when a public static method of the name accepts that many arguments
+	 */
+	private static boolean isStaticMethod(@Nonnull Class<?> type, @Nonnull String name, int arguments) {
+		for (Method method : type.getMethods()) {
+			if (Modifier.isStatic(method.getModifiers()) && method.getName().equals(name)) {
+				int parameters = method.getParameterCount();
+				if ((parameters == arguments) || (method.isVarArgs() && (arguments >= parameters - 1))) {
+					return true;
+				}
+			}
+		}
+		return false;
 	}
 
 	/**

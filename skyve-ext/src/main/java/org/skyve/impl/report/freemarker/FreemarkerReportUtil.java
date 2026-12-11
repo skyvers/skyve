@@ -55,6 +55,7 @@ import com.lowagie.text.pdf.BaseFont;
 import freemarker.cache.ClassTemplateLoader;
 import freemarker.cache.ConditionalTemplateConfigurationFactory;
 import freemarker.cache.FileExtensionMatcher;
+import freemarker.cache.MergingTemplateConfigurationFactory;
 import freemarker.cache.MultiTemplateLoader;
 import freemarker.cache.OrMatcher;
 import freemarker.cache.StringTemplateLoader;
@@ -138,11 +139,13 @@ public final class FreemarkerReportUtil {
 		TemplateConfiguration tcHTML = new TemplateConfiguration();
 		tcHTML.setOutputFormat(HTMLOutputFormat.INSTANCE);
 
-		cfg.setTemplateConfigurations(
+		// and mark the templates stored as data, whose directives evaluate expressions in the data mode
+		cfg.setTemplateConfigurations(new MergingTemplateConfigurationFactory(
 				new ConditionalTemplateConfigurationFactory(new OrMatcher(
 						new FileExtensionMatcher("html"),
 						new FileExtensionMatcher("htm")),
-						tcHTML));
+						tcHTML),
+				new StoredTemplateConfigurationFactory(sdtl)));
 
 		// define shared variables for custom directives
 		cfg.setSharedVariable("content", new ContentDirective());

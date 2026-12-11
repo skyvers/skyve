@@ -276,11 +276,12 @@ Work through this list. Each item links to the detail.
     items your users' agents should reach, and a project with its own copy of admin's `router.xml` takes the new
     `agent` entry. A `views/agent/` folder is now the agent's view, validated by `generateDomain`: rename one that
     means something else. See [The agent UX/UI](#the-agent-uxui).
-41. **Expressions in templates stored as data may no longer call methods on beans, name classes or assign.** A
-    communication, the password reset email, a report template's `<@format expression="...">`, an export column's
-    expression or a tag's condition that does is refused when it is sent or run, and when it is saved. Metadata is
-    unchanged. Run the SQL in [Expressions in stored templates](#expressions-in-stored-templates) to find the rows to
-    fix before you upgrade.
+41. **Expressions in templates stored as data may no longer call methods on beans, name classes, call static
+    methods, use lambdas or assign.** A communication, the password reset email, an export column's expression or a
+    tag's condition that does is refused when it is saved, and when it is sent or run. A `<@format expression="...">`
+    in a report template stored in `admin.ReportTemplate` is refused when the report runs. Metadata, and the report
+    template files in your project, are unchanged. Run the SQL in
+    [Expressions in stored templates](#expressions-in-stored-templates) to find the rows to check before you upgrade.
 
 `skyve:assemble` does items 5 and 6 and most of 11, but it does not merge: it deletes and
 replaces the Skyve files in your project, among them everything under `WEB-INF/pages` (your own
@@ -1318,72 +1319,96 @@ or the exception.
 
 Skyve expressions (`{binding}`, `{el:...}`, `{rtel:...}`, `{bean:...}` and the others) in text that a user saves in a
 database row are now evaluated in a restricted mode, as such text can be written by people who should not run code on
-the server. Text in metadata (documents, views, the module and customer XML, the Java code and the reports in your
-project) keeps the full expression language: nothing changes there.
+the server. Text in metadata (documents, views, the module and customer XML, the Java code, and the report template
+files in your project) keeps the full expression language: nothing changes there.
 
-**Which templates.** The texts that are now data:
+**Which templates, and when they are checked.** The texts that are now data:
 
 - a communication's sender, recipients (and their overrides), CC, subject, body, and calendar title and description
-  (`admin.Communication`);
-- the password reset email's subject and body (`admin.Configuration`);
-- the `expression` of a `<@format>` directive in a FreeMarker report template. The directive cannot tell a template
-  stored in `admin.ReportTemplate` from one in your project, so it is restricted in both;
-- an export column's expression (`admin.ImportExportColumn`), and the bindings of a spreadsheet export;
-- a tag's condition (`admin.Tag`), which must now be one of the conditions that the action's document declares, as
-  its drop-down lists them. Any other text, an inline expression or a `not` form included, stops the tag action with
-  the reason.
+  (`admin.Communication`): checked when saved, and refused when sent;
+- the password reset email's subject and body (`admin.Configuration`): checked when saved, and refused when sent;
+- an export column's expression (`admin.ImportExportColumn`): checked when saved, and refused when the spreadsheet is
+  exported, as are the other bindings of a spreadsheet export;
+- a tag's condition (`admin.Tag`): checked when saved, and refused when the tag action runs, which then fails that
+  item with the reason. A condition name, its `not` form, a boolean attribute, `true`, `false` and an inline expression
+  that uses none of the refused forms all keep working;
+- the `expression` of a `<@format>` directive in a FreeMarker report template stored in `admin.ReportTemplate`, and in
+  any template it includes: refused only when the report runs, as a report template is not checked when it is saved.
+  A template file in your project is not data, so its `<@format>` expressions keep the full expression language.
+
+Communications that your code sends with a default text, such as `CommunicationUtil.sendFailSafeSystemCommunication`
+or `sendSimpleBeanCommunication`, are formatted as data too, because the text that is sent may be the saved row. A
+default text with a bean method call such as `{el:bean.getName()}` is now refused when sent: use the property
+(`{el:bean.name}`), or put the value in a bean attribute.
 
 **What is refused** in an `{el:...}` or `{rtel:...}` expression of these texts:
 
-- a method call, except on a value (a `String`, `Boolean`, `Character`, number, `Decimal`, `java.util.Date` or
-  subclass such as `DateOnly`, or a `java.time` type) and `size()`, `isEmpty()`, `contains()` and `containsKey()` on a
-  collection or map. So `{el:bean.name.toUpperCase()}` and `{el:bean.roles.size()}` work, but a call on `bean`, `user`,
-  `stash` or another bean does not;
+- a method call, except on a value (a `String`, `Boolean`, `Character`, `Integer`, `Long`, `Short`, `Byte`, `Double`,
+  `Float`, `BigInteger`, `BigDecimal`, `Decimal2`, `Decimal5` or `Decimal10`, a `java.util.Date` or subclass such as
+  `DateOnly`, or a type in `java.time` or its sub-packages) and `size()`, `isEmpty()`, `contains()` and
+  `containsKey()` on a collection or map. So `{el:bean.name.toUpperCase()}` and `{el:bean.roles.size()}` work, but a
+  call on `bean`, `user`, `stash`, another bean, an enumeration value or another `Number` (an `AtomicInteger`, say)
+  does not;
 - `getClass`, `getDeclaringClass`, `wait`, `notify`, `notifyAll` and any method whose name starts with `set`, on
-  anything;
-- a static method, static field or constructor, except the constructors and constants of `Decimal2`, `Decimal5` and
-  `Decimal10` and the constants of an enumeration;
+  anything; `repeat` on a `String`, and `pow` on a number;
+- a static method, however it is called (`Math.max(1, 2)`, and also through a value, such as `true.getBoolean('x')`),
+  a static field or a constructor, except the constructors and constants of `Decimal2`, `Decimal5` and `Decimal10` and
+  the constants of an enumeration;
+- a lambda expression: any `->` outside a quoted string (`'a->b'` is fine);
 - the property `class` (or `declaringClass`) of anything, and any property of a class, class loader or reflection
   type;
+- a property of `user` other than `id`, `name`, `contactId`, `contactName`, `customerName`, `dataGroupId`,
+  `homeModuleName`, `languageTag` and `attributes`;
 - assignment.
 
 Skyve's functions (`newDateOnly()`, `newDecimal2(...)` and the others), properties, operators, `bean`, `user`, `stash`
 and the enumerations stay. In a plain binding and in `{bean:...}`, `{disp:...}` and `{desc:...}`, a binding segment
 named `class` is refused. Prefixes that your application registers keep working as before.
 
+**What existing templates are likely to hit**, and the way out:
+
+- `list.get(0)` and `map.get('k')`: write `list[0]` and `map['k']`;
+- getters written as calls, such as `bean.getName()` or `user.getContactName()`: write `bean.name` and
+  `user.contactName`;
+- methods on an enumeration value, such as `bean.status.name()` or `toString()`: compare the value instead
+  (`bean.status == 'active'`), or use `{bean.status}` for its display text;
+- `BigDecimal.setScale(...)` (it starts with `set`), `repeat` and `pow`: compute the value in a bean attribute;
+- lambdas, such as `bean.items.stream().map(x -> x.name)`: compute the value in a bean attribute;
+- `user.passwordHash`, `user.sessionId` and the other properties of `user` outside the list above.
+
 A refusal names the expression and what it uses, for example `Expression bean.getClass().getName() is refused in text
 from data: it uses the method getClass`. Saving such a text fails validation with that message, and sending or
-running it fails with it. A communication's templates are checked when it is saved for refusals and syntax only, as
-the beans it is sent with are known only when it is sent. Values that users type into fields are still shown as they
-are, never evaluated.
+running it fails with it. A refusal is not logged as an error. A communication's templates are checked when it is
+saved for refusals and syntax only, as the beans it is sent with are known only when it is sent. Values that users
+type into fields are still shown as they are, never evaluated.
 
-**Finding the affected rows.** Run this before upgrading and fix what it finds (it also lists some harmless rows, such
-as a call on a `String`):
+This mode restricts Skyve expressions only. A stored report template is also FreeMarker, and FreeMarker's own
+`${...}` member access in it is not restricted by this change.
+
+**Finding the affected rows.** Run this before upgrading and check what it finds. It lists every row with an `{el:`
+or `{rtel:` expression or a `class` binding, so many of the rows it lists are harmless:
 
 ```sql
 select 'ADM_Communication' as tableName, bizId from ADM_Communication
 where concat_ws(' ', sendFrom, sendTo, ccTo, subject, body, calendarTitleExpression, calendarDescriptionExpression) like '%{%el:%'
-  and (concat_ws(' ', sendFrom, sendTo, ccTo, subject, body, calendarTitleExpression, calendarDescriptionExpression) like '%(%'
-    or concat_ws(' ', sendFrom, sendTo, ccTo, subject, body, calendarTitleExpression, calendarDescriptionExpression) like '%class%')
+   or concat_ws(' ', sendFrom, sendTo, ccTo, subject, body, calendarTitleExpression, calendarDescriptionExpression) like '%class%'
 union all
 select 'ADM_Configuration', bizId from ADM_Configuration
 where concat_ws(' ', passwordResetEmailSubject, passwordResetEmailBody) like '%{%el:%'
-  and (concat_ws(' ', passwordResetEmailSubject, passwordResetEmailBody) like '%(%'
-    or concat_ws(' ', passwordResetEmailSubject, passwordResetEmailBody) like '%class%')
+   or concat_ws(' ', passwordResetEmailSubject, passwordResetEmailBody) like '%class%'
 union all
 select 'ADM_ReportTemplate', bizId from ADM_ReportTemplate
-where template like '%{%el:%' and (template like '%(%' or template like '%class%')
+where template like '%{%el:%' or template like '%class%'
 union all
 select 'ADM_ImportExportColumn', bizId from ADM_ImportExportColumn
-where bindingExpression like '%{%el:%' and (bindingExpression like '%(%' or bindingExpression like '%class%')
+where bindingExpression like '%{%el:%' or bindingExpression like '%class%'
 union all
 select 'ADM_Tag', bizId from ADM_Tag
-where documentCondition like '%{%' or documentCondition like 'not%';
+where documentCondition like '%{%' or documentCondition like '%class%';
 ```
 
 `'%{%el:%'` matches both `{el:` and `{rtel:`. On SQL Server before 2017 replace `concat_ws(' ', a, b)` with
-`concat(a, ' ', b)`. A tag condition starting with `not` is listed for you to check: it is refused unless the document
-declares a condition of that very name.
+`concat(a, ' ', b)`.
 
 **New API.** Code that formats or evaluates text from data must say so at the call site:
 
@@ -1392,7 +1417,12 @@ declares a condition of that very name.
   documents it checks only the syntax and the refusals;
 - `ExpressionEvaluator.formatData(...)`, `evaluateData(...)` and `validateData(...)` instead of `format`, `evaluate`
   and `validate`;
-- `BindUtil.formatMessageData(...)` and `BindUtil.validateMessageExpressionsData(...)` underneath.
+- `BindUtil.formatMessageData(...)`, `BindUtil.validateMessageExpressionsData(...)` and
+  `BindUtil.evaluateConditionData(...)` underneath.
+
+Do not validate text that users save with the old `ExpressionEvaluator.validate` or `Binder.validateMessage`:
+validation evaluates the expression against placeholders, and in the metadata mode a static call in it runs, so
+validating such text runs it. Use the `validate...Data` methods.
 
 An `ExpressionEvaluator` subclass may override `formatDataWithoutPrefixOrSuffix`, `evaluateDataWithoutPrefixOrSuffix`
 and `validateDataWithoutPrefixOrSuffix`; by default they do what the metadata methods do. If your code formats text

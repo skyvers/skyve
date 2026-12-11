@@ -15,8 +15,10 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import java.lang.invoke.MethodHandles;
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.Month;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
@@ -24,6 +26,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.SortedMap;
 import java.util.TreeMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterEach;
@@ -68,7 +71,8 @@ class DataELResolverTest {
 		{"bean.level.declaringClass", "the property declaringClass"},
 		{"Integer(5)", "a constructor of java.lang.Integer"},
 		{"Integer.MAX_VALUE", "the static field MAX_VALUE of java.lang.Integer"},
-		{"(x -> x.getClass())(bean)", "the method getClass"},
+		{"(x -> x.getClass())(bean)", "a lambda expression"},
+		{"bean.text.transform(s -> s)", "a lambda expression"},
 		{"bean.text = 'x'", "an assignment to text"},
 		{"x = 1; x", "an assignment to x"},
 		{"stash.clear()", "the method clear on "},
@@ -79,7 +83,15 @@ class DataELResolverTest {
 		{"bean.text.wait()", "the method wait"},
 		{"bean.text.notifyAll()", "the method notifyAll"},
 		{"newDateOnly().setTime(0)", "the method setTime"},
-		{"Math.max(1, 2)", "the static method max of java.lang.Math"}
+		{"Math.max(1, 2)", "the static method max of java.lang.Math"},
+		{"true.getBoolean('x')", "the static method getBoolean of java.lang.Boolean"},
+		{"(1).getLong('x')", "the static method getLong of java.lang.Long"},
+		{"''.valueOf(1)", "the static method valueOf of java.lang.String"},
+		{"'%s'.format('%s', 1)", "the static method format of java.lang.String"},
+		{"'ab'.repeat(2)", "the method repeat on "},
+		{"newDecimal2(2).pow(3)", "the method pow on "},
+		{"user.passwordHash", "the property passwordHash of the user"},
+		{"user.sessionId", "the property sessionId of the user"}
 	};
 
 	/** A bean with text, a collection and an enumeration the expression can name as {@code Level}. */
@@ -101,6 +113,7 @@ class DataELResolverTest {
 		AbstractPersistence persistence = mock(AbstractPersistence.class);
 		User user = mock(User.class);
 		when(user.getName()).thenReturn("fred");
+		when(user.getContactName()).thenReturn("Fred Smith");
 		Customer customer = customer();
 		when(user.getCustomer()).thenReturn(customer);
 		SortedMap<String, Object> stash = new TreeMap<>();
@@ -114,6 +127,9 @@ class DataELResolverTest {
 		stash.put("loader", ClassLoader.getSystemClassLoader());
 		stash.put("method", Object.class.getMethods()[0]);
 		stash.put("lookup", MethodHandles.publicLookup());
+		stash.put("atomic", new AtomicInteger(1));
+		stash.put("big", BigDecimal.TEN);
+		stash.put("zone", ZoneOffset.UTC);
 		when(persistence.getUser()).thenReturn(user);
 		when(persistence.getStash()).thenReturn(stash);
 		ThreadLocalPersistenceTestUtil.setThreadLocalPersistence(persistence);
@@ -132,16 +148,22 @@ class DataELResolverTest {
 					() -> assertEquals(Character.valueOf('a'), evaluator.evaluateDataWithoutPrefixOrSuffix("stash['letter'].charValue()", bean)),
 					() -> assertEquals(Double.valueOf(5), evaluator.evaluateDataWithoutPrefixOrSuffix("stash['count'].doubleValue()", bean)),
 					() -> assertEquals(Long.valueOf(0), evaluator.evaluateDataWithoutPrefixOrSuffix("stash['date'].getTime()", bean)),
-					() -> assertEquals(Integer.valueOf(2026), evaluator.evaluateDataWithoutPrefixOrSuffix("stash['when'].getYear()", bean)));
+					() -> assertEquals(Integer.valueOf(2026), evaluator.evaluateDataWithoutPrefixOrSuffix("stash['when'].getYear()", bean)),
+					() -> assertEquals(Boolean.TRUE, evaluator.evaluateDataWithoutPrefixOrSuffix("stash['zone'].getRules().isFixedOffset()", bean)),
+					() -> assertEquals(BigDecimal.valueOf(20), evaluator.evaluateDataWithoutPrefixOrSuffix("stash['big'].add(stash['big'])", bean)));
 		assertAll(Stream.of(new String[][] {{"stash['type'].name", "the property name of java.lang.Class"},
 												{"stash['loader'].parent", "the property parent of "},
 												{"stash['method'].name", "the property name of java.lang.reflect.Method"},
 												{"stash['lookup'].lookupClass", "the property lookupClass of java.lang.invoke.MethodHandles$Lookup"},
-												{"Level.NONE", "the static field NONE of " + DataBean.Level.class.getName()}})
+												{"Level.NONE", "the static field NONE of " + DataBean.Level.class.getName()},
+												{"stash['atomic'].incrementAndGet()", "the method incrementAndGet on java.util.concurrent.atomic.AtomicInteger"},
+												{"stash['big'].pow(999999999)", "the method pow on java.math.BigDecimal"},
+												{"stash['big'].valueOf(1)", "the static method valueOf of java.math.BigDecimal"},
+												{"bean.level.name()", "the method name on " + DataBean.Level.class.getName()}})
 						.map(form -> (Executable) () -> {
 							String message = assertThrows(RefusedExpressionException.class,
 															() -> evaluator.evaluateDataWithoutPrefixOrSuffix(form[0], bean),
-															form[0]).getMessage();
+															form[0]).getReason();
 							assertTrue(message.contains(form[1]), message);
 						}));
 	}
@@ -157,7 +179,7 @@ class DataELResolverTest {
 					() -> assertEquals(String.class, resolver.getCommonPropertyType(context, "base")),
 					() -> assertEquals(RefusedExpressionException.message("x.y()", "the method y on nothing"),
 										assertThrows(RefusedExpressionException.class,
-														() -> resolver.invoke(context, null, "y", null, null)).getMessage()));
+														() -> resolver.invoke(context, null, "y", null, null)).getReason()));
 	}
 
 	@Test
@@ -169,7 +191,7 @@ class DataELResolverTest {
 			RefusedExpressionException e = assertThrows(RefusedExpressionException.class,
 															() -> evaluator.evaluateDataWithoutPrefixOrSuffix(expression, bean),
 															expression);
-			String message = e.getMessage();
+			String message = e.getReason();
 			assertTrue(message.startsWith("Expression " + expression + ' ' + REFUSED), message);
 			assertTrue(message.contains(form[1]), message);
 		}));
@@ -216,6 +238,44 @@ class DataELResolverTest {
 	}
 
 	@Test
+	void aLambdaIsRefusedBeforeItIsParsedButAnArrowInAStringIsNot() {
+		ELExpressionEvaluator evaluator = new ELExpressionEvaluator(true);
+		DataBean bean = new DataBean();
+		Customer customer = customer();
+		DocumentImpl document = document();
+		String loop = "(f -> f(f))(f -> f(f))";
+		String refusal = RefusedExpressionException.message(loop, "a lambda expression");
+		assertAll(() -> assertEquals(refusal, assertThrows(RefusedExpressionException.class, () -> evaluator.evaluateDataWithoutPrefixOrSuffix(loop, bean)).getReason()),
+					() -> assertEquals(refusal, evaluator.validateDataWithoutPrefixOrSuffix(loop, null, customer, null, document)),
+					() -> assertEquals(refusal, evaluator.validateDataWithoutPrefixOrSuffix(loop, null, customer, null, null)),
+					() -> assertEquals("a->b", evaluator.evaluateDataWithoutPrefixOrSuffix("'a->b'", bean)),
+					() -> assertEquals("x->\"y", evaluator.evaluateDataWithoutPrefixOrSuffix("\"x->\\\"y\"", bean)),
+					() -> assertNull(evaluator.validateDataWithoutPrefixOrSuffix("bean.text == 'a->b'", null, customer, null, document)),
+					() -> assertFalse(ELExpressionEvaluator.containsOutsideStringLiterals("'it\\'s->' + \"->\"", "->")),
+					() -> assertTrue(ELExpressionEvaluator.containsOutsideStringLiterals("'\\\\'->x", "->")),
+					() -> assertTrue(ELExpressionEvaluator.containsOutsideStringLiterals("\"'\" + x -> x", "->")),
+					() -> assertFalse(ELExpressionEvaluator.containsOutsideStringLiterals("bean.text", "->")));
+	}
+
+	/**
+	 * Completion evaluates the penultimate expression of the typed fragment as data, so a call after a statement
+	 * separator runs nothing and a refusal lists nothing.
+	 */
+	@Test
+	void completionEvaluatesThePenultimateExpressionAsData() {
+		ELExpressionEvaluator evaluator = new ELExpressionEvaluator(true);
+		Customer customer = customer();
+		Module module = mock(Module.class);
+		DocumentImpl document = document();
+		String property = "skyve.safeEl.completion";
+		List<String> refused = evaluator.completeWithoutPrefixOrSuffix("bean.text; System.setProperty('" + property + "', 'yes').", customer, module, document);
+		List<String> allowed = evaluator.completeWithoutPrefixOrSuffix("bean.text.", customer, module, document);
+		assertAll(() -> assertTrue(refused.isEmpty(), refused::toString),
+					() -> assertNull(System.getProperty(property)),
+					() -> assertTrue(allowed.contains("bean.text.length()"), allowed::toString));
+	}
+
+	@Test
 	void allowedFormsEvaluate() {
 		ELExpressionEvaluator evaluator = new ELExpressionEvaluator(true);
 		DataBean bean = new DataBean();
@@ -233,6 +293,7 @@ class DataELResolverTest {
 					() -> assertEquals(Integer.valueOf(2), evaluator.evaluateDataWithoutPrefixOrSuffix("bean.items.size()", bean)),
 					() -> assertEquals(Boolean.TRUE, evaluator.evaluateDataWithoutPrefixOrSuffix("bean.items.contains('a')", bean)),
 					() -> assertEquals("fred", evaluator.evaluateDataWithoutPrefixOrSuffix("user.name", bean)),
+					() -> assertEquals("Fred Smith", evaluator.evaluateDataWithoutPrefixOrSuffix("user.contactName", bean)),
 					() -> assertEquals("value", evaluator.evaluateDataWithoutPrefixOrSuffix("stash['key']", bean)),
 					() -> assertEquals(Boolean.TRUE, evaluator.evaluateDataWithoutPrefixOrSuffix("stash.containsKey('key') and not stash.isEmpty()", bean)));
 	}
@@ -253,6 +314,8 @@ class DataELResolverTest {
 								"bean.level == Level.HIGH",
 								"bean.items.size()",
 								"user.name",
+								"user.contactName",
+								"user.attributes['key']",
 								"stash['key']")
 							.map(expression -> (Executable) () -> assertNull(evaluator.validateDataWithoutPrefixOrSuffix(expression, null, customer, null, document), expression)));
 	}

@@ -49,6 +49,7 @@ import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 import jakarta.el.ELClass;
 import jakarta.el.ELContext;
+import jakarta.el.ELException;
 import jakarta.el.ELManager;
 import jakarta.el.ELProcessor;
 import jakarta.el.ELResolver;
@@ -200,6 +201,9 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 			return context.getImportHandler();
 		}
 	}
+
+	/** The EL operator of a lambda expression. */
+	private static final String LAMBDA_OPERATOR = "->";
 
 	// Regex expressions to find the start of an EL expression
 	private static final String[] COMMENCING_REGEX_TOKENS = new String[] {BEAN_VARIABLE + "\\s*\\.",
@@ -406,19 +410,23 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 		ELContext context = new DataContext(processor.getELManager().getELContext(), expression, true);
 		ValueExpression value;
 		try {
+			refuseLambda(expression);
 			value = ELManager.getExpressionFactory().createValueExpression(context, "${" + expression + '}', Object.class);
 		}
-		catch (Exception e) {
+		catch (RefusedExpressionException e) {
+			return e.getReason();
+		}
+		catch (ELException e) {
 			return expression + " is malformed: " + e.getMessage();
 		}
 		try {
 			value.getValue(context);
 		}
 		catch (RefusedExpressionException e) {
-			return e.getMessage();
+			return e.getReason();
 		}
-		catch (@SuppressWarnings("unused") Exception e) {
-			// Without types, any other failure is one that only evaluation against a real bean can decide
+		catch (@SuppressWarnings("unused") ELException e) {
+			// Without types, a property or method not found is one that only evaluation against a real bean can decide
 		}
 		return null;
 	}
@@ -468,6 +476,10 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 								" that is incompatible with required return type of " + returnType;
 					}
 				}
+			}
+			catch (RefusedExpressionException e) {
+				// expected for refused text from data, so not logged
+				result = e.getReason();
 			}
 			catch (Exception e) {
 				LOGGER.error(e.getMessage(), e);
@@ -523,9 +535,9 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 																lastDelimiterIndex + 1 :
 																lastDelimiterIndex);
 				try {
-					// Evaluate the penultimate expression
+					// Evaluate the penultimate expression, as data: the fragment is typed by a user
 					ELProcessor elp = newSkyveValidationProcessor(customer, document);
-					Object lastEvaluation = elp.eval(lastExpression);
+					Object lastEvaluation = evaluateData(elp, lastExpression, true);
 					if (lastEvaluation != null) { // valid penultimate expression
 						String baseExpression = null;
 						// We are continuing the expression with a dot operator
@@ -618,6 +630,9 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 							newExpression(input, result);
 						}
 					}
+				}
+				catch (@SuppressWarnings("unused") RefusedExpressionException e) {
+					// a refused penultimate expression has no completions
 				}
 				catch (Exception e) {
 				    LOGGER.warn("{} is malformed and caused exception {} :- {}", input, e.getClass(), e.getMessage());
@@ -1141,8 +1156,56 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 	 * @throws RefusedExpressionException when the expression uses a refused form
 	 */
 	private static @Nullable Object evaluateData(@Nonnull ELProcessor processor, @Nonnull String expression, boolean validation) {
+		refuseLambda(expression);
 		ELContext context = new DataContext(processor.getELManager().getELContext(), expression, validation);
 		return ELManager.getExpressionFactory().createValueExpression(context, "${" + expression + '}', Object.class).getValue(context);
+	}
+
+	/**
+	 * Refuses a lambda expression in text from data. A lambda is invoked without a resolver, so the data mode
+	 * cannot bound what it does: {@code (f -> f(f))(f -> f(f))} never ends.
+	 *
+	 * @param expression the EL expression without prefix or suffix
+	 * @throws RefusedExpressionException when the expression has {@code ->} outside its string literals
+	 */
+	private static void refuseLambda(@Nonnull String expression) {
+		if (containsOutsideStringLiterals(expression, LAMBDA_OPERATOR)) {
+			throw new RefusedExpressionException(expression, "a lambda expression");
+		}
+	}
+
+	/**
+	 * Determines whether an EL expression has a token outside its string literals, with a lexical scan:
+	 * a literal is quoted with {@code '} or {@code "}, and a backslash escapes the next character in it.
+	 * Text from data is refused when it has such a token, such as {@code ->} for a lambda.
+	 *
+	 * @param expression the EL expression without prefix or suffix
+	 * @param token the token to find, such as {@code "->"} or {@code ";"}
+	 * @return {@code true} when the token occurs outside every string literal
+	 */
+	public static boolean containsOutsideStringLiterals(@Nonnull String expression, @Nonnull String token) {
+		char quote = 0; // the quote of the literal being scanned, or 0 outside a literal
+		int i = 0;
+		int length = expression.length();
+		while (i < length) {
+			char c = expression.charAt(i);
+			if (quote != 0) {
+				if (c == '\\') {
+					i++; // the escaped character
+				}
+				else if (c == quote) {
+					quote = 0;
+				}
+			}
+			else if ((c == '\'') || (c == '"')) {
+				quote = c;
+			}
+			else if (expression.startsWith(token, i)) {
+				return true;
+			}
+			i++;
+		}
+		return false;
 	}
 
 	/**
