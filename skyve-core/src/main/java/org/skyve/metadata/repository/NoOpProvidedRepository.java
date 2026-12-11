@@ -10,6 +10,7 @@ import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.repository.behaviour.ActionMetaData;
 import org.skyve.impl.metadata.repository.behaviour.BizletMetaData;
 import org.skyve.impl.metadata.repository.router.Router;
+import org.skyve.impl.metadata.repository.task.TaskMetaData;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.job.UserJobSchedule;
 import org.skyve.metadata.controller.BizExportAction;
@@ -111,6 +112,29 @@ public class NoOpProvidedRepository extends ProvidedRepositoryFactory {
 	 */
 	@Override
 	public @Nullable ActionMetaData getMetaDataAction(@Nullable Customer customer, @Nonnull Document document, @Nonnull String actionName) {
+		return null;
+	}
+
+	/**
+	 * Returns no task names.
+	 * @param customer the customer
+	 * @param module the module
+	 * @return an empty list
+	 */
+	@Override
+	public @Nonnull List<String> getTaskNames(@Nullable Customer customer, @Nonnull Module module) {
+		return Collections.emptyList();
+	}
+
+	/**
+	 * Returns no task.
+	 * @param customer the customer
+	 * @param module the module
+	 * @param taskName the task's name
+	 * @return {@code null}
+	 */
+	@Override
+	public @Nullable TaskMetaData getTask(@Nullable Customer customer, @Nonnull Module module, @Nonnull String taskName) {
 		return null;
 	}
 

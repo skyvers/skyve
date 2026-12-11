@@ -12,6 +12,7 @@ import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.repository.behaviour.ActionMetaData;
 import org.skyve.impl.metadata.repository.behaviour.BizletMetaData;
 import org.skyve.impl.metadata.repository.router.Router;
+import org.skyve.impl.metadata.repository.task.TaskMetaData;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.job.UserJobSchedule;
@@ -233,6 +234,37 @@ public class SessionScopedDelegatingProvidedRepository extends ProvidedRepositor
 			result = delegate.getMetaDataAction(customer, document, actionName);
 		}
 		return result;
+	}
+
+	/**
+	 * Returns the session delegate's task names.
+	 * @param customer the customer
+	 * @param module the module
+	 * @return the task names, or an empty list with no session delegate
+	 */
+	@Override
+	public @Nonnull List<String> getTaskNames(@Nullable Customer customer, @Nonnull Module module) {
+		ProvidedRepository delegate = getSessionDelegate();
+		if (delegate != null) {
+			return delegate.getTaskNames(customer, module);
+		}
+		return Collections.emptyList();
+	}
+
+	/**
+	 * Returns the session delegate's task.
+	 * @param customer the customer
+	 * @param module the module
+	 * @param taskName the task's name
+	 * @return the task, or {@code null} with no session delegate or when it has none
+	 */
+	@Override
+	public @Nullable TaskMetaData getTask(@Nullable Customer customer, @Nonnull Module module, @Nonnull String taskName) {
+		ProvidedRepository delegate = getSessionDelegate();
+		if (delegate != null) {
+			return delegate.getTask(customer, module, taskName);
+		}
+		return null;
 	}
 
 	/**

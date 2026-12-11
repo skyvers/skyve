@@ -3,6 +3,7 @@ package org.skyve.metadata.repository;
 import java.io.File;
 import java.sql.Connection;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
@@ -11,6 +12,7 @@ import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.repository.behaviour.ActionMetaData;
 import org.skyve.impl.metadata.repository.behaviour.BizletMetaData;
 import org.skyve.impl.metadata.repository.router.Router;
+import org.skyve.impl.metadata.repository.task.TaskMetaData;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.job.UserJobSchedule;
 import org.skyve.metadata.MetaDataException;
@@ -206,6 +208,39 @@ public class DelegatingProvidedRepositoryChain extends ProvidedRepositoryFactory
 	public @Nullable ActionMetaData getMetaDataAction(@Nullable Customer customer, @Nonnull Document document, @Nonnull String actionName) {
 		for (ProvidedRepository delegate : delegates) {
 			ActionMetaData result = delegate.getMetaDataAction(customer, document, actionName);
+			if (result != null) {
+				return result;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Returns the task names of every delegate, each once, in the delegates' order.
+	 * @param customer the customer
+	 * @param module the module
+	 * @return the task names; never {@code null}
+	 */
+	@Override
+	public @Nonnull List<String> getTaskNames(@Nullable Customer customer, @Nonnull Module module) {
+		LinkedHashSet<String> result = new LinkedHashSet<>();
+		for (ProvidedRepository delegate : delegates) {
+			result.addAll(delegate.getTaskNames(customer, module));
+		}
+		return new ArrayList<>(result);
+	}
+
+	/**
+	 * Returns the task of the first delegate that has it.
+	 * @param customer the customer
+	 * @param module the module
+	 * @param taskName the task's name
+	 * @return the task, or {@code null} when no delegate has it
+	 */
+	@Override
+	public @Nullable TaskMetaData getTask(@Nullable Customer customer, @Nonnull Module module, @Nonnull String taskName) {
+		for (ProvidedRepository delegate : delegates) {
+			TaskMetaData result = delegate.getTask(customer, module, taskName);
 			if (result != null) {
 				return result;
 			}

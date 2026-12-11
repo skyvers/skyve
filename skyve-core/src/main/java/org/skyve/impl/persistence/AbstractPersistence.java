@@ -195,25 +195,34 @@ public abstract class AbstractPersistence implements Persistence {
 	private transient String auditConversationId;
 
 	/**
-	 * Sets the audit context: the action and conversation that each audit row written from now on records, until it is
-	 * set again. The agent service sets it around each operation it runs and clears it (both {@code null}) after; a
-	 * persistence that never sets it leaves both audit columns {@code null}.
+	 * The agent task run whose work is being saved, recorded in each audit row written while it is set.
+	 * Transient, so it is never serialised with a conversation.
+	 */
+	private transient String auditTaskRun;
+
+	/**
+	 * Sets the audit context: the action, conversation and agent task run that each audit row written from now on
+	 * records, until it is set again. The agent service sets it around each operation it runs and clears it (all
+	 * {@code null}) after; a persistence that never sets it leaves the three audit columns {@code null}.
 	 *
-	 * <p>Side effects: replaces both values on this persistence only. The context is not serialised with a conversation
-	 * and is not copied to another persistence.
+	 * <p>Side effects: replaces the three values on this persistence only. The context is not serialised with a
+	 * conversation and is not copied to another persistence.
 	 *
 	 * <p>Threading: thread-confined, like this persistence.
 	 *
 	 * @param actionName	The action's name (an action's class name, or {@code Save} or {@code Delete}), or {@code null}.
 	 * @param conversationId	The conversation's key, or {@code null}.
+	 * @param taskRun	The agent task run that made the call, which names the run and its outermost task, or
+	 * 					{@code null} for a call no task run made.
 	 */
-	public void setAuditContext(@Nullable String actionName, @Nullable String conversationId) {
+	public void setAuditContext(@Nullable String actionName, @Nullable String conversationId, @Nullable String taskRun) {
 		this.auditActionName = actionName;
 		this.auditConversationId = conversationId;
+		this.auditTaskRun = taskRun;
 	}
 
 	/**
-	 * Returns the action name of the audit context set by {@link #setAuditContext(String, String)}.
+	 * Returns the action name of the audit context set by {@link #setAuditContext(String, String, String)}.
 	 *
 	 * @return	The action name, or {@code null} when none is set.
 	 */
@@ -222,12 +231,21 @@ public abstract class AbstractPersistence implements Persistence {
 	}
 
 	/**
-	 * Returns the conversation id of the audit context set by {@link #setAuditContext(String, String)}.
+	 * Returns the conversation id of the audit context set by {@link #setAuditContext(String, String, String)}.
 	 *
 	 * @return	The conversation's key, or {@code null} when none is set.
 	 */
 	public @Nullable String getAuditConversationId() {
 		return auditConversationId;
+	}
+
+	/**
+	 * Returns the agent task run of the audit context set by {@link #setAuditContext(String, String, String)}.
+	 *
+	 * @return	The task run, or {@code null} when none is set.
+	 */
+	public @Nullable String getAuditTaskRun() {
+		return auditTaskRun;
 	}
 
 	@SuppressWarnings("resource")

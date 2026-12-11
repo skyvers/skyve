@@ -612,7 +612,7 @@ public class DefaultAgentService implements AgentService {
 			}
 		}
 		finally {
-			conversation.setAuditContext(null, null);
+			conversation.setAuditContext(null, null, null);
 			conversation.commit(true);
 		}
 	}

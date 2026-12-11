@@ -2831,7 +2831,7 @@ final class ConversationEngine {
 	 * @param actionName the action's class name, {@value #SAVE_ACTION} or {@value #DELETE_ACTION}, or {@code null} for none
 	 */
 	private void audit(@Nullable String actionName) {
-		persistence.setAuditContext(actionName, webContext.getKey());
+		persistence.setAuditContext(actionName, webContext.getKey(), null);
 	}
 
 	/**

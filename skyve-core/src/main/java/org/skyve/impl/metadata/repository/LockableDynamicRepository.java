@@ -1,5 +1,6 @@
 package org.skyve.impl.metadata.repository;
 
+import java.util.List;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReadWriteLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
@@ -9,6 +10,7 @@ import java.util.function.Function;
 import org.skyve.impl.metadata.repository.behaviour.ActionMetaData;
 import org.skyve.impl.metadata.repository.behaviour.BizletMetaData;
 import org.skyve.impl.metadata.repository.router.Router;
+import org.skyve.impl.metadata.repository.task.TaskMetaData;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.module.Module;
@@ -175,6 +177,43 @@ public class LockableDynamicRepository extends UnsynchronisedDynamicRepository {
 		read.lock();
 		try {
 			return super.getMetaDataAction(customer, document, actionName);
+		}
+		finally {
+			read.unlock();
+		}
+	}
+
+	/**
+	 * Returns a module's task names under a read lock.
+	 *
+	 * @param customer the customer whose additions to include, or {@code null}
+	 * @param module the module
+	 * @return the task names; never {@code null}
+	 */
+	@Override
+	public @Nonnull List<String> getTaskNames(@Nullable Customer customer, @Nonnull Module module) {
+		read.lock();
+		try {
+			return super.getTaskNames(customer, module);
+		}
+		finally {
+			read.unlock();
+		}
+	}
+
+	/**
+	 * Resolves a task under a read lock.
+	 *
+	 * @param customer the customer whose override to prefer, or {@code null}
+	 * @param module the task's module
+	 * @param taskName the task's name
+	 * @return the task, or {@code null} when there is none of that name
+	 */
+	@Override
+	public @Nullable TaskMetaData getTask(@Nullable Customer customer, @Nonnull Module module, @Nonnull String taskName) {
+		read.lock();
+		try {
+			return super.getTask(customer, module, taskName);
 		}
 		finally {
 			read.unlock();

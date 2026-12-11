@@ -31,9 +31,9 @@ import util.AbstractH2Test;
 
 /**
  * Tests that {@link RDBMSAuditInterceptor} records the persistence's audit context
- * ({@link AbstractPersistence#setAuditContext(String, String)}): an insert, an update and a delete made while it is set
- * record its action name and conversation id, and a save once it is cleared records neither; and that a save made
- * under {@code new SuperUser(user)}, as a bizlet that elevates does, keeps who acted for the user and the context.
+ * ({@link AbstractPersistence#setAuditContext(String, String, String)}): an insert, an update and a delete made while
+ * it is set record its action name and conversation id, and a save once it is cleared records neither; and that a save
+ * made under {@code new SuperUser(user)}, as a bizlet that elevates does, keeps who acted for the user and the context.
  * Also that the audit list ({@code admin.qAudits}) shows who acted.
  */
 @SuppressWarnings("java:S5960") // assertions are test-only
@@ -52,7 +52,7 @@ class AuditActionContextH2Test extends AbstractH2Test {
 
 	@AfterEach
 	void clearTheContextAndActAgain() {
-		persistence.setAuditContext(null, null);
+		persistence.setAuditContext(null, null, null);
 		persistence.setUser(user);
 		((UserImpl) user).setActedBy(null);
 	}
@@ -60,7 +60,7 @@ class AuditActionContextH2Test extends AbstractH2Test {
 	@Test
 	void anInsertUpdateAndDeleteWithTheContextSetRecordItAndASaveWithoutItRecordsNeither() throws Exception {
 		String conversationId = UUID.randomUUID().toString();
-		persistence.setAuditContext(ACTION_NAME, conversationId);
+		persistence.setAuditContext(ACTION_NAME, conversationId, null);
 		String actionName = persistence.getAuditActionName();
 		String conversation = persistence.getAuditConversationId();
 
@@ -71,7 +71,7 @@ class AuditActionContextH2Test extends AbstractH2Test {
 		persistence.delete(contact);
 		new RDBMSAuditInterceptor().afterDelete(document, contact);
 
-		persistence.setAuditContext(null, null);
+		persistence.setAuditContext(null, null, null);
 		String clearedActionName = persistence.getAuditActionName();
 		String clearedConversation = persistence.getAuditConversationId();
 		Contact other = save(new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.CONTACT));
@@ -95,7 +95,7 @@ class AuditActionContextH2Test extends AbstractH2Test {
 	void aSaveUnderANewSuperUserKeepsWhoActedAndTheContext() throws Exception {
 		((UserImpl) user).setActedBy(ACTED_BY);
 		String conversationId = UUID.randomUUID().toString();
-		persistence.setAuditContext(ACTION_NAME, conversationId);
+		persistence.setAuditContext(ACTION_NAME, conversationId, null);
 		persistence.setUser(new SuperUser(user));
 
 		Contact contact = save(new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.CONTACT));

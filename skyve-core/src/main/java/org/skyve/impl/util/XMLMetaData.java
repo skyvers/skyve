@@ -50,6 +50,7 @@ import org.skyve.impl.metadata.repository.customer.CustomerMetaData;
 import org.skyve.impl.metadata.repository.document.DocumentMetaData;
 import org.skyve.impl.metadata.repository.module.ModuleMetaData;
 import org.skyve.impl.metadata.repository.router.Router;
+import org.skyve.impl.metadata.repository.task.TaskMetaData;
 import org.skyve.impl.metadata.repository.view.ViewMetaData;
 import org.skyve.metadata.MetaDataException;
 import org.skyve.metadata.sail.language.Automation;
@@ -99,6 +100,8 @@ public class XMLMetaData {
 	public static final String VIEW_NAMESPACE = "http://www.skyve.org/xml/view";
 	public static final String BEHAVIOUR_NAMESPACE = "http://www.skyve.org/xml/behaviour";
 	public static final String SAIL_NAMESPACE = "http://www.skyve.org/xml/sail";
+	/** The namespace of an agent's task file, {@code task.xsd}. */
+	public static final String TASK_NAMESPACE = "http://www.skyve.org/xml/task";
 	public static final String CDATA_START_TAG = "<![CDATA[";
 	public static final String CDATA_END_TAG = "]]>";
 	private static final String XML_SUFFIX = ".xml";
@@ -130,6 +133,11 @@ public class XMLMetaData {
 	/** Knows both SAIL roots: a scenario, and an automation on its own. */
 	private static final JAXBContext SAIL_SCENARIO_CONTEXT;
 	private static final JAXBContext SAIL_SUITE_CONTEXT;
+
+	/** The context of an agent's task, {@code <task>}. */
+	private static final JAXBContext TASK_CONTEXT;
+	/** The schema of an agent's task, {@code task.xsd}. */
+	private static final Schema TASK_SCHEMA;
 
 	/**
 	 * The root element of a SAIL document; see {@link XMLMetaData#sailRootOfString(String)}.
@@ -171,6 +179,9 @@ public class XMLMetaData {
 			SAIL_SCENARIO_CONTEXT = JAXBContext.newInstance(Scenario.class, Automation.class);
 			SAIL_SUITE_CONTEXT = JAXBContext.newInstance(Suite.class);
 			SAIL_SCHEMA = getSchema(UtilImpl.getAbsoluteBasePath() + "schemas/sail.xsd");
+
+			TASK_CONTEXT = JAXBContext.newInstance(TaskMetaData.class);
+			TASK_SCHEMA = getSchema(UtilImpl.getAbsoluteBasePath() + "schemas/task.xsd");
 		}
 		catch (Exception e) {
 			throw new IllegalStateException("Could not initialize one of the metadata JAXB contexts", e);
@@ -720,6 +731,87 @@ public class XMLMetaData {
 		}
 	}
 
+	/**
+	 * Marshals an agent's task to XML, with the schema location of a task file under {@code modules/<module>/tasks/}
+	 * (or a customer's override of one).
+	 *
+	 * @param task	the task; never {@code null}
+	 * @param customerOverridden	{@code true} for a task file under
+	 * 								{@code customers/<customer>/modules/<module>/tasks/}
+	 * @return	the XML; never {@code null}
+	 * @throws MetaDataException	if the task cannot be marshalled
+	 */
+	public static @Nonnull String marshalTask(@Nonnull TaskMetaData task, boolean customerOverridden) {
+		try {
+			Marshaller marshaller = TASK_CONTEXT.createMarshaller();
+			marshaller.setProperty(Marshaller.JAXB_FORMATTED_OUTPUT, Boolean.FALSE);
+			StringBuilder location = new StringBuilder(64);
+			location.append(TASK_NAMESPACE).append(' ');
+			if (customerOverridden) {
+				location.append(CUSTOMER_OVERRIDDEN_PATH);
+			}
+			location.append("../../../schemas/task.xsd");
+			marshaller.setProperty(Marshaller.JAXB_SCHEMA_LOCATION, location.toString());
+			StringWriter sos = new StringWriter(1024);
+			marshaller.marshal(task, sos);
+
+			Document document = SecureDom4j.newSAXReader().read(new StringReader(sos.toString()));
+			Visitor visitor = new JAXBFixingVisitor(TASK_NAMESPACE);
+			document.accept(visitor);
+			return format(document);
+		}
+		catch (Exception e) {
+			throw new MetaDataException("Could not marshal " + task.getName() + " task", e);
+		}
+	}
+
+	/**
+	 * Unmarshals an agent's task file, validated against {@code task.xsd}, and stamps it with the file's last-modified
+	 * time.
+	 *
+	 * @param file	the file's path; never {@code null}
+	 * @return	the task; never {@code null}
+	 * @throws MetaDataException	if the file cannot be read, or is not valid against {@code task.xsd}
+	 */
+	public static @Nonnull TaskMetaData unmarshalTaskFile(@Nonnull String file) {
+		// NB Cannot use FileReader in here as it doesn't work with UTF-8 properly on linux.
+		File f = new File(file);
+		try (FileInputStream fis = new FileInputStream(f)) {
+			try (BufferedInputStream bis = new BufferedInputStream(fis)) {
+				try (InputStreamReader isr = new InputStreamReader(bis, StandardCharsets.UTF_8)) {
+					try (BufferedReader br = new BufferedReader(isr)) {
+						Unmarshaller unmarshaller = TASK_CONTEXT.createUnmarshaller();
+						unmarshaller.setSchema(TASK_SCHEMA);
+						TaskMetaData result = (TaskMetaData) unmarshaller.unmarshal(br);
+						result.setLastModifiedMillis(f.lastModified());
+						return result;
+					}
+				}
+			}
+		}
+		catch (Exception e) {
+			throw new MetaDataException("Could not unmarshal task at " + file, e);
+		}
+	}
+
+	/**
+	 * Unmarshals an agent's task from XML, such as a saved task's, validated against {@code task.xsd}.
+	 *
+	 * @param xml	the XML; never {@code null}
+	 * @return	the task; never {@code null}
+	 * @throws MetaDataException	if the XML is not valid against {@code task.xsd}
+	 */
+	public static @Nonnull TaskMetaData unmarshalTaskString(@Nonnull String xml) {
+		try (StringReader sr = new StringReader(xml)) {
+			Unmarshaller unmarshaller = TASK_CONTEXT.createUnmarshaller();
+			unmarshaller.setSchema(TASK_SCHEMA);
+			return (TaskMetaData) unmarshaller.unmarshal(sr);
+		}
+		catch (Exception e) {
+			throw new MetaDataException("Could not unmarshal task xml " + xml, e);
+		}
+	}
+
 	public static @Nonnull String marshalView(@Nonnull ViewMetaData view, boolean customerOverridden, boolean uxuiOverridden) {
 		try {
 			Marshaller marshaller = VIEW_CONTEXT.createMarshaller();
@@ -1174,6 +1266,23 @@ public class XMLMetaData {
 			Map.entry("router:criteria", List.of("webAction", "module", "document")),
 			Map.entry("router:route", List.of("outcome")),
 			Map.entry("router:uxui", List.of("name")),
+			Map.entry("task:action", List.of("name", "confirmed")),
+			Map.entry("task:add", List.of("binding", "variable")),
+			Map.entry("task:find", List.of("binding", "search", "module", "document", "query", "variable")),
+			Map.entry("task:forEach", List.of("input", "variable", "binding", "var", "max")),
+			Map.entry("task:get", List.of("binding", "variable")),
+			Map.entry("task:input", List.of("name", "module", "document", "attribute", "type", "required", "default", "group", "label", "help", "max")),
+			Map.entry("task:new", List.of("module", "document")),
+			Map.entry("task:open", List.of("module", "document", "bizId")),
+			Map.entry("task:output", List.of("name", "module", "document", "attribute", "type", "label", "help")),
+			Map.entry("task:remove", List.of("binding", "row")),
+			Map.entry("task:result", List.of("output", "variable")),
+			Map.entry("task:select", List.of("binding", "row")),
+			Map.entry("task:set", List.of("grid", "row", "binding", "expression")),
+			Map.entry("task:task", List.of("name", "effect", "confirm", "surface")),
+			Map.entry("task:where", List.of("column", "op", "expression")),
+			Map.entry("task:with", List.of("input", "expression")),
+			Map.entry("task:zoomIn", List.of("binding", "row")),
 			Map.entry("view:action", List.of("name", "className", "displayName", "escapeDisplayName", "clientValidation", "inActionPanel", "show", "toolTip", "escapeToolTip", "relativeIconFileName", "iconStyleClass", "confirm", "escapeConfirm", "disabled", "enabled", "invisible", "visible")),
 			Map.entry("view:actionReference", List.of("action")),
 			Map.entry("view:actions", List.of("widgetId")),
@@ -1522,6 +1631,14 @@ public class XMLMetaData {
 			if (uri.equals(BEHAVIOUR_NAMESPACE) && node.getName().equals("if")) {
 				removeEmptyChildElements(node, new String[] { "else" });
 			}
+			// a task's optional list wrappers marshal empty when their lists are, and confirm="none" is the default
+			if (uri.equals(TASK_NAMESPACE) && (node.getParent() == null)) {
+				removeEmptyChildElements(node, new String[] { "examples", "inputs", "outputs", "roles" });
+				Attribute confirm = node.attribute("confirm");
+				if ((confirm != null) && "none".equals(confirm.getValue())) {
+					node.remove(confirm);
+				}
+			}
 			if (uri.equals(CUSTOMER_NAMESPACE) && node.getName().equals("role")) {
 				removeEmptyChildElements(node, new String[] { ROLES_ELEMENT });
 			}
@@ -1643,7 +1760,8 @@ public class XMLMetaData {
 															Router.class,
 															Automation.class,
 															Scenario.class,
-															Suite.class);
+															Suite.class,
+															TaskMetaData.class);
 		jaxbContext.generateSchema(new SchemaOutputResolver() {
 			@Override
 			public @Nonnull Result createOutput(@SuppressWarnings("null") @Nonnull String namespaceUri,
@@ -1672,6 +1790,9 @@ public class XMLMetaData {
 				}
 				else if (namespaceUri.endsWith("/sail")) {
 					file = new File("sail.xsd");
+				}
+				else if (namespaceUri.endsWith("/task")) {
+					file = new File("task.xsd");
 				}
 				else {
 					throw new IllegalArgumentException(namespaceUri + " not catered for");

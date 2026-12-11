@@ -10,6 +10,7 @@ import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.repository.behaviour.ActionMetaData;
 import org.skyve.impl.metadata.repository.behaviour.BizletMetaData;
 import org.skyve.impl.metadata.repository.router.Router;
+import org.skyve.impl.metadata.repository.task.TaskMetaData;
 import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.job.UserJobSchedule;
@@ -144,6 +145,31 @@ public interface ProvidedRepository extends CachedRepository {
 	 * @return action metadata if found; otherwise {@code null}
 	 */
 	@Nullable ActionMetaData getMetaDataAction(@Nullable Customer customer, @Nonnull Document document, @Nonnull String actionName);
+
+	/**
+	 * Returns the names of a module's agent tasks: its task files ({@code modules/<module>/tasks/<Name>.xml}) and,
+	 * with a customer, the customer's additions ({@code customers/<customer>/modules/<module>/tasks/}). A customer's
+	 * override of a module's task is named once.
+	 *
+	 * @param customer the customer whose additions to include, or {@code null} for the module's own tasks
+	 * @param module the module
+	 * @return the task names, each once, in no defined order; never {@code null}, and empty for a module with none
+	 * @since 12.0
+	 */
+	@Nonnull List<String> getTaskNames(@Nullable Customer customer, @Nonnull Module module);
+
+	/**
+	 * Resolves an agent task of a module, the customer's override first.
+	 *
+	 * @param customer the customer whose override or addition to prefer, or {@code null} for the module's own task
+	 * @param module the task's module
+	 * @param taskName the task's name, which is its file's name
+	 * @return the task, or {@code null} when there is none of that name
+	 * @throws org.skyve.metadata.MetaDataException if the task's file cannot be read, is not valid against
+	 * 			{@code task.xsd}, or names a task other than its file
+	 * @since 12.0
+	 */
+	@Nullable TaskMetaData getTask(@Nullable Customer customer, @Nonnull Module module, @Nonnull String taskName);
 
 	/**
 	 * Resolve a customer-specific vtable entry.

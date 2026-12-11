@@ -1,0 +1,373 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<xs:schema version="1.0" targetNamespace="http://www.skyve.org/xml/task" xmlns:tns="http://www.skyve.org/xml/task" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:ns1="http://www.skyve.org/xml/common">
+
+  <xs:import namespace="http://www.skyve.org/xml/common" schemaLocation="common.xsd"/>
+
+  <xs:element name="action" type="tns:action"/>
+
+  <xs:element name="add" type="tns:add"/>
+
+  <xs:element name="call" type="tns:call"/>
+
+  <xs:element name="cancel" type="tns:cancel"/>
+
+  <xs:element name="delete" type="tns:delete"/>
+
+  <xs:element name="fail" type="tns:fail"/>
+
+  <xs:element name="find" type="tns:find"/>
+
+  <xs:element name="forEach" type="tns:forEach"/>
+
+  <xs:element name="get" type="tns:get"/>
+
+  <xs:element name="if" type="tns:if"/>
+
+  <xs:element name="new" type="tns:new"/>
+
+  <xs:element name="ok" type="tns:ok"/>
+
+  <xs:element name="open" type="tns:open"/>
+
+  <xs:element name="remove" type="tns:remove"/>
+
+  <xs:element name="save" type="tns:save"/>
+
+  <xs:element name="select" type="tns:select"/>
+
+  <xs:element name="set" type="tns:set"/>
+
+  <xs:element name="task" type="tns:task"/>
+
+  <xs:element name="zoomIn" type="tns:zoomIn"/>
+
+  <xs:element name="zoomOut" type="tns:zoomOut"/>
+
+  <xs:complexType name="task">
+    <xs:sequence>
+      <xs:element name="documentation" type="xs:string" form="qualified" minOccurs="0"/>
+      <xs:element name="description" type="xs:string" form="qualified"/>
+      <xs:element name="examples" form="qualified" minOccurs="0">
+        <xs:complexType>
+          <xs:sequence>
+            <xs:element name="example" type="xs:string" form="qualified" maxOccurs="unbounded"/>
+          </xs:sequence>
+        </xs:complexType>
+      </xs:element>
+      <xs:element name="inputs" form="qualified" minOccurs="0">
+        <xs:complexType>
+          <xs:sequence>
+            <xs:element name="input" type="tns:input" form="qualified" maxOccurs="unbounded"/>
+          </xs:sequence>
+        </xs:complexType>
+      </xs:element>
+      <xs:element name="outputs" form="qualified" minOccurs="0">
+        <xs:complexType>
+          <xs:sequence>
+            <xs:element name="output" type="tns:output" form="qualified" maxOccurs="unbounded"/>
+          </xs:sequence>
+        </xs:complexType>
+      </xs:element>
+      <xs:element name="roles" form="qualified" minOccurs="0">
+        <xs:complexType>
+          <xs:sequence>
+            <xs:element name="role" type="tns:role" form="qualified" maxOccurs="unbounded"/>
+          </xs:sequence>
+        </xs:complexType>
+      </xs:element>
+      <xs:element name="steps" type="tns:statements" form="qualified" minOccurs="0"/>
+      <xs:element name="java" type="tns:java" form="qualified" minOccurs="0"/>
+      <xs:element name="onFailure" type="tns:statements" form="qualified" minOccurs="0"/>
+      <xs:element name="properties" type="ns1:propertyMapType" form="qualified" minOccurs="0"/>
+    </xs:sequence>
+    <xs:attribute name="confirm" type="tns:confirm"/>
+    <xs:attribute name="effect" type="tns:effect" use="required"/>
+    <xs:attribute name="name" type="xs:string" use="required"/>
+    <xs:attribute name="surface" type="tns:surface"/>
+  </xs:complexType>
+
+  <xs:complexType name="input">
+    <xs:sequence>
+      <xs:element name="input" type="tns:input" form="qualified" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
+    <xs:attribute name="attribute" type="xs:string"/>
+    <xs:attribute name="default" type="xs:string"/>
+    <xs:attribute name="document" type="xs:string"/>
+    <xs:attribute name="group" type="xs:string"/>
+    <xs:attribute name="help" type="xs:string"/>
+    <xs:attribute name="label" type="xs:string"/>
+    <xs:attribute name="max" type="xs:int"/>
+    <xs:attribute name="module" type="xs:string"/>
+    <xs:attribute name="name" type="xs:string" use="required"/>
+    <xs:attribute name="required" type="xs:boolean"/>
+    <xs:attribute name="type" type="tns:inputType"/>
+  </xs:complexType>
+
+  <xs:complexType name="output">
+    <xs:sequence/>
+    <xs:attribute name="attribute" type="xs:string"/>
+    <xs:attribute name="document" type="xs:string"/>
+    <xs:attribute name="help" type="xs:string"/>
+    <xs:attribute name="label" type="xs:string"/>
+    <xs:attribute name="module" type="xs:string"/>
+    <xs:attribute name="name" type="xs:string" use="required"/>
+    <xs:attribute name="type" type="tns:inputType"/>
+  </xs:complexType>
+
+  <xs:complexType name="role">
+    <xs:sequence/>
+    <xs:attribute name="name" type="xs:string" use="required"/>
+  </xs:complexType>
+
+  <xs:complexType name="statements">
+    <xs:sequence>
+      <xs:choice minOccurs="0" maxOccurs="unbounded">
+        <xs:element ref="tns:new"/>
+        <xs:element ref="tns:open"/>
+        <xs:element ref="tns:zoomIn"/>
+        <xs:element ref="tns:zoomOut"/>
+        <xs:element ref="tns:ok"/>
+        <xs:element ref="tns:cancel"/>
+        <xs:element ref="tns:save"/>
+        <xs:element ref="tns:delete"/>
+        <xs:element ref="tns:add"/>
+        <xs:element ref="tns:remove"/>
+        <xs:element ref="tns:select"/>
+        <xs:element ref="tns:set"/>
+        <xs:element ref="tns:get"/>
+        <xs:element ref="tns:find"/>
+        <xs:element ref="tns:action"/>
+        <xs:element ref="tns:if"/>
+        <xs:element ref="tns:forEach"/>
+        <xs:element ref="tns:call"/>
+        <xs:element ref="tns:fail"/>
+      </xs:choice>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="new">
+    <xs:sequence/>
+    <xs:attribute name="document" type="xs:string" use="required"/>
+    <xs:attribute name="module" type="xs:string"/>
+  </xs:complexType>
+
+  <xs:complexType name="open">
+    <xs:sequence/>
+    <xs:attribute name="document" type="xs:string" use="required"/>
+    <xs:attribute name="module" type="xs:string"/>
+    <xs:attribute name="bizId" type="xs:string" use="required"/>
+  </xs:complexType>
+
+  <xs:complexType name="zoomIn">
+    <xs:sequence/>
+    <xs:attribute name="binding" type="xs:string" use="required"/>
+    <xs:attribute name="row" type="xs:string"/>
+  </xs:complexType>
+
+  <xs:complexType name="zoomOut">
+    <xs:sequence/>
+  </xs:complexType>
+
+  <xs:complexType name="ok">
+    <xs:sequence/>
+    <xs:attribute name="confirmed" type="xs:boolean"/>
+  </xs:complexType>
+
+  <xs:complexType name="cancel">
+    <xs:sequence/>
+  </xs:complexType>
+
+  <xs:complexType name="save">
+    <xs:sequence/>
+    <xs:attribute name="confirmed" type="xs:boolean"/>
+  </xs:complexType>
+
+  <xs:complexType name="delete">
+    <xs:sequence/>
+    <xs:attribute name="confirmed" type="xs:boolean"/>
+  </xs:complexType>
+
+  <xs:complexType name="add">
+    <xs:sequence/>
+    <xs:attribute name="binding" type="xs:string" use="required"/>
+    <xs:attribute name="variable" type="xs:string"/>
+  </xs:complexType>
+
+  <xs:complexType name="remove">
+    <xs:sequence/>
+    <xs:attribute name="binding" type="xs:string" use="required"/>
+    <xs:attribute name="row" type="xs:string"/>
+  </xs:complexType>
+
+  <xs:complexType name="select">
+    <xs:sequence/>
+    <xs:attribute name="binding" type="xs:string" use="required"/>
+    <xs:attribute name="row" type="xs:string"/>
+  </xs:complexType>
+
+  <xs:complexType name="set">
+    <xs:sequence/>
+    <xs:attribute name="binding" type="xs:string" use="required"/>
+    <xs:attribute name="expression" type="xs:string" use="required"/>
+    <xs:attribute name="grid" type="xs:string"/>
+    <xs:attribute name="row" type="xs:string"/>
+  </xs:complexType>
+
+  <xs:complexType name="get">
+    <xs:sequence/>
+    <xs:attribute name="binding" type="xs:string" use="required"/>
+    <xs:attribute name="variable" type="xs:string" use="required"/>
+  </xs:complexType>
+
+  <xs:complexType name="find">
+    <xs:sequence>
+      <xs:element name="where" type="tns:where" form="qualified" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
+    <xs:attribute name="binding" type="xs:string"/>
+    <xs:attribute name="document" type="xs:string"/>
+    <xs:attribute name="module" type="xs:string"/>
+    <xs:attribute name="query" type="xs:string"/>
+    <xs:attribute name="search" type="xs:string"/>
+    <xs:attribute name="variable" type="xs:string" use="required"/>
+  </xs:complexType>
+
+  <xs:complexType name="where">
+    <xs:sequence/>
+    <xs:attribute name="column" type="xs:string" use="required"/>
+    <xs:attribute name="expression" type="xs:string"/>
+    <xs:attribute name="op" type="tns:whereOperator" use="required"/>
+  </xs:complexType>
+
+  <xs:complexType name="action">
+    <xs:sequence/>
+    <xs:attribute name="name" type="xs:string" use="required"/>
+    <xs:attribute name="confirmed" type="xs:boolean"/>
+  </xs:complexType>
+
+  <xs:complexType name="if">
+    <xs:sequence>
+      <xs:element name="then" type="tns:statements" form="qualified"/>
+      <xs:element name="else" type="tns:statements" form="qualified" minOccurs="0"/>
+    </xs:sequence>
+    <xs:attribute name="condition" type="xs:string" use="required"/>
+  </xs:complexType>
+
+  <xs:complexType name="forEach">
+    <xs:sequence>
+      <xs:choice minOccurs="0" maxOccurs="unbounded">
+        <xs:element ref="tns:new"/>
+        <xs:element ref="tns:open"/>
+        <xs:element ref="tns:zoomIn"/>
+        <xs:element ref="tns:zoomOut"/>
+        <xs:element ref="tns:ok"/>
+        <xs:element ref="tns:cancel"/>
+        <xs:element ref="tns:save"/>
+        <xs:element ref="tns:delete"/>
+        <xs:element ref="tns:add"/>
+        <xs:element ref="tns:remove"/>
+        <xs:element ref="tns:select"/>
+        <xs:element ref="tns:set"/>
+        <xs:element ref="tns:get"/>
+        <xs:element ref="tns:find"/>
+        <xs:element ref="tns:action"/>
+        <xs:element ref="tns:if"/>
+        <xs:element ref="tns:forEach"/>
+        <xs:element ref="tns:call"/>
+        <xs:element ref="tns:fail"/>
+      </xs:choice>
+    </xs:sequence>
+    <xs:attribute name="binding" type="xs:string"/>
+    <xs:attribute name="input" type="xs:string"/>
+    <xs:attribute name="max" type="xs:int"/>
+    <xs:attribute name="var" type="xs:string"/>
+    <xs:attribute name="variable" type="xs:string"/>
+  </xs:complexType>
+
+  <xs:complexType name="call">
+    <xs:sequence>
+      <xs:element name="with" type="tns:with" form="qualified" minOccurs="0" maxOccurs="unbounded"/>
+      <xs:element name="result" type="tns:result" form="qualified" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
+    <xs:attribute name="task" type="xs:string" use="required"/>
+  </xs:complexType>
+
+  <xs:complexType name="with">
+    <xs:sequence/>
+    <xs:attribute name="expression" type="xs:string" use="required"/>
+    <xs:attribute name="input" type="xs:string" use="required"/>
+  </xs:complexType>
+
+  <xs:complexType name="result">
+    <xs:sequence/>
+    <xs:attribute name="output" type="xs:string" use="required"/>
+    <xs:attribute name="variable" type="xs:string" use="required"/>
+  </xs:complexType>
+
+  <xs:complexType name="fail">
+    <xs:sequence/>
+    <xs:attribute name="message" type="xs:string" use="required"/>
+  </xs:complexType>
+
+  <xs:complexType name="java">
+    <xs:sequence/>
+    <xs:attribute name="className" type="xs:string" use="required"/>
+  </xs:complexType>
+
+  <xs:simpleType name="inputType">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="text"/>
+      <xs:enumeration value="integer"/>
+      <xs:enumeration value="longInteger"/>
+      <xs:enumeration value="decimal2"/>
+      <xs:enumeration value="decimal5"/>
+      <xs:enumeration value="decimal10"/>
+      <xs:enumeration value="bool"/>
+      <xs:enumeration value="date"/>
+      <xs:enumeration value="time"/>
+      <xs:enumeration value="dateTime"/>
+      <xs:enumeration value="content"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="whereOperator">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="equals"/>
+      <xs:enumeration value="notEquals"/>
+      <xs:enumeration value="greaterThan"/>
+      <xs:enumeration value="greaterThanOrEqualTo"/>
+      <xs:enumeration value="lessThan"/>
+      <xs:enumeration value="lessThanOrEqualTo"/>
+      <xs:enumeration value="contains"/>
+      <xs:enumeration value="startsWith"/>
+      <xs:enumeration value="endsWith"/>
+      <xs:enumeration value="null"/>
+      <xs:enumeration value="notNull"/>
+      <xs:enumeration value="in"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="confirm">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="none"/>
+      <xs:enumeration value="preview"/>
+      <xs:enumeration value="human"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="effect">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="reads"/>
+      <xs:enumeration value="creates"/>
+      <xs:enumeration value="updates"/>
+      <xs:enumeration value="deletes"/>
+      <xs:enumeration value="external"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="surface">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="tool"/>
+    </xs:restriction>
+  </xs:simpleType>
+</xs:schema>
+

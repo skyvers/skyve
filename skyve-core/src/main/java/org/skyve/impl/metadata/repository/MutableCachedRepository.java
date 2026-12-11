@@ -19,6 +19,7 @@ import org.skyve.impl.metadata.repository.customer.CustomerMetaData;
 import org.skyve.impl.metadata.repository.document.DocumentMetaData;
 import org.skyve.impl.metadata.repository.module.ModuleMetaData;
 import org.skyve.impl.metadata.repository.router.Router;
+import org.skyve.impl.metadata.repository.task.TaskMetaData;
 import org.skyve.impl.metadata.repository.view.ViewMetaData;
 import org.skyve.impl.metadata.repository.view.access.ViewUserAccessesMetaData;
 import org.skyve.impl.metadata.user.ActionPrivilege;
@@ -923,6 +924,35 @@ public abstract class MutableCachedRepository extends ProvidedRepositoryFactory 
 			result = getMetaDataActionInternal(null, document, actionName);
 		}
 		return result;
+	}
+
+	/**
+	 * Returns the names of a module's tasks, with the customer's additions.
+	 *
+	 * <p>Stub until stream S1's part 2 (the task file path): answers no task.
+	 *
+	 * @param customer the customer whose additions to include, or {@code null} for the module's own tasks
+	 * @param module the module
+	 * @return the task names; never {@code null}
+	 */
+	@Override
+	public @Nonnull List<String> getTaskNames(@Nullable Customer customer, @Nonnull Module module) {
+		return List.of();
+	}
+
+	/**
+	 * Resolves a module's task, the customer's override first.
+	 *
+	 * <p>Stub until stream S1's part 2 (the task file path): answers no task.
+	 *
+	 * @param customer the customer whose override or addition to prefer, or {@code null} for the module's own task
+	 * @param module the task's module
+	 * @param taskName the task's name
+	 * @return the task, or {@code null} when there is none of that name
+	 */
+	@Override
+	public @Nullable TaskMetaData getTask(@Nullable Customer customer, @Nonnull Module module, @Nonnull String taskName) {
+		return null;
 	}
 
 	@SuppressWarnings({"java:S2789", "java:S3776"}) // Complexity OK
