@@ -240,8 +240,10 @@ Work through this list. Each item links to the detail.
     by a pre-release of Skyve 12 lacks its index.
 33. **A new table, `ADM_AgentToken`, and four nullable columns on `ADM_Audit`** (`actedBy`, `actionName`,
     `conversationId`, `taskRun`). With `ddlSync` on they are made at startup; on MySQL 5.7 adding the columns rebuilds
-    `ADM_Audit`, which needs about twice its disk space for a while. Otherwise create them before you start, with
-    the DDL in [The agent service](#the-agent-service): without the columns every audited save fails, not only an
+    `ADM_Audit`, which needs about twice its disk space for a while, and `ddlSync` adds each column with its own
+    statement, so it rebuilds the table once for each: on a large `ADM_Audit`, run the single MySQL statement there
+    before you start. Otherwise create them before you start, with the DDL in
+    [The agent service](#the-agent-service): without the columns every audited save fails, not only an
     agent's, and without the table no token can be issued or used. A database made by a development build of
     Skyve 12 has `ADM_AgentToken.scope` as `varchar(4)`, too short for the new write scope: widen it to `varchar(5)`
     with the DDL in the same section. Its tokens keep the read scope.
@@ -2090,14 +2092,15 @@ customer), so a project that keeps a copy of `module.xsd` needs the new one.
 that made the change (the run's id, then the key of its outermost task), so that a run's rows can be found together. An
 agent's change fills `actedBy` and `conversationId`, and `actionName` unless application code changed the data while
 opening a record or during a `set` whose change handlers run no action (only rerenders), which leaves it null; a bizlet
-that elevates with `new SuperUser(user)` keeps `actedBy`. `taskRun` is filled for every change a task run makes,
-whichever of the agent's conversations makes it, and is null for every other change. The audit list and the archived
-audit list show "Acted By"; the default audit view shows it under the user, and the desktop view, which has no user row,
-after the description; both views show the action, the conversation and the task run after it. Existing audit rows, and
-every change a user makes in a browser, leave them null; archived audit lines read back with nulls, and older backups
-restore into the new columns. A project that overrides `qAudits` keeps its own columns. With `ddlSync` on they are added
-at startup. Without it, add them before you start; without them every audited save fails. Check the type of
-`ADM_Audit.userName` in your database and use the same one (for example `nvarchar` on SQL Server):
+that elevates with `new SuperUser(user)` keeps `actedBy`. `taskRun` is filled on the rows written by an operation of an
+agent's call that a task run made (the operations that fill `conversationId`), whichever of the agent's conversations
+the call is on, and is null on every other row. The audit list and the archived audit list show "Acted By"; the default
+audit view shows it under the user, and the desktop view, which has no user row, after the description; both views show
+the action, the conversation and the task run after it. Existing audit rows, and every change a user makes in a browser,
+leave them null; archived audit lines read back with nulls, and older backups restore into the new columns. A project
+that overrides `qAudits` keeps its own columns. With `ddlSync` on they are added at startup. Without it, add them before
+you start; without them every audited save fails. Check the type of `ADM_Audit.userName` in your database and use the
+same one (for example `nvarchar` on SQL Server):
 
 ```sql
 alter table ADM_Audit add actedBy varchar(254);
@@ -2114,6 +2117,9 @@ disk space until it is done. There, add the four in one statement, so that it re
 alter table ADM_Audit add actedBy varchar(254), add actionName varchar(128), add conversationId varchar(36),
 	add taskRun varchar(254);
 ```
+
+With `ddlSync` on, Hibernate adds each column with its own `alter table`, so MySQL 5.7 rebuilds the table four times:
+on a large `ADM_Audit`, run the single statement above before you start.
 
 **The table.** `admin.AgentToken` is a new document with the table `ADM_AgentToken`. Generate the domain after
 assembling. With `ddlSync` on it is made at startup. Otherwise create it before you start, as the generated

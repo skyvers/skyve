@@ -155,7 +155,8 @@ class AgentConversationStoreH2Test extends AbstractSkyveTest {
 	 * Application code sees the call's audit context on the persistence: the action's name (or Save or Delete), the
 	 * conversation's key, or no action for a set, and the task run of the call's principal: a set, an action, and a
 	 * delete held for the person and then confirmed, each made with a principal of a task run, see it; a save between
-	 * them on the same conversation, made with a principal of none, sees none. The test's own persistence is untouched.
+	 * them on the same conversation, made with a principal of none, sees none, as the run is taken from each call's own
+	 * principal, never from an earlier call's. The test's own persistence is untouched.
 	 */
 	@Test
 	void applicationCodeSeesTheAuditContext() {
