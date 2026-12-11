@@ -8,7 +8,9 @@ import org.skyve.agent.TaskCatalogue;
 import org.skyve.agent.TaskEntry;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.repository.task.TaskEffect;
+import org.skyve.impl.metadata.repository.task.TaskInput;
 import org.skyve.impl.metadata.repository.task.TaskMetaData;
+import org.skyve.impl.metadata.repository.task.TaskOutput;
 import org.skyve.impl.metadata.repository.task.TaskRole;
 import org.skyve.impl.metadata.repository.task.TaskStore;
 import org.skyve.impl.metadata.task.TaskForEachStatement;
@@ -181,8 +183,10 @@ final class FileTaskCatalogue implements TaskCatalogue {
 	}
 
 	/**
-	 * Indicates whether a task is the user's to see: the user holds one of its roles, when it names any, and can open
-	 * the document of its first {@code <new>} or {@code <open>}, or, with neither, can reach its module.
+	 * Indicates whether a task is the user's to see: the user holds one of its roles, when it names any, can open the
+	 * document of every input and output bound to one (whose schema {@code describeTask} draws from its metadata), and
+	 * can open the document of its first {@code <new>} or {@code <open>}, or, with neither, can reach its module. A
+	 * bound document that does not exist is the validator's to report, so it hides nothing.
 	 *
 	 * @param user the user; never {@code null}
 	 * @param module the task's module; never {@code null}
@@ -194,6 +198,16 @@ final class FileTaskCatalogue implements TaskCatalogue {
 		List<TaskRole> roles = task.getRoles();
 		if ((! roles.isEmpty()) && roles.stream().noneMatch(role -> holds(user, moduleName, role.getName()))) {
 			return false;
+		}
+		for (TaskInput input : task.getInputs()) {
+			if (! canOpenBound(user, moduleName, input.getModule(), input.getDocument())) {
+				return false;
+			}
+		}
+		for (TaskOutput output : task.getOutputs()) {
+			if (! canOpenBound(user, moduleName, output.getModule(), output.getDocument())) {
+				return false;
+			}
 		}
 		TaskStatements steps = task.getSteps();
 		TaskStatement first = (steps == null) ? null : firstOpening(steps.getStatements());
@@ -213,6 +227,26 @@ final class FileTaskCatalogue implements TaskCatalogue {
 		}
 		Document document = document(user.getCustomer(), (documentModuleName == null) ? moduleName : documentModuleName, documentName);
 		return (document != null) && AgentDiscovery.canOpen(user, document);
+	}
+
+	/**
+	 * Indicates whether a user can open the document an input or output is bound to.
+	 *
+	 * @param user the user; never {@code null}
+	 * @param moduleName the task's module; never {@code null}
+	 * @param boundModuleName the bound document's module, or {@code null} for the task's
+	 * @param boundDocumentName the bound document, or {@code null} for a typed input or output
+	 * @return {@code true} for a typed one, a document that does not exist, or one the user can open
+	 */
+	private static boolean canOpenBound(@Nonnull User user,
+										@Nonnull String moduleName,
+										@Nullable String boundModuleName,
+										@Nullable String boundDocumentName) {
+		if (boundDocumentName == null) {
+			return true;
+		}
+		Document document = document(user.getCustomer(), (boundModuleName == null) ? moduleName : boundModuleName, boundDocumentName);
+		return (document == null) || AgentDiscovery.canOpen(user, document);
 	}
 
 	/**

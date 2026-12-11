@@ -296,6 +296,12 @@ public final class AgentToolNames {
 	public static final String CONFIRMS_KEY = "confirms";
 	/** The result field {@value}: what a task's steps meet that holds for the person. */
 	public static final String HOLDS_KEY = "holds";
+	/**
+	 * The result field {@value}: whether a task's steps were scanned for {@value #CONFIRMS_KEY} and
+	 * {@value #HOLDS_KEY}; {@code false} for a Java task, a task calling one, or a task that does not validate, whose
+	 * lists are then not what a run can meet.
+	 */
+	public static final String SCANNED_KEY = "scanned";
 	/** The result field {@value}: the problems of a task that does not validate. */
 	public static final String INVALID_KEY = "invalid";
 	/** The result field {@value}: a task run's id. */

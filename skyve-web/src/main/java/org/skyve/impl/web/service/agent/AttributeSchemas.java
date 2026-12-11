@@ -298,10 +298,10 @@ final class AttributeSchemas {
 	 * @param customer the customer; never {@code null}
 	 * @param moduleName the task's module; never {@code null}
 	 * @param inputs the inputs, in contract order; never {@code null}
-	 * @param lenient {@code true} for a task that does not validate, whose input that does not resolve gets an empty
-	 * 			schema (which allows anything), {@code false} to fail
+	 * @param lenient {@code true} for a task that does not validate, whose input that cannot be drawn (it does not
+	 * 			resolve, or is of a type no input takes) gets an empty schema (which allows anything), {@code false} to fail
 	 * @return a new schema; never {@code null}
-	 * @throws IllegalStateException if an input does not resolve and {@code lenient} is {@code false}
+	 * @throws IllegalStateException if an input cannot be drawn and {@code lenient} is {@code false}
 	 */
 	static @Nonnull Map<String, Object> inputs(@Nonnull Customer customer,
 												@Nonnull String moduleName,
@@ -329,20 +329,18 @@ final class AttributeSchemas {
 		List<String> required = new ArrayList<>();
 		for (TaskInput input : inputs) {
 			String name = input.getName();
-			Shape shape;
 			try {
-				shape = shape(customer, moduleName, defaultDocument, input);
+				Shape shape = shape(customer, moduleName, defaultDocument, input);
+				properties.put(name, input(customer, input, shape, lenient));
+				if (isRequired(input, shape)) {
+					required.add(name);
+				}
 			}
 			catch (RuntimeException e) {
 				if (! lenient) {
 					throw e;
 				}
 				properties.put(name, new LinkedHashMap<>());
-				continue;
-			}
-			properties.put(name, input(customer, input, shape, lenient));
-			if (isRequired(input, shape)) {
-				required.add(name);
 			}
 		}
 		return object(properties, required);
@@ -406,7 +404,8 @@ final class AttributeSchemas {
 	 * @param outputs the outputs, in contract order; never {@code null}
 	 * @param lenient as {@link #inputs(Customer, String, List, boolean)}
 	 * @return a new schema; never {@code null}
-	 * @throws IllegalStateException if an output does not resolve and {@code lenient} is {@code false}
+	 * @throws IllegalStateException if an output cannot be drawn (it does not resolve, or is of a type no output takes)
+	 * 			and {@code lenient} is {@code false}
 	 */
 	static @Nonnull Map<String, Object> outputs(@Nonnull Customer customer,
 												@Nonnull String moduleName,
@@ -415,22 +414,20 @@ final class AttributeSchemas {
 		Map<String, Object> properties = new LinkedHashMap<>();
 		for (TaskOutput output : outputs) {
 			String name = output.getName();
-			Shape shape;
 			try {
-				shape = shape(customer, moduleName, output);
+				Shape shape = shape(customer, moduleName, output);
+				Map<String, Object> property = value(customer, shape, true);
+				property.put("title", title(output.getLabel(), shape, name));
+				putDescription(property, (output.getHelp() == null) ? description(shape) : output.getHelp());
+				property.put(AgentToolNames.X_SKYVE_KEY, skyve(customer, shape));
+				properties.put(name, property);
 			}
 			catch (RuntimeException e) {
 				if (! lenient) {
 					throw e;
 				}
 				properties.put(name, new LinkedHashMap<>());
-				continue;
 			}
-			Map<String, Object> property = value(customer, shape, true);
-			property.put("title", title(output.getLabel(), shape, name));
-			putDescription(property, (output.getHelp() == null) ? description(shape) : output.getHelp());
-			property.put(AgentToolNames.X_SKYVE_KEY, skyve(customer, shape));
-			properties.put(name, property);
 		}
 		return object(properties, List.of());
 	}

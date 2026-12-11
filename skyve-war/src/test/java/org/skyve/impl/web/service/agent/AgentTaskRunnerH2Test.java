@@ -41,7 +41,6 @@ import org.skyve.EXT;
 import org.skyve.domain.Bean;
 import org.skyve.domain.types.Decimal2;
 import org.skyve.impl.agent.AgentServiceStaticSingleton;
-import org.skyve.impl.agent.TaskRunnerStaticSingleton;
 import org.skyve.impl.content.AbstractContentManager;
 import org.skyve.impl.content.FileSystemContentManager;
 import org.skyve.impl.dialog.DialogsStaticSingleton;
@@ -112,8 +111,8 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 
 	/**
 	 * Lets the customer's users use agents, switches access control off (no menu item of the agent's user reaches
-	 * every fixture), installs the task runner and a repository that answers the test's tasks, and makes a client for
-	 * an agent of a user with the kitchen sink's role.
+	 * every fixture), installs a repository that answers the test's tasks (the H2 base installs the task runner), and
+	 * makes a client for an agent of a user with the kitchen sink's role.
 	 */
 	@BeforeEach
 	void agentSession() {
@@ -126,7 +125,6 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 									UtilImpl.AGENT_TASK_MAX_OPEN_CONVERSATIONS,
 									UtilImpl.AGENT_TASK_STEPS_PER_MINUTE};
 		addedAgentRole = AgentConversationClient.allowAgents(c);
-		TaskRunnerStaticSingleton.set(new DefaultTaskRunner());
 		repository = TaskFixtures.stubTasks(tasks);
 		client = new AgentConversationClient(u, agentUser(AGENT_USER, DEV));
 	}
@@ -208,7 +206,7 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 	 */
 	@Test
 	void aDisabledFieldFailsTheRun() {
-		assertStepRefused("<set binding=\"amountTax\" expression=\"1.00\" />", Map.of(), "disabled");
+		assertStepRefused("<set binding=\"amountTax\" expression=\"{el:Decimal2(1)}\" />", Map.of(), "disabled");
 	}
 
 	/**
@@ -236,7 +234,10 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 	 */
 	@Test
 	void aDocumentTheCallerCannotOpenFailsTheRun() {
-		assertStepRefused("<new module=\"admin\" document=\"Contact\" />", Map.of(), AgentRefusal.SECURITY);
+		assertStepRefused("<new module=\"admin\" document=\"Contact\" />",
+							"<set binding=\"name\" expression=\"later\" /><ok />",
+							Map.of(),
+							AgentRefusal.SECURITY);
 	}
 
 	/**
@@ -277,6 +278,14 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 	 * code, no later step ran, {@code onFailure} ran with the code, and no conversation of the run is left open.
 	 */
 	private void assertStepRefused(String refusedSteps, Map<String, Object> inputs, String innerCode) {
+		assertStepRefused(refusedSteps, LATER_STEPS, inputs, innerCode);
+	}
+
+	/**
+	 * As {@link #assertStepRefused(String, Map, String)}, with the steps after the refused one, for a refused step
+	 * that leaves another document current.
+	 */
+	private void assertStepRefused(String refusedSteps, String laterSteps, Map<String, Object> inputs, String innerCode) {
 		StringBuilder declared = new StringBuilder("<description>Takes a step that is refused.</description>");
 		if (! inputs.isEmpty()) {
 			declared.append("<inputs>");
@@ -285,8 +294,8 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 			}
 			declared.append("</inputs>");
 		}
-		tasks.put("Refused", task("Refused", "creates", null,
-									declared + "<steps><new document=\"AgentFixture\" />" + refusedSteps + LATER_STEPS + "</steps>" + RECORD_FAILURE));
+		tasks.put("Refused", task("Refused", "updates", null,
+									declared + "<steps><new document=\"AgentFixture\" />" + refusedSteps + laterSteps + "</steps>" + RECORD_FAILURE));
 
 		Map<String, Object> detail = assertRefused(run("Refused", inputs), TASK_FAILED);
 		Map<String, Object> cause = map(detail, CAUSE);
@@ -301,9 +310,10 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 	}
 
 	/**
-	 * A hold met inside a run (a delete, which needs the person), by a task's {@code delete} statement or by a Java
-	 * task, fails the run {@code taskFailed} with the hold inside and no confirmation attached, so no transport asks a
-	 * person; the claim is not deleted.
+	 * A hold met inside a run (a delete, which needs the person) by a Java task fails the run {@code taskFailed} with
+	 * the hold inside and no confirmation attached, so no transport asks a person; a task's {@code delete} statement
+	 * needs {@code confirm="human"}, which a run refuses {@code unsupported} before any step in 3a. The claim is not
+	 * deleted.
 	 */
 	@Test
 	void aHoldInsideARunFailsWithNothingAttached() {
@@ -311,7 +321,7 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 		tasks.put("Deleting", task("Deleting", "reads", null,
 									"<description>Deletes a claim.</description><inputs><input name=\"claim\" type=\"text\" /></inputs>" +
 										"<java className=\"" + DeletingTask.class.getName() + "\" />"));
-		tasks.put("DeleteStep", task("DeleteStep", "deletes", null, """
+		tasks.put("DeleteStep", task("DeleteStep", "deletes", "human", """
 				<description>Deletes a claim by its statement.</description>
 				<inputs><input name="claim" type="text" /></inputs>
 				<steps>
@@ -323,15 +333,12 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 		AgentAnswer answer = run("Deleting", Map.of("claim", bizId));
 		Map<String, Object> cause = map(assertRefused(answer, TASK_FAILED), CAUSE);
 		AgentAnswer stepAnswer = run("DeleteStep", Map.of("claim", bizId));
-		Map<String, Object> stepDetail = assertRefused(stepAnswer, TASK_FAILED);
-		Map<String, Object> stepCause = map(stepDetail, CAUSE);
 
 		assertAll(() -> assertEquals(AgentAnswer.HUMAN_CONFIRMATION_REQUIRED, cause.get(CODE), cause.toString()),
 					() -> assertNull(answer.confirmation(), "no confirmation attached"),
 					() -> assertNull(answer.question()),
-					() -> assertEquals(AgentAnswer.HUMAN_CONFIRMATION_REQUIRED, stepCause.get(CODE), stepDetail.toString()),
-					() -> assertEquals("delete", stepDetail.get(DefaultTaskRunner.STATEMENT_KEY), stepDetail.toString()),
-					() -> assertNull(stepAnswer.confirmation(), "no confirmation attached to the statement's hold"),
+					() -> assertRefused(stepAnswer, AgentRefusal.UNSUPPORTED),
+					() -> assertNull(stepAnswer.confirmation(), "nothing attached to the statement's task"),
 					() -> assertNotNull(AgentFixtures.retrieve(u, bizId), "the claim is not deleted"));
 	}
 
@@ -560,9 +567,8 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 	}
 
 	/**
-	 * A content input is set through {@code attach}, and a content output answers the file as {@code get} reads it:
-	 * the file read back from the upload fixture, and the input given as an output, each by its name, content type and
-	 * size, never its bytes.
+	 * A content input is set through {@code attach}, and a content output answers the file as {@code get} reads it from
+	 * the upload fixture: its name, content type and size, never its bytes.
 	 */
 	@Test
 	void aContentInputIsAttached() {
@@ -574,10 +580,7 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 			tasks.put("Upload", task("Upload", "creates", null, """
 					<description>Attaches a file to an upload and reads it back.</description>
 					<inputs><input name="receipt" type="content" /></inputs>
-					<outputs>
-						<output name="attached" type="content" />
-						<output name="receipt" type="content" />
-					</outputs>
+					<outputs><output name="attached" type="content" /></outputs>
 					<steps>
 						<new document="UploadFixture" />
 						<set binding="contentLinkNone" expression="{el:receipt}" />
@@ -592,8 +595,7 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 			Map<String, Object> outputs = outputs(done(run("Upload", Map.of("receipt", receipt))));
 
 			Map<String, Object> file = Map.of("fileName", "receipt.txt", "contentType", "text/plain", "size", Long.valueOf(9));
-			assertAll(() -> assertEquals(file, outputs.get("attached"), "the stored file"),
-						() -> assertEquals(file, outputs.get("receipt"), "the input, without its bytes"));
+			assertEquals(file, outputs.get("attached"), "the stored file, without its bytes");
 		}
 		finally {
 			AbstractContentManager.IMPLEMENTATION_CLASS = originalContentManager;
@@ -735,18 +737,18 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 	}
 
 	/**
-	 * An expression that cannot be evaluated (a variable no task defines) is {@code taskExpression}, and so is a
-	 * condition that is not true or false and a value that cannot be given for its field (a decimal with more places
-	 * than the field keeps); {@code onFailure} runs after one.
+	 * An expression the validator types but the run cannot evaluate (a field the view hides) is
+	 * {@code taskExpression}, and so is a condition that is neither true nor false at run (a flag not yet set) and a
+	 * value that cannot be given for its field (a decimal with more places than the field keeps); {@code onFailure}
+	 * runs after one.
 	 */
 	@Test
 	void aFailedExpressionAnswersTaskExpression() {
 		tasks.put("Expression", task("Expression", "creates", null, """
 				<description>Evaluates an expression.</description>
-				<inputs><input name="text" type="text" /><input name="number" type="longInteger" /></inputs>
 				<steps>
 					<new document="AgentFixture" />
-					<if condition="{el:text}"><then><ok /></then></if>
+					<if condition="{el:bean.flagged}"><then><set binding="reference" expression="flagged" /></then></if>
 				</steps>
 				""" + RECORD_FAILURE));
 		tasks.put("Scaled", task("Scaled", "creates", null, """
@@ -761,11 +763,11 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 				<description>Evaluates what the expressions cannot.</description>
 				<steps>
 					<new document="AgentFixture" />
-					<set binding="reference" expression="{el:nothing}" />
+					<set binding="reference" expression="{el:bean.internalCode}" />
 				</steps>
 				"""));
 
-		Map<String, Object> condition = assertRefused(run("Expression", Map.of("text", "yes", "number", Long.valueOf(1))), DefaultTaskRunner.TASK_EXPRESSION);
+		Map<String, Object> condition = assertRefused(run("Expression", Map.of()), DefaultTaskRunner.TASK_EXPRESSION);
 
 		Map<String, Object> scaled = assertRefused(run("Scaled", Map.of("number", new BigDecimal("1.23456"))), DefaultTaskRunner.TASK_EXPRESSION);
 		Map<String, Object> unevaluated = assertRefused(run("Unevaluated", Map.of()), DefaultTaskRunner.TASK_EXPRESSION);
@@ -799,19 +801,37 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 	}
 
 	/**
-	 * A {@code call} of a task that does not exist, or one confirmed other than none, fails the call step.
+	 * A {@code call} of a task that does not exist makes the caller invalid ({@code taskInvalid}, problem {@code call});
+	 * one the caller may not see at run (a role they do not hold), one that does not validate, and one confirmed other
+	 * than none fail the call step, {@code notFound}, {@code taskInvalid} and {@code unsupported}.
 	 */
 	@Test
-	void aCallOfAnUnknownOrConfirmedTaskFails() {
+	void aCallOfAnUnknownHiddenInvalidOrConfirmedTaskFails() {
 		tasks.put("CallsNothing", task("CallsNothing", "reads", null, "<description>Calls nothing.</description><steps><call task=\"Nothing\" /></steps>"));
+		tasks.put("Hidden", task("Hidden", "reads", null, """
+				<description>Needs a role the caller does not hold.</description>
+				<roles><role name="admin.SecurityAdministrator" /></roles>
+				<steps><new document="AgentFixture" /><cancel /></steps>
+				"""));
+		tasks.put("CallsHidden", task("CallsHidden", "reads", null, "<description>Calls a hidden task.</description><steps><call task=\"Hidden\" /></steps>"));
+		tasks.put("Broken", task("Broken", "reads", null, """
+				<description>Sets what the claim does not have.</description>
+				<steps><new document="AgentFixture" /><set binding="noSuchBinding" expression="x" /><cancel /></steps>
+				"""));
+		tasks.put("CallsBroken", task("CallsBroken", "reads", null, "<description>Calls a broken task.</description><steps><call task=\"Broken\" /></steps>"));
 		tasks.put("Previewed", task("Previewed", "reads", "preview", "<description>Previewed.</description><steps><new document=\"AgentFixture\" /></steps>"));
 		tasks.put("CallsPreviewed", task("CallsPreviewed", "reads", null,
 										"<description>Calls a previewed task.</description><steps><call task=\"kitchensink.Previewed\" /></steps>"));
 
-		Map<String, Object> nothing = assertRefused(run("CallsNothing", Map.of()), TASK_FAILED);
+		Map<String, Object> nothing = assertRefused(run("CallsNothing", Map.of()), DefaultTaskRunner.TASK_INVALID);
+		Map<String, Object> hidden = assertRefused(run("CallsHidden", Map.of()), TASK_FAILED);
+		Map<String, Object> broken = assertRefused(run("CallsBroken", Map.of()), TASK_FAILED);
 		Map<String, Object> previewed = assertRefused(run("CallsPreviewed", Map.of()), TASK_FAILED);
 
-		assertAll(() -> assertEquals(AgentRefusal.NOT_FOUND, map(nothing, CAUSE).get(CODE)),
+		assertAll(() -> assertEquals("call", problems(nothing).get(0).get(CODE), nothing.toString()),
+					() -> assertEquals(AgentRefusal.NOT_FOUND, map(hidden, CAUSE).get(CODE), hidden.toString()),
+					() -> assertEquals(DefaultTaskRunner.TASK_INVALID, map(broken, CAUSE).get(CODE), broken.toString()),
+					() -> assertEquals("binding", problems(map(map(broken, CAUSE), DefaultTaskRunner.DETAIL_KEY)).get(0).get(CODE), broken.toString()),
 					() -> assertEquals(AgentRefusal.UNSUPPORTED, map(previewed, CAUSE).get(CODE)),
 					() -> assertEquals("steps[0]", previewed.get(STEP)),
 					() -> assertEquals("call", previewed.get(DefaultTaskRunner.STATEMENT_KEY)));
@@ -975,6 +995,13 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 	@SuppressWarnings("unchecked")
 	private static Map<String, Object> map(Map<String, Object> map, String key) {
 		return (Map<String, Object>) Objects.requireNonNull(map.get(key), () -> key + " in " + map);
+	}
+
+	/**
+	 * Returns the problems of a {@code taskInvalid} refusal's detail.
+	 */
+	private static List<Map<String, Object>> problems(Map<String, Object> detail) {
+		return list(detail, DefaultTaskRunner.PROBLEMS_KEY);
 	}
 
 	/**

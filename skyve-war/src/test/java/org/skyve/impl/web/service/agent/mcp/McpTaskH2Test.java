@@ -23,14 +23,12 @@ import org.junit.jupiter.api.Test;
 import org.skyve.CORE;
 import org.skyve.domain.types.Decimal5;
 import org.skyve.impl.agent.AgentTokens;
-import org.skyve.impl.agent.TaskRunnerStaticSingleton;
 import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.repository.task.TaskMetaData;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.web.service.agent.AgentSchemas;
-import org.skyve.impl.web.service.agent.DefaultTaskRunner;
 import org.skyve.impl.web.service.agent.TaskFixtures;
 import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.metadata.user.User;
@@ -69,9 +67,8 @@ class McpTaskH2Test extends AbstractH2TestTruncate {
 
 	/**
 	 * Lets the customer's users use agents, switches access control off as the agent's user has no menu item that
-	 * reaches the claim's view, installs the task runner and a repository that holds Make Claim, adds the Fares
-	 * category, and makes a client with a {@code write} token and one with a {@code read} token of a user with the
-	 * kitchen sink's role.
+	 * reaches the claim's view, installs a repository that holds Make Claim, adds the Fares category, and makes a
+	 * client with a {@code write} token and one with a {@code read} token of a user with the kitchen sink's role.
 	 */
 	@BeforeEach
 	void tokens() throws Exception {
@@ -81,7 +78,6 @@ class McpTaskH2Test extends AbstractH2TestTruncate {
 		UtilImpl.SERVER_URL = McpClient.SERVER_URL;
 		accessControl = UtilImpl.ACCESS_CONTROL;
 		UtilImpl.ACCESS_CONTROL = false;
-		TaskRunnerStaticSingleton.set(new DefaultTaskRunner());
 		Map<String, TaskMetaData> tasks = new HashMap<>();
 		tasks.put(MAKE_CLAIM, TaskFixtures.file(MAKE_CLAIM));
 		repository = TaskFixtures.stubTasks(tasks);

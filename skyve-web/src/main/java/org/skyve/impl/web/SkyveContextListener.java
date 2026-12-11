@@ -52,6 +52,7 @@ import org.skyve.impl.metadata.controller.CustomisationsStaticSingleton;
 import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.repository.DefaultRepository;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
+import org.skyve.impl.metadata.repository.task.TaskValidator;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.persistence.RDBMSDynamicPersistence;
 import org.skyve.impl.persistence.hibernate.HibernateContentPersistence;
@@ -139,6 +140,8 @@ public class SkyveContextListener implements ServletContextListener {
 	private static final String AGENT_KEY = "agent";
 	/** The optional section of the agent task runner's budget, in the {@value #AGENT_KEY} section. */
 	private static final String AGENT_TASK_KEY = "task";
+	/** The tool call timeout of the common MCP clients, in seconds, which agent.task.maxSeconds should be below. */
+	private static final int MCP_TOOL_CALL_TIMEOUT_SECONDS = 60;
 	private static final String BOOTSTRAP_KEY = "bootstrap";
 	private static final String API_KEY = "api";
 	private static final String DOES_NOT_EXIST = " does not exist.";
@@ -1010,40 +1013,60 @@ public class SkyveContextListener implements ServletContextListener {
 	 * Reads the optional {@code agent.task} section, the agent task runner's budget, because one counted request to
 	 * run a task can make many engine calls: {@code maxSteps} (engine calls in a run), {@code maxIterations} (of one
 	 * forEach), {@code maxSeconds} (of a run), {@code maxDepth} (of nested calls), {@code maxOpenConversations} (of a
-	 * run at once) and {@code stepsPerMinute} (engine calls of one user's runs together, on each server). A missing
-	 * section or setting leaves its default ({@code UtilImpl.DEFAULT_AGENT_TASK_*}).
+	 * run at once), {@code stepsPerMinute} (engine calls of one user's runs together, on each server) and
+	 * {@code maxStatements} (statements a run executes). A missing section or setting leaves its default
+	 * ({@code UtilImpl.DEFAULT_AGENT_TASK_*}). A {@code maxSeconds} of an MCP client's tool call timeout or more is
+	 * logged as a warning, as the client would give up on a run the server finishes.
 	 *
 	 * <p>Side effects: sets {@link UtilImpl#AGENT_TASK_MAX_STEPS}, {@link UtilImpl#AGENT_TASK_MAX_ITERATIONS},
 	 * {@link UtilImpl#AGENT_TASK_MAX_SECONDS}, {@link UtilImpl#AGENT_TASK_MAX_DEPTH},
-	 * {@link UtilImpl#AGENT_TASK_MAX_OPEN_CONVERSATIONS} and {@link UtilImpl#AGENT_TASK_STEPS_PER_MINUTE}.
+	 * {@link UtilImpl#AGENT_TASK_MAX_OPEN_CONVERSATIONS}, {@link UtilImpl#AGENT_TASK_STEPS_PER_MINUTE} and
+	 * {@link UtilImpl#AGENT_TASK_MAX_STATEMENTS}.
 	 *
 	 * @param agent	the {@code agent} section
-	 * @throws IllegalStateException	when a setting is less than 1, naming it
+	 * @throws IllegalStateException	when a setting is less than 1, {@code maxDepth} is less than
+	 * 			{@link TaskValidator#MAX_CALL_DEPTH} (as deep as a valid task's calls can nest), or
+	 * 			{@code maxOpenConversations} is more than {@link DefaultTaskRunner#MOST_OPEN_CONVERSATIONS} (the most a
+	 * 			token keeps open), naming it
 	 */
 	private static void configureAgentTaskSettings(@Nonnull Map<String, Object> agent) {
 		Map<String, Object> task = getOptionalObject(AGENT_TASK_KEY, agent);
 		if (task != null) {
-			applyAgentTaskInt(task, "maxSteps", value -> UtilImpl.AGENT_TASK_MAX_STEPS = value);
-			applyAgentTaskInt(task, "maxIterations", value -> UtilImpl.AGENT_TASK_MAX_ITERATIONS = value);
-			applyAgentTaskInt(task, "maxSeconds", value -> UtilImpl.AGENT_TASK_MAX_SECONDS = value);
-			applyAgentTaskInt(task, "maxDepth", value -> UtilImpl.AGENT_TASK_MAX_DEPTH = value);
-			applyAgentTaskInt(task, "maxOpenConversations", value -> UtilImpl.AGENT_TASK_MAX_OPEN_CONVERSATIONS = value);
-			applyAgentTaskInt(task, "stepsPerMinute", value -> UtilImpl.AGENT_TASK_STEPS_PER_MINUTE = value);
+			applyAgentTaskInt(task, "maxSteps", 1, value -> UtilImpl.AGENT_TASK_MAX_STEPS = value);
+			applyAgentTaskInt(task, "maxIterations", 1, value -> UtilImpl.AGENT_TASK_MAX_ITERATIONS = value);
+			applyAgentTaskInt(task, "maxSeconds", 1, value -> UtilImpl.AGENT_TASK_MAX_SECONDS = value);
+			applyAgentTaskInt(task, "maxDepth", TaskValidator.MAX_CALL_DEPTH, value -> UtilImpl.AGENT_TASK_MAX_DEPTH = value);
+			applyAgentTaskInt(task, "maxOpenConversations", 1, value -> {
+				if (value > DefaultTaskRunner.MOST_OPEN_CONVERSATIONS) {
+					throw new IllegalStateException(AGENT_KEY + '.' + AGENT_TASK_KEY + ".maxOpenConversations must be at most " +
+														DefaultTaskRunner.MOST_OPEN_CONVERSATIONS + ", the conversations a token keeps open");
+				}
+				UtilImpl.AGENT_TASK_MAX_OPEN_CONVERSATIONS = value;
+			});
+			applyAgentTaskInt(task, "stepsPerMinute", 1, value -> UtilImpl.AGENT_TASK_STEPS_PER_MINUTE = value);
+			applyAgentTaskInt(task, "maxStatements", 1, value -> UtilImpl.AGENT_TASK_MAX_STATEMENTS = value);
+			if (UtilImpl.AGENT_TASK_MAX_SECONDS >= MCP_TOOL_CALL_TIMEOUT_SECONDS) {
+				LOGGER.warn("agent.task.maxSeconds is {}, which an MCP client's {} second tool call timeout can cut short",
+								Integer.valueOf(UtilImpl.AGENT_TASK_MAX_SECONDS),
+								Integer.valueOf(MCP_TOOL_CALL_TIMEOUT_SECONDS));
+			}
 		}
 	}
 
 	/**
-	 * Applies one setting of the {@code agent.task} section, if present, failing startup when it is less than 1.
+	 * Applies one setting of the {@code agent.task} section, if present, failing startup when it is less than its
+	 * least value.
 	 *
 	 * @param task	the {@code agent.task} section
 	 * @param name	the setting's name
+	 * @param least	the least value it may have
 	 * @param setter	sets the value
-	 * @throws IllegalStateException	when the value is less than 1, naming the setting
+	 * @throws IllegalStateException	when the value is less than {@code least}, naming the setting
 	 */
-	private static void applyAgentTaskInt(@Nonnull Map<String, Object> task, @Nonnull String name, @Nonnull IntConsumer setter) {
+	private static void applyAgentTaskInt(@Nonnull Map<String, Object> task, @Nonnull String name, int least, @Nonnull IntConsumer setter) {
 		applyOptionalInt(task, AGENT_KEY + '.' + AGENT_TASK_KEY, name, value -> {
-			if (value < 1) {
-				throw new IllegalStateException(AGENT_KEY + '.' + AGENT_TASK_KEY + '.' + name + " must be greater than 0");
+			if (value < least) {
+				throw new IllegalStateException(AGENT_KEY + '.' + AGENT_TASK_KEY + '.' + name + " must be at least " + least);
 			}
 			setter.accept(value);
 		});

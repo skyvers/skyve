@@ -75,7 +75,7 @@ final class JavaTasks {
 	 * @param path the path of its body, for a failure; never {@code null}
 	 * @throws StepFailedException for a class that cannot be made, a {@link TaskStepException} it throws (a refused
 	 * 			call, or its own), or any other exception it throws ({@value DefaultTaskRunner#EXCEPTION_CODE})
-	 * @throws LimitReachedException for a limit of the budget its calls reached
+	 * @throws LimitReachedException for a limit of the budget its calls reached, whether or not the task caught it
 	 */
 	void run(@Nonnull Frame level, @Nonnull String path) {
 		TaskJava java = Objects.requireNonNull(level.entryTask().getJava(), "The task has neither steps nor a Java class");
@@ -83,6 +83,8 @@ final class JavaTasks {
 		TaskImplementation implementation = instantiate(className, path);
 		try {
 			Map<String, Object> outputs = implementation.run(new Context(), Collections.unmodifiableMap(new LinkedHashMap<>(level.getVariables())));
+			// a limit the task's calls reached ends the run, even when the task caught it
+			caller.checkReached();
 			level.putAll(Objects.requireNonNull(outputs, "The Java task answered no outputs"));
 		}
 		catch (LimitReachedException e) {
@@ -112,8 +114,10 @@ final class JavaTasks {
 	 */
 	private static @Nonnull TaskImplementation instantiate(@Nonnull String className, @Nonnull String path) {
 		try {
-			Class<?> type = Class.forName(className, true, Thread.currentThread().getContextClassLoader());
-			return (TaskImplementation) type.getDeclaredConstructor().newInstance();
+			// not initialised until it is known to be a task
+			Class<? extends TaskImplementation> type = Class.forName(className, false, Thread.currentThread().getContextClassLoader())
+																.asSubclass(TaskImplementation.class);
+			return type.getDeclaredConstructor().newInstance();
 		}
 		catch (ReflectiveOperationException | ClassCastException | LinkageError e) {
 			LOGGER.warn("Agent task Java class {} cannot be made", className, e);

@@ -124,7 +124,8 @@ final class AgentTools {
 										"inputs and outputs before runTask, which runs every step in one call as you " +
 										"would, with your permissions, and answers the outputs and the records saved. " +
 										"A run that fails answers taskFailed with the step and its refusal; what it " +
-										"saved before then stays saved, and the records it opened are closed.";
+										"saved before then stays saved, listed in the detail's saved, and the records " +
+										"it opened are closed.";
 
 	/** The tools, in the order they are listed: the read tools, the conversation tools, then {@value AgentToolNames#RUN_TASK}. */
 	private static final List<AgentTool> TOOLS = tools();
@@ -445,15 +446,17 @@ final class AgentTools {
 												AgentToolNames.EXAMPLES_KEY, array(string()), AgentToolNames.STORE_KEY, enumeration(names(TaskStore.values())),
 												AgentToolNames.EFFECT_KEY, enumeration(AgentTasks.effectNames()), AgentToolNames.CONFIRM_KEY, enumeration(names(TaskConfirm.values())),
 												AgentToolNames.INPUTS_KEY, map(SCHEMA_TYPE, OBJECT_TYPE), AgentToolNames.OUTPUTS_KEY, map(SCHEMA_TYPE, OBJECT_TYPE),
-												AgentToolNames.CONFIRMS_KEY, array(string()), AgentToolNames.HOLDS_KEY, array(hold), AgentToolNames.INVALID_KEY, array(problem)),
+												AgentToolNames.CONFIRMS_KEY, array(string()), AgentToolNames.HOLDS_KEY, array(hold),
+												AgentToolNames.SCANNED_KEY, map(SCHEMA_TYPE, BOOLEAN_TYPE), AgentToolNames.INVALID_KEY, array(problem)),
 											AgentToolNames.TASK_KEY, AgentToolNames.TITLE_KEY, AgentToolNames.DESCRIPTION_KEY, AgentToolNames.EXAMPLES_KEY, AgentToolNames.STORE_KEY,
 											AgentToolNames.EFFECT_KEY, AgentToolNames.CONFIRM_KEY, AgentToolNames.INPUTS_KEY, AgentToolNames.OUTPUTS_KEY, AgentToolNames.CONFIRMS_KEY,
-											AgentToolNames.HOLDS_KEY);
+											AgentToolNames.HOLDS_KEY, AgentToolNames.SCANNED_KEY);
 		return new AgentTool(AgentToolNames.DESCRIBE_TASK,
 								"Describe a task",
 								"Describes a task you can run: what it does, examples, its inputs and outputs as JSON " +
 									"Schema (each with an x-skyve object giving its Skyve type, domain and document), the " +
-									"confirm texts its steps meet and what they would hold for the person; a task that " +
+									"confirm texts its steps meet and what they would hold for the person (scanned is false " +
+									"for a Java task, whose steps cannot be read, so its lists say nothing); a task that " +
 									"is not valid lists its problems under invalid, and cannot run.",
 								freeze(object(map(AgentToolNames.TASK_KEY, string()), AgentToolNames.TASK_KEY)),
 								freeze(output),
@@ -478,7 +481,9 @@ final class AgentTools {
 							"outputs and the records it saved. A step refused fails the run taskFailed, with the step " +
 							"and the refusal; records saved before it stay saved, and every record the run opened is " +
 							"closed. taskInvalid: the task is not valid; taskExpression: one of its expressions failed; " +
-							"taskLimit: it went over the run's limits. A task whose confirm is not none cannot run yet.",
+							"taskLimit: it went over the run's limits. Every failure after the run starts has the run's " +
+							"id and saved (the records saved so far, which stay saved) in its detail: check them before " +
+							"running it again. A task whose confirm is not none cannot run yet.",
 						object(map(AgentToolNames.TASK_KEY, string(), AgentToolNames.INPUTS_KEY, map(SCHEMA_TYPE, OBJECT_TYPE)), AgentToolNames.TASK_KEY),
 						output);
 	}

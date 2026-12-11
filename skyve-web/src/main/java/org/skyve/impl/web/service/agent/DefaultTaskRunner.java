@@ -99,6 +99,11 @@ public final class DefaultTaskRunner implements TaskRunner {
 	public static final String CAUSE_KEY = "cause";
 	/** The {@value #CAUSE_KEY} field {@value}: the inner refusal's own detail. */
 	public static final String DETAIL_KEY = "detail";
+	/**
+	 * The most {@code agent.task.maxOpenConversations} can be: the conversations a token keeps open, beyond which
+	 * opening another forgets its oldest.
+	 */
+	public static final int MOST_OPEN_CONVERSATIONS = AgentConversations.MAX_PER_PRINCIPAL;
 	/** The most characters of a run's {@code taskRun}, as its audit column holds. */
 	public static final int MAX_TASK_RUN = 254;
 
@@ -110,6 +115,10 @@ public final class DefaultTaskRunner implements TaskRunner {
 	 *
 	 * @implNote Precondition: the thread's persistence is begun and its user is the principal's (as for
 	 * 			{@link org.skyve.agent.AgentService#call}); after the run it is begun again, for the caller to roll back.
+	 * 			Every failure after the run starts carries the run's id and {@value AgentToolNames#SAVED_KEY}, the records
+	 * 			its {@code ok}s and {@code save}s committed (which stay committed); an exception the runner does not expect
+	 * 			is logged with the run's id and answered {@value #TASK_FAILED} with the cause
+	 * 			{@value #EXCEPTION_CODE}, without its message, after the run's conversations are cancelled.
 	 */
 	@Override
 	public @Nonnull AgentAnswer run(@Nonnull AgentPrincipal principal, @Nonnull String task, @Nonnull Map<String, Object> inputs) {
@@ -161,6 +170,7 @@ public final class DefaultTaskRunner implements TaskRunner {
 		catch (StepFailedException | ExpressionFailedException | LimitReachedException e) {
 			Map<String, Object> detail = describe(e);
 			detail.put(AgentToolNames.RUN_KEY, run);
+			detail.put(AgentToolNames.SAVED_KEY, interpreter.getSaved());
 			outcome = code(e);
 			result = new AgentAnswer(null, outcome, message(e), detail, null, null);
 		}
@@ -174,13 +184,27 @@ public final class DefaultTaskRunner implements TaskRunner {
 			cleanupDetail.putAll(describe(cleanup));
 			detail.put(CLEANUP_KEY, cleanupDetail);
 			detail.put(AgentToolNames.RUN_KEY, run);
+			detail.put(AgentToolNames.SAVED_KEY, interpreter.getSaved());
 			outcome = TASK_FAILED;
 			result = new AgentAnswer(null, TASK_FAILED, message(failure) + "; then its onFailure failed too", detail, null, null);
 		}
+		catch (RuntimeException e) {
+			// a fault of the runner, not of the task: the agent hears the run and what it saved, the log the rest
+			LOGGER.warn("Agent task run {} of {} failed unexpectedly", run, OWASP.sanitiseLog(key), e);
+			Map<String, Object> cause = new LinkedHashMap<>(4);
+			cause.put(AgentToolNames.CODE_KEY, EXCEPTION_CODE);
+			cause.put(AgentToolNames.MESSAGE_KEY, "The run failed unexpectedly; the server's log has run " + run);
+			Map<String, Object> detail = new LinkedHashMap<>(4);
+			detail.put(CAUSE_KEY, cause);
+			detail.put(AgentToolNames.RUN_KEY, run);
+			detail.put(AgentToolNames.SAVED_KEY, interpreter.getSaved());
+			outcome = TASK_FAILED;
+			result = new AgentAnswer(null, TASK_FAILED, "The task failed unexpectedly", detail, null, null);
+		}
 		finally {
 			caller.cancelOpen();
-			if (LOGGER.isInfoEnabled()) {
-				LOGGER.info("Agent task run {} of {} by {} as {} {} in {} ms",
+			if (LOGGER.isDebugEnabled()) {
+				LOGGER.debug("Agent task run {} of {} by {} as {} {} in {} ms",
 								run,
 								OWASP.sanitiseLog(key),
 								OWASP.sanitiseLog(principal.key()),

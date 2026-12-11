@@ -100,10 +100,15 @@ class AgentTaskCatalogueH2Test extends AbstractSkyveTest {
 	/**
 	 * {@code searchTasks} lists the tasks the caller holds a role of and can open the first document of, in order,
 	 * each with its key, title (its name split), summary (the first sentence), store, effect and confirm; the others
-	 * are not listed, and {@code describeTask} and {@code runTask} of them are {@code notFound}.
+	 * are not listed, nor one with an input or an output bound to a document the caller cannot open (whose metadata
+	 * its schema would show), and {@code describeTask} and {@code runTask} of them are {@code notFound}.
 	 */
 	@Test
 	void onlyTheTasksTheCallerMayRunAreListed() {
+		tasks.put("BoundInput", task("BoundInput", "creates", null,
+										"<description>Takes a contact's type.</description><inputs><input name=\"who\" module=\"admin\" document=\"Contact\" attribute=\"contactType\" /></inputs>" + NEW_CLAIM));
+		tasks.put("BoundOutput", task("BoundOutput", "creates", null,
+										"<description>Answers a contact's type.</description><outputs><output name=\"who\" module=\"admin\" document=\"Contact\" attribute=\"contactType\" /></outputs>" + NEW_CLAIM));
 		Map<String, Object> found = result(reader, AgentToolNames.SEARCH_TASKS, Map.of());
 		List<Map<String, Object>> listed = list(found, TASKS);
 		Map<String, Object> visible = listed.get(0);
@@ -120,6 +125,8 @@ class AgentTaskCatalogueH2Test extends AbstractSkyveTest {
 					() -> assertRefused(AgentFixtures.call(reader, AgentToolNames.DESCRIBE_TASK, Map.of(TASK, "kitchensink.OtherRole")), AgentRefusal.NOT_FOUND),
 					() -> assertRefused(AgentFixtures.call(reader, AgentToolNames.DESCRIBE_TASK, Map.of(TASK, "kitchensink.OtherModuleRole")), AgentRefusal.NOT_FOUND),
 					() -> assertRefused(AgentFixtures.call(reader, AgentToolNames.DESCRIBE_TASK, Map.of(TASK, "kitchensink.Unopenable")), AgentRefusal.NOT_FOUND),
+					() -> assertRefused(AgentFixtures.call(reader, AgentToolNames.DESCRIBE_TASK, Map.of(TASK, "kitchensink.BoundInput")), AgentRefusal.NOT_FOUND),
+					() -> assertRefused(AgentFixtures.call(reader, AgentToolNames.DESCRIBE_TASK, Map.of(TASK, "kitchensink.BoundOutput")), AgentRefusal.NOT_FOUND),
 					() -> assertRefused(AgentFixtures.call(reader, AgentToolNames.DESCRIBE_TASK, Map.of(TASK, "kitchensink.Nothing")), AgentRefusal.NOT_FOUND),
 					() -> assertRefused(AgentFixtures.call(reader, AgentToolNames.DESCRIBE_TASK, Map.of(TASK, "Visible")), AgentRefusal.NOT_FOUND),
 					() -> assertRefused(AgentFixtures.call(reader, AgentToolNames.DESCRIBE_TASK, Map.of(TASK, "kitchensink.")), AgentRefusal.NOT_FOUND));
@@ -155,11 +162,14 @@ class AgentTaskCatalogueH2Test extends AbstractSkyveTest {
 	/**
 	 * {@code describeTask} of the claim task gives its description, examples and contract: its inputs as JSON Schema
 	 * in contract order with their titles, types and {@code x-skyve} (the kind's enumeration values, the amount's
-	 * decimal type), the required ones, and its output; with the confirms and holds of the scan, and no {@code invalid}.
+	 * decimal type), the required ones, and its output; with the confirms (the Approve action's) and holds of the scan,
+	 * {@code scanned} as its steps were read, and no {@code invalid}; the Java claim task is valid and not {@code scanned}.
 	 */
 	@Test
-	void describeTaskGivesTheContractAsJsonSchema() {
+	void describeTaskGivesTheContractAsJsonSchema() throws Exception {
+		tasks.put("JavaClaim", file("JavaClaim"));
 		Map<String, Object> described = result(reader, AgentToolNames.DESCRIBE_TASK, Map.of(TASK, "kitchensink.MakeClaim"));
+		Map<String, Object> java = result(reader, AgentToolNames.DESCRIBE_TASK, Map.of(TASK, "kitchensink.JavaClaim"));
 		Map<String, Object> inputs = map(described, AgentToolNames.INPUTS_KEY);
 		Map<String, Object> properties = map(inputs, "properties");
 		Map<String, Object> kind = map(properties, "kind");
@@ -184,9 +194,12 @@ class AgentTaskCatalogueH2Test extends AbstractSkyveTest {
 					() -> assertEquals("string", category.get("type")),
 					() -> assertFalse(category.containsKey("maxLength"), "a typed text input has no length"),
 					() -> assertEquals("number", tax.get("type")),
-					() -> assertEquals(List.of(), described.get(AgentToolNames.CONFIRMS_KEY)),
+					() -> assertEquals(List.of("Approve this claim?"), described.get(AgentToolNames.CONFIRMS_KEY), "the Approve action's confirmation"),
 					() -> assertEquals(List.of(), described.get(AgentToolNames.HOLDS_KEY)),
-					() -> assertNull(described.get(AgentToolNames.INVALID_KEY)));
+					() -> assertEquals(Boolean.TRUE, described.get(AgentToolNames.SCANNED_KEY), "its steps were read"),
+					() -> assertNull(described.get(AgentToolNames.INVALID_KEY)),
+					() -> assertEquals(Boolean.FALSE, java.get(AgentToolNames.SCANNED_KEY), "a Java task's steps cannot be read"),
+					() -> assertNull(java.get(AgentToolNames.INVALID_KEY), "the Java claim task is valid"));
 	}
 
 	/**
@@ -196,6 +209,7 @@ class AgentTaskCatalogueH2Test extends AbstractSkyveTest {
 	 * (a constant domain's values) at most its max, the defaults as a caller would send them, and a group in
 	 * {@code x-skyve}; a content output is the file without its bytes, and an association output names its document.
 	 * Only the bound input whose attribute is required is required, as every typed one is optional or has a default.
+	 * No step assigns its outputs, so it is drawn as an invalid task is: listed {@code invalid} and not {@code scanned}.
 	 */
 	@Test
 	@SuppressWarnings("java:S5961") // one contract's every shape, each checked
@@ -274,7 +288,43 @@ class AgentTaskCatalogueH2Test extends AbstractSkyveTest {
 					() -> assertEquals(List.of("fileName", "contentType", "size"), map(out, "file").get(REQUIRED)),
 					() -> assertEquals(INTEGER, map(out, "count").get(TYPE)),
 					() -> assertEquals(LOOKUP_DOCUMENT, map(map(out, "lookup"), X_SKYVE).get(AgentToolNames.DOCUMENT_KEY)),
-					() -> assertEquals(List.of("text"), inputs.get(REQUIRED), "the bound input whose attribute is required"));
+					() -> assertEquals(List.of("text"), inputs.get(REQUIRED), "the bound input whose attribute is required"),
+					() -> assertFalse(list(described, AgentToolNames.INVALID_KEY).isEmpty(), "no step assigns the outputs, so it is invalid"),
+					() -> assertEquals(Boolean.FALSE, described.get(AgentToolNames.SCANNED_KEY), "an invalid task's lists say nothing"));
+	}
+
+	/**
+	 * {@code describeTask} of a task with an output bound to a collection, which no run can return, a collection input
+	 * whose nested input names no attribute, and inputs of a document that does not exist, draws each as an empty
+	 * schema; inputs whose defaults are not of their type are drawn without a default; and the task is {@code invalid}
+	 * with their problems, rather than failing.
+	 */
+	@Test
+	void anInputOrOutputNoRunTakesIsDrawnEmpty() {
+		tasks.put("BadBindings", task("BadBindings", "creates", null, """
+				<description>Binds what no run takes.</description>
+				<inputs>
+					<input name="rows" document="AgentGridFixture" attribute="lines" required="false"><input name="nothing" attribute="noSuchAttribute" /></input>
+					<input name="nowhere" document="NoSuchDocument" attribute="name" required="false" />
+					<input name="flag" type="bool" default="yes" />
+					<input name="count" type="integer" default="many" />
+				</inputs>
+				<outputs><output name="lines" document="AgentGridFixture" attribute="lines" /></outputs>
+				<steps><new document="AgentFixture" /></steps>
+				"""));
+
+		Map<String, Object> described = result(reader, AgentToolNames.DESCRIBE_TASK, Map.of(TASK, "kitchensink.BadBindings"));
+		List<Object> paths = list(described, AgentToolNames.INVALID_KEY).stream().map(problem -> problem.get(AgentToolNames.PATH_KEY)).toList();
+		Map<String, Object> inputs = map(map(described, AgentToolNames.INPUTS_KEY), PROPERTIES);
+		Map<String, Object> rows = map(inputs, "rows");
+
+		assertAll(() -> assertEquals(Map.of(), map(map(map(rows, "items"), PROPERTIES), "nothing")),
+					() -> assertEquals(Map.of(), map(inputs, "nowhere")),
+					() -> assertEquals("boolean", map(inputs, "flag").get(TYPE), inputs.toString()),
+					() -> assertFalse(map(inputs, "flag").containsKey("default"), "yes is not a boolean"),
+					() -> assertFalse(map(inputs, "count").containsKey("default"), "many is not an integer"),
+					() -> assertEquals(Map.of(), map(map(map(described, AgentToolNames.OUTPUTS_KEY), PROPERTIES), "lines")),
+					() -> assertTrue(paths.contains("outputs[0]@attribute"), paths.toString()));
 	}
 
 	/**

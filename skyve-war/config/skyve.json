@@ -527,14 +527,20 @@
 			"maxSteps": 500,
 			// The most iterations of one forEach.
 			"maxIterations": 200,
-			// The most seconds one run takes, checked before each step (a step already running is not stopped).
-			"maxSeconds": 60,
-			// How deeply tasks may call tasks.
+			// The most seconds one run takes, checked before each statement and step (a step already running is not
+			// stopped). Below an MCP client's 60 second tool call timeout, so that the client hears the answer.
+			"maxSeconds": 45,
+			// How deeply tasks may call tasks: at least 5, as deep as a valid task's calls can nest.
 			"maxDepth": 5,
-			// The most conversations one run has open at once (a token keeps at most 20 open, forgetting the oldest).
+			// The most conversations one run has open at once: at most 20, as a token keeps at most 20 open, and a run
+			// is refused taskLimit rather than make its token forget the oldest.
 			"maxOpenConversations": 10,
-			// The engine calls one user's runs may make in a minute, all of them together, on each server.
-			"stepsPerMinute": 3000
+			// The engine calls one user's runs may make in a minute, all of them together, on each server (in fixed
+			// minutes, so up to twice this across a minute's boundary).
+			"stepsPerMinute": 3000,
+			// The most statements one run executes, those of the tasks it calls and every forEach iteration included,
+			// so that a loop that makes no engine call still ends.
+			"maxStatements": 10000
 		}
 	},
 	// bootstrap user settings - creates a user with all customer roles assigned, if the user does not already exist

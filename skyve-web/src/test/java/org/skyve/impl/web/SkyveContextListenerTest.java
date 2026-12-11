@@ -53,11 +53,13 @@ import org.skyve.impl.mail.MailServiceStaticSingleton;
 import org.skyve.impl.mail.NoOpMailService;
 import org.skyve.impl.metadata.controller.CustomisationsStaticSingleton;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
+import org.skyve.impl.metadata.repository.task.TaskValidator;
 import org.skyve.impl.metadata.view.HorizontalAlignment;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.sms.SMSServiceStaticSingleton;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.web.filter.ResponseHeaderFilter;
+import org.skyve.impl.web.service.agent.DefaultTaskRunner;
 import org.skyve.metadata.controller.Customisations;
 import org.skyve.metadata.model.Attribute.AttributeType;
 import org.skyve.metadata.repository.ProvidedRepository;
@@ -789,14 +791,15 @@ class SkyveContextListenerTest {
 
 	/**
 	 * The {@code agent.task} section sets each of a task run's limits; a section that names only some leaves the rest
-	 * as they were, and no section leaves them all.
+	 * as they were, and no section leaves them all. A {@code maxSeconds} of an MCP client's timeout or more is taken
+	 * (with a warning).
 	 */
 	@Test
 	@SuppressWarnings("static-method")
 	void testConfigureAgentSettingsReadsTheTaskBudget() throws Exception {
 		int[] original = taskBudget();
 		try {
-			setTaskBudget(new int[] {500, 200, 60, 5, 10, 3000});
+			setTaskBudget(new int[] {500, 200, 45, 5, 10, 3000, 10000});
 			invokePrivateStatic("configureAgentSettings", new Class<?>[] {Map.class}, Map.of("agent", Map.of()));
 			int[] noSection = taskBudget();
 
@@ -804,18 +807,23 @@ class SkyveContextListenerTest {
 			task.put("maxSteps", Integer.valueOf(7));
 			task.put("maxIterations", Integer.valueOf(8));
 			task.put("maxSeconds", Integer.valueOf(9));
-			task.put("maxDepth", Integer.valueOf(2));
+			task.put("maxDepth", Integer.valueOf(6));
 			task.put("maxOpenConversations", Integer.valueOf(3));
 			task.put("stepsPerMinute", Integer.valueOf(4));
+			task.put("maxStatements", Integer.valueOf(12));
 			invokePrivateStatic("configureAgentSettings", new Class<?>[] {Map.class}, Map.of("agent", Map.of("task", task)));
 			int[] all = taskBudget();
 
 			invokePrivateStatic("configureAgentSettings", new Class<?>[] {Map.class}, Map.of("agent", Map.of("task", Map.of("maxSteps", Integer.valueOf(11)))));
 			int[] some = taskBudget();
 
-			assertAll(() -> assertArrayEquals(new int[] {500, 200, 60, 5, 10, 3000}, noSection, "no task section"),
-						() -> assertArrayEquals(new int[] {7, 8, 9, 2, 3, 4}, all, "every setting"),
-						() -> assertArrayEquals(new int[] {11, 8, 9, 2, 3, 4}, some, "maxSteps only"));
+			invokePrivateStatic("configureAgentSettings", new Class<?>[] {Map.class}, Map.of("agent", Map.of("task", Map.of("maxSeconds", Integer.valueOf(60)))));
+			int[] slow = taskBudget();
+
+			assertAll(() -> assertArrayEquals(new int[] {500, 200, 45, 5, 10, 3000, 10000}, noSection, "no task section"),
+						() -> assertArrayEquals(new int[] {7, 8, 9, 6, 3, 4, 12}, all, "every setting"),
+						() -> assertArrayEquals(new int[] {11, 8, 9, 6, 3, 4, 12}, some, "maxSteps only"),
+						() -> assertEquals(60, slow[2], "a maxSeconds at the MCP timeout is taken, with a warning"));
 		}
 		finally {
 			setTaskBudget(original);
@@ -823,7 +831,9 @@ class SkyveContextListenerTest {
 	}
 
 	/**
-	 * A task limit of less than 1 fails startup, naming the setting.
+	 * A task limit of less than 1 fails startup, naming the setting, and so does a {@code maxDepth} less than
+	 * {@link TaskValidator#MAX_CALL_DEPTH}, as deep as a valid task's calls can nest, and a
+	 * {@code maxOpenConversations} more than {@link DefaultTaskRunner#MOST_OPEN_CONVERSATIONS}, the most a token keeps.
 	 */
 	@Test
 	@SuppressWarnings("static-method")
@@ -831,13 +841,25 @@ class SkyveContextListenerTest {
 		int[] original = taskBudget();
 		try {
 			List<Executable> checks = new ArrayList<>();
-			for (String name : List.of("maxSteps", "maxIterations", "maxSeconds", "maxDepth", "maxOpenConversations", "stepsPerMinute")) {
+			for (String name : List.of("maxSteps", "maxIterations", "maxSeconds", "maxDepth", "maxOpenConversations", "stepsPerMinute", "maxStatements")) {
 				InvocationTargetException refused = assertThrows(InvocationTargetException.class,
 						() -> invokePrivateStatic("configureAgentSettings", new Class<?>[] {Map.class}, Map.of("agent", Map.of("task", Map.of(name, Integer.valueOf(0))))));
 				Throwable cause = refused.getCause();
 				checks.add(() -> assertThat(cause, instanceOf(IllegalStateException.class)));
-				checks.add(() -> assertEquals("agent.task." + name + " must be greater than 0", cause.getMessage()));
+				String least = "maxDepth".equals(name) ? String.valueOf(TaskValidator.MAX_CALL_DEPTH) : "1";
+				checks.add(() -> assertEquals("agent.task." + name + " must be at least " + least, cause.getMessage()));
 			}
+			Integer shallow = Integer.valueOf(TaskValidator.MAX_CALL_DEPTH - 1);
+			InvocationTargetException tooShallow = assertThrows(InvocationTargetException.class,
+					() -> invokePrivateStatic("configureAgentSettings", new Class<?>[] {Map.class}, Map.of("agent", Map.of("task", Map.of("maxDepth", shallow)))));
+			Throwable shallowCause = tooShallow.getCause();
+			checks.add(() -> assertEquals("agent.task.maxDepth must be at least " + TaskValidator.MAX_CALL_DEPTH, shallowCause.getMessage()));
+			Integer many = Integer.valueOf(DefaultTaskRunner.MOST_OPEN_CONVERSATIONS + 1);
+			InvocationTargetException tooMany = assertThrows(InvocationTargetException.class,
+					() -> invokePrivateStatic("configureAgentSettings", new Class<?>[] {Map.class}, Map.of("agent", Map.of("task", Map.of("maxOpenConversations", many)))));
+			Throwable manyCause = tooMany.getCause();
+			checks.add(() -> assertEquals("agent.task.maxOpenConversations must be at most " + DefaultTaskRunner.MOST_OPEN_CONVERSATIONS +
+											", the conversations a token keeps open", manyCause.getMessage()));
 			assertAll(checks);
 		}
 		finally {
@@ -854,11 +876,13 @@ class SkyveContextListenerTest {
 							UtilImpl.AGENT_TASK_MAX_SECONDS,
 							UtilImpl.AGENT_TASK_MAX_DEPTH,
 							UtilImpl.AGENT_TASK_MAX_OPEN_CONVERSATIONS,
-							UtilImpl.AGENT_TASK_STEPS_PER_MINUTE};
+							UtilImpl.AGENT_TASK_STEPS_PER_MINUTE,
+							UtilImpl.AGENT_TASK_MAX_STATEMENTS};
 	}
 
 	/**
-	 * Sets the task budget's settings: steps, iterations, seconds, depth, open conversations and steps a minute.
+	 * Sets the task budget's settings: steps, iterations, seconds, depth, open conversations, steps a minute and
+	 * statements.
 	 */
 	private static void setTaskBudget(int[] budget) {
 		UtilImpl.AGENT_TASK_MAX_STEPS = budget[0];
@@ -867,6 +891,7 @@ class SkyveContextListenerTest {
 		UtilImpl.AGENT_TASK_MAX_DEPTH = budget[3];
 		UtilImpl.AGENT_TASK_MAX_OPEN_CONVERSATIONS = budget[4];
 		UtilImpl.AGENT_TASK_STEPS_PER_MINUTE = budget[5];
+		UtilImpl.AGENT_TASK_MAX_STATEMENTS = budget[6];
 	}
 
 	@Test

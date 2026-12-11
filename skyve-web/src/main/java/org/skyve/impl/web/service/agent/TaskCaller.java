@@ -29,7 +29,10 @@ import jakarta.annotation.Nullable;
  * run's {@code taskRun}), in-process on the caller's persistence as {@code InProcessAgentEndpoint} calls (the
  * transaction rolled back and begun again after each call, and the caller's persistence the thread's again whatever
  * the call did), with its arguments made a JSON round trip first, as a transport reads them, and within the run's
- * budget ({@code agent.task}): steps, seconds, steps a minute for the user, and open conversations.
+ * budget ({@code agent.task}): steps, statements, seconds, steps a minute for the user, and open conversations, both
+ * the run's own and the principal's, so that a run never makes the agent's token forget a conversation. A limit once
+ * reached stays reached: every later call is refused with it, and {@link #checkReached()} throws it again, so that a
+ * Java task cannot carry on past one by catching it.
  *
  * <p>The caller follows the conversations the run opens: each by its key, with the web id ({@code c}) of its latest
  * answer and its latest observation (or none when a call answered a {@code c} with no observation, such as an
@@ -51,10 +54,16 @@ final class TaskCaller {
 	static final String MAX_OPEN_CONVERSATIONS = "maxOpenConversations";
 	/** The setting {@value} under {@code agent.task}. */
 	static final String STEPS_PER_MINUTE = "stepsPerMinute";
+	/** The setting {@value} under {@code agent.task}. */
+	static final String MAX_STATEMENTS = "maxStatements";
 	/** The most cancels that end one conversation, each going back to the record below, so that a loop ends. */
 	private static final int MAX_CANCELS = 100;
 
-	/** The engine calls each user's task runs make a minute on this node. */
+	/**
+	 * The engine calls each user's task runs make a minute on this node. It is global, not per run, because
+	 * {@value #STEPS_PER_MINUTE} bounds a user's runs together (many short runs as much as one long one). Its windows
+	 * are fixed minutes, so a user can make up to twice the setting across a minute's boundary.
+	 */
 	private static final FixedWindowCounter STEP_COUNTER = new FixedWindowCounter("Agent task steps", Integer.MAX_VALUE);
 
 	/** The logger. */
@@ -69,8 +78,15 @@ final class TaskCaller {
 	 * @param maxDepth the most nested {@code call}s
 	 * @param maxOpenConversations the most conversations open at once
 	 * @param stepsPerMinute the most engine calls a minute for the user, over every run
+	 * @param maxStatements the most statements the run executes, its calls' and loops' included
 	 */
-	record Budget(int maxSteps, int maxIterations, int maxSeconds, int maxDepth, int maxOpenConversations, int stepsPerMinute) {
+	record Budget(int maxSteps,
+					int maxIterations,
+					int maxSeconds,
+					int maxDepth,
+					int maxOpenConversations,
+					int stepsPerMinute,
+					int maxStatements) {
 		/**
 		 * Returns the budget the settings give now.
 		 *
@@ -82,7 +98,8 @@ final class TaskCaller {
 								UtilImpl.AGENT_TASK_MAX_SECONDS,
 								UtilImpl.AGENT_TASK_MAX_DEPTH,
 								UtilImpl.AGENT_TASK_MAX_OPEN_CONVERSATIONS,
-								UtilImpl.AGENT_TASK_STEPS_PER_MINUTE);
+								UtilImpl.AGENT_TASK_STEPS_PER_MINUTE,
+								UtilImpl.AGENT_TASK_MAX_STATEMENTS);
 		}
 	}
 
@@ -98,6 +115,10 @@ final class TaskCaller {
 	private final @Nonnull String userKey;
 	/** The engine calls made so far. */
 	private int steps = 0;
+	/** The statements executed so far. */
+	private int statements = 0;
+	/** The limit the run reached, which every later call is refused with, or {@code null} for none yet. */
+	private @Nullable LimitReachedException reached = null;
 	/** The conversations open, by key, each with the web id of its latest answer, in the order they were opened. */
 	private final Map<String, String> open = new LinkedHashMap<>();
 	/** The latest observation of each open conversation, or no entry when it must be observed again. */
@@ -144,10 +165,53 @@ final class TaskCaller {
 	 */
 	void checkTime() {
 		if (System.currentTimeMillis() > deadline) {
-			throw new LimitReachedException(MAX_SECONDS,
-											budget.maxSeconds(),
-											"The run took more than " + budget.maxSeconds() + " seconds");
+			throw reach(new LimitReachedException(MAX_SECONDS,
+													budget.maxSeconds(),
+													"The run took more than " + budget.maxSeconds() + " seconds"));
 		}
+	}
+
+	/**
+	 * Counts a statement about to be executed, before it runs: fails the run if it has taken longer than its budget
+	 * allows, or would execute more statements than it allows, so that a loop that makes no engine call still ends.
+	 *
+	 * @throws LimitReachedException {@value #MAX_SECONDS} or {@value #MAX_STATEMENTS} if it has, or the limit the run
+	 * 			reached already
+	 */
+	void statement() {
+		checkReached();
+		checkTime();
+		if (statements >= budget.maxStatements()) {
+			throw reach(new LimitReachedException(MAX_STATEMENTS,
+													budget.maxStatements(),
+													"The run executed more than " + budget.maxStatements() + " statements"));
+		}
+		statements++;
+	}
+
+	/**
+	 * Fails the run again with the limit it reached, if any: a Java task that caught it still ends the run there.
+	 *
+	 * @throws LimitReachedException the limit the run reached, if it reached one
+	 */
+	void checkReached() {
+		LimitReachedException limit = reached;
+		if (limit != null) {
+			throw limit;
+		}
+	}
+
+	/**
+	 * Remembers the first limit the run reaches, so that every later call is refused with it.
+	 *
+	 * @param limit the limit reached; never {@code null}
+	 * @return the limit, to throw; never {@code null}
+	 */
+	@Nonnull LimitReachedException reach(@Nonnull LimitReachedException limit) {
+		if (reached == null) {
+			reached = limit;
+		}
+		return limit;
 	}
 
 	/**
@@ -156,25 +220,33 @@ final class TaskCaller {
 	 * @param tool the tool; never {@code null}
 	 * @param arguments the tool's arguments, as values JSON writes; never {@code null}
 	 * @return the tool's result; never {@code null}
-	 * @throws LimitReachedException if the call would go over the budget, or opened a conversation over it (which is
-	 * 			then open, for {@link #cancelOpen()} to end)
+	 * @throws LimitReachedException if the run reached a limit already, the call would go over the budget (or open a
+	 * 			conversation that would make the principal keep more than {@link AgentConversations#MAX_PER_PRINCIPAL}),
+	 * 			or it opened a conversation over the budget (which is then open, for {@link #cancelOpen()} to end)
 	 * @throws CallRefusedException for a refusal, with its detail less any confirmation or question id, or for a call
 	 * 			that threw ({@value DefaultTaskRunner#EXCEPTION_CODE})
 	 */
 	@Nonnull Map<String, Object> call(@Nonnull String tool, @Nonnull Map<String, Object> arguments) {
+		checkReached();
 		checkTime();
 		if (steps >= budget.maxSteps()) {
-			throw new LimitReachedException(MAX_STEPS, budget.maxSteps(), "The run made more than " + budget.maxSteps() + " engine calls");
+			throw reach(new LimitReachedException(MAX_STEPS, budget.maxSteps(), "The run made more than " + budget.maxSteps() + " engine calls"));
 		}
 		if (AgentToolNames.OPEN.equals(tool) && (open.size() >= budget.maxOpenConversations())) {
-			throw tooManyConversations();
+			throw reach(tooManyConversations());
+		}
+		if (mayOpen(tool) && (AgentConversations.count(principal.key()) >= AgentConversations.MAX_PER_PRINCIPAL)) {
+			throw reach(new LimitReachedException(MAX_OPEN_CONVERSATIONS,
+													AgentConversations.MAX_PER_PRINCIPAL,
+													"The agent has " + AgentConversations.MAX_PER_PRINCIPAL +
+														" conversations open, the most it keeps: another would make it forget its oldest"));
 		}
 		int retryAfterSeconds = STEP_COUNTER.count(userKey, budget.stepsPerMinute(), System.currentTimeMillis());
 		if (retryAfterSeconds > 0) {
-			throw new LimitReachedException(STEPS_PER_MINUTE,
-											budget.stepsPerMinute(),
-											"The user's task runs made more than " + budget.stepsPerMinute() +
-												" engine calls a minute; try again in " + retryAfterSeconds + " seconds");
+			throw reach(new LimitReachedException(STEPS_PER_MINUTE,
+													budget.stepsPerMinute(),
+													"The user's task runs made more than " + budget.stepsPerMinute() +
+														" engine calls a minute; try again in " + retryAfterSeconds + " seconds"));
 		}
 		steps++;
 		Map<String, Object> wire = json(arguments);
@@ -186,9 +258,20 @@ final class TaskCaller {
 		Map<String, Object> result = Objects.requireNonNull(answer.result());
 		follow(tool, wire, result);
 		if (result.containsKey(AgentToolNames.OPENED_FROM_KEY) && (open.size() > budget.maxOpenConversations())) {
-			throw tooManyConversations();
+			throw reach(tooManyConversations());
 		}
 		return result;
+	}
+
+	/**
+	 * Indicates whether a tool can open a conversation: {@value AgentToolNames#OPEN}, and a list grid's
+	 * {@value AgentToolNames#ADD} or {@value AgentToolNames#ZOOM_IN}, which open the row's record in a new one.
+	 *
+	 * @param tool the tool; never {@code null}
+	 * @return {@code true} if it can
+	 */
+	private static boolean mayOpen(@Nonnull String tool) {
+		return AgentToolNames.OPEN.equals(tool) || AgentToolNames.ADD.equals(tool) || AgentToolNames.ZOOM_IN.equals(tool);
 	}
 
 	/**
@@ -251,17 +334,13 @@ final class TaskCaller {
 		if (resultWebId instanceof String webId) {
 			String key = AgentConversations.key(webId);
 			open.put(key, webId);
+			observations.remove(key);
 			if (result.containsKey(AgentToolNames.FIELDS_KEY)) {
 				observations.put(key, result);
 			}
-			else {
-				observations.remove(key);
-			}
 		}
 		else if (ends(tool) && (wire.get(AgentToolNames.CONVERSATION_KEY) instanceof String webId)) {
-			String key = AgentConversations.key(webId);
-			open.remove(key);
-			observations.remove(key);
+			open.remove(AgentConversations.key(webId));
 			// the record below may show what the ended conversation changed
 			observations.clear();
 		}

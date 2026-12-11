@@ -1530,14 +1530,21 @@ flowchart LR
   `steps[5].call(kitchensink.X).steps[0]`), its statement and the inner refusal under `cause` (because MCP's refusal
   flattens the detail beside its own code and message); a bad expression is `taskExpression`, a budget limit
   `taskLimit`. The task's `onFailure` steps run after `taskFailed` and `taskExpression` (a failure there is reported
-  as `cleanup`), never after `taskLimit`. What the run saved before it failed stays saved; every conversation it left
-  open is cancelled. A step that would hold for a person or ask a question fails the run with the hold or question
+  as `cleanup`), never after `taskLimit`. What the run saved before it failed stays saved, and every failure's detail
+  lists it under `saved` with the run id; an unexpected exception is logged with the run id and answered `taskFailed`
+  with the cause `exception`. Every conversation it left open is cancelled. A step that would hold for a person or ask a question fails the run with the hold or question
   inside and nothing attached: nothing resumes in 3a.
 - **`TaskInterpreter`, `TaskCaller`, `JavaTasks`** — the interpreter walks the statements, keeping a stack of the
-  conversations it opened (shared with a called task) and each task level's variables; `TaskCaller` makes each engine
+  conversations it opened (shared with a called task) and each task level's variables; `if`, `set` and `forEach`
+  run against its `StatementHost` through `runIf`, `set` and `runForEach`, as behaviour's do (a grid `forEach`
+  snapshots the rows' bizIds and defines `var` as each, without zooming: the body zooms itself); `TaskCaller` makes each engine
   call in-process (JSON round trip, the caller's persistence restored afterwards) and enforces the budget
-  (`skyve.json` `agent.task`: `maxSteps` 500 engine calls, `maxIterations` 200, `maxSeconds` 60, `maxDepth` 5 of
-  `call`, `maxOpenConversations` 10, and `stepsPerMinute` 3,000 per user). A Java task (`TaskImplementation`) gets a
+  (`skyve.json` `agent.task`: `maxSteps` 500 engine calls, `maxIterations` 200, `maxSeconds` 45 checked before every
+  statement, `maxDepth` 5 of `call`, at least `TaskValidator.MAX_CALL_DEPTH`, `maxOpenConversations` 10, at most
+  `AgentConversations.MAX_PER_PRINCIPAL` (and no open, list grid add or zoom in once the principal keeps that many, so
+  a run never evicts the agent's own conversations), `stepsPerMinute` 3,000 per user, and `maxStatements` 10,000
+  statements). A limit once reached is sticky: every later call is refused with it, and a Java task that caught it
+  still ends `taskLimit`. A Java task (`TaskImplementation`) gets a
   `TaskContext` whose `call` is one engine call as the caller; it may not call `runTask`, `answer` or the catalogue
   tools.
 

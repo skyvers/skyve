@@ -13,6 +13,7 @@ import org.skyve.cache.GeoIPCacheConfig;
 import org.skyve.cache.SessionCacheConfig;
 import org.skyve.impl.cdi.SkyveCDIProducer;
 import org.skyve.impl.agent.AgentServiceStaticSingleton;
+import org.skyve.impl.agent.TaskRunnerStaticSingleton;
 import org.skyve.impl.cockpit.CockpitStaticSingleton;
 import org.skyve.impl.content.AbstractContentManager;
 import org.skyve.impl.content.NoOpContentManager;
@@ -33,6 +34,7 @@ import org.skyve.impl.persistence.hibernate.HibernateContentPersistence;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.web.AbstractWebContext;
 import org.skyve.impl.web.service.agent.DefaultAgentService;
+import org.skyve.impl.web.service.agent.DefaultTaskRunner;
 import org.skyve.impl.web.service.smartclient.SmartClientWebContext;
 import org.skyve.metadata.model.document.SingletonCachedBizlet;
 import org.skyve.persistence.DataStore;
@@ -139,8 +141,9 @@ abstract class InternalBaseH2Test {
 		MailServiceStaticSingleton.set(new NoOpMailService());
 		// the cockpit, as SkyveContextListener installs it; tests that need another install their own
 		CockpitStaticSingleton.setDefault();
-		// the agent service, as SkyveContextListener installs it
+		// the agent service and its task runner, as SkyveContextListener installs them
 		AgentServiceStaticSingleton.set(new DefaultAgentService());
+		TaskRunnerStaticSingleton.set(new DefaultTaskRunner());
 		UtilImpl.DATA_STORE = new DataStore(DB_DRIVER, DB_URL, DB_UNAME, DB_PWD, DB_DIALECT);
 		UtilImpl.DATA_STORES.put("test", UtilImpl.DATA_STORE);
 		UtilImpl.DDL_SYNC = true;

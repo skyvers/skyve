@@ -9,10 +9,13 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.function.Consumer;
 
 import org.skyve.agent.TaskEntry;
 import org.skyve.domain.Bean;
+import org.skyve.impl.metadata.behaviour.StatementHost;
 import org.skyve.impl.metadata.repository.task.TaskConfirm;
 import org.skyve.impl.metadata.repository.task.TaskMetaData;
 import org.skyve.impl.metadata.repository.task.TaskProblem;
@@ -66,8 +69,14 @@ import jakarta.annotation.Nullable;
  * <p>State: the conversations the run's statements work on, as a stack of keys (the current one on top: the last
  * opened, or the one a list grid's zoom or add moved to; one that ended is popped), each followed by its latest
  * {@code c} and observation in the caller; the records saved; and the task levels ({@link Frame}), each with its
- * inputs and variables and the {@code forEach} variables in scope. A {@code call} runs its task in a new frame on the
- * same conversations, so a called task may work on its caller's record.
+ * inputs and variables. A {@code call} runs its task in a new frame on the same conversations, so a called task may
+ * work on its caller's record.
+ *
+ * <p>Statements run against a {@link Host}, the task's {@link StatementHost}: {@code if}, {@code set} and
+ * {@code forEach} run through {@link StatementHost#runIf}, {@link StatementHost#set} and
+ * {@link StatementHost#runForEach}, so that they mean what behaviour's do. A host holds the names a {@code forEach}
+ * item or {@code onFailure} defines, beside its frame's inputs and variables; a loop's body runs against a new host, so
+ * its {@code var} is not defined after the loop.
  *
  * <p>A step's path names it in its task: {@code steps[2]}, {@code steps[2].then[0]}, {@code steps[2].else[1]},
  * {@code steps[4].body[0]} in a {@code forEach}, {@code onFailure[0]}, and in a called task
@@ -89,7 +98,7 @@ final class TaskInterpreter implements TaskStatementVisitor {
 
 	/**
 	 * A task level of the run: the task, its module, how deep it is called, where its steps' paths start, and its
-	 * inputs and variables with the {@code forEach} variables in scope.
+	 * inputs and variables.
 	 */
 	static final class Frame {
 		/** The task. */
@@ -100,8 +109,6 @@ final class TaskInterpreter implements TaskStatementVisitor {
 		private final @Nonnull String prefix;
 		/** The task's inputs and variables by name. */
 		private final Map<String, Object> variables = new LinkedHashMap<>();
-		/** The {@code forEach} and {@code onFailure} variables in scope, innermost last. */
-		private final Deque<Map<String, Object>> locals = new ArrayDeque<>();
 
 		/**
 		 * Creates a task level.
@@ -116,20 +123,6 @@ final class TaskInterpreter implements TaskStatementVisitor {
 			this.depth = depth;
 			this.prefix = prefix;
 			variables.putAll(inputs);
-		}
-
-		/**
-		 * Returns the task's inputs and variables, then the {@code forEach} and {@code onFailure} variables in scope,
-		 * which hide them.
-		 *
-		 * @return a new map; never {@code null}
-		 */
-		@Nonnull Map<String, Object> scope() {
-			Map<String, Object> result = new LinkedHashMap<>(variables);
-			for (Map<String, Object> local : locals) {
-				result.putAll(local);
-			}
-			return result;
 		}
 
 		/**
@@ -160,6 +153,127 @@ final class TaskInterpreter implements TaskStatementVisitor {
 		}
 	}
 
+	/**
+	 * The task's {@link StatementHost}: what an {@code if}, {@code set} or {@code forEach} runs against. It evaluates in
+	 * the names in scope (its frame's inputs and variables, then the names its item or {@code onFailure} defines,
+	 * innermost last, which hide them) and the current view; sets a binding of the current view through the engine;
+	 * snapshots a grid's rows by bizId; and runs a {@code forEach}'s body for an item against a new host that defines
+	 * the loop's {@code var} as the item (a grid row's bizId, an input's item or a variable's element), without making
+	 * anything current: a body over a grid's rows zooms into a row itself.
+	 */
+	final class Host implements StatementHost {
+		/** The task level whose statements run against this host. */
+		private final @Nonnull Frame level;
+		/** The host this one's names are beside, or {@code null} for a task level's own. */
+		private final @Nullable Host parent;
+		/** The names this host defines: a {@code forEach} item's {@code var}, or {@code onFailure}'s. */
+		private final @Nonnull Map<String, Object> names;
+
+		/**
+		 * Creates a host.
+		 *
+		 * @param level the task level; never {@code null}
+		 * @param parent the host whose names it is beside, or {@code null}
+		 * @param names the names it defines; never {@code null}
+		 */
+		Host(@Nonnull Frame level, @Nullable Host parent, @Nonnull Map<String, Object> names) {
+			this.level = level;
+			this.parent = parent;
+			this.names = names;
+		}
+
+		/**
+		 * Returns the names in scope: the task level's inputs and variables, then each host's names, innermost last.
+		 *
+		 * @return a new map; never {@code null}
+		 */
+		private @Nonnull Map<String, Object> scope() {
+			Map<String, Object> result = (parent == null) ? new LinkedHashMap<>(level.variables) : parent.scope();
+			result.putAll(names);
+			return result;
+		}
+
+		/**
+		 * {@inheritDoc}
+		 *
+		 * @throws ExpressionFailedException if the expression fails
+		 */
+		@Override
+		public @Nullable Object evaluate(@Nonnull String expression) {
+			Map<String, Object> view = Map.of();
+			if ((expression.indexOf('{') >= 0) && (currentOrNull() != null)) {
+				view = observation();
+			}
+			try {
+				return TaskExpressions.evaluate(expression, scope(), view);
+			}
+			catch (RuntimeException e) {
+				throw new ExpressionFailedException("The expression " + expression + " failed: " + e.getMessage(), null, null);
+			}
+		}
+
+		/**
+		 * Tests a condition, which must be true or false: a task fails loudly on any other value rather than taking it
+		 * as false, as behaviour does.
+		 *
+		 * @throws ExpressionFailedException if the condition fails or is neither true nor false
+		 */
+		@Override
+		public boolean test(@Nonnull String condition) {
+			if (evaluate(condition) instanceof Boolean result) {
+				return result.booleanValue();
+			}
+			throw new ExpressionFailedException("The condition " + condition + " is not true or false", null, null);
+		}
+
+		/**
+		 * Sets a binding of the current view through the engine's guard ({@link TaskInterpreter#setValue}).
+		 */
+		@Override
+		public void set(@Nonnull String binding, @Nullable Object value) {
+			setValue(null, binding, value, null);
+		}
+
+		/**
+		 * Returns the bizIds of the rows of a grid of the current view, read a page at a time.
+		 */
+		@Override
+		public @Nonnull List<Object> snapshot(@Nonnull String binding) {
+			return gridRows(binding);
+		}
+
+		/**
+		 * Returns a copy of the items of an input or variable in scope that a {@code forEach} iterates over.
+		 *
+		 * @param name the input's or variable's name; never {@code null}
+		 * @return a new list, empty for one that is {@code null}; never {@code null}
+		 * @throws ExpressionFailedException if it is not a list
+		 */
+		@Nonnull List<Object> items(@Nonnull String name) {
+			Object value = scope().get(name);
+			if (value == null) {
+				return new ArrayList<>();
+			}
+			if (value instanceof List<?> list) {
+				return new ArrayList<>(list);
+			}
+			throw new ExpressionFailedException("The forEach's " + name + " is not a list", null, null);
+		}
+
+		/**
+		 * Runs a body for an item against a new host that defines {@code varName} as the item, beside this host's
+		 * names; nothing is made current, so a body over a grid's rows zooms into a row itself.
+		 */
+		@Override
+		public void forItem(@Nonnull Object item, @Nullable String varName, @Nonnull Consumer<StatementHost> body) {
+			Map<String, Object> itemNames = new LinkedHashMap<>(2);
+			if (varName != null) {
+				itemNames.put(varName, item);
+			}
+			body.accept(new Host(level, this, itemNames));
+		}
+	}
+
 	/** The run's caller. */
 	private final @Nonnull TaskCaller caller;
 	/** The user the run acts for. */
@@ -170,8 +284,8 @@ final class TaskInterpreter implements TaskStatementVisitor {
 	private final Deque<String> conversations = new ArrayDeque<>();
 	/** The records saved, each its module, document and bizId, in the order first saved. */
 	private final Set<List<String>> saved = new LinkedHashSet<>();
-	/** The task level running. */
-	private @Nullable Frame frame;
+	/** The host the running statement runs against, which knows its task level. */
+	private @Nullable Host host;
 	/** The path of the step running. */
 	private @Nonnull String path = "";
 	/** The statement of the step running. */
@@ -216,14 +330,13 @@ final class TaskInterpreter implements TaskStatementVisitor {
 	 * @throws TaskFailures.CleanupFailedException for a failure inside {@code onFailure}
 	 */
 	void run(@Nonnull Frame level) {
-		Frame outer = frame;
-		frame = level;
+		Host outerHost = host;
 		try {
 			TaskMetaData task = level.entry.task();
 			try {
 				TaskStatements steps = task.getSteps();
 				if (steps != null) {
-					runAll(steps.getStatements(), level.prefix + "steps");
+					runAll(new Host(level, null, Map.of()), steps.getStatements(), level.prefix + "steps");
 				}
 				else {
 					new JavaTasks(caller, user).run(level, level.prefix + JAVA);
@@ -238,7 +351,7 @@ final class TaskInterpreter implements TaskStatementVisitor {
 			}
 		}
 		finally {
-			frame = outer;
+			host = outerHost;
 		}
 	}
 
@@ -262,42 +375,64 @@ final class TaskInterpreter implements TaskStatementVisitor {
 			local.put(FAILURE_CODE, DefaultTaskRunner.TASK_EXPRESSION);
 		}
 		local.put(FAILURE_MESSAGE, failure.getMessage());
-		level.locals.addLast(local);
 		try {
-			runAll(onFailure.getStatements(), level.prefix + "onFailure");
+			runAll(new Host(level, null, local), onFailure.getStatements(), level.prefix + "onFailure");
 		}
 		catch (StepFailedException | ExpressionFailedException | LimitReachedException e) {
 			throw new TaskFailures.CleanupFailedException(failure, e);
 		}
-		finally {
-			level.locals.removeLast();
-		}
 	}
 
 	/**
-	 * Runs statements in order.
+	 * Runs statements in order against a host.
 	 *
+	 * @param against the host; never {@code null}
 	 * @param statements the statements; never {@code null}
 	 * @param listPath the path of the list they are, such as {@code steps[2].then}; never {@code null}
 	 */
-	private void runAll(@Nonnull List<TaskStatement> statements, @Nonnull String listPath) {
+	private void runAll(@Nonnull Host against, @Nonnull List<TaskStatement> statements, @Nonnull String listPath) {
 		for (int i = 0, l = statements.size(); i < l; i++) {
-			runOne(statements.get(i), listPath + '[' + i + ']');
+			runOne(against, statements.get(i), listPath + '[' + i + ']');
 		}
 	}
 
 	/**
-	 * Runs one statement as a step: its engine calls, a refusal of which fails the step.
+	 * Runs one statement of a list against the host {@link StatementHost#runIf} or {@link StatementHost#runForEach}
+	 * gives it, its path being its place in the list.
 	 *
+	 * @param against the host; a {@link Host}, as only this interpreter's hosts run statements; never {@code null}
+	 * @param step the statement; never {@code null}
+	 * @param statements the list it is in; never {@code null}
+	 * @param listPath the path of the list; never {@code null}
+	 */
+	private void runListed(@Nonnull StatementHost against,
+							@Nonnull TaskStatement step,
+							@Nonnull List<TaskStatement> statements,
+							@Nonnull String listPath) {
+		int index = 0;
+		while (statements.get(index) != step) {
+			index++;
+		}
+		runOne((Host) against, step, listPath + '[' + index + ']');
+	}
+
+	/**
+	 * Runs one statement as a step against a host, counted against the run's statements and time first: its engine
+	 * calls, a refusal of which fails the step.
+	 *
+	 * @param against the host; never {@code null}
 	 * @param step the statement; never {@code null}
 	 * @param stepPath the step's path; never {@code null}
+	 * @throws LimitReachedException if the run has executed its most statements or taken its most time
 	 */
-	private void runOne(@Nonnull TaskStatement step, @Nonnull String stepPath) {
-		caller.checkTime();
+	private void runOne(@Nonnull Host against, @Nonnull TaskStatement step, @Nonnull String stepPath) {
+		caller.statement();
 		String outerPath = path;
 		String outerStatement = statement;
+		Host outerHost = host;
 		path = stepPath;
 		statement = statementName(step);
+		host = against;
 		try {
 			step.accept(this);
 		}
@@ -313,6 +448,7 @@ final class TaskInterpreter implements TaskStatementVisitor {
 		finally {
 			path = outerPath;
 			statement = outerStatement;
+			host = outerHost;
 		}
 	}
 
@@ -335,17 +471,27 @@ final class TaskInterpreter implements TaskStatementVisitor {
 	}
 
 	/**
+	 * Returns the host the running statement runs against.
+	 *
+	 * @return the host; never {@code null}
+	 * @throws IllegalStateException if no statement is running
+	 */
+	private @Nonnull Host host() {
+		Host result = host;
+		if (result == null) {
+			throw new IllegalStateException("No statement is running");
+		}
+		return result;
+	}
+
+	/**
 	 * Returns the task level running.
 	 *
 	 * @return the level; never {@code null}
-	 * @throws IllegalStateException if none is running
+	 * @throws IllegalStateException if no statement is running
 	 */
 	private @Nonnull Frame frame() {
-		Frame result = frame;
-		if (result == null) {
-			throw new IllegalStateException("No task is running");
-		}
-		return result;
+		return host().level;
 	}
 
 	/**
@@ -418,23 +564,14 @@ final class TaskInterpreter implements TaskStatementVisitor {
 	}
 
 	/**
-	 * Evaluates an expression against the task's variables in scope and the current view.
+	 * Evaluates an expression against the names in scope of the running statement's host and the current view.
 	 *
 	 * @param expression the expression; never {@code null}
 	 * @return its value, or {@code null}
 	 * @throws ExpressionFailedException if it fails
 	 */
 	private @Nullable Object evaluate(@Nonnull String expression) {
-		Map<String, Object> view = Map.of();
-		if ((expression.indexOf('{') >= 0) && (currentOrNull() != null)) {
-			view = observation();
-		}
-		try {
-			return TaskExpressions.evaluate(expression, frame().scope(), view);
-		}
-		catch (RuntimeException e) {
-			throw new ExpressionFailedException("The expression " + expression + " failed: " + e.getMessage(), null, null);
-		}
+		return host().evaluate(expression);
 	}
 
 	/**
@@ -574,6 +711,11 @@ final class TaskInterpreter implements TaskStatementVisitor {
 				Set<String> after = (grid == null) ? Set.of() : rowIds(grid);
 				Set<String> made = new HashSet<>(after);
 				made.removeAll(before);
+				if (made.isEmpty() && (grid != null) && (grid.get(AgentToolNames.TOTAL_KEY) instanceof Number total) && (total.intValue() > after.size())) {
+					// the view shows a page of the rows, and the new row is the last, beyond it
+					made = lastRow(binding, total.intValue());
+					made.removeAll(before);
+				}
 				if (made.size() != 1) {
 					throw new StepFailedException(AgentRefusal.UNSUPPORTED,
 													"The row added to " + binding + " is not among the rows the view shows",
@@ -585,6 +727,22 @@ final class TaskInterpreter implements TaskStatementVisitor {
 			}
 			frame().variables.put(variable, added);
 		}
+	}
+
+	/**
+	 * Returns the bizId of the last row of a grid of the current view, read with {@value AgentToolNames#ROWS}.
+	 *
+	 * @param binding the grid's binding; never {@code null}
+	 * @param total how many rows the grid has; more than 0
+	 * @return the last row's bizId, or none if the grid answers no row there; never {@code null}
+	 */
+	private @Nonnull Set<String> lastRow(@Nonnull String binding, int total) {
+		Map<String, Object> arguments = onCurrent();
+		arguments.put(AgentToolNames.BINDING_KEY, binding);
+		arguments.put(AgentToolNames.OFFSET_KEY, Integer.valueOf(total - 1));
+		arguments.put(AgentToolNames.LIMIT_KEY, Integer.valueOf(1));
+		Map<String, Object> page = grid(converse(AgentToolNames.ROWS, arguments), binding);
+		return (page == null) ? new HashSet<>() : new HashSet<>(rowIds(page));
 	}
 
 	/**
@@ -643,10 +801,28 @@ final class TaskInterpreter implements TaskStatementVisitor {
 
 	@Override
 	public void visit(@Nonnull TaskSetStatement step) {
-		String binding = step.getBinding();
+		Host current = host();
 		String grid = step.getGrid();
-		Object value = evaluate(step.getExpression());
-		String row = text(step.getRow());
+		if (grid == null) {
+			current.set(step.getBinding(), current.evaluate(step.getExpression()));
+		}
+		else {
+			Object value = current.evaluate(step.getExpression());
+			setValue(grid, step.getBinding(), value, text(step.getRow()));
+		}
+	}
+
+	/**
+	 * Sets a binding of the current view, or a cell of an inline grid's row, to a value: by the engine's
+	 * {@value AgentToolNames#ATTACH} for a file given to a content binding, else by {@value AgentToolNames#SET} with
+	 * the value as its attribute's type takes it on the wire.
+	 *
+	 * @param grid the inline grid's binding for a cell, or {@code null}
+	 * @param binding the binding, of the view's document or the grid's rows; never {@code null}
+	 * @param value the value, or {@code null}
+	 * @param row the row's bizId for a cell, or {@code null}
+	 */
+	private void setValue(@Nullable String grid, @Nonnull String binding, @Nullable Object value, @Nullable String row) {
 		Attribute attribute = target(observation(), (grid == null) ? binding : grid + '.' + binding);
 		AttributeType type = (attribute == null) ? null : attribute.getAttributeType();
 		Map<String, Object> arguments = onCurrent();
@@ -823,79 +999,48 @@ final class TaskInterpreter implements TaskStatementVisitor {
 
 	@Override
 	public void visit(@Nonnull TaskIfStatement step) {
-		String condition = step.getCondition();
-		Object value = evaluate(condition);
-		if (! (value instanceof Boolean test)) {
-			throw new ExpressionFailedException("The condition " + condition + " is not true or false", null, null);
-		}
 		String ifPath = path;
-		if (test.booleanValue()) {
-			runAll(step.getThen().getStatements(), ifPath + ".then");
-		}
-		else {
-			TaskStatements otherwise = step.getElse();
-			if (otherwise != null) {
-				runAll(otherwise.getStatements(), ifPath + ".else");
+		List<TaskStatement> then = step.getThen().getStatements();
+		TaskStatements otherwiseStatements = step.getElse();
+		List<TaskStatement> otherwise = (otherwiseStatements == null) ? List.of() : otherwiseStatements.getStatements();
+		StatementHost.runIf(host(), step.getCondition(), then, otherwise, (against, listed) -> {
+			if (then.contains(listed)) {
+				runListed(against, listed, then, ifPath + ".then");
 			}
-		}
+			else {
+				runListed(against, listed, otherwise, ifPath + ".else");
+			}
+		});
 	}
 
 	@Override
 	public void visit(@Nonnull TaskForEachStatement step) {
-		int maxIterations = caller.getBudget().maxIterations();
-		Integer max = step.getMax();
-		List<Object> items = items(step);
-		int size = items.size();
-		if ((max != null) && (size > max.intValue())) {
-			throw new LimitReachedException(TaskCaller.MAX_ITERATIONS,
-											max.intValue(),
-											"The forEach at " + path + " would iterate " + size + " times, over its max of " + max);
-		}
-		if (size > maxIterations) {
-			throw new LimitReachedException(TaskCaller.MAX_ITERATIONS,
-											maxIterations,
-											"The forEach at " + path + " would iterate " + size + " times, over " + maxIterations);
-		}
-		String variable = step.getVar();
-		String bodyPath = path + ".body";
-		Frame level = frame();
-		for (Object item : items) {
-			Map<String, Object> local = new LinkedHashMap<>(2);
-			if (variable != null) {
-				local.put(variable, item);
-			}
-			level.locals.addLast(local);
-			try {
-				runAll(step.getStatements(), bodyPath);
-			}
-			finally {
-				level.locals.removeLast();
-			}
-		}
-	}
-
-	/**
-	 * Returns a snapshot of what a {@code forEach} iterates over: a collection input's items, a variable's list, or a
-	 * grid's rows by bizId, read through {@value AgentToolNames#ROWS} a page at a time.
-	 *
-	 * @param step the {@code forEach}; never {@code null}
-	 * @return a new list; never {@code null}
-	 * @throws ExpressionFailedException for an input or variable that is not a list
-	 */
-	private @Nonnull List<Object> items(@Nonnull TaskForEachStatement step) {
+		Host current = host();
 		String binding = step.getBinding();
+		String over;
+		List<Object> items;
 		if (binding != null) {
-			return gridRows(binding);
+			over = "binding " + binding;
+			items = current.snapshot(binding);
 		}
-		String name = (step.getInput() != null) ? step.getInput() : step.getVariable();
-		Object value = (name == null) ? null : frame().scope().get(name);
-		if (value == null) {
-			return List.of();
+		else {
+			String input = step.getInput();
+			String name = (input != null) ? input : Objects.requireNonNull(step.getVariable(), "A forEach is over a binding, an input or a variable");
+			over = ((input != null) ? "input " : "variable ") + name;
+			items = current.items(name);
 		}
-		if (value instanceof List<?> list) {
-			return new ArrayList<>(list);
+		int maxIterations = caller.getBudget().maxIterations();
+		Integer ownMax = step.getMax();
+		int max = (ownMax == null) ? maxIterations : Math.min(ownMax.intValue(), maxIterations);
+		if (items.size() > max) {
+			// runForEach would refuse it with a DomainException: a run answers taskLimit
+			throw new LimitReachedException(TaskCaller.MAX_ITERATIONS,
+											max,
+											"The forEach at " + path + " over " + over + " has " + items.size() + " items, more than its max of " + max);
 		}
-		throw new ExpressionFailedException("The forEach's " + name + " is not a list", null, null);
+		List<TaskStatement> body = step.getStatements();
+		String bodyPath = path + ".body";
+		StatementHost.runForEach(current, over, items, step.getVar(), max, body, (against, listed) -> runListed(against, listed, body, bodyPath));
 	}
 
 	/**

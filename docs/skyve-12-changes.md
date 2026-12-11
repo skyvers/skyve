@@ -2589,14 +2589,20 @@ nothing its caller could not. Three tools are new:
 
 - `searchTasks` (any token): the tasks the user may run, by text, module or effect (at most `reads`, `creates`,
   `updates`, `deletes` or `external`), a page at a time. A task is listed only to a user who holds one of its roles
-  (when it names any) and can open the document its first step opens.
+  (when it names any), can open the document its first step opens, and can open every document an input or output
+  is bound to (whose labels and values its contract shows).
 - `describeTask` (any token): a task's contract, its inputs and outputs as JSON Schema, each with an `x-skyve` object
   (the attribute's type, domain and values, document and group) for drawing a form, the confirmations and holds its
-  steps reach, and, for a task that does not validate, its problems under `invalid`.
+  steps reach (with `scanned`, false for a Java task, whose steps cannot be read), and, for a task that does not
+  validate, its problems under `invalid` (an input or output that cannot be drawn is an empty schema).
 - `runTask` (`write` tokens): runs a task with its inputs and answers `{run, status: "done", outputs, saved}`. A step
   that is refused ends the run `taskFailed`, with the step, the statement and the step's own refusal under `cause`; a
   bad expression is `taskExpression`, a limit `taskLimit`. The task's `onFailure` steps run after a failure (not after
-  a limit). What it saved before the failure stays saved, and every record it left open is closed. A task that would
+  a limit). What it saved before the failure stays saved, and every record it left open is closed. Every failure
+  after the run starts carries the run's id and `saved` (the records saved so far, `{module, document, bizId}` each, in
+  the order saved, empty for none) in its detail, so that an agent can tell what to check before it runs the task
+  again. An unexpected server error during a run is `taskFailed` with the cause `exception` (its details are only in
+  the server's log, under the run's id), not an HTTP 500. A task that would
   need a person (a confirmation or a question) fails rather than asking, and a task whose `confirm` is not `none` is
   refused `unsupported`, for now.
 
@@ -2613,15 +2619,23 @@ or startup fails, and a missing one keeps its default:
 	"task": {
 		"maxSteps": 500,
 		"maxIterations": 200,
-		"maxSeconds": 60,
+		"maxSeconds": 45,
 		"maxDepth": 5,
 		"maxOpenConversations": 10,
-		"stepsPerMinute": 3000
+		"stepsPerMinute": 3000,
+		"maxStatements": 10000
 	}
 },
 ```
 
-`maxSteps` counts a run's tool calls, `maxIterations` a `forEach`'s rounds, `maxSeconds` the run's time, `maxDepth`
-the depth of tasks that `call` tasks, and `maxOpenConversations` the records a run has open at once; `stepsPerMinute`
-counts a user's task steps across all their runs on a server. A run counts once against `requestsPerMinute`. Only
-a test that runs tasks through `EXT.getTaskRunner()` needs `TaskRunnerStaticSingleton.set(new DefaultTaskRunner())`.
+`maxSteps` counts a run's tool calls, `maxIterations` a `forEach`'s rounds (a `forEach`'s own `max` can only lower
+it), `maxSeconds` the run's time, checked before every statement (45 by default, below the 60 second tool call timeout
+of the common MCP clients; startup warns at 60 or more), `maxDepth` the depth of tasks that `call` tasks (at least 5,
+as deep as a valid task's calls can nest, or startup fails), and `maxOpenConversations` the records a run has open at
+once (at most 20, the records a token keeps open; a run that would make its token forget one of the agent's own is
+refused `taskLimit` instead); `stepsPerMinute` counts a user's task steps across all their runs on a server, in fixed
+minutes (so up to twice it across a minute's boundary), and `maxStatements` the statements a run executes, its calls'
+and loops' included, so that a loop that never calls the engine still ends. Each must be at least 1. A limit a Java
+task's call reaches ends the run even if the task catches it. A run counts
+once against `requestsPerMinute`. Skyve's H2 test bases install the task runner; another test that runs tasks
+through `EXT.getTaskRunner()` needs `TaskRunnerStaticSingleton.set(new DefaultTaskRunner())`.

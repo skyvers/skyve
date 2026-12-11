@@ -123,7 +123,8 @@ final class AgentTasks {
 	 * Java actions' policies), and, for a task that does not validate, its problems under
 	 * {@value AgentToolNames#INVALID_KEY}, which a run refuses {@code taskInvalid}; such a task's schemas are drawn
 	 * leniently (an input that does not resolve allows anything) and its confirms and holds are empty, as a task that
-	 * does not validate cannot be scanned.
+	 * does not validate cannot be scanned. {@value AgentToolNames#SCANNED_KEY} says whether the lists are the scan's:
+	 * {@code false} for such a task, a Java task and a task that calls one ({@link TaskScan#scanned()}).
 	 *
 	 * <p>Complexity: the validator's and the scan's, O(s) in the task's statements, plus O(i) in its inputs and outputs.
 	 *
@@ -156,8 +157,10 @@ final class AgentTasks {
 		result.put(AgentToolNames.OUTPUTS_KEY, AttributeSchemas.outputs(customer, moduleName, task.getOutputs(), invalid));
 		List<String> confirms = List.of();
 		List<Map<String, Object>> holds = new ArrayList<>();
+		boolean scanned = false;
 		if (! invalid) {
 			TaskScan scan = TaskValidator.scan(customer, module, task, true);
+			scanned = scan.scanned();
 			confirms = List.copyOf(scan.confirms());
 			for (TaskHold hold : scan.holds()) {
 				Map<String, Object> entryHold = new LinkedHashMap<>(4);
@@ -168,6 +171,7 @@ final class AgentTasks {
 		}
 		result.put(AgentToolNames.CONFIRMS_KEY, confirms);
 		result.put(AgentToolNames.HOLDS_KEY, holds);
+		result.put(AgentToolNames.SCANNED_KEY, Boolean.valueOf(scanned));
 		if (invalid) {
 			result.put(AgentToolNames.INVALID_KEY, problems(problems));
 		}

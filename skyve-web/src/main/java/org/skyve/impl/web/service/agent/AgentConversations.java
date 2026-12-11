@@ -142,6 +142,19 @@ final class AgentConversations {
 	}
 
 	/**
+	 * Returns how many conversations a principal key keeps open in this node.
+	 *
+	 * @param principalKey the principal's key; never {@code null}
+	 * @return the count, at most {@value #MAX_PER_PRINCIPAL}
+	 */
+	static int count(@Nonnull String principalKey) {
+		synchronized (INDEX) {
+			Set<String> keys = INDEX.get(principalKey);
+			return (keys == null) ? 0 : keys.size();
+		}
+	}
+
+	/**
 	 * Ends a conversation: removes it from the agent conversation cache and from its principal key's conversations.
 	 *
 	 * @param principalKey the key of the principal that opened it; never {@code null}
