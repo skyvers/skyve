@@ -86,6 +86,7 @@ class AgentTaskRunRulesH2Test extends AbstractSkyveTest {
 	private boolean addedAgentRole;
 	private int originalMaxSteps;
 	private int originalMaxIterations;
+	private int originalMaxSeconds;
 
 	/**
 	 * Lets the customer's users use agents, switches access control off, installs a repository that answers the test's
@@ -97,6 +98,7 @@ class AgentTaskRunRulesH2Test extends AbstractSkyveTest {
 		UtilImpl.ACCESS_CONTROL = false;
 		originalMaxSteps = UtilImpl.AGENT_TASK_MAX_STEPS;
 		originalMaxIterations = UtilImpl.AGENT_TASK_MAX_ITERATIONS;
+		originalMaxSeconds = UtilImpl.AGENT_TASK_MAX_SECONDS;
 		addedAgentRole = AgentConversationClient.allowAgents(c);
 		repository = TaskFixtures.stubTasks(tasks);
 		current = tasks;
@@ -112,6 +114,7 @@ class AgentTaskRunRulesH2Test extends AbstractSkyveTest {
 		current = null;
 		UtilImpl.AGENT_TASK_MAX_STEPS = originalMaxSteps;
 		UtilImpl.AGENT_TASK_MAX_ITERATIONS = originalMaxIterations;
+		UtilImpl.AGENT_TASK_MAX_SECONDS = originalMaxSeconds;
 		UtilImpl.ACCESS_CONTROL = originalAccessControl;
 		AgentConversationClient.disallowAgents(c, addedAgentRole);
 		AbstractPersistence.get().setUser(u);
@@ -507,6 +510,8 @@ class AgentTaskRunRulesH2Test extends AbstractSkyveTest {
 				"""));
 		UtilImpl.AGENT_TASK_MAX_ITERATIONS = rows;
 		UtilImpl.AGENT_TASK_MAX_STEPS = 2 * rows;
+		// a run of over 200 gets is not about time: a loaded machine must not reach the time limit
+		UtilImpl.AGENT_TASK_MAX_SECONDS = 600;
 		AgentService original = EXT.getAgentService();
 		AgentService spied = spy(original);
 		doAnswer(invocation -> retotalled(invocation.callRealMethod(), AgentToolNames.ROWS.equals(invocation.getArgument(1)), null))

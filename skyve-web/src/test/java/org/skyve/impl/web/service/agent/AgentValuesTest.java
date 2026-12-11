@@ -199,14 +199,16 @@ class AgentValuesTest {
 	}
 
 	/**
-	 * A number with a huge exponent, or a huge string of digits, is refused before it is expanded.
+	 * A number with a huge exponent, or a huge string of digits, is refused before it is expanded. The bound is far
+	 * above the milliseconds a refusal takes, so a loaded machine does not miss it, and far below the minutes an
+	 * expansion of an exponent of a hundred million takes (one of ten million takes seconds).
 	 */
 	@Test
 	@SuppressWarnings("static-method") // JUnit test methods are instance methods
 	void hugeDecimalsAreRefusedPromptly() {
-		assertTimeoutPreemptively(Duration.ofSeconds(1),
-									() -> assertAll(() -> assertRefused(AttributeType.decimal2, new BigDecimal("1e10000000"), AgentRefusal.TYPE_MISMATCH),
-													() -> assertRefused(AttributeType.decimal10, new BigDecimal("1e-10000000"), AgentRefusal.TYPE_MISMATCH),
+		assertTimeoutPreemptively(Duration.ofSeconds(10),
+									() -> assertAll(() -> assertRefused(AttributeType.decimal2, new BigDecimal("1e100000000"), AgentRefusal.TYPE_MISMATCH),
+													() -> assertRefused(AttributeType.decimal10, new BigDecimal("1e-100000000"), AgentRefusal.TYPE_MISMATCH),
 													() -> assertRefused(AttributeType.decimal5, "9".repeat(60000), AgentRefusal.TYPE_MISMATCH)));
 	}
 
