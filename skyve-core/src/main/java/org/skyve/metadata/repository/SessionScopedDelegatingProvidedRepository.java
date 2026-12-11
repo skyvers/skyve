@@ -690,6 +690,18 @@ public class SessionScopedDelegatingProvidedRepository extends ProvidedRepositor
 	}
 
 	/**
+	 * Validates the customer's tasks and behaviour action files in the session delegate, if there is one.
+	 * @param customer the customer
+	 */
+	@Override
+	public void validateTasksForGenerateDomain(@Nonnull Customer customer) {
+		ProvidedRepository delegate = getSessionDelegate();
+		if (delegate != null) {
+			delegate.validateTasksForGenerateDomain(customer);
+		}
+	}
+
+	/**
 	 * Executes validateModuleForGenerateDomain.
 	 * @param customer the customer
 	 * @param module the module

@@ -7,6 +7,12 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.abort;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
 
 import java.io.File;
 import java.io.IOException;
@@ -30,6 +36,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.skyve.impl.generate.DomainGenerator;
 import org.skyve.impl.metadata.repository.LocalDesignRepository;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
+import org.skyve.impl.metadata.repository.behaviour.ActionMetaData;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.metadata.MetaDataException;
 import org.skyve.metadata.customer.Customer;
@@ -213,7 +220,37 @@ class TaskValidationTreeH2Test extends AbstractH2Test {
 						() -> assertThrows(ClassNotFoundException.class, () -> loader.loadClass("modules.fresh.domain.FreshLine")),
 						() -> assertDoesNotThrow(() -> DomainGenerator.validate(FRESH_CUSTOMER_NAME)),
 						() -> assertEquals(List.of(), TaskValidator.validate(customer, fresh, task, TaskStore.file)),
-						() -> assertEquals(TaskEffect.updates, TaskValidator.scan(customer, fresh, task, false).effect()));
+						() -> assertEquals(TaskEffect.creates, TaskValidator.scan(customer, fresh, task, false).effect()));
+		}
+		finally {
+			ProvidedRepositoryFactory.set(original);
+		}
+	}
+
+	/**
+	 * A task or behaviour action file whose validation throws is a problem of its own, naming the exception, and the
+	 * other files' problems are still listed: no exception loses the customer's list.
+	 */
+	@Test
+	void aFileWhoseValidationThrowsIsAProblemAndTheOthersAreStillListed() {
+		LocalDesignRepository repository = spy(new LocalDesignRepository(temp.toString() + '/'));
+		Customer customer = Objects.requireNonNull(repository.getCustomer(CUSTOMER_NAME));
+		TaskMetaData brokenTask = mock(TaskMetaData.class, i -> {
+			throw new IllegalStateException("a broken task model");
+		});
+		ActionMetaData brokenAction = mock(ActionMetaData.class, i -> {
+			throw new IllegalStateException("a broken action model");
+		});
+		doReturn(brokenTask).when(repository).getTask(any(), any(), eq("MissingDocument"));
+		doReturn(brokenAction).when(repository).getMetaDataAction(any(), argThat(d -> (d != null) && "AgentGridFixture".equals(d.getName())), eq("BadBinding"));
+		ProvidedRepository original = ProvidedRepositoryFactory.get();
+		ProvidedRepositoryFactory.set(repository);
+		try {
+			String failed = assertThrows(MetaDataException.class, () -> repository.validateTasksForGenerateDomain(customer)).getMessage();
+			assertAll(() -> assertTrue(failed.contains("\nTask kitchensink.MissingDocument task [failed] could not be validated: java.lang.IllegalStateException: a broken task model"), failed),
+						() -> assertTrue(failed.contains("\nAction kitchensink.AgentGridFixture.BadBinding action [failed] could not be validated: java.lang.IllegalStateException: a broken action model"), failed),
+						() -> assertTrue(failed.contains("\nTask kitchensink.MissingBinding steps[1].set@binding [binding] "), failed),
+						() -> assertTrue(failed.contains("\nAction kitchensink.AgentGridFixture.BadExpression statements[0].if@condition [expression] "), failed));
 		}
 		finally {
 			ProvidedRepositoryFactory.set(original);

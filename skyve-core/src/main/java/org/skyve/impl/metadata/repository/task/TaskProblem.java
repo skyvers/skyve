@@ -22,6 +22,15 @@ public record TaskProblem(@Nonnull String path, @Nonnull String code, @Nonnull S
 	 * {@code name} is not its file's name.
 	 */
 	public static final String LOAD = "load";
+	/**
+	 * The file's validation threw an exception it did not expect, which the problem names; the customer's other files
+	 * are still validated.
+	 */
+	public static final String FAILED = "failed";
+	/** A required attribute is missing (a model built in code), so the rest of its statement is not checked. */
+	public static final String REQUIRED = "required";
+	/** A view that the steps show a record in cannot be read. */
+	public static final String VIEW = "view";
 	/** The task has both or neither of {@code <steps>} and {@code <java>}. */
 	public static final String IMPLEMENTATION = "implementation";
 	/** The declared {@code effect} is less than the effect the steps derive. */

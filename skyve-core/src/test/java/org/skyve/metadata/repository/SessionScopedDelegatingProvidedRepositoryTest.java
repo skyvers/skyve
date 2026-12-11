@@ -188,6 +188,7 @@ class SessionScopedDelegatingProvidedRepositoryTest {
 		repo.primePublicUserName("c", "public");
 		repo.resetUserPermissions(user);
 		repo.validateCustomerForGenerateDomain(customer);
+		repo.validateTasksForGenerateDomain(customer);
 		repo.validateModuleForGenerateDomain(customer, module);
 		repo.validateDocumentForGenerateDomain(customer, document);
 		repo.validateViewForGenerateDomain(customer, document, mock(View.class), "ux");
@@ -299,6 +300,7 @@ class SessionScopedDelegatingProvidedRepositoryTest {
 		repo.primePublicUserName("c", "public");
 		repo.resetUserPermissions(user);
 		repo.validateCustomerForGenerateDomain(customer);
+		repo.validateTasksForGenerateDomain(customer);
 		repo.validateModuleForGenerateDomain(customer, module);
 		repo.validateDocumentForGenerateDomain(customer, document);
 		repo.validateViewForGenerateDomain(customer, document, view, "ux");
@@ -309,6 +311,7 @@ class SessionScopedDelegatingProvidedRepositoryTest {
 		verify(delegate).primePublicUserName("c", "public");
 		verify(delegate).resetUserPermissions(user);
 		verify(delegate).validateCustomerForGenerateDomain(customer);
+		verify(delegate).validateTasksForGenerateDomain(customer);
 		verify(delegate).validateModuleForGenerateDomain(customer, module);
 		verify(delegate).validateDocumentForGenerateDomain(customer, document);
 		verify(delegate).validateViewForGenerateDomain(customer, document, view, "ux");

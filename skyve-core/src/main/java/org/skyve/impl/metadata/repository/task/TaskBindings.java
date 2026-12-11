@@ -65,12 +65,16 @@ final class TaskBindings {
 	 * 			file may use them; {@code false} for a task, which names a row by its statement's {@code row}
 	 * @return what the binding resolves to; never {@code null}
 	 * @throws MetaDataException if a token is not an attribute of its document, a token before the last is not a
-	 * 			relation, or an index form is used where it is not accepted; the message names the token
+	 * 			relation, an index form is used where it is not accepted, or a part is empty; the message names the token
 	 */
 	static @Nonnull Target resolve(@Nonnull Customer customer,
 									@Nonnull Document document,
 									@Nonnull String binding,
 									boolean indexed) {
+		if ((! binding.replace(".", "").isEmpty()) && (binding.startsWith(".") || binding.endsWith(".") || binding.contains(".."))) {
+			// the tokenizer would skip the empty part, where the binding fails at run time
+			throw new MetaDataException(binding + " has an empty part: a binding is names joined by single dots");
+		}
 		Document navigating = document;
 		StringTokenizer tokens = new StringTokenizer(binding, ".");
 		while (tokens.hasMoreTokens()) {
