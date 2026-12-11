@@ -531,8 +531,11 @@ final class TaskWalker implements TaskStatementVisitor {
 	public void visit(@Nonnull TaskRemoveStatement statement) {
 		String at = at("remove");
 		String binding = statement.getBinding();
-		if (present(at, "binding", binding)) {
-			grid(at, binding, statement.getRow(), true);
+		String row = statement.getRow();
+		boolean bound = present(at, "binding", binding);
+		// the schema requires the row, as the engine does, but a task built in code can lack it
+		if (present(at, "row", row) && bound) {
+			grid(at, binding, row, true);
 		}
 	}
 
@@ -1205,8 +1208,8 @@ final class TaskWalker implements TaskStatementVisitor {
 
 	/**
 	 * Checks a {@code remove} or {@code select}: the binding is a collection, or a list grid, of the current document,
-	 * and the row is typed as a bizId. As the engine takes them, a {@code remove} names its row (a binding without one
-	 * is refused) and is of a data grid (a list grid's record is deleted by zooming into it).
+	 * and the row is typed as a bizId. As the engine takes it, a {@code remove} is of a data grid (a list grid's record
+	 * is deleted by zooming into it).
 	 *
 	 * @param at the statement's path; never {@code null}
 	 * @param binding the grid's binding, or a list grid's query or model name; never {@code null}
@@ -1219,9 +1222,6 @@ final class TaskWalker implements TaskStatementVisitor {
 		if (row != null) {
 			refuseLiteralBizId(at + AT_ROW, row);
 			expectType(at + AT_ROW, row, document, String.class);
-		}
-		else if (remove) {
-			problem(at + AT_ROW, TaskProblem.BINDING, "A remove names the row of " + binding + " to remove");
 		}
 		if ((frame == null) || (document == null)) {
 			return;
@@ -1736,8 +1736,7 @@ final class TaskWalker implements TaskStatementVisitor {
 	 * @param at the attribute's path; never {@code null}
 	 * @param expression the expression; never {@code null}
 	 * @param document the current document, or {@code null}
-	 * @return the type, or {@code null} if the expression is refused or cannot be typed (reported), or its type is not
-	 * 			known (until stream S2's evaluator merges)
+	 * @return the type, or {@code null} if the expression is refused or cannot be typed (reported)
 	 */
 	private @Nullable Class<?> typeOf(@Nonnull String at, @Nonnull String expression, @Nullable Document document) {
 		if (isStored() && UUID.matcher(expression).find()) {
@@ -1751,10 +1750,6 @@ final class TaskWalker implements TaskStatementVisitor {
 		}
 		catch (DomainException e) {
 			problem(at, TaskProblem.EXPRESSION, expression + " cannot be typed: " + message(e));
-		}
-		catch (@SuppressWarnings("unused") UnsupportedOperationException e) {
-			// until stream S2's evaluator merges, and then removed: the seam's stub types only literals and variables, so the
-			// type of any other expression is not known yet (decision D24 of the validator stream)
 		}
 		return null;
 	}

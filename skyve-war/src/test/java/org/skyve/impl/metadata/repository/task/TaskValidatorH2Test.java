@@ -70,9 +70,6 @@ import util.AbstractH2Test;
  * documents: each check's problem (its path and code, in the order found), every problem of a task rather than the
  * first, the derived effect, the view confirm texts and the holds, {@code call}s through a spy of the repository that
  * answers the callees, and the rules of a stored task (P18).
- *
- * <p>Until the task expression rules merge (stream S2), the expression evaluator types a literal as text and
- * {@code {el:<variable>}} as the variable's type only, so these tasks use no other expression.
  */
 @SuppressWarnings({"java:S5960", "java:S1192"}) // assertions are test-only; the tasks' XML repeats its statements
 class TaskValidatorH2Test extends AbstractH2Test {
@@ -225,6 +222,7 @@ class TaskValidatorH2Test extends AbstractH2Test {
 												"steps[4].get@variable [required]",
 												"steps[5].add@binding [required]",
 												"steps[6].remove@binding [required]",
+												"steps[6].remove@row [required]",
 												"steps[7].select@binding [required]",
 												"steps[8].action@name [required]",
 												"steps[9].find.where[0]@column [required]",
@@ -516,7 +514,8 @@ class TaskValidatorH2Test extends AbstractH2Test {
 
 	/**
 	 * A {@code zoomIn} and a {@code remove} are refused as the engine refuses them: a grid or list grid zoomed into
-	 * without a row, an association zoomed into with one, a remove without a row, and a remove of a list grid.
+	 * without a row, an association zoomed into with one, and a remove of a list grid. (A remove without a row fails
+	 * the schema at load; one built in code is a {@code required} problem.)
 	 */
 	@Test
 	void zoomInAndRemoveNameTheRowsTheEngineNeeds() {
@@ -528,7 +527,6 @@ class TaskValidatorH2Test extends AbstractH2Test {
 									"<zoomOut />" +
 									"<zoomIn binding=\"qAgentFixtureCategories\" />" +
 									"<cancel />" +
-									"<remove binding=\"lines\" />" +
 									"<remove binding=\"qAgentFixtureCategories\" row=\"r1\" />" +
 									"<zoomIn binding=\"rows\" row=\"r1\" />" +
 									"<zoomOut />" +
@@ -538,8 +536,7 @@ class TaskValidatorH2Test extends AbstractH2Test {
 		assertEquals(List.of("steps[1].zoomIn@row [binding]",
 								"steps[3].zoomIn@row [binding]",
 								"steps[5].zoomIn@row [binding]",
-								"steps[7].remove@row [binding]",
-								"steps[8].remove@binding [binding]"),
+								"steps[7].remove@binding [binding]"),
 						heads(validate(task)));
 	}
 
@@ -729,6 +726,46 @@ class TaskValidatorH2Test extends AbstractH2Test {
 									"<open document=\"AgentGridFixture\" bizId=\"{el:flag}\" />" +
 									"<cancel />");
 		assertEquals(List.of("steps[0].new@module [module]", "steps[4].open@bizId [type]"), heads(validate(task)));
+	}
+
+	/**
+	 * The task mode's refusals are expression problems: a decimal literal, a {@code Double} result (a division or a
+	 * remainder of whole numbers), more than its length or its nesting, an input named like a fixed function; and what
+	 * it types is checked: {@code Decimal2(text)} is a decimal, and a row of a grid by index types from the row's
+	 * document.
+	 */
+	@Test
+	void anExpressionTheTaskModeRefusesOrCannotTypeIsAProblem() {
+		String inputs = "<inputs><input name=\"count\" type=\"integer\" /><input name=\"amount\" type=\"decimal2\" />" +
+							"<input name=\"label\" type=\"text\" /></inputs>";
+		String nested = "(".repeat(70) + "label" + ")".repeat(70);
+		TaskMetaData task = task("Expressions", "effect=\"reads\"", inputs,
+									NEW_GRID +
+									"<set binding=\"humanCount\" expression=\"{el:count * 1.5}\" />" +
+									"<set binding=\"humanCount\" expression=\"{el:count / 2}\" />" +
+									"<set binding=\"humanCount\" expression=\"{el:amount mod 3}\" />" +
+									"<set binding=\"name\" expression=\"{el:'" + "x".repeat(4100) + "'}\" />" +
+									"<set binding=\"name\" expression=\"{el:" + nested + "}\" />" +
+									"<set binding=\"name\" expression=\"{el:noSuchName}\" />" +
+									"<add binding=\"rows\" />" +
+									"<set binding=\"amount\" expression=\"{el:Decimal2(label)}\" />" +
+									"<zoomOut />" +
+									"<set binding=\"lockRows\" expression=\"{el:bean.rows[0].name}\" />" +
+									"<set binding=\"name\" expression=\"{el:bean.rows[0].name}\" />" +
+									"<cancel />");
+		TaskMetaData named = task("Named", "effect=\"reads\"", "<inputs><input name=\"newDecimal2\" type=\"text\" /></inputs>",
+									NEW_GRID + "<set binding=\"name\" expression=\"{el:newDecimal2}\" /><cancel />");
+		List<TaskProblem> problems = validate(task);
+		assertAll(() -> assertEquals(List.of("steps[1].set@expression [expressionRefused]",
+												"steps[2].set@expression [expressionRefused]",
+												"steps[3].set@expression [expressionRefused]",
+												"steps[4].set@expression [expressionRefused]",
+												"steps[5].set@expression [expressionRefused]",
+												"steps[6].set@expression [expression]",
+												"steps[10].set@expression [type]"),
+										heads(problems)),
+					() -> assertTrue(problems.get(6).message().contains("is a String"), problems.get(6).message()),
+					() -> assertEquals(List.of("steps[1].set@expression [expression]"), heads(validate(named))));
 	}
 
 	@Test
