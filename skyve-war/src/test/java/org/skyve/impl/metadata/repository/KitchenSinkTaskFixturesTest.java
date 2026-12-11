@@ -48,7 +48,7 @@ import org.skyve.metadata.module.Module;
 
 /**
  * Loads every kitchen-sink fixture task through the repository, from the application's metadata as the tests see it
- * ({@code target/classes}), and checks that between them they use every statement of phase 3a.
+ * ({@code target/classes}), and checks that between them they use every task statement.
  *
  * <p>The task files in the source folder are counted, so that a fixture missing from {@code target/classes} (a stale
  * copy) fails here rather than passing for the wrong reason.
@@ -56,7 +56,7 @@ import org.skyve.metadata.module.Module;
 @SuppressWarnings("static-method")
 class KitchenSinkTaskFixturesTest {
 	private static final String MODULE = "kitchensink";
-	/** The fixture tasks that stream S1 wrote; other streams add theirs beside them. */
+	/** The fixture tasks that use the statements; other fixture tasks sit beside them. */
 	private static final Set<String> FIXTURES = Set.of("AgentGridRows", "ApproveAgentFixture", "AttachUploadContent",
 														"DeleteAgentFixture", "NewAgentFixture", "RenameFrameRows",
 														"RunActionsFixture");

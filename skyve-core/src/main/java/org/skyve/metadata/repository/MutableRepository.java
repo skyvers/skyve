@@ -133,24 +133,34 @@ public interface MutableRepository {
 
 	/**
 	 * Puts a customer's agent task, an override of the module's or an addition, into this repository.
+	 * <p>This default refuses, so that a repository written before agent tasks compiles, and a task put into one fails
+	 * loudly rather than being lost.
 	 * @param customer	The customer the task is for.
 	 * @param module	The task's module.
 	 * @param task	The task to put.
 	 * @return	The converted task.
 	 * @throws org.skyve.metadata.MetaDataException if the task has no name, effect or description
+	 * @throws UnsupportedOperationException from this default, as the repository holds no tasks
 	 * @since 12.0
 	 */
-	@Nonnull TaskMetaData putTask(@Nonnull Customer customer, @Nonnull Module module, @Nonnull TaskMetaData task);
+	default @Nonnull TaskMetaData putTask(@Nonnull Customer customer, @Nonnull Module module, @Nonnull TaskMetaData task) {
+		throw new UnsupportedOperationException(getClass().getName() + " holds no agent tasks, so cannot put " + task.getName());
+	}
 
 	/**
 	 * Puts a module's agent task into this repository.
+	 * <p>This default refuses, so that a repository written before agent tasks compiles, and a task put into one fails
+	 * loudly rather than being lost.
 	 * @param module	The task's module.
 	 * @param task	The task to put.
 	 * @return	The converted task.
 	 * @throws org.skyve.metadata.MetaDataException if the task has no name, effect or description
+	 * @throws UnsupportedOperationException from this default, as the repository holds no tasks
 	 * @since 12.0
 	 */
-	@Nonnull TaskMetaData putTask(@Nonnull Module module, @Nonnull TaskMetaData task);
+	default @Nonnull TaskMetaData putTask(@Nonnull Module module, @Nonnull TaskMetaData task) {
+		throw new UnsupportedOperationException(getClass().getName() + " holds no agent tasks, so cannot put " + task.getName());
+	}
 
 
 	/**

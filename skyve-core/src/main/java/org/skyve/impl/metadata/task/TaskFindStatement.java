@@ -18,8 +18,8 @@ import jakarta.xml.bind.annotation.XmlType;
  * validator tells apart: a lookup ({@code binding} and {@code search}, the engine's {@code find}) or a list
  * ({@code document} or {@code query}, with {@code <where>} children, the engine's {@code query}).
  *
- * <p>Exactly one record found sets the variable; none fails {@code noMatch}, 2 to 20 {@code ambiguous} (a question in
- * 3b), and more {@code tooMany}, each inside the run's {@code taskFailed}.
+ * <p>Exactly one record found sets the variable; none fails {@code noMatch}, 2 to 20 {@code ambiguous}, and more
+ * {@code tooMany}, each inside the run's {@code taskFailed}.
  *
  * <p>Threading: not thread-safe; see {@link TaskStatement}.
  */

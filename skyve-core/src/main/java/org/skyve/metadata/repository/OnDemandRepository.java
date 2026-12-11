@@ -146,6 +146,8 @@ public interface OnDemandRepository {
 	 * Loads and returns a module's agent task, from {@code modules/<module>/tasks/<taskName>.xml}, or with a customer
 	 * from {@code customers/<customer>/modules/<module>/tasks/<taskName>.xml}.
 	 *
+	 * <p>This default loads none, so that a repository written before agent tasks compiles and has no tasks.
+	 *
 	 * @param customerName the customer name, or {@code null} for the module's own task
 	 * @param moduleName   the module name; must not be {@code null}
 	 * @param taskName     the task name, which is its file's name; must not be {@code null}
@@ -154,7 +156,9 @@ public interface OnDemandRepository {
 	 * 			or names a task other than its file
 	 * @since 12.0
 	 */
-	@Nullable TaskMetaData loadTask(@Nullable String customerName, @Nonnull String moduleName, @Nonnull String taskName);
+	default @Nullable TaskMetaData loadTask(@Nullable String customerName, @Nonnull String moduleName, @Nonnull String taskName) {
+		return null;
+	}
 
 	/**
 	 * Loads and returns the bizlet metadata for the given document.
@@ -286,13 +290,17 @@ public interface OnDemandRepository {
 	/**
 	 * Returns when a module's agent task file was last modified, so that dev mode can reload it.
 	 *
+	 * <p>This default has no file, so dev mode never reloads a task of a repository that does not override it.
+	 *
 	 * @param customerName the customer name, or {@code null} for the module's own task
 	 * @param moduleName   the module name; must not be {@code null}
 	 * @param taskName     the task name; must not be {@code null}
 	 * @return milliseconds since the epoch, or {@link Long#MIN_VALUE} when there is no such file
 	 * @since 12.0
 	 */
-	long taskLastModifiedMillis(@Nullable String customerName, @Nonnull String moduleName, @Nonnull String taskName);
+	default long taskLastModifiedMillis(@Nullable String customerName, @Nonnull String moduleName, @Nonnull String taskName) {
+		return Long.MIN_VALUE;
+	}
 
 	/**
 	 * Returns the last-modified timestamp of the bizlet source for the given

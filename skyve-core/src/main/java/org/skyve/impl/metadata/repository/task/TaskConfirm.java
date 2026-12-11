@@ -7,7 +7,7 @@ import jakarta.xml.bind.annotation.XmlType;
 /**
  * How a run of a task is confirmed before it commits.
  *
- * <p>In 3a only {@link #none} runs; a task with another value answers {@code unsupported} until 3b.
+ * <p>Only {@link #none} runs so far; a task with another value answers {@code unsupported}.
  *
  * <p>Threading: immutable.
  */

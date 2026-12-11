@@ -1,6 +1,7 @@
 package org.skyve.impl.util;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -9,12 +10,17 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /**
- * Tests how {@link XMLMetaData#main(String[])} makes the required string attributes of {@code task.xsd} refuse a blank
- * value, and that the schema in the tree was generated that way.
+ * Tests how {@link XMLMetaData#generateSchemas(Path)}, which {@link XMLMetaData#main(String[])} runs, makes the
+ * required string attributes of {@code task.xsd} refuse a blank value, and that the schema in the tree was generated
+ * that way.
  */
 @SuppressWarnings("static-method")
 class TaskSchemaGenerationTest {
@@ -55,6 +61,30 @@ class TaskSchemaGenerationTest {
 										() -> XMLMetaData.refuseBlankRequiredTaskAttributes("<xs:schema></xs:schema>")),
 					() -> assertThrows(IllegalStateException.class,
 										() -> XMLMetaData.refuseBlankRequiredTaskAttributes("<a " + REQUIRED_STRING + "/>")));
+	}
+
+	/**
+	 * Generating the schemas writes one file for each namespace, and the task.xsd written is the tree's, so the tree's
+	 * copy is up to date with the task model.
+	 *
+	 * @param folder	where the schemas are generated
+	 * @throws Exception	if they cannot be
+	 */
+	@Test
+	void generatingTheSchemasWritesTheTreesTaskXsd(@TempDir Path folder) throws Exception {
+		XMLMetaData.generateSchemas(folder);
+
+		List<String> names = new ArrayList<>();
+		try (Stream<Path> files = Files.list(folder)) {
+			files.forEach(file -> names.add(String.valueOf(file.getFileName())));
+		}
+		names.sort(null);
+		String generated = Files.readString(folder.resolve("task.xsd"), StandardCharsets.UTF_8);
+		String tree = Files.readString(TASK_XSD, StandardCharsets.UTF_8);
+		assertAll(() -> assertEquals(List.of("behaviour.xsd", "common.xsd", "customer.xsd", "document.xsd", "module.xsd",
+												"router.xsd", "sail.xsd", "task.xsd", "view.xsd"),
+										names),
+					() -> assertEquals(tree, generated, "the tree's task.xsd is not as generated; run XMLMetaData.main and copy it"));
 	}
 
 	@Test
