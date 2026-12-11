@@ -103,6 +103,10 @@ public final class FreemarkerReportUtil {
 		ClassLoader cl = Thread.currentThread().getContextClassLoader();
 		ClassTemplateLoader ctl = new ClassTemplateLoader(cl, "/modules");
 		ClassTemplateLoader ctl2 = new ClassTemplateLoader(cl, "/templates");
+		// FreeMarker turns URL connection caching off only for loaders inside its own MultiTemplateLoader,
+		// so do it here, or a redeploy can read stale or locked jars
+		ctl.setURLConnectionUsesCaches(Boolean.FALSE);
+		ctl2.setURLConnectionUsesCaches(Boolean.FALSE);
 		SkyveDatastoreTemplateLoader sdtl = new SkyveDatastoreTemplateLoader();
 		strl = new StringTemplateLoader();
 
