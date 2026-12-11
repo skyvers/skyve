@@ -9,6 +9,7 @@ import org.skyve.impl.metadata.repository.customer.CustomerMetaData;
 import org.skyve.impl.metadata.repository.document.DocumentMetaData;
 import org.skyve.impl.metadata.repository.module.ModuleMetaData;
 import org.skyve.impl.metadata.repository.router.Router;
+import org.skyve.impl.metadata.repository.task.TaskMetaData;
 import org.skyve.impl.metadata.repository.view.ViewMetaData;
 
 import jakarta.annotation.Nonnull;
@@ -194,6 +195,34 @@ public class UnsynchronisedDynamicRepository extends AbstractDynamicRepository {
 	@Override
 	public long metaDataActionLastModifiedMillis(@Nullable String customerName, @Nonnull String moduleName, @Nonnull String documentName, @Nonnull String actionName) {
 		// never reload as metadata will be added programmatically
+		return Long.MIN_VALUE;
+	}
+
+	/**
+	 * Returns {@code null} because tasks are not loaded from external storage.
+	 *
+	 * @param customerName the customer identifier
+	 * @param moduleName the module identifier
+	 * @param taskName the task identifier
+	 * @return always {@code null}
+	 */
+	@Override
+	public @Nullable TaskMetaData loadTask(@Nullable String customerName, @Nonnull String moduleName, @Nonnull String taskName) {
+		// nothing to do as tasks will be added programmatically
+		return null;
+	}
+
+	/**
+	 * Returns {@link Long#MIN_VALUE} so tasks are never considered stale.
+	 *
+	 * @param customerName the customer identifier
+	 * @param moduleName the module identifier
+	 * @param taskName the task identifier
+	 * @return always {@link Long#MIN_VALUE}
+	 */
+	@Override
+	public long taskLastModifiedMillis(@Nullable String customerName, @Nonnull String moduleName, @Nonnull String taskName) {
+		// never reload as tasks will be added programmatically
 		return Long.MIN_VALUE;
 	}
 

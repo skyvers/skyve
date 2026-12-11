@@ -4,9 +4,11 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.skyve.domain.Bean;
 import org.skyve.impl.domain.types.jaxb.CDATAAdapter;
+import org.skyve.impl.metadata.behaviour.ForEachStatement;
 import org.skyve.impl.metadata.behaviour.IfStatement;
 import org.skyve.impl.metadata.behaviour.InvokeStatement;
 import org.skyve.impl.metadata.behaviour.InvokeStaticStatement;
@@ -56,6 +58,9 @@ import jakarta.xml.bind.annotation.adapters.XmlJavaTypeAdapter;
 public class ActionMetaData implements NamedMetaData, ConvertibleMetaData<ActionMetaData>, ReloadableMetaData, DecoratedMetaData {
 	private static final long serialVersionUID = 226463757653299558L;
 
+	/** The EL variables of a behaviour expression, which a forEach's var must not hide. */
+	private static final Set<String> RESERVED_VARIABLES = Set.of("bean", "user", "stash");
+
 	private String name;
 	private String documentation;
 	private AgentPolicy agentPolicy;
@@ -63,7 +68,8 @@ public class ActionMetaData implements NamedMetaData, ConvertibleMetaData<Action
 	@XmlElementRefs({@XmlElementRef(type = IfStatement.class),
 						@XmlElementRef(type = SetStatement.class),
 						@XmlElementRef(type = InvokeStatement.class),
-						@XmlElementRef(type = InvokeStaticStatement.class)})
+						@XmlElementRef(type = InvokeStaticStatement.class),
+						@XmlElementRef(type = ForEachStatement.class)})
 	private List<StatementMetaData> statements = new ArrayList<>();
 
 	private long lastModifiedMillis = Long.MAX_VALUE;
@@ -228,6 +234,10 @@ public class ActionMetaData implements NamedMetaData, ConvertibleMetaData<Action
 					throw new MetaDataException(metaDataName + " : The set [expression] is required for action " + theName);
 				}
 			}
+			else if (statement instanceof ForEachStatement forEachStatement) {
+				convertForEach(metaDataName, theName, forEachStatement);
+				statementsToValidate.addAll(forEachStatement.getStatements());
+			}
 			else if (statement instanceof InvokeStatement invokeStatement) {
 				@SuppressWarnings("null") // metadata built in code bypasses the XSD
 				boolean classNameMissing = (invokeStatement instanceof InvokeStaticStatement invokeStaticStatement) &&
@@ -258,6 +268,51 @@ public class ActionMetaData implements NamedMetaData, ConvertibleMetaData<Action
 		return this;
 	}
 	
+	/**
+	 * Checks a {@code forEach} statement's attributes: the binding is required, {@code max} is at least 1, and
+	 * {@code var} is a Java identifier that does not hide {@code bean}, {@code user} or {@code stash}.
+	 *
+	 * @param metaDataName metadata path used in error messages
+	 * @param actionName the action's name
+	 * @param forEach the statement
+	 * @throws MetaDataException if an attribute is missing or not valid
+	 */
+	@SuppressWarnings("java:S2583") // the binding is @Nonnull by the XSD, but metadata built in code bypasses it
+	private static void convertForEach(@Nonnull String metaDataName, @Nonnull String actionName, @Nonnull ForEachStatement forEach) {
+		@SuppressWarnings("null") // metadata built in code bypasses the XSD
+		boolean bindingMissing = (forEach.getBinding() == null);
+		if (bindingMissing) {
+			throw new MetaDataException(metaDataName + " : The forEach [binding] is required for action " + actionName);
+		}
+		Integer max = forEach.getMax();
+		if ((max != null) && (max.intValue() < 1)) {
+			throw new MetaDataException(metaDataName + " : The forEach [max] of " + max + " is not at least 1 for action " + actionName);
+		}
+		String varName = forEach.getVar();
+		if ((varName != null) && ((! isJavaIdentifier(varName)) || RESERVED_VARIABLES.contains(varName))) {
+			throw new MetaDataException(metaDataName + " : The forEach [var] " + varName +
+											" is not a Java identifier other than bean, user and stash for action " + actionName);
+		}
+	}
+
+	/**
+	 * Whether a name is a Java identifier: a Java identifier start followed by Java identifier parts.
+	 *
+	 * @param name the name, not empty
+	 * @return {@code true} when it is
+	 */
+	private static boolean isJavaIdentifier(@Nonnull String name) {
+		if (! Character.isJavaIdentifierStart(name.charAt(0))) {
+			return false;
+		}
+		for (int i = 1, l = name.length(); i < l; i++) {
+			if (! Character.isJavaIdentifierPart(name.charAt(i))) {
+				return false;
+			}
+		}
+		return true;
+	}
+
 	/**
 	 * Returns decorator properties associated with this action metadata.
 	 *

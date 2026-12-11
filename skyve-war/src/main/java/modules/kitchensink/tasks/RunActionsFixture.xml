@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task xmlns="http://www.skyve.org/xml/task" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.skyve.org/xml/task ../../../schemas/task.xsd"
+	name="RunActionsFixture" effect="updates">
+	<documentation>
+		Fixture: an action on kitchensink.ActionsFixture (RunFromToolbar) read back with get, then cancel; call of a
+		task by its name with a with and a result, and call of a task by its module and name.
+	</documentation>
+	<description>Runs the actions fixture's toolbar action and answers its outcome, then creates a claim through another task.</description>
+	<inputs>
+		<input name="amount" type="decimal2" required="true" label="Amount"/>
+		<input name="reference" type="text" default="R-1" label="Reference"/>
+	</inputs>
+	<outputs>
+		<output name="outcome" document="ActionsFixture" attribute="outcome"/>
+		<output name="tax" type="decimal2" label="Tax"/>
+	</outputs>
+	<steps>
+		<new document="ActionsFixture"/>
+		<action name="RunFromToolbar"/>
+		<get binding="outcome" variable="outcome"/>
+		<cancel/>
+		<call task="NewAgentFixture">
+			<with input="amount" expression="{el:amount}"/>
+			<with input="reference" expression="{el:reference}"/>
+			<result output="tax" variable="tax"/>
+		</call>
+		<call task="kitchensink.NewAgentFixture">
+			<with input="amount" expression="{el:amount}"/>
+			<with input="reference" expression="{el:reference}"/>
+		</call>
+	</steps>
+</task>

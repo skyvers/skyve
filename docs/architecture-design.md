@@ -1318,8 +1318,9 @@ flowchart LR
   actions target a binding, never a tab, so they never change one. Around each operation the engine sets the persistence's audit context
   (`AbstractPersistence.setAuditContext`), from which `RDBMSAuditInterceptor` fills `ADM_Audit.actionName` (the action's
   class name, `Save` for both `save` and `ok`, or `Delete`; none for `open`, or for a `set` whose change handlers run
-  no action) and
-  `conversationId`. `find` matches its text as PrimeFaces' lookup does (a `LIKE`, so case follows the database).
+  no action), `conversationId`, and `taskRun`, the task run of the call's principal (`AgentPrincipal.taskRun`, which
+  `DefaultAgentService` hands to the engine; null for a call no task run made, and a run longer than the column is
+  refused). `find` matches its text as PrimeFaces' lookup does (a `LIKE`, so case follows the database).
 - **Grids and zoom** — an observation lists the view's visible grids last (`grids`): a data grid's rows (bizId,
   column values, `canZoom`, `canRemove`) and a list or tree grid's (with module, document and, for a tree, `parentId`),
   at most 50 a grid with `total` and `truncated`; `rows` pages one grid (at most 200 a page) and filters and sorts a

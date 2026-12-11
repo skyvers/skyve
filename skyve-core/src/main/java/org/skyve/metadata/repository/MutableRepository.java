@@ -6,6 +6,7 @@ import org.skyve.impl.metadata.repository.customer.CustomerMetaData;
 import org.skyve.impl.metadata.repository.document.DocumentMetaData;
 import org.skyve.impl.metadata.repository.module.ModuleMetaData;
 import org.skyve.impl.metadata.repository.router.Router;
+import org.skyve.impl.metadata.repository.task.TaskMetaData;
 import org.skyve.impl.metadata.repository.view.ViewMetaData;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.model.document.Document;
@@ -129,6 +130,27 @@ public interface MutableRepository {
 	 * @return	The converted action.
 	 */
 	@Nonnull ActionMetaData putMetaDataAction(@Nonnull Document document, @Nonnull ActionMetaData action); 
+
+	/**
+	 * Puts a customer's agent task, an override of the module's or an addition, into this repository.
+	 * @param customer	The customer the task is for.
+	 * @param module	The task's module.
+	 * @param task	The task to put.
+	 * @return	The converted task.
+	 * @throws org.skyve.metadata.MetaDataException if the task has no name, effect or description
+	 * @since 12.0
+	 */
+	@Nonnull TaskMetaData putTask(@Nonnull Customer customer, @Nonnull Module module, @Nonnull TaskMetaData task);
+
+	/**
+	 * Puts a module's agent task into this repository.
+	 * @param module	The task's module.
+	 * @param task	The task to put.
+	 * @return	The converted task.
+	 * @throws org.skyve.metadata.MetaDataException if the task has no name, effect or description
+	 * @since 12.0
+	 */
+	@Nonnull TaskMetaData putTask(@Nonnull Module module, @Nonnull TaskMetaData task);
 
 
 	/**

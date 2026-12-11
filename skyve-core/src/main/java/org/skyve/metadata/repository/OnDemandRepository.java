@@ -6,6 +6,7 @@ import org.skyve.impl.metadata.repository.customer.CustomerMetaData;
 import org.skyve.impl.metadata.repository.document.DocumentMetaData;
 import org.skyve.impl.metadata.repository.module.ModuleMetaData;
 import org.skyve.impl.metadata.repository.router.Router;
+import org.skyve.impl.metadata.repository.task.TaskMetaData;
 import org.skyve.impl.metadata.repository.view.ViewMetaData;
 import org.skyve.metadata.model.document.ModuleDocument;
 
@@ -142,6 +143,20 @@ public interface OnDemandRepository {
 	}
 
 	/**
+	 * Loads and returns a module's agent task, from {@code modules/<module>/tasks/<taskName>.xml}, or with a customer
+	 * from {@code customers/<customer>/modules/<module>/tasks/<taskName>.xml}.
+	 *
+	 * @param customerName the customer name, or {@code null} for the module's own task
+	 * @param moduleName   the module name; must not be {@code null}
+	 * @param taskName     the task name, which is its file's name; must not be {@code null}
+	 * @return the parsed task, or {@code null} when this repository loads no task files
+	 * @throws org.skyve.metadata.MetaDataException if the file cannot be read, is not valid against {@code task.xsd},
+	 * 			or names a task other than its file
+	 * @since 12.0
+	 */
+	@Nullable TaskMetaData loadTask(@Nullable String customerName, @Nonnull String moduleName, @Nonnull String taskName);
+
+	/**
 	 * Loads and returns the bizlet metadata for the given document.
 	 *
 	 * @param customerName the customer name, or {@code null} for the default bizlet
@@ -267,6 +282,17 @@ public interface OnDemandRepository {
 	default long metaDataActionLastModifiedMillis(@Nullable String customerName, @Nonnull ModuleDocument document, @Nonnull String actionName) {
 		return metaDataActionLastModifiedMillis(customerName, document.moduleName(), document.documentName(), actionName);
 	}
+
+	/**
+	 * Returns when a module's agent task file was last modified, so that dev mode can reload it.
+	 *
+	 * @param customerName the customer name, or {@code null} for the module's own task
+	 * @param moduleName   the module name; must not be {@code null}
+	 * @param taskName     the task name; must not be {@code null}
+	 * @return milliseconds since the epoch, or {@link Long#MIN_VALUE} when there is no such file
+	 * @since 12.0
+	 */
+	long taskLastModifiedMillis(@Nullable String customerName, @Nonnull String moduleName, @Nonnull String taskName);
 
 	/**
 	 * Returns the last-modified timestamp of the bizlet source for the given

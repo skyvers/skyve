@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeout;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.AGENT_USER;
@@ -28,6 +29,7 @@ import java.lang.reflect.Field;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -52,6 +54,7 @@ import modules.admin.User.UserExtension;
 import modules.admin.domain.DataGroup;
 import modules.kitchensink.domain.AgentFixture;
 import modules.kitchensink.domain.AgentFixtureCategory;
+import modules.kitchensink.domain.AgentGridFixture;
 import modules.test.AbstractSkyveTest;
 
 /**
@@ -60,7 +63,7 @@ import modules.test.AbstractSkyveTest;
  * Approve action, save, reopen and a confirmed delete; what an observation tells (labels, help, groups, actions with
  * their confirmation text); each refusal the view calls for; the permissions of a user who may only read or no
  * longer may access the fixture, or whose data group the record is not in; deleting a record someone else changed or
- * deleted; and the audit of an agent's writes.
+ * deleted; and the audit of an agent's writes, with the task run of the call's principal.
  */
 class AgentConversationAgentFixtureH2Test extends AbstractSkyveTest {
 	private static final String AGENT_FIXTURE = AgentFixture.DOCUMENT_NAME;
@@ -69,6 +72,12 @@ class AgentConversationAgentFixtureH2Test extends AbstractSkyveTest {
 	private static final String SECURITY = AgentRefusal.SECURITY;
 	private static final String TYPE_MISMATCH = AgentRefusal.TYPE_MISMATCH;
 	private static final String MARK_REVIEWED = "MarkReviewed";
+	/** An agent task run: the run's id, then its outermost task's key. */
+	private static final String TASK_RUN = "0193a3c5-0000-7000-8000-000000000002 kitchensink.FileClaim";
+	/** The reference a call of no task run saves. */
+	private static final String PLAIN = "R-PLAIN";
+	/** The agent grid fixture's categories list grid that continues the conversation. */
+	private static final String LISTED = "qAgentFixtureCategories#3";
 
 	private boolean originalAccessControl;
 	private boolean addedAgentRole;
@@ -481,6 +490,87 @@ class AgentConversationAgentFixtureH2Test extends AbstractSkyveTest {
 	}
 
 	/**
+	 * Every write of a call made with a principal of a task run records the run, whatever conversation of the agent
+	 * made it: a save, an action that saves in another conversation, a new record and a save of a list grid's record
+	 * opened in its conversation, and a delete held for the person and then confirmed. A call made with a principal of
+	 * none records none, the next save on a conversation whose last call had one included: the run is taken from each
+	 * call's own principal, never from an earlier call's.
+	 */
+	@Test
+	void everyWriteOfACallOfATaskRunRecordsTheRunAndACallOfNoneRecordsNone() throws Exception {
+		String bizId = claim(category("Fares", AgentFixtureCategory.Kind.travel, true, true)).getBizId();
+		String listedId = category("Listed " + System.nanoTime(), AgentFixtureCategory.Kind.travel, true, true).getBizId();
+		CustomerImpl customer = (CustomerImpl) c;
+		InterceptorMetaDataImpl interceptor = new InterceptorMetaDataImpl();
+		interceptor.setClassName(RDBMSAuditInterceptor.class.getName());
+		customer.putInterceptor(interceptor);
+		AgentPrincipal plain = client.principal();
+		AgentPrincipal running = plain.withTaskRun(TASK_RUN);
+		String dialogsBizId;
+		String gridBizId;
+		try {
+			client.actAs(running);
+			String conversation = client.setOk(c(ok(client.open(open(KITCHEN_SINK, AGENT_FIXTURE, bizId)))), AgentFixture.referencePropertyName, "R-RUN");
+			conversation = c(ok(client.call(AgentToolNames.SAVE, args(conversation))));
+			dialogsBizId = bizId(ok(client.action(client.conversation("DialogsFixture"), "SaveThenAsk")));
+			Map<String, Object> grid = ok(client.call(AgentToolNames.SAVE,
+														args(client.setOk(client.conversation(AgentGridFixture.DOCUMENT_NAME), AgentGridFixture.namePropertyName, "Run"))));
+			gridBizId = bizId(grid);
+			String listed = c(ok(client.call(AgentToolNames.ZOOM_IN,
+												args(c(grid), AgentToolNames.BINDING_KEY, LISTED, AgentToolNames.ROW_KEY, listedId))));
+			ok(client.call(AgentToolNames.SAVE, args(client.setOk(listed, AgentFixtureCategory.taxRatePropertyName, new BigDecimal("0.25")))));
+			client.actAs(plain);
+			conversation = c(ok(client.call(AgentToolNames.SAVE, args(client.setOk(conversation, AgentFixture.referencePropertyName, PLAIN)))));
+			client.actAs(running);
+			ok(confirmedDelete(conversation));
+		}
+		finally {
+			client.actAs(plain);
+			removeInterceptor(customer, interceptor);
+		}
+		// the delete's detail holds the record as the call of no task run saved it
+		assertAll(() -> assertEquals(List.of("D Delete " + TASK_RUN + " true",
+												"U Save " + TASK_RUN + " false",
+												"U Save null true"),
+										taskRuns(bizId)),
+					() -> assertEquals(List.of("I SaveThenAsk " + TASK_RUN + " false"), taskRuns(dialogsBizId)),
+					() -> assertEquals(List.of("I Save " + TASK_RUN + " false"), taskRuns(gridBizId)),
+					() -> assertEquals(List.of("U Save " + TASK_RUN + " false"), taskRuns(listedId)));
+	}
+
+	/**
+	 * A task run as long as the audit's column is recorded whole; one character longer is refused before the call
+	 * runs, naming both lengths, and the call writes nothing.
+	 */
+	@Test
+	void aTaskRunAsLongAsTheColumnIsRecordedWholeAndALongerOneIsRefused() throws Exception {
+		String bizId = claim(category("Long", AgentFixtureCategory.Kind.travel, true, true)).getBizId();
+		String longest = TASK_RUN + " " + "x".repeat(254 - TASK_RUN.length() - 1);
+		CustomerImpl customer = (CustomerImpl) c;
+		InterceptorMetaDataImpl interceptor = new InterceptorMetaDataImpl();
+		interceptor.setClassName(RDBMSAuditInterceptor.class.getName());
+		customer.putInterceptor(interceptor);
+		AgentPrincipal plain = client.principal();
+		IllegalArgumentException refused;
+		try {
+			String conversation = client.setOk(c(ok(client.open(open(KITCHEN_SINK, AGENT_FIXTURE, bizId)))), AgentFixture.referencePropertyName, "R-LONG");
+			client.actAs(plain.withTaskRun(longest));
+			conversation = c(ok(client.call(AgentToolNames.SAVE, args(conversation))));
+			String changed = client.setOk(conversation, AgentFixture.referencePropertyName, "R-TOO-LONG");
+			client.actAs(plain.withTaskRun(longest + "x"));
+			refused = assertThrows(IllegalArgumentException.class, () -> client.call(AgentToolNames.SAVE, args(changed)));
+		}
+		finally {
+			client.actAs(plain);
+			removeInterceptor(customer, interceptor);
+		}
+		String message = refused.getMessage();
+		assertAll(() -> assertEquals(254, longest.length()),
+					() -> assertEquals(List.of("U Save " + longest + " false"), taskRuns(bizId)),
+					() -> assertEquals("The task run is 255 characters; admin.Audit.taskRun holds 254", message));
+	}
+
+	/**
 	 * OK is audited as a save, as the agent's audit names the operation: a claim changed and saved with OK has one
 	 * update audited by the agent, named Save.
 	 */
@@ -559,6 +649,22 @@ class AgentConversationAgentFixtureH2Test extends AbstractSkyveTest {
 			}
 			result.add(values);
 		}
+		return result;
+	}
+
+	/**
+	 * Returns the audits of a record written by an agent (with who acted), sorted, as the millis of fast saves can
+	 * tie: each one's operation, action and task run, and whether its detail holds {@link #PLAIN}.
+	 */
+	private static List<String> taskRuns(String bizId) {
+		List<String> result = new ArrayList<>();
+		SQL sql = CORE.getPersistence().newSQL("select operation, actionName, taskRun, auditDetail from ADM_Audit " +
+												"where auditBizId = :bizId and actedBy is not null");
+		sql.putParameter("bizId", bizId, false);
+		for (Object[] row : sql.tupleResults()) {
+			result.add(row[0] + " " + row[1] + ' ' + row[2] + ' ' + String.valueOf(row[3]).contains(PLAIN));
+		}
+		Collections.sort(result);
 		return result;
 	}
 

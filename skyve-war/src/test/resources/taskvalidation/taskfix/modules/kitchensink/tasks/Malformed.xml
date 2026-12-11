@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<task name="Malformed" effect="sometimes"
+		xmlns="http://www.skyve.org/xml/task"
+		xsi:schemaLocation="http://www.skyve.org/xml/task ../../../../../schemas/task.xsd"
+		xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<description>Bad: its effect is not one of the schema's, so the file cannot be read.</description>
+</task>

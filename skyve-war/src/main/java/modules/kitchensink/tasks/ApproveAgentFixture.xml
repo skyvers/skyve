@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task xmlns="http://www.skyve.org/xml/task" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.skyve.org/xml/task ../../../schemas/task.xsd"
+	name="ApproveAgentFixture" effect="updates">
+	<documentation>
+		Fixture: open by a bizId input, a confirmed action (kitchensink.AgentFixture's Approve, whose button asks
+		"Approve this claim?"), ok, and onFailure with cancel.
+	</documentation>
+	<description>Approves an agent fixture claim.</description>
+	<inputs>
+		<input name="claim" type="text" required="true" label="Claim" help="The claim's id"/>
+	</inputs>
+	<steps>
+		<open document="AgentFixture" bizId="{el:claim}"/>
+		<action name="Approve" confirmed="true"/>
+		<ok/>
+	</steps>
+	<onFailure>
+		<cancel/>
+	</onFailure>
+</task>

@@ -21,6 +21,7 @@ import org.skyve.content.ContentManager;
 import org.skyve.domain.Bean;
 import org.skyve.domain.HierarchicalBean;
 import org.skyve.domain.PersistentBean;
+import org.skyve.domain.app.AppConstants;
 import org.skyve.domain.messages.ActionUnavailableException;
 import org.skyve.domain.messages.Message;
 import org.skyve.domain.messages.NoResultsException;
@@ -34,6 +35,7 @@ import org.skyve.impl.bind.BindUtil;
 import org.skyve.impl.dialog.DialogsProtocol;
 import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.model.document.DocumentImpl;
+import org.skyve.impl.metadata.model.document.field.LengthField;
 import org.skyve.impl.metadata.view.ActionAvailability;
 import org.skyve.impl.metadata.view.ActionAvailability.Offer;
 import org.skyve.impl.metadata.view.ViewActionPrivileges;
@@ -163,6 +165,8 @@ final class ConversationEngine {
 	static final String SAVE_ACTION = ImplicitActionName.Save.name();
 	/** The action name the audit records for a delete. */
 	static final String DELETE_ACTION = ImplicitActionName.Delete.name();
+	/** The {@code admin.Audit} attribute that records the task run, whose length bounds a run's value. */
+	private static final String AUDIT_TASK_RUN = "taskRun";
 	/** The name of a cancel, for a refusal. */
 	private static final String CANCEL_ACTION = ImplicitActionName.Cancel.name();
 	/** The i18n key of the renderers' confirmation of a delete, given the document's singular alias. */
@@ -194,6 +198,8 @@ final class ConversationEngine {
 	private final @Nonnull AgentWebContext webContext;
 	/** The conversation's persistence, begun for this request and the thread's. */
 	private final @Nonnull AbstractPersistence persistence;
+	/** The agent task run the request is a call of, which the audit records, or {@code null} for none. */
+	private final @Nullable String taskRun;
 	/** The conversation's zoom stack. */
 	private final @Nonnull FrameStack frames;
 	/** The agent policy of the actions the call reaches, and its hold for the person's confirmation. */
@@ -227,17 +233,46 @@ final class ConversationEngine {
 	 * @param persistence the conversation's persistence, begun; must not be {@code null}
 	 * @param confirmedRuns what the person confirmed for this call (how many times each held operation may run, by its
 	 * 			key), empty for a call they were not asked about; must not be {@code null}
+	 * @param taskRun the agent task run the request is a call of ({@link org.skyve.agent.AgentPrincipal#taskRun()}),
+	 * 			which the audit rows written by the request's operations record (those that also record the
+	 * 			conversation), or {@code null} for a call no task run made
+	 * @throws IllegalArgumentException if the task run is longer than {@code admin.Audit}'s {@code taskRun} attribute
 	 */
 	ConversationEngine(@Nonnull User user,
 						@Nonnull AgentWebContext webContext,
 						@Nonnull AbstractPersistence persistence,
-						@Nonnull Map<String, Integer> confirmedRuns) {
+						@Nonnull Map<String, Integer> confirmedRuns,
+						@Nullable String taskRun) {
 		this.user = user;
 		this.customer = (CustomerImpl) user.getCustomer();
 		this.webContext = webContext;
 		this.persistence = persistence;
+		if (taskRun != null) {
+			refuseTooLong(customer, taskRun);
+		}
+		this.taskRun = taskRun;
 		frames = new FrameStack(user, customer, webContext, persistence);
 		gate = new PolicyGate(user, customer, confirmedRuns);
+	}
+
+	/**
+	 * Refuses a task run longer than the audit column that records it ({@code admin.Audit}'s {@code taskRun}
+	 * attribute, by its metadata), rather than let each audited save of the run fail in the database or, on some
+	 * databases, keep a cut value: the runner cuts its value to fit.
+	 *
+	 * @param customer the user's customer; must not be {@code null}
+	 * @param taskRun the task run; must not be {@code null}
+	 * @throws IllegalArgumentException if the task run is longer than the attribute, naming both lengths
+	 */
+	private static void refuseTooLong(@Nonnull CustomerImpl customer, @Nonnull String taskRun) {
+		Module admin = customer.getModule(AppConstants.ADMIN_MODULE_NAME);
+		Document audit = admin.getDocument(customer, AppConstants.AUDIT_DOCUMENT_NAME);
+		LengthField field = (LengthField) Objects.requireNonNull(audit.getAttribute(AUDIT_TASK_RUN), "admin.Audit.taskRun");
+		int limit = field.getLength();
+		int length = taskRun.length();
+		if (length > limit) {
+			throw new IllegalArgumentException("The task run is " + length + " characters; admin.Audit.taskRun holds " + limit);
+		}
 	}
 
 	/**
@@ -2825,13 +2860,13 @@ final class ConversationEngine {
 	}
 
 	/**
-	 * Sets the persistence's audit context for application code that runs next: an action name, and the
-	 * conversation's key.
+	 * Sets the persistence's audit context for application code that runs next: an action name, the conversation's
+	 * key, and the agent task run the request is a call of, if any.
 	 *
 	 * @param actionName the action's class name, {@value #SAVE_ACTION} or {@value #DELETE_ACTION}, or {@code null} for none
 	 */
 	private void audit(@Nullable String actionName) {
-		persistence.setAuditContext(actionName, webContext.getKey(), null);
+		persistence.setAuditContext(actionName, webContext.getKey(), taskRun);
 	}
 
 	/**

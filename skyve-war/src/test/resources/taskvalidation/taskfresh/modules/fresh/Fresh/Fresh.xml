@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<document name="Fresh"
+			xmlns="http://www.skyve.org/xml/document"
+			xsi:schemaLocation="http://www.skyve.org/xml/document ../../../../../schemas/document.xsd"
+			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<persistent name="FRESH_Fresh" />
+	<singularAlias>Fresh</singularAlias>
+	<pluralAlias>Freshs</pluralAlias>
+	<bizKey expression="{name}" />
+	<attributes>
+		<text name="name">
+			<displayName>Name</displayName>
+			<length>100</length>
+		</text>
+		<association name="other" type="aggregation">
+			<displayName>Other</displayName>
+			<documentName>FreshOther</documentName>
+		</association>
+		<collection name="lines" type="child">
+			<displayName>Lines</displayName>
+			<documentName>FreshLine</documentName>
+			<minCardinality>0</minCardinality>
+		</collection>
+	</attributes>
+</document>

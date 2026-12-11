@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<action name="BadExpression"
+		xmlns="http://www.skyve.org/xml/behaviour"
+		xsi:schemaLocation="http://www.skyve.org/xml/behaviour ../../../../../../schemas/behaviour.xsd"
+		xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<documentation>
+		<![CDATA[
+			Bad: no view or privilege names this file, and its condition is not an expression.
+		]]>
+	</documentation>
+	<if condition="{el:bean.name ==}">
+		<then>
+			<set binding="name" expression="{el:bean.name}" />
+		</then>
+	</if>
+</action>

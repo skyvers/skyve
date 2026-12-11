@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<task name="UndeclaredInput" effect="reads"
+		xmlns="http://www.skyve.org/xml/task"
+		xsi:schemaLocation="http://www.skyve.org/xml/task ../../../../../schemas/task.xsd"
+		xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<description>Bad: loops over an input the task does not declare.</description>
+	<steps>
+		<new document="AgentGridFixture" />
+		<forEach input="noSuchInput" var="item" />
+		<cancel />
+	</steps>
+</task>

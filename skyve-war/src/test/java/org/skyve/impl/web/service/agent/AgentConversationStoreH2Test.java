@@ -65,6 +65,8 @@ import util.TestDialogs;
 class AgentConversationStoreH2Test extends AbstractSkyveTest {
 	private static final String DIALOGS_FIXTURE = DialogsFixture.DOCUMENT_NAME;
 	private static final String TYPED = "typed";
+	/** An agent task run: the run's id, then its outermost task's key. */
+	private static final String TASK_RUN = "0193a3c5-0000-7000-8000-000000000002 kitchensink.FileClaim";
 
 	private boolean originalAccessControl;
 	private boolean addedAgentRole;
@@ -150,8 +152,11 @@ class AgentConversationStoreH2Test extends AbstractSkyveTest {
 	}
 
 	/**
-	 * Application code sees the call's audit context on the persistence: the action's name (or Save or Delete) and
-	 * the conversation's key, or no action for a set; the test's own persistence is untouched.
+	 * Application code sees the call's audit context on the persistence: the action's name (or Save or Delete), the
+	 * conversation's key, or no action for a set, and the task run of the call's principal: a set, an action, and a
+	 * delete held for the person and then confirmed, each made with a principal of a task run, see it; a save between
+	 * them on the same conversation, made with a principal of none, sees none, as the run is taken from each call's own
+	 * principal, never from an earlier call's. The test's own persistence is untouched.
 	 */
 	@Test
 	void applicationCodeSeesTheAuditContext() {
@@ -160,29 +165,36 @@ class AgentConversationStoreH2Test extends AbstractSkyveTest {
 			@Override
 			public String ask(Question question) {
 				AbstractPersistence persistence = AbstractPersistence.get();
-				seen.add(question.getKey() + '=' + persistence.getAuditActionName() + '@' + persistence.getAuditConversationId());
+				seen.add(question.getKey() + '=' + persistence.getAuditActionName() + '@' + persistence.getAuditConversationId() +
+							'#' + persistence.getAuditTaskRun());
 				return super.ask(question);
 			}
 		});
+		AgentPrincipal plain = client.principal();
+		AgentPrincipal running = plain.withTaskRun(TASK_RUN);
 		String conversation = client.conversation(DIALOGS_FIXTURE);
 		String key = key(conversation);
+		client.actAs(running);
 		conversation = client.setOk(conversation, DialogsFixture.textPropertyName, TYPED);
 		conversation = c(ok(client.action(conversation, "AskOnce")));
 		conversation = client.setOk(conversation, DialogsFixture.askOnSavePropertyName, Boolean.TRUE);
 		conversation = client.setOk(conversation, DialogsFixture.askOnDeletePropertyName, Boolean.TRUE);
+		client.actAs(plain);
 		conversation = c(ok(client.call(AgentToolNames.SAVE, args(conversation))));
+		client.actAs(running);
 		Map<String, Object> arguments = args(conversation, AgentToolNames.CONFIRMED_KEY, Boolean.TRUE);
 		AgentAnswer held = client.call(AgentToolNames.DELETE, arguments);
 		Map<String, Object> deleted = ok(client.confirm(Objects.requireNonNull(held.confirmation()).id(), arguments));
 		AbstractPersistence own = AbstractPersistence.get();
-		assertAll(() -> assertEquals(List.of("DialogsFixture.preRerender=null@" + key,
-												"DialogsFixture.AskOnce=AskOnce@" + key,
-												"DialogsFixture.preSave=Save@" + key,
-												"DialogsFixture.preDelete=Delete@" + key),
+		assertAll(() -> assertEquals(List.of("DialogsFixture.preRerender=null@" + key + '#' + TASK_RUN,
+												"DialogsFixture.AskOnce=AskOnce@" + key + '#' + TASK_RUN,
+												"DialogsFixture.preSave=Save@" + key + "#null",
+												"DialogsFixture.preDelete=Delete@" + key + '#' + TASK_RUN),
 										seen),
 					() -> assertEquals(Boolean.TRUE, deleted.get(AgentToolNames.DELETED_KEY)),
 					() -> assertNull(own.getAuditActionName(), "the caller's persistence"),
-					() -> assertNull(own.getAuditConversationId(), "the caller's persistence"));
+					() -> assertNull(own.getAuditConversationId(), "the caller's persistence"),
+					() -> assertNull(own.getAuditTaskRun(), "the caller's persistence"));
 	}
 
 	/**

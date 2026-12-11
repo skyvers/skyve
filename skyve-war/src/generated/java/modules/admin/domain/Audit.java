@@ -81,6 +81,9 @@ public class Audit extends AbstractPersistentBean implements org.skyve.archive.s
 	public static final String conversationIdPropertyName = "conversationId";
 
 	/** @hidden */
+	public static final String taskRunPropertyName = "taskRun";
+
+	/** @hidden */
 	public static final String auditDetailPropertyName = "auditDetail";
 
 	/** @hidden */
@@ -229,6 +232,13 @@ public class Audit extends AbstractPersistentBean implements org.skyve.archive.s
 	 * The key of the agent conversation that made the change; null when there was none.
 	 **/
 	private String conversationId;
+
+	/**
+	 * Task Run
+	 * <br/>
+	 * The agent task run that made the change: the run's id, then the key of its outermost task; null when no task run made it.
+	 **/
+	private String taskRun;
 
 	/**
 	 * Audit
@@ -495,6 +505,24 @@ public class Audit extends AbstractPersistentBean implements org.skyve.archive.s
 	public void setConversationId(String conversationId) {
 		preset(conversationIdPropertyName, conversationId);
 		this.conversationId = conversationId;
+	}
+
+	/**
+	 * {@link #taskRun} accessor.
+	 * @return	The value.
+	 **/
+	public String getTaskRun() {
+		return taskRun;
+	}
+
+	/**
+	 * {@link #taskRun} mutator.
+	 * @param taskRun	The new value.
+	 **/
+	@XmlElement
+	public void setTaskRun(String taskRun) {
+		preset(taskRunPropertyName, taskRun);
+		this.taskRun = taskRun;
 	}
 
 	/**

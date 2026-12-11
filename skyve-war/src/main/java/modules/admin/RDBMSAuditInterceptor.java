@@ -78,9 +78,9 @@ public class RDBMSAuditInterceptor extends Interceptor {
 	/**
 	 * Writes an audit of a bean's insert, update or delete, when its document is audited.
 	 * The audit records the persistence user as the user, and who acted for them ({@link User#getActedBy()}), such as an
-	 * agent's token, or null when they acted themselves; and the action and conversation of the persistence's audit
-	 * context ({@link AbstractPersistence#setAuditContext(String, String, String)}), which only the agent service sets,
-	 * or null.
+	 * agent's token, or null when they acted themselves; and the action, conversation and agent task run of the
+	 * persistence's audit context ({@link AbstractPersistence#setAuditContext(String, String, String)}), which only the
+	 * agent service sets, or null.
 	 *
 	 * @param bean the bean value
 	 * @param operation the operation value
@@ -119,6 +119,7 @@ public class RDBMSAuditInterceptor extends Interceptor {
 			a.setActedBy(u.getActedBy());
 			a.setActionName(p.getAuditActionName());
 			a.setConversationId(p.getAuditConversationId());
+			a.setTaskRun(p.getAuditTaskRun());
 			a.setOperation(operation);
 
 			p.upsertBeanTuple(a);

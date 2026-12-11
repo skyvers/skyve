@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<task name="MakeFresh" effect="updates"
+		xmlns="http://www.skyve.org/xml/task"
+		xsi:schemaLocation="http://www.skyve.org/xml/task ../../../../../schemas/task.xsd"
+		xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<description>Makes a fresh record with a line and another record: documents added with this task, before any class is generated for them.</description>
+	<inputs>
+		<input name="name" document="Fresh" attribute="name" />
+	</inputs>
+	<outputs>
+		<output name="freshId" type="text" />
+	</outputs>
+	<roles>
+		<role name="FreshUser" />
+	</roles>
+	<steps>
+		<new document="Fresh" />
+		<set binding="name" expression="{el:name}" />
+		<add binding="other" />
+		<set binding="name" expression="Other" />
+		<zoomOut />
+		<add binding="lines" />
+		<set binding="name" expression="Line" />
+		<set binding="parent.name" expression="Renamed" />
+		<zoomOut />
+		<zoomIn binding="other" />
+		<get binding="name" variable="otherName" />
+		<zoomOut />
+		<find document="FreshOther" variable="found">
+			<where column="name" op="equals" expression="{el:otherName}" />
+		</find>
+		<forEach binding="lines" var="lineId">
+			<select binding="lines" row="{el:lineId}" />
+		</forEach>
+		<save />
+		<get binding="bizId" variable="freshId" />
+		<ok />
+	</steps>
+</task>
