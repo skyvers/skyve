@@ -1437,6 +1437,40 @@ An `ExpressionEvaluator` subclass may override `formatDataWithoutPrefixOrSuffix`
 and `validateDataWithoutPrefixOrSuffix`; by default they do what the metadata methods do. If your code formats text
 that users save (your own templates, say), switch it to these methods.
 
+#### Expressions in agent tasks
+
+An agent task's expressions (`TaskExpressionEvaluator.evaluate`, and `typeOf` when the task is validated) run in a
+task mode that is stricter than the data mode above:
+
+- `bean` is a map of the fields the current view shows, by binding (`bean.contact.name` reads the `contact.name`
+  field). A hidden or `secret` field is not in it, and reading one fails. Decimals are `BigDecimal`, dates are Skyve's
+  date types, an enumeration is its code, an association its bizId, and a data grid a list of rows.
+- `user` and `stash` are not defined, and no input or variable may be called `bean`, `user` or `stash`.
+- No method call at all, including `size()`, `length()` and the value methods the data mode allows; a property of a
+  value (`'abc'.bytes`) counts as a call. `empty` works. A task cannot count the rows of a grid: use a Java task.
+- No class name, static member or constructor, except the constructors and constants of `Decimal2`, `Decimal5` and
+  `Decimal10`, which give a `BigDecimal`. A bare class name (`Integer`) is refused. The functions `newDecimal2(...)`,
+  `newDecimal5(...)` and `newDecimal10(...)` are refused too: EL computes with a `Decimal` as a whole number, so
+  `newDecimal2(0.5) + newDecimal2(0.5)` is `0`.
+- `;`, `->`, a nested `${` or `#{` and an unbalanced `}` outside a quoted string are refused before the expression is
+  parsed (`'a;b'` is fine).
+- Prefixes: `{el:...}`, `{binding}` and `{bean:binding}` (read from the same map), `{USER}`, `{USERID}`,
+  `{USERNAME}`, `{CONTACTID}`, `{DATAGROUPID}`, `{CUSTOMER}`, `{DATE}`, `{TIME}`, `{DATETIME}`, `{TIMESTAMP}`,
+  `{i18n:key}` and `{role:module.role}`, with no format suffix. Any other prefix, including `{rtel:}`, `{stash:}`,
+  `{disp:}` and `{desc:}`, is refused.
+- An expression that is one `{...}` part gives that part's value. Text that mixes literal text and parts gives a
+  string of the text and each part's display text; a part's value is never read as an expression again. `\{` and `\}`
+  are literal braces.
+
+A refused form throws `RefusedExpressionException`; anything else that fails (a field the view does not show, a name
+that is not an attribute, no record open) throws a `DomainException` that names the expression. Validation types the
+expression from metadata (the document's attribute types and the declared types of the inputs and variables), so it
+needs no generated class and never runs `ExpressionEvaluator.validate`.
+
+Keep decimal arithmetic in `BigDecimal` and whole numbers: `{el:bean.amount * 10 / 100}` on `22.00` gives `2.20`, but
+a decimal literal next to a `BigDecimal` makes the result binary (`bean.amount * 0.1` gives
+`2.2000000000000001221...`), which a decimal attribute cannot take.
+
 ### Error messages are markup
 
 An error message's markup is applied, not escaped, in PrimeFaces, SmartClient and the Vue

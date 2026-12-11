@@ -448,8 +448,16 @@ class ValidationELResolver extends ELResolver {
 
 		return null;
 	}
-	
-	private static @Nonnull Object mock(@Nonnull Class<?> type) {
+
+	/**
+	 * Returns the placeholder that stands for a value of a type while an expression is validated: a new value for a
+	 * date, time or geometry type, the first constant of an enum, a fixed value of a primitive, number or string type,
+	 * and otherwise the type itself.
+	 *
+	 * @param type	the type
+	 * @return	the placeholder
+	 */
+	static @Nonnull Object mock(@Nonnull Class<?> type) {
 		// Validation expressions can invoke methods on these values, so never share mutable mocks.
 		if (Date.class.equals(type)) {
 			return new Date();
