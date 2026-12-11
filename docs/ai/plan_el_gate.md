@@ -88,8 +88,7 @@ checks.
   - E6's limited constructive operations;
   - E7's `count`;
   - E8's flag;
-  - FreeMarker member access in stored report templates (safe-el's follow-up), on the orchestrator's reading of "as in
-    plan".
+  - FreeMarker member access in stored report templates (safe-el's follow-up), confirmed by Mike.
 - From 3a: FOR-MIKE-3a 7 (c), "the parse-tree check is decided before 3b lets agents write tasks". This run is that
   check. It also closes 3a's gap D33: a variable set from an expression is typed by its declaration, not at scale 0.
 
@@ -237,7 +236,7 @@ A strict subset of EL 6. Every form in it parses the same in Expressly, and the 
 |---|---|---|---|
 | text, memo, markup, colour, id | `String` | arithmetic | `+=` joins text; the text methods |
 | integer, longInteger | `Integer`/`Long` | `/` and `div` of two whole numbers | `newDecimal2(count).divide(newDecimal2(3))`; `mod` of whole numbers is exact. Overflow wraps silently in EL. It cannot be detected without changing EL, so the guide documents it |
-| decimal2, decimal5, decimal10 | `Decimal2/5/10` (141) | every operator with a decimal side, comparisons and `==`/`!=` included; decimal literals; a method whose argument has a larger scale than its receiver (`h.add(rate)` rounds `rate` silently) | `a.add(b)`, `subtract`, `multiply`, `divide`, `negate`, `abs`, `min`, `max`; `a.greaterThan(0)`, `lessThan`, `greaterThanOrEqual`, `lessThanOrEqual`; `a.compareTo(b) == 0` for equality; a whole number as `newDecimal2(count)`; a wider value made narrower explicitly with `newDecimal2FromDecimal(rate)` |
+| decimal2, decimal5, decimal10 | `Decimal2/5/10` (141) | every operator with a decimal side, comparisons and `==`/`!=` included; decimal literals; a method whose argument has a larger scale than its receiver (`h.add(rate)` rounds `rate` silently; confirmed by Mike) | `a.add(b)`, `subtract`, `multiply`, `divide`, `negate`, `abs`, `min`, `max`; `a.greaterThan(0)`, `lessThan`, `greaterThanOrEqual`, `lessThanOrEqual`; `a.compareTo(b) == 0` for equality; a whole number as `newDecimal2(count)`; a wider value made narrower explicitly with `newDecimal2FromDecimal(rate)` |
 | bool | `Boolean` | arithmetic | `and`, `or`, `not` |
 | enum | the generated enum | a string that is not a constant name | "did you mean", with the constant names. Enum methods stay refused (safe-el, FOR-MIKE answer (a)) |
 | date, time, dateTime, timestamp | `DateOnly`, `TimeOnly`, `DateTime`, `Timestamp` | arithmetic; `==` across two temporal types; every mutator | comparisons; the temporal methods; `today()`, `now()`, `format(value, pattern)` and E4's functions |
@@ -289,7 +288,7 @@ it. Mutators never are: `Date.setTime`, the deprecated `Date` setters, and JTS `
       - `/` rounds to the dividend's scale (`0.50 / 3` is 0.17);
       - `mod` gives a `Double`;
       - a decimal literal is a binary fraction made exact.
-    - Refusing it keeps one way to do decimal arithmetic: the methods. *Orchestrator's call, for Mike to confirm.*
+    - Refusing it keeps one way to do decimal arithmetic: the methods. *Confirmed by Mike, 12 December.*
 - **Skyve temporal types:**
   - `toLocalDate`, `toLocalDateTime` and `toLocalTime`, by type (`TimeOnly` has only `toLocalTime`);
   - `before`, `after`, `compareTo`, `getTime`.
