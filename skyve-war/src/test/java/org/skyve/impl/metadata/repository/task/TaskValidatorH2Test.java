@@ -370,6 +370,36 @@ class TaskValidatorH2Test extends AbstractH2Test {
 						heads(validate(task)));
 	}
 
+	/**
+	 * A bound output is one value a run can return: an output bound to a collection or an inverse is a type problem
+	 * (the runner cannot return one), and one bound to a field or an association is not.
+	 */
+	@Test
+	void anOutputIsNotACollectionOrAnInverse() {
+		TaskMetaData task = task("Outputs", "effect=\"reads\"",
+									"<outputs>" +
+										"<output name=\"lines\" document=\"AgentGridFixture\" attribute=\"lines\" />" +
+										"<output name=\"one\" module=\"test\" document=\"InverseOneToOnePersistent\" attribute=\"invAggAssociation\" />" +
+										"<output name=\"many\" module=\"test\" document=\"InverseOneToManyPersistent\" attribute=\"invAggAssociation\" />" +
+										"<output name=\"named\" document=\"AgentGridFixture\" attribute=\"name\" />" +
+										"<output name=\"category\" document=\"AgentGridFixture\" attribute=\"category\" />" +
+									"</outputs>",
+									NEW_GRID +
+									"<get binding=\"lines\" variable=\"lines\" />" +
+									"<get binding=\"name\" variable=\"named\" />" +
+									"<get binding=\"category\" variable=\"category\" />" +
+									"<cancel />");
+		List<TaskProblem> problems = validate(task);
+		assertAll(() -> assertEquals(List.of("outputs[0]@attribute [type]",
+												"outputs[1]@attribute [type]",
+												"outputs[2]@attribute [type]",
+												"outputs[1]@name [output]",
+												"outputs[2]@name [output]"),
+										heads(problems)),
+					() -> assertTrue(problems.get(0).message().contains("lines is a collection, which an output cannot be"), problems.get(0).message()),
+					() -> assertTrue(problems.get(1).message().contains("invAggAssociation is an inverse, which an output cannot be"), problems.get(1).message()));
+	}
+
 	@Test
 	void onlyACollectionInputHasNestedInputsAndAMax() {
 		TaskMetaData task = task("Collections", "effect=\"reads\"",
