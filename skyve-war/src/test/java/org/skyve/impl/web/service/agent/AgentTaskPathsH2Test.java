@@ -351,8 +351,8 @@ class AgentTaskPathsH2Test extends AbstractSkyveTest {
 				<steps><new document="AgentFixture" /><set binding="noSuchBinding" expression="x" /></steps>
 				"""));
 		tasks.put("Hidden", task("Hidden", "reads", null, """
-				<description>Sets what the claim's view does not show.</description>
-				<steps><new document="AgentFixture" /><set binding="internalCode" expression="x" /></steps>
+				<description>Sets what the claim's view hides while Show Notes is off.</description>
+				<steps><new document="AgentFixture" /><set binding="notes" expression="x" /></steps>
 				"""));
 		tasks.put("Ungridded", task("Ungridded", "creates", null, """
 				<description>Adds to what the kitchen sink shows no grid of.</description>
@@ -397,7 +397,7 @@ class AgentTaskPathsH2Test extends AbstractSkyveTest {
 					() -> assertEquals(List.of("noRecord"), codes(unopened), unopened.toString()),
 					() -> assertEquals(List.of("binding"), codes(unbound), unbound.toString()),
 					() -> assertEquals("steps[1]", hidden.get(STEP), hidden.toString()),
-					() -> assertEquals("notOnView", map(hidden, CAUSE).get(CODE), hidden.toString()),
+					() -> assertEquals("invisible", map(hidden, CAUSE).get(CODE), hidden.toString()),
 					() -> assertEquals("add", ungridded.get(DefaultTaskRunner.STATEMENT_KEY), ungridded.toString()),
 					() -> assertEquals(List.of("call"), codes(callsWithout), callsWithout.toString()));
 	}
@@ -565,7 +565,7 @@ class AgentTaskPathsH2Test extends AbstractSkyveTest {
 					<new document="AgentFixture" />
 					<set binding="reference" expression="kept" />
 					<save />
-					<set binding="internalCode" expression="x" />
+					<set binding="notes" expression="x" />
 				</steps>
 				"""));
 

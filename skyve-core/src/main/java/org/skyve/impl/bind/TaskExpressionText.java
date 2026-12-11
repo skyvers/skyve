@@ -1,6 +1,7 @@
 package org.skyve.impl.bind;
 
-import java.util.Set;
+import java.math.BigDecimal;
+import java.util.Map;
 
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
@@ -16,6 +17,13 @@ final class TaskExpressionText {
 	static final int MAX_LENGTH = 4096;
 	/** The most levels of <code>(</code>, <code>[</code> and <code>{</code> an expression may nest. */
 	static final int MAX_DEPTH = 64;
+	/** The most places after the point of a decimal of a task: those of {@code Decimal10}. */
+	static final int MAX_SCALE = 10;
+	/** What a binary fraction is refused as, and how to write the expression instead. */
+	static final String BINARY_FRACTION = "a binary fraction (a double, or a decimal of more than " + MAX_SCALE + " places), " +
+											"which a division of whole numbers, a remainder of a decimal or arithmetic on text gives: " +
+											"make an operand of a division a decimal, such as Decimal2(count) / 3, " +
+											"and round an operand of a product of more than " + MAX_SCALE + " places, such as Decimal5(rate) * amount";
 
 	/** The EL operator of a lambda expression. */
 	private static final String LAMBDA_OPERATOR = "->";
@@ -41,7 +49,7 @@ final class TaskExpressionText {
 	static void refuse(@Nonnull String expression) {
 		int length = expression.length();
 		if (length > MAX_LENGTH) {
-			throw new RefusedExpressionException(expression, "more than " + MAX_LENGTH + " characters");
+			throw RefusedExpressionException.inTask(expression, "more than " + MAX_LENGTH + " characters");
 		}
 		int depth = 0; // the brackets opened outside literals and not yet closed
 		int braces = 0; // the braces among them
@@ -72,7 +80,7 @@ final class TaskExpressionText {
 	private static int nest(@Nonnull String expression, char c, int depth) {
 		if ((c == '(') || (c == '[') || (c == '{')) {
 			if (depth == MAX_DEPTH) {
-				throw new RefusedExpressionException(expression, "more than " + MAX_DEPTH + " levels of nesting");
+				throw RefusedExpressionException.inTask(expression, "more than " + MAX_DEPTH + " levels of nesting");
 			}
 			return depth + 1;
 		}
@@ -98,7 +106,7 @@ final class TaskExpressionText {
 		}
 		if (c == '}') {
 			if (braces == 0) {
-				throw new RefusedExpressionException(expression, "a } that ends the expression");
+				throw RefusedExpressionException.inTask(expression, "a } that ends the expression");
 			}
 			return braces - 1;
 		}
@@ -128,7 +136,7 @@ final class TaskExpressionText {
 			refused = "a decimal literal, which EL reads as a binary double: write a decimal as a string, such as Decimal2('0.1')";
 		}
 		if (refused != null) {
-			throw new RefusedExpressionException(expression, refused);
+			throw RefusedExpressionException.inTask(expression, refused);
 		}
 	}
 
@@ -175,8 +183,11 @@ final class TaskExpressionText {
 			return false;
 		}
 		int digit = i + 1;
-		if ((digit < length) && ((expression.charAt(digit) == '+') || (expression.charAt(digit) == '-'))) {
-			digit++;
+		if (digit < length) {
+			char sign = expression.charAt(digit);
+			if ((sign == '+') || (sign == '-')) {
+				digit++;
+			}
 		}
 		return (digit < length) && isDigit(expression.charAt(digit));
 	}
@@ -194,20 +205,21 @@ final class TaskExpressionText {
 	/**
 	 * Rewrites each chain of dotted names after the {@code bean} variable as the bracketed binding the view shows, so
 	 * that a map keyed by binding gives {@code bean.contact.name} the key {@code "contact.name"}: the longest leading
-	 * part of the chain that is a binding of the map is bracketed, and what follows it reads that value; with none, the
-	 * whole chain is bracketed, so that reading it fails as a field the view does not show. A name followed by
-	 * {@code (} is a method, which ends the chain. String literals are left alone.
+	 * part of the chain that is a binding of the map is bracketed, and what follows it reads that value when the value
+	 * is a map; with none, or when the value is not a map (the view shows {@code contact} as one value), the whole
+	 * chain is bracketed, so that reading it fails as a field the view does not show. A name followed by {@code (} is
+	 * a method, which ends the chain. String literals are left alone.
 	 *
 	 * <p>Complexity: one pass, O(n * k) time, where n is the length of the expression and k the length of the longest
 	 * binding, as a chain is compared with the bindings only while it is no longer than that.
 	 *
 	 * @param expression the EL expression without prefix or suffix
-	 * @param bindings the bindings of the map that {@code bean} is
+	 * @param fields the map that {@code bean} is, of the view's values by binding
 	 * @return the rewritten expression
 	 */
-	static @Nonnull String bracketBeanBindings(@Nonnull String expression, @Nonnull Set<?> bindings) {
+	static @Nonnull String bracketBeanBindings(@Nonnull String expression, @Nonnull Map<?, ?> fields) {
 		int longest = 0;
-		for (Object binding : bindings) {
+		for (Object binding : fields.keySet()) {
 			longest = Math.max(longest, String.valueOf(binding).length());
 		}
 		int length = expression.length();
@@ -225,7 +237,7 @@ final class TaskExpressionText {
 				i = identifierEnd(expression, start);
 				result.append(expression, start, i);
 				if (ELExpressionEvaluator.isBeanReference(expression, start, i)) {
-					i = bracketBeanBinding(expression, i, bindings, longest, result);
+					i = bracketBeanBinding(expression, i, fields, longest, result);
 				}
 			}
 			else {
@@ -238,18 +250,18 @@ final class TaskExpressionText {
 
 	/**
 	 * Appends the bracketed binding of the chain of dotted names that follows a reference to {@code bean} (see
-	 * {@link #bracketBeanBindings(String, Set)}).
+	 * {@link #bracketBeanBindings(String, Map)}).
 	 *
 	 * @param expression the EL expression without prefix or suffix
 	 * @param end the index after the {@code bean} reference
-	 * @param bindings the bindings of the map that {@code bean} is
+	 * @param fields the map that {@code bean} is
 	 * @param longest the length of the longest binding
 	 * @param result the rewritten expression so far, to append to
 	 * @return the index after the bracketed binding, or {@code end} when no dotted name follows
 	 */
 	private static int bracketBeanBinding(@Nonnull String expression,
 											int end,
-											@Nonnull Set<?> bindings,
+											@Nonnull Map<?, ?> fields,
 											int longest,
 											@Nonnull StringBuilder result) {
 		StringBuilder chain = new StringBuilder();
@@ -265,7 +277,7 @@ final class TaskExpressionText {
 			chain.append(expression, start, stop);
 			if (chain.length() <= longest) {
 				String candidate = chain.toString();
-				if (bindings.contains(candidate)) {
+				if (fields.containsKey(candidate)) {
 					binding = candidate;
 					bindingEnd = stop;
 				}
@@ -276,7 +288,7 @@ final class TaskExpressionText {
 		if (chain.isEmpty()) {
 			return end;
 		}
-		if (binding == null) {
+		if ((binding == null) || ((bindingEnd < i) && (! (fields.get(binding) instanceof Map<?, ?>)))) {
 			binding = chain.toString();
 			bindingEnd = i;
 		}
@@ -339,13 +351,20 @@ final class TaskExpressionText {
 	}
 
 	/**
-	 * Determines whether a value is a binary floating-point number, which no task value is: EL gives one for a
-	 * division or remainder of whole numbers ({@code count / 2} is {@code 1.5}, {@code amount mod 3} a {@code Double}).
+	 * Determines whether a value is a binary fraction, which no task value is, nor the argument of a {@code Decimal}
+	 * constructor, which would round it out of sight. EL gives a binary {@code double} for a division of whole numbers
+	 * ({@code count / 2} is {@code 1.5}), a remainder of a decimal ({@code amount mod 3}) and arithmetic on a string
+	 * with a point ({@code '0.1' + 0}); with a decimal operand, it multiplies, adds or subtracts that double's exact
+	 * binary expansion ({@code count / 10 * amount} is {@code 2.2000000000000001221...} for 1 and 22.00). A task
+	 * decimal has at most {@link #MAX_SCALE} places, so a decimal with more is refused as such an expansion. This is a
+	 * check of the value only: a comparison over a binary fraction gives a boolean, which it cannot see, and the
+	 * expansion of a large quotient may have {@link #MAX_SCALE} places or fewer.
 	 *
 	 * @param value a value or, when typing, its placeholder
-	 * @return {@code true} if it is a {@link Double} or a {@link Float}
+	 * @return {@code true} if it is a {@link Double}, a {@link Float} or a {@link BigDecimal} of more than
+	 * 			{@link #MAX_SCALE} places
 	 */
 	static boolean isBinaryFraction(@Nullable Object value) {
-		return (value instanceof Double) || (value instanceof Float);
+		return (value instanceof Double) || (value instanceof Float) || ((value instanceof BigDecimal decimal) && (decimal.scale() > MAX_SCALE));
 	}
 }

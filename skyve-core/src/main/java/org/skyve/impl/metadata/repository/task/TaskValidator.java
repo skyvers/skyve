@@ -2,21 +2,13 @@ package org.skyve.impl.metadata.repository.task;
 
 import java.io.File;
 import java.lang.reflect.Modifier;
-import java.math.BigDecimal;
-import java.time.LocalDate;
-import java.time.LocalDateTime;
-import java.time.LocalTime;
-import java.time.format.DateTimeFormatter;
-import java.time.format.DateTimeParseException;
-import java.time.format.ResolverStyle;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
-import java.util.regex.Pattern;
+import java.util.function.Supplier;
 
 import org.skyve.impl.bind.ELExpressionEvaluator;
 import org.skyve.impl.metadata.behaviour.ForEachStatement;
@@ -35,6 +27,8 @@ import org.skyve.metadata.MetaDataException;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.model.Attribute;
 import org.skyve.metadata.model.Attribute.AttributeType;
+import org.skyve.metadata.model.Attribute.Sensitivity;
+import org.skyve.metadata.model.Attribute.UsageType;
 import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.module.Module;
 import org.skyve.metadata.task.TaskImplementation;
@@ -52,15 +46,18 @@ import jakarta.el.ELProcessor;
  * <p>The checks are the contract's (the name is the repository's, see
  * {@code LocalDesignRepository.validateCustomerForGenerateDomain}): exactly one of {@code <steps>} and {@code <java>};
  * the roles are the module's; the inputs are bound to attributes that exist (inherited ones included) and are not
- * inverses, or typed, with defaults that parse as their type, and collection inputs with their nested inputs; each
- * output is bound (not to a collection or an inverse) or typed, and assigned by a {@code get}, {@code find} or
- * {@code call}; a Java class implements {@link TaskImplementation}; the steps
+ * inverses, or typed, with defaults that parse as their type (as the runner reads them, {@link TaskLiterals}), and
+ * collection inputs with their nested inputs; each output is bound (not to a collection or an inverse) or typed, and
+ * assigned by a {@code get}, {@code find} or {@code call}; no input or output is bound to an attribute an agent is
+ * never told of ({@code secret}, or usage {@code view}); no input, output or variable has a name of the expression
+ * context's or of an expression function; a Java class implements {@link TaskImplementation}; the steps
  * are walked by {@link TaskWalker}, which checks every statement against the current document and types every
  * expression through {@code TaskExpressionEvaluator.typeOf} (the task mode, never the full EL); the declared effect is
  * at least the steps' (the plan's derivation, from metadata actions' policies only, as {@code generateDomain} cannot
  * instantiate a Java action that may not compile yet); {@code deletes} and {@code external} need
- * {@code confirm="human"}, as does a stored task whose steps meet a view's confirmation text (P10); and a stored task
- * keeps P18's five rules.
+ * {@code confirm="human"}, as does a stored task whose steps meet a view's confirmation text (P10), while a file
+ * task with {@code confirm="none"} confirms each such text with {@code confirmed="true"}; every binding a statement
+ * names is on a widget of the agent view that the statement can use (D-C); and a stored task keeps P18's five rules.
  *
  * <p>Threading: thread-safe; it keeps no state.
  */
@@ -75,14 +72,12 @@ public final class TaskValidator {
 	private static final String TASK = "task";
 	/** The start of an {@code el} expression, which a behaviour {@code forEach}'s variables are defined for. */
 	private static final String EL_START = '{' + ELExpressionEvaluator.EL_PREFIX + ':';
-	/** A decimal literal, as the wire takes one ({@code AgentValues}). */
-	private static final Pattern PLAIN_DECIMAL = Pattern.compile("-?\\d+(\\.\\d+)?");
-	/** A date literal. */
-	private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("uuuu-MM-dd").withResolverStyle(ResolverStyle.STRICT);
-	/** A time literal. */
-	private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm:ss").withResolverStyle(ResolverStyle.STRICT);
-	/** A date and time literal. */
-	private static final DateTimeFormatter DATE_TIME = DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss").withResolverStyle(ResolverStyle.STRICT);
+	/** A problem path's suffix for a {@code binding} attribute. */
+	private static final String AT_BINDING = "@binding";
+	/** A problem path's suffix for a {@code name} attribute. */
+	private static final String AT_NAME = "@name";
+	/** A problem path's suffix for an {@code attribute} attribute. */
+	private static final String AT_ATTRIBUTE = "@attribute";
 
 	/**
 	 * Prevents construction: the validator is static.
@@ -108,10 +103,44 @@ public final class TaskValidator {
 														@Nonnull TaskMetaData task,
 														@Nonnull TaskStore store) {
 		List<TaskProblem> result = new ArrayList<>();
-		present(TASK, "name", task.getName(), result);
+		required(TASK, "name", task::getName, result);
 		boolean stored = (store != TaskStore.file);
 		TaskStatements steps = task.getSteps();
 		TaskJava java = task.getJava();
+		implementation(task, steps, java, stored, result);
+		roles(module, task, result);
+		Set<String> names = new HashSet<>();
+		inputs(customer, module, task.getInputs(), "inputs", null, names, result);
+		outputs(customer, module, task.getOutputs(), names, result);
+		if (java != null) {
+			javaImplementation(java, stored, result);
+		}
+
+		TaskWalker walker = new TaskWalker(customer, module, store, false, task.getConfirm() == TaskConfirm.human, List.of(key(module, task)));
+		walker.walk(TaskTypes.inputTypes(customer, module, task), steps, task.getOnFailure());
+		result.addAll(walker.problems());
+		if (steps != null) {
+			assignedOutputs(task, walker, result);
+		}
+		effect(task, steps != null, stored, walker.scan(), result);
+		return result;
+	}
+
+	/**
+	 * Checks that a task has exactly one of {@code <steps>} and {@code <java>}, and that a stored task is not
+	 * surfaced.
+	 *
+	 * @param task the task; never {@code null}
+	 * @param steps its steps, or {@code null}
+	 * @param java its Java implementation, or {@code null}
+	 * @param stored whether the task is stored
+	 * @param result the problems found so far, added to; never {@code null}
+	 */
+	private static void implementation(@Nonnull TaskMetaData task,
+										@Nullable TaskStatements steps,
+										@Nullable TaskJava java,
+										boolean stored,
+										@Nonnull List<TaskProblem> result) {
 		if ((steps == null) && (java == null)) {
 			result.add(new TaskProblem(TASK, TaskProblem.IMPLEMENTATION, "A task has <steps> or <java>, and this one has neither"));
 		}
@@ -121,39 +150,45 @@ public final class TaskValidator {
 		if (stored && (task.getSurface() != null)) {
 			result.add(new TaskProblem(TASK + "@surface", TaskProblem.STORED_SURFACE, "A stored task is never surfaced as a tool of its own"));
 		}
-		roles(module, task, result);
-		Set<String> names = new HashSet<>();
-		inputs(customer, module, task.getInputs(), "inputs", null, names, result);
-		outputs(customer, module, task.getOutputs(), names, result);
-		if (java != null) {
-			if (stored) {
-				result.add(new TaskProblem("java", TaskProblem.STORED_JAVA, "A stored task may not have a Java implementation"));
-			}
-			else {
-				String className = java.getClassName();
-				if (present("java", "className", className, result)) {
-					javaClass(className, result);
-				}
-			}
-		}
+	}
 
-		TaskWalker walker = new TaskWalker(customer, module, store, false, List.of(key(module, task)));
-		walker.walk(TaskTypes.inputTypes(customer, module, task), steps, task.getOnFailure());
-		result.addAll(walker.problems());
-		if (steps != null) {
-			assignedOutputs(task, walker, result);
+	/**
+	 * Checks a task's Java implementation: not in a stored task, and a class implementing {@link TaskImplementation}.
+	 *
+	 * @param java the implementation; never {@code null}
+	 * @param stored whether the task is stored
+	 * @param result the problems found so far, added to; never {@code null}
+	 */
+	private static void javaImplementation(@Nonnull TaskJava java, boolean stored, @Nonnull List<TaskProblem> result) {
+		if (stored) {
+			result.add(new TaskProblem("java", TaskProblem.STORED_JAVA, "A stored task may not have a Java implementation"));
+			return;
 		}
+		String className = required("java", "className", java::getClassName, result);
+		if (className != null) {
+			javaClass(className, result);
+		}
+	}
 
-		TaskEffect declared = task.getEffect();
-		if (present(TASK, "effect", declared, result)) {
-			TaskScan scan = walker.scan();
-			TaskEffect derived = scan.effect();
-			if ((steps != null) && (declared.compareTo(derived) < 0)) {
-				result.add(new TaskProblem(TASK + "@effect", TaskProblem.EFFECT, "The steps can have the effect " + derived + ", more than the declared " + declared));
-			}
-			confirm(task, (declared.compareTo(derived) < 0) ? derived : declared, stored && (! scan.confirms().isEmpty()), result);
+	/**
+	 * Checks the declared effect: at least the steps', and with the confirmation the stronger of the two needs.
+	 *
+	 * @param task the task; never {@code null}
+	 * @param hasSteps whether the task has steps, whose effect the scan derived
+	 * @param stored whether the task is stored
+	 * @param scan what the steps reach; never {@code null}
+	 * @param result the problems found so far, added to; never {@code null}
+	 */
+	private static void effect(@Nonnull TaskMetaData task, boolean hasSteps, boolean stored, @Nonnull TaskScan scan, @Nonnull List<TaskProblem> result) {
+		TaskEffect declared = required(TASK, "effect", task::getEffect, result);
+		if (declared == null) {
+			return;
 		}
-		return result;
+		TaskEffect derived = scan.effect();
+		if (hasSteps && (declared.compareTo(derived) < 0)) {
+			result.add(new TaskProblem(TASK + "@effect", TaskProblem.EFFECT, "The steps can have the effect " + derived + ", more than the declared " + declared));
+		}
+		confirm(task, (declared.compareTo(derived) < 0) ? derived : declared, stored && (! scan.confirms().isEmpty()), result);
 	}
 
 	/**
@@ -179,7 +214,7 @@ public final class TaskValidator {
 		if (steps == null) {
 			return new TaskScan(declared, List.of(), List.of(), false);
 		}
-		TaskWalker walker = new TaskWalker(customer, module, TaskStore.file, javaActions, List.of(key(module, task)));
+		TaskWalker walker = new TaskWalker(customer, module, TaskStore.file, javaActions, task.getConfirm() == TaskConfirm.human, List.of(key(module, task)));
 		walker.walk(TaskTypes.inputTypes(customer, module, task), steps, task.getOnFailure());
 		TaskScan result = walker.scan();
 		// what a called Java task reaches is not known: the declared effect stands for it
@@ -240,7 +275,7 @@ public final class TaskValidator {
 			}
 			else if (statement instanceof SetStatement set) {
 				at += ".set";
-				binding(customer, document, at + "@binding", set.getBinding(), result);
+				binding(customer, document, at + AT_BINDING, set.getBinding(), result);
 				expression(customer, document, variables, at + "@expression", set.getExpression(), null, result);
 			}
 			else if (statement instanceof InvokeStatement invoke) {
@@ -310,11 +345,11 @@ public final class TaskValidator {
 				element = TaskBindings.related(customer, target);
 			}
 			else {
-				result.add(new TaskProblem(at + "@binding", TaskProblem.FOR_EACH, binding + " of " + TaskBindings.qualifiedName(document) + " is not a collection"));
+				result.add(new TaskProblem(at + AT_BINDING, TaskProblem.FOR_EACH, binding + " of " + TaskBindings.qualifiedName(document) + " is not a collection"));
 			}
 		}
 		catch (MetaDataException e) {
-			result.add(new TaskProblem(at + "@binding", TaskProblem.BINDING, TaskWalker.message(e)));
+			result.add(new TaskProblem(at + AT_BINDING, TaskProblem.BINDING, TaskWalker.message(e)));
 		}
 		if (element != null) {
 			Map<String, Document> bodyVariables = variables;
@@ -405,9 +440,9 @@ public final class TaskValidator {
 		int i = 0;
 		for (TaskRole role : task.getRoles()) {
 			String at = "roles[" + i++ + ']';
-			String name = role.getName();
-			if (present(at, "name", name, result) && (module.getRole(name) == null)) {
-				result.add(new TaskProblem(at + "@name", TaskProblem.ROLE, "Module " + module.getName() + " has no role " + name));
+			String name = required(at, "name", role::getName, result);
+			if ((name != null) && (module.getRole(name) == null)) {
+				result.add(new TaskProblem(at + AT_NAME, TaskProblem.ROLE, "Module " + module.getName() + " has no role " + name));
 			}
 		}
 	}
@@ -434,61 +469,125 @@ public final class TaskValidator {
 		int i = 0;
 		for (TaskInput input : inputs) {
 			String at = path + '[' + i++ + ']';
-			String name = input.getName();
-			name(at, name, names, result);
-			TaskInputType type = input.getType();
-			TaskBindings.Target target = inputTarget(customer, module, input, at, type, element, result);
+			String name = name(at, input::getName, names, result);
+			Declared declared = new Declared(name, input.getModule(), input.getDocument(), input.getAttribute(), input.getType(), TaskProblem.INPUT);
+			TaskBindings.Target target = target(customer, module, at, declared, element, result);
 			Attribute attribute = (target == null) ? null : target.attribute();
-			AttributeType attributeType = attributeType(type, attribute);
-			if ((attributeType == AttributeType.inverseOne) || (attributeType == AttributeType.inverseMany)) {
-				// an inverse is set from the records that point at this one, so no value of a run's sets it
-				result.add(new TaskProblem(at + "@attribute",
-											TaskProblem.TYPE,
-											input.getAttribute() + " is an inverse, which an input cannot be: an input sets a field, an association or a collection"));
-				continue;
-			}
-			collection(customer, module, input, at, target, attributeType, result);
-			String defaultValue = input.getDefault();
-			if ((defaultValue != null) && (attributeType != null)) {
-				defaultValue(at + "@default", defaultValue, attributeType, attribute, result);
+			if ((attribute == null) || described(at, attribute, result)) {
+				value(customer, module, input, at, target, attribute, result);
 			}
 		}
 	}
 
 	/**
-	 * Checks that an input is bound (document and attribute) or typed (type), one only, and resolves a bound one.
+	 * Checks what an input's value can be, once its declaration is checked: not an inverse, a collection input's
+	 * nested inputs, and its default.
 	 *
 	 * @param customer the customer; never {@code null}
 	 * @param module the task's module; never {@code null}
 	 * @param input the input; never {@code null}
 	 * @param at the input's path; never {@code null}
-	 * @param type the input's type, or {@code null} for a bound input
-	 * @param element the document of a collection input's items, for its nested inputs; {@code null} for the task's
+	 * @param target what it is bound to, or {@code null} for a typed input or one that does not resolve
+	 * @param attribute the target's attribute, or {@code null}
 	 * @param result the problems found so far, added to; never {@code null}
-	 * @return what a bound input resolves to, or {@code null} for a typed input or one that did not resolve (reported)
 	 */
-	private static @Nullable TaskBindings.Target inputTarget(@Nonnull Customer customer,
-																@Nonnull Module module,
-																@Nonnull TaskInput input,
-																@Nonnull String at,
-																@Nullable TaskInputType type,
-																@Nullable Document element,
-																@Nonnull List<TaskProblem> result) {
-		String name = input.getName();
-		String moduleName = input.getModule();
-		String documentName = input.getDocument();
-		String binding = input.getAttribute();
+	private static void value(@Nonnull Customer customer,
+								@Nonnull Module module,
+								@Nonnull TaskInput input,
+								@Nonnull String at,
+								@Nullable TaskBindings.Target target,
+								@Nullable Attribute attribute,
+								@Nonnull List<TaskProblem> result) {
+		AttributeType attributeType = attributeType(input.getType(), attribute);
+		if ((attributeType == AttributeType.inverseOne) || (attributeType == AttributeType.inverseMany)) {
+			// an inverse is set from the records that point at this one, so no value of a run's sets it
+			result.add(new TaskProblem(at + AT_ATTRIBUTE,
+										TaskProblem.TYPE,
+										input.getAttribute() + " is an inverse, which an input cannot be: an input sets a field, an association or a collection"));
+			return;
+		}
+		collection(customer, module, input, at, target, attributeType, result);
+		String defaultValue = input.getDefault();
+		if ((defaultValue != null) && (attributeType != null)) {
+			defaultValue(at + "@default", defaultValue, attributeType, attribute, result);
+		}
+	}
+
+	/**
+	 * What an input or output declares of its value: bound to an attribute, or typed.
+	 *
+	 * @param name its name, or {@code null} when it is left out (reported)
+	 * @param moduleName the {@code module} attribute, or {@code null}
+	 * @param documentName the {@code document} attribute, or {@code null}
+	 * @param binding the {@code attribute} attribute, or {@code null}
+	 * @param type the {@code type} attribute, or {@code null}
+	 * @param code the problem code for a declaration that is bound and typed, or neither: {@link TaskProblem#INPUT} or
+	 * 			{@link TaskProblem#OUTPUT}; never {@code null}
+	 */
+	private record Declared(@Nullable String name,
+							@Nullable String moduleName,
+							@Nullable String documentName,
+							@Nullable String binding,
+							@Nullable TaskInputType type,
+							@Nonnull String code) {
+		// a value
+	}
+
+	/**
+	 * Checks that an input or output is bound (document and attribute) or typed (type), one only, and resolves a bound
+	 * one.
+	 *
+	 * @param customer the customer; never {@code null}
+	 * @param module the task's module; never {@code null}
+	 * @param at the input's or output's path; never {@code null}
+	 * @param declared what it declares; never {@code null}
+	 * @param element the document of a collection input's items, for its nested inputs; {@code null} otherwise
+	 * @param result the problems found so far, added to; never {@code null}
+	 * @return what a bound one resolves to, or {@code null} for a typed one or one that did not resolve (reported)
+	 */
+	private static @Nullable TaskBindings.Target target(@Nonnull Customer customer,
+															@Nonnull Module module,
+															@Nonnull String at,
+															@Nonnull Declared declared,
+															@Nullable Document element,
+															@Nonnull List<TaskProblem> result) {
+		String moduleName = declared.moduleName();
+		String documentName = declared.documentName();
+		String binding = declared.binding();
+		TaskInputType type = declared.type();
 		boolean bound = (documentName != null) || (binding != null) || (moduleName != null);
 		if (bound && (type != null)) {
-			result.add(new TaskProblem(at, TaskProblem.INPUT, name + " is bound (document and attribute) and typed (type) both: give one"));
+			result.add(new TaskProblem(at, declared.code(), declared.name() + " is bound (document and attribute) and typed (type) both: give one"));
 		}
 		else if (bound) {
 			return boundTarget(customer, module, at, moduleName, documentName, binding, element, result);
 		}
 		else if (type == null) {
-			result.add(new TaskProblem(at, TaskProblem.INPUT, name + " is neither bound (document and attribute) nor typed (type)"));
+			result.add(new TaskProblem(at, declared.code(), declared.name() + " is neither bound (document and attribute) nor typed (type)"));
 		}
 		return null;
+	}
+
+	/**
+	 * Checks that a bound input's or output's attribute is one an agent is told of, as {@code AgentDiscovery} describes
+	 * attributes: not {@code secret}, and not one whose usage is {@code view}.
+	 *
+	 * @param at the input's or output's path; never {@code null}
+	 * @param attribute its attribute; never {@code null}
+	 * @param result the problems found so far, added to; never {@code null}
+	 * @return {@code true} if an agent is told of the attribute
+	 */
+	private static boolean described(@Nonnull String at, @Nonnull Attribute attribute, @Nonnull List<TaskProblem> result) {
+		String name = attribute.getName();
+		if (attribute.getSensitivity() == Sensitivity.secret) {
+			result.add(new TaskProblem(at + AT_ATTRIBUTE, TaskProblem.HIDDEN, name + " is secret, which an agent never reads or sets, so no input or output is bound to it"));
+			return false;
+		}
+		if (attribute.getUsage() == UsageType.view) {
+			result.add(new TaskProblem(at + AT_ATTRIBUTE, TaskProblem.HIDDEN, name + " is for views only (usage view), which an agent is never told of, so no input or output is bound to it"));
+			return false;
+		}
+		return true;
 	}
 
 	/**
@@ -593,13 +692,13 @@ public final class TaskValidator {
 		try {
 			TaskBindings.Target target = TaskBindings.resolve(customer, document, binding, false);
 			if (target.attribute() == null) {
-				result.add(new TaskProblem(at + "@attribute", TaskProblem.BINDING, binding + " is an implicit attribute, which is not an input's or an output's"));
+				result.add(new TaskProblem(at + AT_ATTRIBUTE, TaskProblem.BINDING, binding + " is an implicit attribute, which is not an input's or an output's"));
 				return null;
 			}
 			return target;
 		}
 		catch (MetaDataException e) {
-			result.add(new TaskProblem(at + "@attribute", TaskProblem.BINDING, TaskWalker.message(e)));
+			result.add(new TaskProblem(at + AT_ATTRIBUTE, TaskProblem.BINDING, TaskWalker.message(e)));
 			return null;
 		}
 	}
@@ -660,36 +759,32 @@ public final class TaskValidator {
 		try {
 			literal = literal(value, type, attribute);
 		}
-		catch (@SuppressWarnings("unused") NumberFormatException | DateTimeParseException e) {
+		catch (@SuppressWarnings("unused") NumberFormatException e) {
 			literal = null;
 		}
 		if (literal == null) {
-			result.add(new TaskProblem(at, TaskProblem.DEFAULT, value + " is not a literal " + type + " (dates as 2026-12-31, times as 13:45:00, date-times as 2026-12-31T13:45:00, decimals as 12.50; an association, collection or content takes no default)"));
+			result.add(new TaskProblem(at, TaskProblem.DEFAULT, value + " is not a literal " + type + " (" + TaskLiterals.FORMATS + "; an association, collection or content takes no default)"));
 		}
 	}
 
 	/**
-	 * Reads a literal of a type.
+	 * Reads a literal of a type: decimals, dates, times, date-times, timestamps and geometries as the runner reads them
+	 * ({@link TaskLiterals}).
 	 *
 	 * @param value the literal; never {@code null}
 	 * @param type the type; never {@code null}
 	 * @param attribute the bound attribute, or {@code null} for a typed input
 	 * @return the value read, or {@code null} if the literal is not one of the type, or the type takes no literal
 	 * @throws NumberFormatException if a whole number does not parse
-	 * @throws DateTimeParseException if a date or time does not parse
 	 */
 	private static @Nullable Object literal(@Nonnull String value, @Nonnull AttributeType type, @Nullable Attribute attribute) {
 		return switch (type) {
 			case text, memo, markup, colour, id -> value;
 			case integer -> Integer.valueOf(value);
 			case longInteger -> Long.valueOf(value);
-			case decimal2, decimal5, decimal10 -> PLAIN_DECIMAL.matcher(value).matches() ? new BigDecimal(value) : null;
 			case bool -> ("true".equals(value) || "false".equals(value)) ? Boolean.valueOf(value) : null;
-			case date -> LocalDate.parse(value, DATE);
-			case time -> LocalTime.parse(value, TIME);
-			case dateTime, timestamp -> LocalDateTime.parse(value, DATE_TIME);
 			case enumeration -> isCode(attribute, value) ? value : null;
-			default -> null;
+			default -> TaskLiterals.decode(type, value);
 		};
 	}
 
@@ -728,25 +823,12 @@ public final class TaskValidator {
 		int i = 0;
 		for (TaskOutput output : outputs) {
 			String at = "outputs[" + i++ + ']';
-			String name = output.getName();
-			name(at, name, names, result);
-			String documentName = output.getDocument();
-			String binding = output.getAttribute();
-			String moduleName = output.getModule();
-			TaskInputType type = output.getType();
-			boolean bound = (documentName != null) || (binding != null) || (moduleName != null);
-			if (bound && (type != null)) {
-				result.add(new TaskProblem(at, TaskProblem.OUTPUT, name + " is bound (document and attribute) and typed (type) both: give one"));
-			}
-			else if (bound) {
-				TaskBindings.Target target = boundTarget(customer, module, at, moduleName, documentName, binding, null, result);
-				Attribute attribute = (target == null) ? null : target.attribute();
-				if (attribute != null) {
-					outputAttribute(at, attribute, result);
-				}
-			}
-			else if (type == null) {
-				result.add(new TaskProblem(at, TaskProblem.OUTPUT, name + " is neither bound (document and attribute) nor typed (type)"));
+			String name = name(at, output::getName, names, result);
+			Declared declared = new Declared(name, output.getModule(), output.getDocument(), output.getAttribute(), output.getType(), TaskProblem.OUTPUT);
+			TaskBindings.Target target = target(customer, module, at, declared, null, result);
+			Attribute attribute = (target == null) ? null : target.attribute();
+			if ((attribute != null) && described(at, attribute, result)) {
+				outputAttribute(at, attribute, result);
 			}
 		}
 	}
@@ -763,7 +845,7 @@ public final class TaskValidator {
 		AttributeType type = attribute.getAttributeType();
 		if ((type == AttributeType.collection) || (type == AttributeType.inverseOne) || (type == AttributeType.inverseMany)) {
 			String kind = (type == AttributeType.collection) ? "a collection" : "an inverse";
-			result.add(new TaskProblem(at + "@attribute",
+			result.add(new TaskProblem(at + AT_ATTRIBUTE,
 										TaskProblem.TYPE,
 										attribute.getName() + " is " + kind + ", which an output cannot be: a run returns one value for an output, such as a field or an association's bizId"));
 		}
@@ -779,51 +861,70 @@ public final class TaskValidator {
 	private static void assignedOutputs(@Nonnull TaskMetaData task, @Nonnull TaskWalker walker, @Nonnull List<TaskProblem> result) {
 		int i = 0;
 		for (TaskOutput output : task.getOutputs()) {
-			String name = output.getName();
 			// a missing name (a model built in code can lack one, whatever the getter declares) is reported by outputs
-			if (Objects.nonNull(name) && (! walker.assigns(name))) {
-				result.add(new TaskProblem("outputs[" + i + "]@name", TaskProblem.OUTPUT, "No get, find or call of the steps assigns " + name));
+			String name = nullable(output::getName);
+			if ((name != null) && (! walker.assigns(name))) {
+				result.add(new TaskProblem("outputs[" + i + ']' + AT_NAME, TaskProblem.OUTPUT, "No get, find or call of the steps assigns " + name));
 			}
 			i++;
 		}
 	}
 
 	/**
-	 * Checks an input's or output's name: there (a model built in code may leave it out), not reserved, and not given
-	 * before.
+	 * Checks an input's or output's name: there (a model built in code may leave it out), not reserved
+	 * ({@link TaskWalker#reserved}), and not given before.
 	 *
 	 * @param at its path; never {@code null}
-	 * @param name the name, or {@code null} when it is left out
+	 * @param getter the name's getter; never {@code null}
 	 * @param names the names given so far, added to; never {@code null}
 	 * @param result the problems found so far, added to; never {@code null}
+	 * @return the name, or {@code null} (reported) when it is left out
 	 */
-	private static void name(@Nonnull String at, @Nullable String name, @Nonnull Set<String> names, @Nonnull List<TaskProblem> result) {
-		if (! present(at, "name", name, result)) {
-			return;
+	private static @Nullable String name(@Nonnull String at, @Nonnull Supplier<String> getter, @Nonnull Set<String> names, @Nonnull List<TaskProblem> result) {
+		String name = required(at, "name", getter, result);
+		if (name == null) {
+			return null;
 		}
-		if (TaskWalker.RESERVED_NAMES.contains(name)) {
-			result.add(new TaskProblem(at + "@name", TaskProblem.RESERVED, name + " is reserved for expressions"));
+		String reserved = TaskWalker.reserved(name);
+		if (reserved != null) {
+			result.add(new TaskProblem(at + AT_NAME, TaskProblem.RESERVED, reserved));
 		}
 		if (! names.add(name)) {
-			result.add(new TaskProblem(at + "@name", TaskProblem.DUPLICATE, name + " is given twice"));
+			result.add(new TaskProblem(at + AT_NAME, TaskProblem.DUPLICATE, name + " is given twice"));
 		}
+		return name;
 	}
 
 	/**
-	 * Reports a required attribute that a model built in code leaves out (a file's schema requires it).
+	 * Reads a required attribute, reporting it when it is left out. A file's schema requires the attribute, but a
+	 * model built in code bypasses the schema, whatever the getter declares, so the attribute is read as it may be
+	 * ({@link #nullable}).
 	 *
+	 * @param <T> the attribute's type
 	 * @param at the element's path; never {@code null}
 	 * @param attribute the attribute's name; never {@code null}
-	 * @param value the attribute's value, or {@code null} when it is left out
+	 * @param getter the attribute's getter; never {@code null}
 	 * @param result the problems found so far, added to; never {@code null}
-	 * @return {@code true} if the attribute is there
+	 * @return the attribute's value, or {@code null} (reported) when it is left out
 	 */
-	private static boolean present(@Nonnull String at, @Nonnull String attribute, @Nullable Object value, @Nonnull List<TaskProblem> result) {
+	static @Nullable <T> T required(@Nonnull String at, @Nonnull String attribute, @Nonnull Supplier<T> getter, @Nonnull List<TaskProblem> result) {
+		T value = nullable(getter);
 		if (value == null) {
 			result.add(new TaskProblem(at + '@' + attribute, TaskProblem.REQUIRED, "The " + attribute + " is required"));
-			return false;
 		}
-		return true;
+		return value;
+	}
+
+	/**
+	 * Reads an attribute that a file's schema requires, as a model built in code may leave it: {@code null}, whatever
+	 * its getter declares.
+	 *
+	 * @param <T> the attribute's type
+	 * @param getter the attribute's getter; never {@code null}
+	 * @return the attribute's value, or {@code null} when it is left out
+	 */
+	static @Nullable <T> T nullable(@Nonnull Supplier<T> getter) {
+		return getter.get();
 	}
 
 	/**

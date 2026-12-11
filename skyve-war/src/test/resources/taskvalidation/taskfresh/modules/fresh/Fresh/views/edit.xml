@@ -12,6 +12,9 @@
 			</item>
 		</row>
 	</form>
+	<dataGrid binding="lines">
+		<boundColumn binding="name" />
+	</dataGrid>
 	<actions>
 		<defaults />
 	</actions>

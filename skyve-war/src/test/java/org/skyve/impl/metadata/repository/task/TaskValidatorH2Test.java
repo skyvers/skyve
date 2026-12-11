@@ -23,12 +23,14 @@ import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.skyve.CORE;
+import org.skyve.impl.bind.TaskExpressionEvaluator;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.repository.behaviour.ActionMetaData;
 import org.skyve.impl.metadata.repository.behaviour.statement.StatementMetaData;
@@ -53,6 +55,7 @@ import org.skyve.impl.metadata.task.TaskStatements;
 import org.skyve.impl.metadata.task.TaskWhere;
 import org.skyve.impl.metadata.task.TaskZoomInStatement;
 import org.skyve.impl.metadata.view.ViewImpl;
+import org.skyve.impl.metadata.view.widget.bound.tabular.ListGrid;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.util.XMLMetaData;
 import org.skyve.metadata.MetaDataException;
@@ -127,7 +130,6 @@ class TaskValidatorH2Test extends AbstractH2Test {
 									"<set binding=\"name\" expression=\"{el:label}\" />" +
 									"<add binding=\"rows\" />" +
 									"<set binding=\"name\" expression=\"Row one\" />" +
-									"<set binding=\"parent.name\" expression=\"Through the parent\" />" +
 									"<get binding=\"name\" variable=\"rowName\" />" +
 									"<zoomOut />" +
 									"<add binding=\"lines\" variable=\"lineId\" />" +
@@ -136,7 +138,6 @@ class TaskValidatorH2Test extends AbstractH2Test {
 									"<remove binding=\"lines\" row=\"{el:lineId}\" />" +
 									"<find binding=\"category\" search=\"Office\" variable=\"categoryId\" />" +
 									"<set binding=\"category\" expression=\"{el:categoryId}\" />" +
-									"<set binding=\"category.name\" expression=\"Renamed\" />" +
 									"<zoomIn binding=\"category\" />" +
 									"<get binding=\"name\" variable=\"categoryName\" />" +
 									"<zoomOut />" +
@@ -415,6 +416,7 @@ class TaskValidatorH2Test extends AbstractH2Test {
 		assertAll(() -> assertEquals(List.of("outputs[0]@attribute [type]",
 												"outputs[1]@attribute [type]",
 												"outputs[2]@attribute [type]",
+												"steps[1].get@binding [binding]",
 												"outputs[1]@name [output]",
 												"outputs[2]@name [output]"),
 										heads(problems)),
@@ -471,6 +473,10 @@ class TaskValidatorH2Test extends AbstractH2Test {
 										"<input name=\"timestamp\" module=\"test\" document=\"AllAttributesPersistent\" attribute=\"timestamp\" default=\"2026-12-31T13:45:00\" />" +
 										"<input name=\"association\" document=\"AgentGridFixture\" attribute=\"category\" default=\"x\" />" +
 										"<input name=\"unresolved\" document=\"AgentGridFixture\" attribute=\"noSuch\" default=\"x\" />" +
+										// as the runner reads them: no more places than the type keeps, and geometry as WKT
+										"<input name=\"tooPrecise\" type=\"decimal2\" default=\"1.505\" />" +
+										"<input name=\"geometry\" document=\"KitchenSink\" attribute=\"geometry\" default=\"POINT (1 2)\" />" +
+										"<input name=\"badGeometry\" document=\"KitchenSink\" attribute=\"geometry\" default=\"POINT\" />" +
 									"</inputs>",
 									NEW_GRID + "<cancel />");
 		assertEquals(List.of("inputs[2]@default [default]",
@@ -480,7 +486,9 @@ class TaskValidatorH2Test extends AbstractH2Test {
 								"inputs[12]@default [default]",
 								"inputs[14]@default [default]",
 								"inputs[16]@default [default]",
-								"inputs[17]@attribute [binding]"),
+								"inputs[17]@attribute [binding]",
+								"inputs[18]@default [default]",
+								"inputs[20]@default [default]"),
 						heads(validate(task)));
 	}
 
@@ -655,9 +663,11 @@ class TaskValidatorH2Test extends AbstractH2Test {
 									"<forEach variable=\"rowIds\" />" +
 									"<forEach variable=\"v\" />" +
 									"<cancel />");
+		// the agent view has no grid that a get can read rows of (D-C)
 		assertEquals(List.of("steps[1].get@binding [binding]",
 								"steps[2].get@variable [reserved]",
-								"steps[4].forEach@variable [forEach]"),
+								"steps[4].forEach@variable [forEach]",
+								"steps[5].get@binding [binding]"),
 						heads(validate(task)));
 	}
 
@@ -756,6 +766,7 @@ class TaskValidatorH2Test extends AbstractH2Test {
 												"steps[3].set@binding [binding]",
 												"steps[4].set@binding [binding]",
 												"steps[6].set@binding [binding]",
+												"steps[11].get@binding [binding]",
 												"steps[13].set@binding [binding]",
 												"steps[14].set@binding [binding]"),
 										heads(problems)),
@@ -764,8 +775,9 @@ class TaskValidatorH2Test extends AbstractH2Test {
 					() -> assertTrue(problems.get(2).message().contains("names a row inside the binding"), problems.get(2).message()),
 					() -> assertTrue(problems.get(3).message().contains("has no attribute noSuch"), problems.get(3).message()),
 					() -> assertTrue(problems.get(4).message().contains("ends at parent"), problems.get(4).message()),
-					() -> assertTrue(problems.get(5).message().contains("text. has an empty part"), problems.get(5).message()),
-					() -> assertTrue(problems.get(6).message().contains("has an empty part"), problems.get(6).message()));
+					() -> assertTrue(problems.get(5).message().contains("has no widget for bizKey that a get can use"), problems.get(5).message()),
+					() -> assertTrue(problems.get(6).message().contains("text. has an empty part"), problems.get(6).message()),
+					() -> assertTrue(problems.get(7).message().contains("has an empty part"), problems.get(7).message()));
 	}
 
 	@Test
@@ -817,7 +829,8 @@ class TaskValidatorH2Test extends AbstractH2Test {
 												"steps[10].set@expression [type]"),
 										heads(problems)),
 					() -> assertTrue(problems.get(6).message().contains("is a String"), problems.get(6).message()),
-					() -> assertEquals(List.of("steps[1].set@expression [expression]"), heads(validate(named))));
+					// the name is reported at its declaration; its use is the refused newDecimal2 function
+					() -> assertEquals(List.of("inputs[0]@name [reserved]", "steps[1].set@expression [expressionRefused]"), heads(validate(named))));
 	}
 
 	@Test
@@ -960,8 +973,11 @@ class TaskValidatorH2Test extends AbstractH2Test {
 									"<forEach variable=\"thenOnly\" />" +
 									"<if condition=\"{el:flag}\"><then><save /></then></if>" +
 									"<ok />");
+		// the agent view has no grid that a get can read rows of (D-C)
 		assertEquals(List.of("steps[1].if@condition [type]",
 								"steps[2].if [branches]",
+								"steps[4].if.else[0].get@binding [binding]",
+								"steps[6].if.then[1].get@binding [binding]",
 								"steps[11].forEach@variable [variable]"),
 						heads(validate(task)));
 	}
@@ -1199,7 +1215,8 @@ class TaskValidatorH2Test extends AbstractH2Test {
 		assertAll(() -> assertEquals(2, scan.confirms().size(), scan.confirms().toString()),
 					() -> assertEquals("Approve this claim?", scan.confirms().get(0)),
 					() -> assertTrue(scan.confirms().get(1).contains("save confirm"), scan.confirms().toString()),
-					() -> assertEquals(List.of(), heads(validate(task))),
+					// a file task with confirm="none" confirms each text itself
+					() -> assertEquals(List.of("steps[1].action [confirm]", "steps[4].save [confirm]"), heads(validate(task))),
 					() -> assertEquals(List.of("task@confirm [confirm]"), heads(TaskValidator.validate(c, kitchenSink, task, TaskStore.saved))));
 	}
 
@@ -1322,6 +1339,205 @@ class TaskValidatorH2Test extends AbstractH2Test {
 												"statements[2].forEach[2].if@condition [expression]",
 												"statements[2].forEach[3].invoke.arguments[0]@expression [expression]"),
 										heads(TaskValidator.validateAction(c, all, XMLMetaData.unmarshalActionString(bad)))));
+	}
+
+	// ======== phase gate fix round 1 ========
+
+	/**
+	 * An input, output or variable named like the expression context ({@code bean}, {@code user}, {@code stash}) or
+	 * like an expression function is one problem, at its declaration; the expressions after it are typed without it,
+	 * so that no use of another name is a problem too.
+	 */
+	@Test
+	void aReservedOrFunctionNameIsOneProblemAtItsDeclaration() {
+		TaskMetaData task = task("Names", "effect=\"reads\"",
+									"<inputs><input name=\"label\" type=\"text\" /><input name=\"newDateOnly\" type=\"text\" /></inputs>" +
+									"<outputs><output name=\"stash\" type=\"text\" /></outputs>",
+									NEW_GRID +
+									"<get binding=\"name\" variable=\"newDateTime\" />" +
+									"<get binding=\"name\" variable=\"stash\" />" +
+									"<set binding=\"name\" expression=\"{el:label}\" />" +
+									"<forEach binding=\"rows\" var=\"user\" />" +
+									"<cancel />");
+		List<TaskProblem> problems = validate(task);
+		assertAll(() -> assertEquals(List.of("inputs[1]@name [reserved]",
+												"outputs[0]@name [reserved]",
+												"steps[1].get@variable [reserved]",
+												"steps[2].get@variable [reserved]",
+												"steps[4].forEach@var [reserved]"),
+										heads(problems)),
+					() -> assertTrue(problems.get(0).message().contains("an expression function"), problems.get(0).message()),
+					() -> assertTrue(problems.get(1).message().contains("reserved for expressions"), problems.get(1).message()),
+					() -> assertEquals(TaskExpressionEvaluator.RESERVED_NAMES, Set.of("bean", "user", "stash")),
+					() -> assertTrue(TaskExpressionEvaluator.FUNCTION_NAMES.contains("newDateOnly"), TaskExpressionEvaluator.FUNCTION_NAMES.toString()));
+	}
+
+	/**
+	 * In a file task with {@code confirm="none"}, a statement that meets a view's confirmation text without
+	 * {@code confirmed="true"} is a {@code confirm} problem (probe R3), as no person answers it and every run would be
+	 * refused there; {@code confirmed="true"} or {@code confirm="human"} answers it.
+	 */
+	@Test
+	void aConfirmationTextNoPersonAnswersIsAProblem() {
+		substituteView("AgentFrameFixture",
+							"<form><column /><row><item><textField binding=\"name\" /></item></row></form>" +
+							"<actions><save confirm=\"Save it?\" /><ok confirm=\"Finish it?\" /></actions>");
+		String unconfirmed = "<new document=\"AgentFixture\" /><action name=\"Approve\" /><cancel />" +
+								"<new document=\"AgentFrameFixture\" /><save /><ok />";
+		String confirmed = "<new document=\"AgentFixture\" /><action name=\"Approve\" confirmed=\"true\" /><cancel />" +
+								"<new document=\"AgentFrameFixture\" /><save confirmed=\"true\" /><ok confirmed=\"true\" />";
+		List<TaskProblem> problems = validate(steps("updates", unconfirmed));
+		assertAll(() -> assertEquals(List.of("steps[1].action [confirm]", "steps[4].save [confirm]", "steps[5].ok [confirm]"), heads(problems)),
+					() -> assertTrue(problems.get(0).message().contains("Approve this claim?"), problems.get(0).message()),
+					() -> assertEquals(List.of(), heads(validate(steps("updates", confirmed)))),
+					() -> assertEquals(List.of(), heads(validate(steps("updates", unconfirmed, " confirm=\"human\"")))),
+					() -> assertEquals(List.of("task@confirm [confirm]"),
+										heads(TaskValidator.validate(c, kitchenSink, steps("updates", unconfirmed), TaskStore.saved))));
+	}
+
+	/**
+	 * A binding on no widget of the agent view that the statement can use is a problem (D-C), as the engine refuses it
+	 * {@code notOnView} on every run; a widget a condition may hide stays a run-time check.
+	 */
+	@Test
+	void aBindingOnNoWidgetOfTheAgentViewIsAProblem() {
+		substituteView(GRID,
+							"<form><column /><row><item><label binding=\"name\" /></item></row>" +
+							"<row><item><textField binding=\"lockRows\" invisible=\"true\" /></item></row></form>" +
+							"<dataGrid binding=\"lines\" inline=\"true\"><boundColumn binding=\"name\" /></dataGrid>");
+		TaskMetaData task = steps("creates",
+									NEW_GRID +
+									"<set binding=\"name\" expression=\"x\" />" +
+									"<set binding=\"kind\" expression=\"one\" />" +
+									"<get binding=\"name\" variable=\"shown\" />" +
+									"<get binding=\"kind\" variable=\"hidden\" />" +
+									"<set binding=\"lockRows\" expression=\"{el:true}\" />" +
+									"<find binding=\"category\" search=\"Office\" variable=\"found\" />" +
+									"<forEach binding=\"rows\" var=\"rowId\" />" +
+									"<select binding=\"rows\" row=\"{el:found}\" />" +
+									"<remove binding=\"rows\" row=\"{el:found}\" />" +
+									"<add binding=\"lines\" variable=\"lineId\" />" +
+									"<set grid=\"lines\" row=\"{el:lineId}\" binding=\"name\" expression=\"n\" />" +
+									"<set grid=\"lines\" row=\"{el:lineId}\" binding=\"code\" expression=\"c\" />" +
+									"<add binding=\"category\" />" +
+									"<zoomOut />" +
+									"<zoomIn binding=\"category\" />" +
+									"<zoomOut />" +
+									"<add binding=\"rows\" />" +
+									"<zoomOut />" +
+									"<zoomIn binding=\"rows\" row=\"{el:found}\" />" +
+									"<zoomOut />" +
+									"<save />");
+		List<TaskProblem> problems = validate(task);
+		assertAll(() -> assertEquals(List.of("steps[1].set@binding [binding]",
+												"steps[2].set@binding [binding]",
+												"steps[4].get@binding [binding]",
+												"steps[6].find@binding [binding]",
+												"steps[7].forEach@binding [binding]",
+												"steps[8].select@binding [binding]",
+												"steps[9].remove@binding [binding]",
+												"steps[12].set@binding [binding]",
+												"steps[13].add@binding [binding]",
+												"steps[15].zoomIn@binding [binding]",
+												"steps[17].add@binding [binding]",
+												"steps[19].zoomIn@binding [binding]"),
+										heads(problems)),
+					() -> assertTrue(problems.get(0).message().contains("shown read-only"), problems.get(0).message()),
+					() -> assertTrue(problems.get(1).message().contains("has no widget for kind that a set can use"), problems.get(1).message()),
+					() -> assertTrue(problems.get(7).message().contains("has no column code"), problems.get(7).message()));
+	}
+
+	/**
+	 * A plain literal (no {@code {el:}}) for a decimal, date, time, date-time, timestamp or geometry field is accepted
+	 * when the runner's converter reads it, and a {@code type} problem when it does not (D-D); a braced string and a
+	 * plain literal for a whole number stay strict.
+	 */
+	@Test
+	void aPlainLiteralThatConvertsIsAccepted() {
+		substituteView("KitchenSink",
+							"<form><column /><row><item><textField binding=\"decimal2\" /></item></row>" +
+							"<row><item><textField binding=\"date\" /></item></row>" +
+							"<row><item><textField binding=\"time\" /></item></row>" +
+							"<row><item><textField binding=\"dateTime\" /></item></row>" +
+							"<row><item><textField binding=\"timestamp\" /></item></row>" +
+							"<row><item><geometry binding=\"geometry\" /></item></row>" +
+							"<row><item><textField binding=\"normalInteger\" /></item></row></form>");
+		String good = "<new document=\"KitchenSink\" />" +
+						"<set binding=\"decimal2\" expression=\"22.50\" />" +
+						"<set binding=\"date\" expression=\"2026-12-31\" />" +
+						"<set binding=\"time\" expression=\"13:45:00\" />" +
+						"<set binding=\"dateTime\" expression=\"2026-12-31T13:45:00\" />" +
+						"<set binding=\"timestamp\" expression=\"2026-12-31T13:45:00\" />" +
+						"<set binding=\"geometry\" expression=\"POINT (1 2)\" />" +
+						"<cancel />";
+		String bad = "<new document=\"KitchenSink\" />" +
+						"<set binding=\"decimal2\" expression=\"22.505\" />" +
+						"<set binding=\"date\" expression=\"2026-02-30\" />" +
+						"<set binding=\"geometry\" expression=\"POINT\" />" +
+						"<set binding=\"date\" expression=\"{el:'2026-12-31'}\" />" +
+						"<set binding=\"normalInteger\" expression=\"5\" />" +
+						"<cancel />";
+		List<TaskProblem> problems = validate(steps("reads", bad));
+		assertAll(() -> assertEquals(List.of(), heads(validate(steps("reads", good)))),
+					() -> assertEquals(List.of("steps[1].set@expression [type]",
+												"steps[2].set@expression [type]",
+												"steps[3].set@expression [type]",
+												"steps[4].set@expression [type]",
+												"steps[5].set@expression [type]"),
+										heads(problems)),
+					() -> assertTrue(problems.get(0).message().contains("is not a literal decimal2"), problems.get(0).message()));
+	}
+
+	/**
+	 * An input or output bound to an attribute an agent is never told of, a {@code secret} one or one whose usage is
+	 * {@code view}, is a {@code hidden} problem, nested inputs included.
+	 */
+	@Test
+	void anInputOrOutputBoundToASecretOrViewOnlyAttributeIsAProblem() {
+		TaskMetaData task = task("Hidden", "effect=\"reads\"",
+									"<inputs>" +
+										"<input name=\"pin\" document=\"AgentGridFixtureLine\" attribute=\"pin\" />" +
+										"<input name=\"nested\" document=\"ConditionsFixture\" attribute=\"nested\" />" +
+										"<input name=\"linesIn\" document=\"AgentGridFixture\" attribute=\"lines\">" +
+											"<input name=\"pin\" attribute=\"pin\" />" +
+										"</input>" +
+									"</inputs>" +
+									"<outputs>" +
+										"<output name=\"pinOut\" document=\"AgentGridFixtureLine\" attribute=\"pin\" />" +
+										"<output name=\"nestedOut\" document=\"ConditionsFixture\" attribute=\"nested\" />" +
+									"</outputs>",
+									NEW_GRID + "<get binding=\"name\" variable=\"pinOut\" /><get binding=\"name\" variable=\"nestedOut\" /><cancel />");
+		List<TaskProblem> problems = validate(task);
+		assertAll(() -> assertEquals(List.of("inputs[0]@attribute [hidden]",
+												"inputs[1]@attribute [hidden]",
+												"inputs[2].inputs[0]@attribute [hidden]",
+												"outputs[0]@attribute [hidden]",
+												"outputs[1]@attribute [hidden]"),
+										heads(problems)),
+					() -> assertTrue(problems.get(0).message().contains("pin is secret"), problems.get(0).message()),
+					() -> assertTrue(problems.get(1).message().contains("usage view"), problems.get(1).message()));
+	}
+
+	/**
+	 * A list grid of a view whose query its module does not have is a problem, not an exception, as a view read only
+	 * here is not validated first.
+	 */
+	@Test
+	void aListGridOfAQueryTheModuleDoesNotHaveIsAProblem() {
+		substituteView(GRID,
+							"<form><column /><row><item><textField binding=\"name\" /></item></row></form>" +
+							"<listGrid query=\"qAgentFixtureCategories\" continueConversation=\"false\" />");
+		ViewImpl view = view(GRID, "edit", "<form><column /><row><item><textField binding=\"name\" /></item></row></form>" +
+												"<listGrid query=\"qAgentFixtureCategories\" continueConversation=\"false\" />");
+		for (Object widget : view.getContained()) {
+			if (widget instanceof ListGrid grid) {
+				grid.setQueryName("qNoSuchQuery");
+			}
+		}
+		doReturn(view).when(repository).getView(anyString(), any(), argThat(named(GRID)), anyString());
+		List<TaskProblem> problems = validate(steps("reads", NEW_GRID + "<forEach binding=\"qNoSuchQuery\" var=\"listedId\" /><cancel />"));
+		assertAll(() -> assertEquals(List.of("steps[1].forEach@binding [binding]"), heads(problems)),
+					() -> assertTrue(problems.get(0).message().contains("qNoSuchQuery, which is not a query of module kitchensink"), problems.get(0).message()));
 	}
 
 	// ======== helpers ========

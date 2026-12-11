@@ -55,8 +55,16 @@ public record TaskProblem(@Nonnull String path, @Nonnull String code, @Nonnull S
 	public static final String OUTPUT = "output";
 	/** A variable that is not defined where it is used. */
 	public static final String VARIABLE = "variable";
-	/** A name that is reserved for expressions ({@code bean}, {@code user}, {@code stash}). */
+	/**
+	 * A name that is reserved for expressions ({@code bean}, {@code user}, {@code stash}), or is an expression
+	 * function's, which it would hide.
+	 */
 	public static final String RESERVED = "reserved";
+	/**
+	 * An input or output bound to an attribute an agent is never told of: a {@code secret} one, or one whose usage is
+	 * {@code view}.
+	 */
+	public static final String HIDDEN = "hidden";
 	/** A name that is given twice. */
 	public static final String DUPLICATE = "duplicate";
 	/** An expression that cannot be typed (or, in a behaviour action file, does not validate). */

@@ -196,12 +196,13 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 	}
 
 	/**
-	 * A field that is not on the view is refused {@code notOnView} inside the run: the run fails {@code taskFailed}
+	 * A field that a condition hides (Notes, while Show Notes is off) is refused {@code invisible} inside the run, as a
+	 * field on no widget of the view is a validation problem (D-C): the run fails {@code taskFailed}
 	 * at that step, the steps after it do not run, and {@code onFailure} runs with the failure's code.
 	 */
 	@Test
 	void aHiddenFieldFailsTheRunAndOnFailureRuns() {
-		assertStepRefused("<set binding=\"internalCode\" expression=\"X\" />", Map.of(), NOT_ON_VIEW);
+		assertStepRefused("<set binding=\"notes\" expression=\"X\" />", Map.of(), "invisible");
 	}
 
 	/**

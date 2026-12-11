@@ -4,9 +4,9 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 import org.skyve.domain.Bean;
+import org.skyve.impl.bind.TaskExpressionEvaluator;
 import org.skyve.impl.domain.types.jaxb.CDATAAdapter;
 import org.skyve.impl.metadata.behaviour.ForEachStatement;
 import org.skyve.impl.metadata.behaviour.IfStatement;
@@ -57,9 +57,6 @@ import jakarta.xml.bind.annotation.adapters.XmlJavaTypeAdapter;
 			propOrder = {"name", "documentation", "statements", "properties"})
 public class ActionMetaData implements NamedMetaData, ConvertibleMetaData<ActionMetaData>, ReloadableMetaData, DecoratedMetaData {
 	private static final long serialVersionUID = 226463757653299558L;
-
-	/** The EL variables of a behaviour expression, which a forEach's var must not hide. */
-	private static final Set<String> RESERVED_VARIABLES = Set.of("bean", "user", "stash");
 
 	private String name;
 	private String documentation;
@@ -289,7 +286,7 @@ public class ActionMetaData implements NamedMetaData, ConvertibleMetaData<Action
 			throw new MetaDataException(metaDataName + " : The forEach [max] of " + max + " is not at least 1 for action " + actionName);
 		}
 		String varName = forEach.getVar();
-		if ((varName != null) && ((! isJavaIdentifier(varName)) || RESERVED_VARIABLES.contains(varName))) {
+		if ((varName != null) && ((! isJavaIdentifier(varName)) || TaskExpressionEvaluator.RESERVED_NAMES.contains(varName))) {
 			throw new MetaDataException(metaDataName + " : The forEach [var] " + varName +
 											" is not a Java identifier other than bean, user and stash for action " + actionName);
 		}
