@@ -445,8 +445,9 @@ final class AgentTools {
 		result.add(write(AgentToolNames.OBSERVE,
 							"Observe a record",
 							"Answers what the view shows now: its visible fields with their labels, help, groups, " +
-								"values and options, its actions (disabled: true on one shown that cannot run now), and " +
-								"the messages of the last call.",
+								"values and options, its visible tabs (disabled: true on one the user cannot select), " +
+								"its actions (disabled: true on one shown that cannot run now), and the messages of the " +
+								"last call.",
 							object(c, AgentToolNames.CONVERSATION_KEY),
 							observation));
 		result.add(write(AgentToolNames.SET,
@@ -689,6 +690,8 @@ final class AgentTools {
 												AgentToolNames.POLICY_KEY, enumeration(List.of(AgentPolicy.human.name(), AgentPolicy.never.name())),
 												AgentToolNames.DISABLED_KEY, bool()),
 											AgentToolNames.NAME_KEY, AgentToolNames.LABEL_KEY);
+		Map<String, Object> tab = object(map(AgentToolNames.TITLE_KEY, string(), AgentToolNames.GROUP_KEY, array(string()), AgentToolNames.DISABLED_KEY, bool()),
+											AgentToolNames.TITLE_KEY);
 		Map<String, Object> message = object(map(AgentToolNames.SEVERITY_KEY, string(), AgentToolNames.SUMMARY_KEY, string()), AgentToolNames.SEVERITY_KEY);
 		Map<String, Object> frame = object(map(AgentToolNames.BINDING_KEY, string(), AgentToolNames.ROW_KEY, string(), AgentToolNames.DOCUMENT_KEY, string(), AgentToolNames.TITLE_KEY, string()),
 											AgentToolNames.BINDING_KEY, AgentToolNames.DOCUMENT_KEY, AgentToolNames.TITLE_KEY);
@@ -700,7 +703,8 @@ final class AgentTools {
 												AgentToolNames.DOCUMENT_KEY, string(), Bean.DOCUMENT_ID, string(), AgentToolNames.CREATED_KEY, bool(),
 												AgentToolNames.PERSISTED_KEY, bool(), AgentToolNames.ZOOM_KEY, array(frame), AgentToolNames.FIELDS_KEY, array(field),
 												AgentToolNames.ACTIONS_KEY, array(action), AgentToolNames.MESSAGES_KEY, array(message), AgentToolNames.GRIDS_KEY, array(grid()),
-												AgentToolNames.DISPLAY_KEY, array(display), AgentToolNames.CLIENT_OVERRIDES_KEY, array(override), AgentToolNames.OPENED_FROM_KEY, string(),
+												AgentToolNames.DISPLAY_KEY, array(display), AgentToolNames.TABS_KEY, array(tab), AgentToolNames.CLIENT_OVERRIDES_KEY, array(override),
+												AgentToolNames.OPENED_FROM_KEY, string(),
 												AgentRefusal.PENDING_QUESTION_KEY, question);
 		List<String> required = new ArrayList<>(List.of(AgentToolNames.CONVERSATION_KEY, AgentToolNames.TITLE_KEY, AgentToolNames.MODULE_KEY, AgentToolNames.DOCUMENT_KEY, Bean.DOCUMENT_ID,
 														AgentToolNames.CREATED_KEY, AgentToolNames.PERSISTED_KEY, AgentToolNames.FIELDS_KEY, AgentToolNames.ACTIONS_KEY, AgentToolNames.MESSAGES_KEY));

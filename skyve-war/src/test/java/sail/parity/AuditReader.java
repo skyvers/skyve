@@ -32,17 +32,33 @@ import modules.admin.RDBMSAuditInterceptor;
  * database is read through its own JDBC URL. The reader only selects.
  *
  * <p>A leg's rows are those written after a watermark, the newest {@code millis} before the leg: the one server is used
- * by nothing else while the IT holds its lock, so every row after it is the leg's.
+ * by nothing else while the IT holds its lock, so every row after it is the leg's. They are read in the order they were
+ * written, which the comparison aligns them by: by {@code millis}, then as the database can tell (see {@link #since(String)}).
  *
  * <p>Threading: not thread-safe; each call opens and closes its own connection.
  */
 public final class AuditReader {
 	/** The newest audit row's time for a customer, or null when it has none. */
 	private static final String WATERMARK = "select max(millis) from ADM_Audit where bizCustomer = ?";
-	/** Every audit row of a customer written after a time, in the order they were written. */
+	/** Every audit row of a customer written after a time, without its order. */
 	private static final String SINCE = "select bizId, millis, operation, auditModuleName, auditDocumentName, auditBizId, auditBizKey, " +
 											"userName, actedBy, actionName, conversationId, auditDetail " +
-											"from ADM_Audit where bizCustomer = ? and millis > ? order by millis, bizId";
+											"from ADM_Audit where bizCustomer = ? and millis > ? order by millis, ";
+	/**
+	 * H2's order of the rows written in one millisecond: the order they were written. ADM_Audit's primary key is the
+	 * varchar bizId, so H2 2.x keys each row by a row id it takes from a counter as the insert runs
+	 * ({@code MVPrimaryIndex.add}: {@code lastKey.incrementAndGet()}), and an update keeps it; the interceptor inserts
+	 * each row as it audits ({@code upsertBeanTuple}).
+	 */
+	private static final String H2_WRITTEN = "_ROWID_";
+	/**
+	 * Any other database's order of the rows written in one millisecond, which has no portable insertion order
+	 * (PostgreSQL's ctid is where a row lies and changes, and SQL Server has no row id): an insert before an update
+	 * before a delete, which is their order for any one record, then bizId, which is arbitrary for different records.
+	 */
+	private static final String OPERATION_THEN_BIZ_ID = "case operation when 'I' then 0 when 'U' then 1 else 2 end, bizId";
+	/** The database product name H2's JDBC driver gives. */
+	private static final String H2 = "H2";
 
 	/** The database's JDBC URL. */
 	private final String url;
@@ -108,7 +124,8 @@ public final class AuditReader {
 	}
 
 	/**
-	 * Returns the audit rows of the customer written after a watermark, in the order they were written.
+	 * Returns the audit rows of the customer written after a watermark, in the order they were written, as far as the
+	 * database can tell ({@link #since(String)}).
 	 *
 	 * @param watermark the newest row's time before the leg, from {@link #watermark()}
 	 * @return the rows, possibly none; never {@code null}
@@ -117,7 +134,8 @@ public final class AuditReader {
 	 */
 	public @Nonnull List<AuditRow> since(long watermark) {
 		List<AuditRow> result = new ArrayList<>();
-		try (Connection connection = DriverManager.getConnection(url, user, password); PreparedStatement statement = connection.prepareStatement(SINCE)) {
+		try (Connection connection = DriverManager.getConnection(url, user, password);
+				PreparedStatement statement = connection.prepareStatement(since(connection.getMetaData().getDatabaseProductName()))) {
 			statement.setString(1, customerName);
 			statement.setLong(2, watermark);
 			try (ResultSet rows = statement.executeQuery()) {
@@ -141,6 +159,20 @@ public final class AuditReader {
 			throw new IllegalStateException("Could not read the audit rows of customer " + customerName, e);
 		}
 		return result;
+	}
+
+	/**
+	 * Returns the statement that reads a customer's audit rows written after a time, in the order they were written:
+	 * by {@code millis}, then, for the rows of one millisecond (a parent and its children are often saved in one), as
+	 * the database can tell. H2 gives the order they were written ({@link #H2_WRITTEN}); any other database gives an
+	 * insert before an update before a delete ({@link #OPERATION_THEN_BIZ_ID}), so one record's rows are in order, and
+	 * the order of different records' rows in one millisecond is arbitrary.
+	 *
+	 * @param databaseProductName the database's product name, as its JDBC driver gives it; may be {@code null}
+	 * @return the statement, whose parameters are the customer and the time; never {@code null}
+	 */
+	static @Nonnull String since(@Nullable String databaseProductName) {
+		return SINCE + (H2.equals(databaseProductName) ? H2_WRITTEN : OPERATION_THEN_BIZ_ID);
 	}
 
 	/**
