@@ -194,6 +194,8 @@ final class ConversationEngine {
 	private final @Nonnull AgentWebContext webContext;
 	/** The conversation's persistence, begun for this request and the thread's. */
 	private final @Nonnull AbstractPersistence persistence;
+	/** The agent task run the request is a call of, which the audit records, or {@code null} for none. */
+	private final @Nullable String taskRun;
 	/** The conversation's zoom stack. */
 	private final @Nonnull FrameStack frames;
 	/** The agent policy of the actions the call reaches, and its hold for the person's confirmation. */
@@ -227,15 +229,19 @@ final class ConversationEngine {
 	 * @param persistence the conversation's persistence, begun; must not be {@code null}
 	 * @param confirmedRuns what the person confirmed for this call (how many times each held operation may run, by its
 	 * 			key), empty for a call they were not asked about; must not be {@code null}
+	 * @param taskRun the agent task run the request is a call of ({@link org.skyve.agent.AgentPrincipal#taskRun()}),
+	 * 			which every audit row the request writes records, or {@code null} for a call no task run made
 	 */
 	ConversationEngine(@Nonnull User user,
 						@Nonnull AgentWebContext webContext,
 						@Nonnull AbstractPersistence persistence,
-						@Nonnull Map<String, Integer> confirmedRuns) {
+						@Nonnull Map<String, Integer> confirmedRuns,
+						@Nullable String taskRun) {
 		this.user = user;
 		this.customer = (CustomerImpl) user.getCustomer();
 		this.webContext = webContext;
 		this.persistence = persistence;
+		this.taskRun = taskRun;
 		frames = new FrameStack(user, customer, webContext, persistence);
 		gate = new PolicyGate(user, customer, confirmedRuns);
 	}
@@ -2825,13 +2831,13 @@ final class ConversationEngine {
 	}
 
 	/**
-	 * Sets the persistence's audit context for application code that runs next: an action name, and the
-	 * conversation's key.
+	 * Sets the persistence's audit context for application code that runs next: an action name, the conversation's
+	 * key, and the agent task run the request is a call of, if any.
 	 *
 	 * @param actionName the action's class name, {@value #SAVE_ACTION} or {@value #DELETE_ACTION}, or {@code null} for none
 	 */
 	private void audit(@Nullable String actionName) {
-		persistence.setAuditContext(actionName, webContext.getKey(), null);
+		persistence.setAuditContext(actionName, webContext.getKey(), taskRun);
 	}
 
 	/**

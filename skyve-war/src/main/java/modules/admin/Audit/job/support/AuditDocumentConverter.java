@@ -95,6 +95,7 @@ public class AuditDocumentConverter implements DocumentConverter {
         addWhenSet(doc, Audit.actedByPropertyName, audit.getActedBy());
         addWhenSet(doc, Audit.actionNamePropertyName, audit.getActionName());
         addWhenSet(doc, Audit.conversationIdPropertyName, audit.getConversationId());
+        addWhenSet(doc, Audit.taskRunPropertyName, audit.getTaskRun());
 
         return doc;
     }

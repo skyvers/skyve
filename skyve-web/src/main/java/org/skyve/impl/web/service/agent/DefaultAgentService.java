@@ -466,10 +466,11 @@ public class DefaultAgentService implements AgentService {
 	/**
 	 * Runs a conversation tool on its conversation: rolls back the caller's transaction, which has nothing left to do,
 	 * so that the call holds one database connection; opens a conversation, or holds and resumes the principal's; runs
-	 * the operation in the conversation's own transaction, as the principal's user; keeps the conversation when the
-	 * operation changed it (or ends it when it ended: a cancel, or a delete or ok of the record), else rolls back;
-	 * then closes the conversation's persistence, releases the conversation, and makes the caller's persistence the
-	 * thread's again, whatever failed before.
+	 * the operation in the conversation's own transaction, as the principal's user, with the principal's task run (if
+	 * any) for every audit row the operation writes; keeps the conversation when the operation changed it (or ends it
+	 * when it ended: a cancel, or a delete or ok of the record), else rolls back; then closes the conversation's
+	 * persistence, releases the conversation, and makes the caller's persistence the thread's again, whatever failed
+	 * before.
 	 *
 	 * <p>A refusal or failure rolls back and leaves the conversation as it was, except a call held for the person's
 	 * confirmation, whose pending confirmation is kept and answered as an {@link AgentConfirmation}; a call whose
@@ -526,7 +527,7 @@ public class DefaultAgentService implements AgentService {
 			conversation.setUser(user);
 			DialogsProtocol.unmarkAskable();
 			Run run = prepare(context, tool, arguments, reply);
-			ConversationEngine engine = new ConversationEngine(user, context, conversation, (run == null) ? Map.of() : run.confirmed());
+			ConversationEngine engine = new ConversationEngine(user, context, conversation, (run == null) ? Map.of() : run.confirmed(), principal.taskRun());
 			if (run == null) {
 				// a declined question: nothing runs, and the conversation is as it was before the call that asked
 				return new Conversed(engine.observe(), null);

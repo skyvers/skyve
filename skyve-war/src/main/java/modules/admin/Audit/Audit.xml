@@ -67,6 +67,11 @@
 			<displayName>admin.audit.conversationId.displayName</displayName>
 			<length>36</length>
 		</text>
+		<text name="taskRun">
+			<documentation>The agent task run that made the change: the run's id, then the key of its outermost task; null when no task run made it.</documentation>
+			<displayName>admin.audit.taskRun.displayName</displayName>
+			<length>254</length>
+		</text>
 		<memo name="auditDetail" required="true">
 			<displayName>admin.audit.auditDetail.displayName</displayName>
 			<index>none</index>
