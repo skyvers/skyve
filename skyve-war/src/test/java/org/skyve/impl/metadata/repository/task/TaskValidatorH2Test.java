@@ -833,6 +833,28 @@ class TaskValidatorH2Test extends AbstractH2Test {
 					() -> assertEquals(List.of("inputs[0]@name [reserved]", "steps[1].set@expression [expressionRefused]"), heads(validate(named))));
 	}
 
+	/**
+	 * An exact decimal product of more than 10 places is refused when the task is validated, not on every run: an input
+	 * and a variable that a {@code get} reads from a decimal field are typed at their types' scales, and a division
+	 * keeps its dividend's.
+	 */
+	@Test
+	void aDecimalProductOfMoreThanTenPlacesIsAProblem() {
+		String inputs = "<inputs><input name=\"rate\" type=\"decimal10\" /><input name=\"amount\" type=\"decimal2\" /></inputs>";
+		TaskMetaData task = task("Products", "effect=\"reads\"", inputs,
+									NEW_GRID +
+									"<add binding=\"rows\" />" +
+									"<set binding=\"amount\" expression=\"{el:rate * amount}\" />" +
+									"<set binding=\"amount\" expression=\"{el:Decimal5(rate) * amount}\" />" +
+									"<set binding=\"amount\" expression=\"{el:rate / 3}\" />" +
+									"<get binding=\"amount\" variable=\"rowAmount\" />" +
+									"<set binding=\"amount\" expression=\"{el:rowAmount * rate}\" />" +
+									"<zoomOut />" +
+									"<cancel />");
+		assertEquals(List.of("steps[2].set@expression [expressionRefused]", "steps[6].set@expression [expressionRefused]"),
+						heads(validate(task)));
+	}
+
 	@Test
 	void aContentFieldTakesAContentInput() {
 		TaskMetaData task = task("Contents", "effect=\"reads\"", "<inputs><input name=\"file\" type=\"content\" /><input name=\"flag\" type=\"bool\" /></inputs>",

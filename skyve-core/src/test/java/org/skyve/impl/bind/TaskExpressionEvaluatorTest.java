@@ -28,6 +28,7 @@ import org.junit.jupiter.api.function.Executable;
 import org.skyve.domain.Bean;
 import org.skyve.domain.messages.DomainException;
 import org.skyve.domain.types.DateOnly;
+import org.skyve.domain.types.Decimal10;
 import org.skyve.domain.types.Decimal2;
 import org.skyve.impl.metadata.model.document.AssociationImpl;
 import org.skyve.impl.metadata.model.document.CollectionImpl;
@@ -69,6 +70,7 @@ class TaskExpressionEvaluatorTest {
 	private static final String ITEMS = "items";
 	private static final String LEVEL = "level";
 	private static final String AMOUNT = "amount";
+	private static final String RATE = "rate";
 	private static final String CONTACT = "contact";
 	private static final String CONTACT_NAME = "contact.name";
 	private static final String COUNT = "count";
@@ -130,6 +132,12 @@ class TaskExpressionEvaluatorTest {
 		{"{el:Decimal2(count / 7)}", BINARY},
 		{"{el:Decimal5(1 / 3)}", BINARY},
 		{"{el:Decimal2(count / 7 * amount)}", BINARY},
+		// an exact product of more than 10 places, typed at its operands' scales: a Decimal type's, an input's or
+		// variable's type's, and an attribute's
+		{"{el:Decimal10('1.5') * amount}", BINARY},
+		{"{el:rate * amount}", BINARY},
+		{"{el:bean.amount * rate}", BINARY},
+		{"{el:Decimal5(rate) * Decimal5(rate) * amount}", BINARY},
 		// what cannot be bounded: a decimal's size, the text's length and its nesting
 		{"{el:Decimal2('1e9999999')}", DECIMAL_BEYOND},
 		{"{el:Decimal2('1e-9999999')}", DECIMAL_BEYOND},
@@ -246,6 +254,11 @@ class TaskExpressionEvaluatorTest {
 			{"{el:Decimal2(count) / 3 * amount}", new BigDecimal("22.0000"), BigDecimal.class},
 			{"{el:Decimal10('1.5')}", new BigDecimal("1.5000000000"), BigDecimal.class},
 			{"{el:Decimal5(Decimal10('1.5')) * amount}", new BigDecimal("33.0000000"), BigDecimal.class},
+			// typed at their operands' scales, a division keeps the dividend's, and a sum the larger
+			{"{el:rate / 3}", new BigDecimal("0.5000000000"), BigDecimal.class},
+			{"{el:rate / amount * count}", new BigDecimal("0.2045454546"), BigDecimal.class},
+			{"{el:rate + amount - bean.amount}", new BigDecimal("1.5000000000"), BigDecimal.class},
+			{"{el:Decimal5(rate) * Decimal5(rate)}", new BigDecimal("2.2500000000"), BigDecimal.class},
 			{"{el:count mod 2}", Long.valueOf(1), Long.class},
 			{"{el:Decimal2(amount * 10 / 100)}", new BigDecimal("2.20"), BigDecimal.class},
 			{"{el:count / 2 > 1}", Boolean.TRUE, Boolean.class},
@@ -479,10 +492,11 @@ class TaskExpressionEvaluatorTest {
 	}
 
 	/**
-	 * A binary fraction is refused at run where typing's placeholders cannot see it: a product of more than 10 places,
-	 * also of exact decimals (round an operand, such as {@code Decimal5(rate) * amount}), and an argument of a
-	 * {@code Decimal} that is a {@code double}. A comparison over a binary fraction gives a boolean, which the check of
-	 * the value cannot see: pinned, as the release note says so (D-G).
+	 * A binary fraction is refused at run, and an exact product of more than 10 places when typed too, as typing's
+	 * placeholders have their types' scales (round an operand, such as {@code Decimal5(rate) * amount}). A {@code double}
+	 * given as a value, or as a {@code Decimal}'s argument, is refused at run. A comparison over a binary fraction gives
+	 * a boolean, which the check of the value cannot see: pinned, as the release note says so (D-G). A decimal of no
+	 * known scale, such as a variable set from an expression, types at scale 0, so typing refuses no more than a run.
 	 */
 	@Test
 	void binaryFractionsAreRefusedAtRun() {
@@ -491,8 +505,9 @@ class TaskExpressionEvaluatorTest {
 		Map<String, Object> bean = bean();
 		Map<String, Class<?>> types = types();
 		String product = "{el:Decimal10('1.5') * amount}";
-		assertAll(() -> assertEquals(BigDecimal.class, TaskExpressionEvaluator.typeOf(product, types, customer, document)),
+		assertAll(() -> assertRefused(BINARY, () -> TaskExpressionEvaluator.typeOf(product, types, customer, document)),
 					() -> assertRefused(BINARY, () -> TaskExpressionEvaluator.evaluate(product, variables, bean)),
+					() -> assertEquals(BigDecimal.class, TaskExpressionEvaluator.typeOf("{el:x * y * x * y * x * y * x * y * x * y * x}", types, customer, document)),
 					() -> assertRefused(BINARY, () -> TaskExpressionEvaluator.evaluate("{el:ratio}", variables, bean)),
 					() -> assertRefused(BINARY, () -> TaskExpressionEvaluator.evaluate("{el:Decimal2(ratio)}", variables, bean)),
 					() -> assertEquals(Boolean.TRUE, TaskExpressionEvaluator.evaluate("{el:amount * (1 / 10) gt Decimal2('2.2')}", variables, bean)));
@@ -644,6 +659,7 @@ class TaskExpressionEvaluatorTest {
 		result.put("x", new BigDecimal("0.1"));
 		result.put("y", new BigDecimal("0.2"));
 		result.put(AMOUNT, new BigDecimal("22.00"));
+		result.put(RATE, new BigDecimal("1.5000000000"));
 		result.put("half", new BigDecimal("0.50"));
 		result.put(COUNT, Long.valueOf(3));
 		result.put(ITEMS, List.of("a", "b"));
@@ -661,6 +677,7 @@ class TaskExpressionEvaluatorTest {
 		result.put("x", BigDecimal.class);
 		result.put("y", BigDecimal.class);
 		result.put(AMOUNT, Decimal2.class);
+		result.put(RATE, Decimal10.class);
 		result.put("half", Decimal2.class);
 		result.put(COUNT, Long.class);
 		result.put(ITEMS, List.class);

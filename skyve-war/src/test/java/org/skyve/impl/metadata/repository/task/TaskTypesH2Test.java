@@ -18,6 +18,9 @@ import org.skyve.CORE;
 import org.skyve.domain.Bean;
 import org.skyve.domain.types.DateOnly;
 import org.skyve.domain.types.DateTime;
+import org.skyve.domain.types.Decimal10;
+import org.skyve.domain.types.Decimal2;
+import org.skyve.domain.types.Decimal5;
 import org.skyve.domain.types.TimeOnly;
 import org.skyve.domain.types.Timestamp;
 import org.skyve.impl.util.XMLMetaData;
@@ -47,9 +50,9 @@ class TaskTypesH2Test extends AbstractH2Test {
 																Map.entry(AttributeType.image, String.class),
 																Map.entry(AttributeType.collection, List.class),
 																Map.entry(AttributeType.inverseMany, List.class),
-																Map.entry(AttributeType.decimal2, BigDecimal.class),
-																Map.entry(AttributeType.decimal5, BigDecimal.class),
-																Map.entry(AttributeType.decimal10, BigDecimal.class),
+																Map.entry(AttributeType.decimal2, Decimal2.class),
+																Map.entry(AttributeType.decimal5, Decimal5.class),
+																Map.entry(AttributeType.decimal10, Decimal10.class),
 																Map.entry(AttributeType.integer, Integer.class),
 																Map.entry(AttributeType.longInteger, Long.class),
 																Map.entry(AttributeType.bool, Boolean.class),
@@ -73,6 +76,10 @@ class TaskTypesH2Test extends AbstractH2Test {
 					() -> assertTrue(TaskTypes.compatible(BigDecimal.class, Integer.class)),
 					() -> assertTrue(TaskTypes.compatible(BigDecimal.class, Double.class)),
 					() -> assertFalse(TaskTypes.compatible(BigDecimal.class, String.class)),
+					() -> assertTrue(TaskTypes.compatible(Decimal2.class, BigDecimal.class)),
+					() -> assertTrue(TaskTypes.compatible(Decimal10.class, Long.class)),
+					() -> assertFalse(TaskTypes.compatible(Decimal5.class, String.class)),
+					() -> assertFalse(TaskTypes.compatible(Integer.class, Decimal2.class)),
 					() -> assertTrue(TaskTypes.compatible(Integer.class, Short.class)),
 					() -> assertTrue(TaskTypes.compatible(Long.class, BigInteger.class)),
 					() -> assertFalse(TaskTypes.compatible(Integer.class, BigDecimal.class)),
@@ -113,6 +120,7 @@ class TaskTypesH2Test extends AbstractH2Test {
 																"</inputs>" +
 																"<outputs>" +
 																	"<output name=\"count\" type=\"integer\" />" +
+																	"<output name=\"total\" type=\"decimal2\" />" +
 																	"<output name=\"rows\" document=\"AgentGridFixture\" attribute=\"rows\" />" +
 																	"<output name=\"unresolved\" document=\"AgentGridFixture\" attribute=\"noSuch\" />" +
 																	"<output name=\"untyped\" />" +
@@ -121,7 +129,7 @@ class TaskTypesH2Test extends AbstractH2Test {
 		Map<String, Class<?>> inputs = TaskTypes.inputTypes(c, kitchenSink, task);
 		Map<String, Class<?>> outputs = TaskTypes.outputTypes(c, kitchenSink, task);
 		assertAll(() -> assertEquals(Map.class, inputs.get("file")),
-					() -> assertEquals(BigDecimal.class, inputs.get("amount")),
+					() -> assertEquals(Decimal2.class, inputs.get("amount")),
 					() -> assertEquals(String.class, inputs.get("rowName")),
 					() -> assertEquals(String.class, inputs.get("kind")),
 					() -> assertEquals(Map.class, inputs.get("content")),
@@ -129,6 +137,8 @@ class TaskTypesH2Test extends AbstractH2Test {
 					() -> assertEquals(Integer.class, inputs.get("otherModule")),
 					() -> assertEquals(List.of("rowName", "needed"), TaskTypes.requiredInputs(c, kitchenSink, task)),
 					() -> assertEquals(Integer.class, outputs.get("count")),
+					// an output is the callee's variable as it is, of no known scale
+					() -> assertEquals(BigDecimal.class, outputs.get("total")),
 					() -> assertEquals(List.class, outputs.get("rows")),
 					() -> assertEquals(Object.class, outputs.get("unresolved")),
 					() -> assertEquals(Object.class, outputs.get("untyped")));
