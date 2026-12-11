@@ -13,6 +13,7 @@ import static org.skyve.impl.web.service.agent.AgentFixtures.result;
 import static org.skyve.impl.web.service.agent.TaskFixtures.file;
 import static org.skyve.impl.web.service.agent.TaskFixtures.task;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -45,6 +46,16 @@ class AgentTaskCatalogueH2Test extends AbstractSkyveTest {
 	private static final String NEW_CLAIM = "<steps><new document=\"AgentFixture\" /></steps>";
 	private static final String TASKS = AgentToolNames.TASKS_KEY;
 	private static final String TASK = AgentToolNames.TASK_KEY;
+	private static final String X_SKYVE = AgentToolNames.X_SKYVE_KEY;
+	private static final String PROPERTIES = "properties";
+	private static final String REQUIRED = "required";
+	private static final String TYPE = "type";
+	private static final String DESCRIPTION = "description";
+	private static final String INTEGER = "integer";
+	private static final String DATE_TIME = "A date and time, yyyy-MM-ddTHH:mm:ss.";
+	private static final String LOOKUP_DOCUMENT = "kitchensink.LookupDescription";
+	/** What a content input requires: the file's name, its content type and its bytes. */
+	private static final List<String> FILE_IN = List.of("fileName", "contentType", "base64");
 
 	private final Map<String, TaskMetaData> tasks = new LinkedHashMap<>();
 	private ProvidedRepository repository;
@@ -176,6 +187,136 @@ class AgentTaskCatalogueH2Test extends AbstractSkyveTest {
 					() -> assertEquals(List.of(), described.get(AgentToolNames.CONFIRMS_KEY)),
 					() -> assertEquals(List.of(), described.get(AgentToolNames.HOLDS_KEY)),
 					() -> assertNull(described.get(AgentToolNames.INVALID_KEY)));
+	}
+
+	/**
+	 * {@code describeTask} draws every type an input or output takes: each typed input's wire type (an integer's
+	 * bounds, a decimal's places, a date's, time's and date-time's form, a content input's base64), a bound text's
+	 * length, colour, memo, geometry, timestamp, image and association, a collection as an array of its nested inputs
+	 * (a constant domain's values) at most its max, the defaults as a caller would send them, and a group in
+	 * {@code x-skyve}; a content output is the file without its bytes, and an association output names its document.
+	 * Only the bound input whose attribute is required is required, as every typed one is optional or has a default.
+	 */
+	@Test
+	@SuppressWarnings("java:S5961") // one contract's every shape, each checked
+	void describeTaskDrawsEveryShape() {
+		tasks.put("Shapes", task("Shapes", "creates", null, """
+				<description>Takes every shape.</description>
+				<inputs>
+					<input name="count" type="integer" default="7" />
+					<input name="greeting" type="text" default="Hello" />
+					<input name="big" type="longInteger" required="false" />
+					<input name="price" type="decimal2" default="1.50" />
+					<input name="rate" type="decimal5" required="false" />
+					<input name="ratio" type="decimal10" required="false" />
+					<input name="flag" type="bool" default="true" group="Options" />
+					<input name="day" type="date" required="false" />
+					<input name="at" type="time" required="false" />
+					<input name="when" type="dateTime" required="false" />
+					<input name="file" type="content" required="false" />
+					<input name="text" document="KitchenSink" attribute="text" />
+					<input name="memo" document="KitchenSink" attribute="memo" />
+					<input name="colour" document="KitchenSink" attribute="colour" />
+					<input name="geometry" document="KitchenSink" attribute="geometry" />
+					<input name="stamp" document="KitchenSink" attribute="timestamp" />
+					<input name="lookup" document="KitchenSink" attribute="lookupDescription" />
+					<input name="image" document="ListAttributes" attribute="image" />
+					<input name="rows" document="KitchenSink" attribute="inlineGrid" max="4">
+						<input name="domain" attribute="constantDomain" />
+					</input>
+				</inputs>
+				<outputs>
+					<output name="count" type="integer" />
+					<output name="file" type="content" />
+					<output name="lookup" document="KitchenSink" attribute="lookupDescription" />
+				</outputs>
+				<steps><new document="AgentFixture" /></steps>
+				"""));
+
+		Map<String, Object> described = result(reader, AgentToolNames.DESCRIBE_TASK, Map.of(TASK, "kitchensink.Shapes"));
+		Map<String, Object> inputs = map(described, AgentToolNames.INPUTS_KEY);
+		Map<String, Object> outputs = map(described, AgentToolNames.OUTPUTS_KEY);
+		Map<String, Object> in = map(inputs, PROPERTIES);
+		Map<String, Object> out = map(outputs, PROPERTIES);
+		Map<String, Object> rows = map(in, "rows");
+		Map<String, Object> domain = map(map(map(rows, "items"), PROPERTIES), "domain");
+		AgentSchemas.assertWellFormed(inputs, "inputs");
+		AgentSchemas.assertWellFormed(outputs, "outputs");
+
+		assertAll(() -> assertEquals(INTEGER, map(in, "count").get(TYPE)),
+					() -> assertEquals(Integer.valueOf(Integer.MAX_VALUE), map(in, "count").get("maximum")),
+					() -> assertEquals(Long.valueOf(7), map(in, "count").get("default")),
+					() -> assertEquals("Hello", map(in, "greeting").get("default")),
+					() -> assertEquals(INTEGER, map(in, "big").get(TYPE)),
+					() -> assertFalse(map(in, "big").containsKey("maximum"), "a long integer has no bounds"),
+					() -> assertEquals(new BigDecimal("1.50"), map(in, "price").get("default")),
+					() -> assertEquals("number", map(in, "rate").get(TYPE)),
+					() -> assertTrue(((String) map(in, "ratio").get(DESCRIPTION)).contains("10 decimal places"), map(in, "ratio").toString()),
+					() -> assertEquals(Boolean.TRUE, map(in, "flag").get("default")),
+					() -> assertEquals("Options", map(map(in, "flag"), X_SKYVE).get(AgentToolNames.GROUP_KEY)),
+					() -> assertEquals("A date, yyyy-MM-dd.", map(in, "day").get(DESCRIPTION)),
+					() -> assertEquals("A time, HH:mm:ss.", map(in, "at").get(DESCRIPTION)),
+					() -> assertEquals(DATE_TIME, map(in, "when").get(DESCRIPTION)),
+					() -> assertEquals(DATE_TIME, map(in, "stamp").get(DESCRIPTION)),
+					() -> assertEquals(FILE_IN, map(in, "file").get(REQUIRED)),
+					() -> assertEquals(FILE_IN, map(in, "image").get(REQUIRED)),
+					() -> assertTrue(map(in, "text").containsKey("maxLength"), "a bound text has its length"),
+					() -> assertEquals("string", map(in, "memo").get(TYPE)),
+					() -> assertEquals("string", map(in, "colour").get(TYPE)),
+					() -> assertEquals("A geometry, as Well-Known Text.", map(in, "geometry").get(DESCRIPTION)),
+					() -> assertEquals(LOOKUP_DOCUMENT, map(map(in, "lookup"), X_SKYVE).get(AgentToolNames.DOCUMENT_KEY)),
+					() -> assertEquals("bizKey", map(map(in, "lookup"), X_SKYVE).get("displayBinding")),
+					() -> assertEquals("array", rows.get(TYPE)),
+					() -> assertEquals(Integer.valueOf(4), rows.get("maxItems")),
+					() -> assertEquals("kitchensink.InlineGrid", map(rows, X_SKYVE).get(AgentToolNames.DOCUMENT_KEY)),
+					() -> assertEquals(List.of("one", "two", "three"), domain.get("enum")),
+					() -> assertEquals("constant", map(domain, X_SKYVE).get("domain")),
+					() -> assertEquals(List.of("fileName", "contentType", "size"), map(out, "file").get(REQUIRED)),
+					() -> assertEquals(INTEGER, map(out, "count").get(TYPE)),
+					() -> assertEquals(LOOKUP_DOCUMENT, map(map(out, "lookup"), X_SKYVE).get(AgentToolNames.DOCUMENT_KEY)),
+					() -> assertEquals(List.of("text"), inputs.get(REQUIRED), "the bound input whose attribute is required"));
+	}
+
+	/**
+	 * The document a task's caller must be able to open is that of its first {@code new} or {@code open}, looked for
+	 * in an {@code if}'s {@code then} and {@code else} and a {@code forEach}'s body; a task that opens a document of a
+	 * module that does not exist is listed to no one, and a key of such a module is {@code notFound}.
+	 */
+	@Test
+	void theFirstOpeningIsFoundInsideIfAndForEach() {
+		tasks.put("InElse", task("InElse", "creates", null, """
+				<description>Opens in its else.</description>
+				<steps>
+					<if condition="true">
+						<then><fail message="never" /></then>
+						<else><new module="admin" document="Contact" /></else>
+					</if>
+				</steps>
+				"""));
+		tasks.put("InThen", task("InThen", "creates", null, """
+				<description>Opens in its then.</description>
+				<steps>
+					<if condition="true">
+						<then><new document="AgentFixture" /></then>
+					</if>
+				</steps>
+				"""));
+		tasks.put("InNoModule", task("InNoModule", "creates", null, """
+				<description>Opens in a module that does not exist.</description>
+				<steps><new module="nomodule" document="Contact" /></steps>
+				"""));
+		tasks.put("InLoop", task("InLoop", "creates", null, """
+				<description>Opens in its loop.</description>
+				<inputs><input name="rows" document="AgentGridFixture" attribute="rows"><input name="name" attribute="name" /></input></inputs>
+				<steps>
+					<forEach input="rows" var="row"><new document="AgentFixture" /></forEach>
+				</steps>
+				"""));
+
+		List<String> listed = keys(list(result(reader, AgentToolNames.SEARCH_TASKS, Map.of(AgentToolNames.TEXT_KEY, "Opens in")), TASKS));
+
+		assertAll(() -> assertEquals(List.of("kitchensink.InThen", "kitchensink.InLoop"), listed, "the else opens what the caller cannot, and no one can open a document of no module"),
+					() -> assertRefused(AgentFixtures.call(reader, AgentToolNames.DESCRIBE_TASK, Map.of(TASK, "nomodule.InThen")), AgentRefusal.NOT_FOUND));
 	}
 
 	/**
