@@ -625,27 +625,40 @@ public final class AgentViewWidgets extends NoOpViewVisitor {
 	@Override
 	public void visitServerSideActionEventAction(@Nonnull ServerSideActionEventAction server, boolean parentVisible, boolean parentEnabled) {
 		String name = source;
-		if (name != null) {
-			String actionName = server.getActionName();
-			// the view validator requires a handler's action to be declared in its view
-			Action action = view.getAction(actionName);
-			if (action != null) {
-				String kind = transferKind(action.getImplicitName());
-				String className = action.getResourceName();
-				if (kind != null) {
-					String article = (kind.charAt(0) == 'u') ? " (an " : " (a ";
-					(selecting ? selectedUnsupportedActions : unsupportedActions).computeIfAbsent(name, k -> new ArrayList<>())
-																						.add(actionName + article + kind + " action)");
-				}
-				else if (className == null) {
-					(selecting ? selectedUnsupportedActions : unsupportedActions).computeIfAbsent(name, k -> new ArrayList<>())
-																						.add(actionName + " (a built-in action)");
-				}
-				else {
-					(selecting ? selectedServerActions : serverActions).computeIfAbsent(name, k -> new ArrayList<>()).add(className);
-				}
-			}
+		if (name == null) {
+			return;
 		}
+		String actionName = server.getActionName();
+		// the view validator requires a handler's action to be declared in its view
+		Action action = view.getAction(actionName);
+		if (action == null) {
+			return;
+		}
+		String unsupported = unsupported(actionName, action);
+		if (unsupported != null) {
+			(selecting ? selectedUnsupportedActions : unsupportedActions).computeIfAbsent(name, k -> new ArrayList<>()).add(unsupported);
+		}
+		else {
+			(selecting ? selectedServerActions : serverActions).computeIfAbsent(name, k -> new ArrayList<>()).add(action.getResourceName());
+		}
+	}
+
+	/**
+	 * Names a handler's action that the engine refuses as unsupported, as a problem names it: a transfer action, or a
+	 * built-in action (one with no class).
+	 *
+	 * @param actionName the action's name in the view; never {@code null}
+	 * @param action the view's action; never {@code null}
+	 * @return the action as a problem names it, such as {@code Exporting (a download action)}, or {@code null} for a
+	 * 			server action with a class, which an agent may run
+	 */
+	private static @Nullable String unsupported(@Nonnull String actionName, @Nonnull Action action) {
+		String kind = transferKind(action.getImplicitName());
+		if (kind != null) {
+			String article = (kind.charAt(0) == 'u') ? " (an " : " (a ";
+			return actionName + article + kind + " action)";
+		}
+		return (action.getResourceName() == null) ? actionName + " (a built-in action)" : null;
 	}
 
 	/**

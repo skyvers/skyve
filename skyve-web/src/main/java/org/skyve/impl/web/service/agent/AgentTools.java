@@ -1,18 +1,18 @@
 package org.skyve.impl.web.service.agent;
 
-import static org.skyve.impl.web.service.agent.JsonSchemas.ARRAY;
-import static org.skyve.impl.web.service.agent.JsonSchemas.BOOLEAN;
 import static org.skyve.impl.web.service.agent.JsonSchemas.DESCRIPTION;
 import static org.skyve.impl.web.service.agent.JsonSchemas.ITEMS;
 import static org.skyve.impl.web.service.agent.JsonSchemas.MAX_ITEMS;
 import static org.skyve.impl.web.service.agent.JsonSchemas.MAX_LENGTH;
 import static org.skyve.impl.web.service.agent.JsonSchemas.MIN_LENGTH;
-import static org.skyve.impl.web.service.agent.JsonSchemas.NULL;
-import static org.skyve.impl.web.service.agent.JsonSchemas.NUMBER;
-import static org.skyve.impl.web.service.agent.JsonSchemas.OBJECT;
 import static org.skyve.impl.web.service.agent.JsonSchemas.PROPERTIES;
-import static org.skyve.impl.web.service.agent.JsonSchemas.STRING;
 import static org.skyve.impl.web.service.agent.JsonSchemas.TYPE;
+import static org.skyve.impl.web.service.agent.JsonSchemas.TYPE_ARRAY;
+import static org.skyve.impl.web.service.agent.JsonSchemas.TYPE_BOOLEAN;
+import static org.skyve.impl.web.service.agent.JsonSchemas.TYPE_NULL;
+import static org.skyve.impl.web.service.agent.JsonSchemas.TYPE_NUMBER;
+import static org.skyve.impl.web.service.agent.JsonSchemas.TYPE_OBJECT;
+import static org.skyve.impl.web.service.agent.JsonSchemas.TYPE_STRING;
 import static org.skyve.impl.web.service.agent.JsonSchemas.array;
 import static org.skyve.impl.web.service.agent.JsonSchemas.bool;
 import static org.skyve.impl.web.service.agent.JsonSchemas.enumeration;
@@ -376,7 +376,7 @@ final class AgentTools {
 												AgentToolNames.START_KEY, JsonSchemas.integer(0, Integer.MAX_VALUE),
 												AgentToolNames.LIMIT_KEY, JsonSchemas.integer(1, AgentToolNames.MAX_QUERY_LIMIT)),
 											AgentToolNames.MODULE_KEY);
-		Map<String, Object> row = object(map(Bean.DOCUMENT_ID, string(), Bean.BIZ_KEY, string(), AgentToolNames.VALUES_KEY, map(TYPE, OBJECT)),
+		Map<String, Object> row = object(map(Bean.DOCUMENT_ID, string(), Bean.BIZ_KEY, string(), AgentToolNames.VALUES_KEY, map(TYPE, TYPE_OBJECT)),
 											Bean.DOCUMENT_ID, AgentToolNames.VALUES_KEY);
 		Map<String, Object> output = object(map(AgentToolNames.MODULE_KEY, string(), AgentToolNames.QUERY_KEY, string(), AgentToolNames.MODEL_KEY, string(), AgentToolNames.DOCUMENT_KEY, string(),
 												AgentToolNames.COLUMNS_KEY, array(column()), AgentToolNames.ROWS_KEY, array(row),
@@ -442,9 +442,9 @@ final class AgentTools {
 		Map<String, Object> output = object(map(AgentToolNames.TASK_KEY, string(), AgentToolNames.TITLE_KEY, string(), AgentToolNames.DESCRIPTION_KEY, string(),
 												AgentToolNames.EXAMPLES_KEY, array(string()), AgentToolNames.STORE_KEY, enumeration(names(TaskStore.values())),
 												AgentToolNames.EFFECT_KEY, enumeration(AgentTasks.effectNames()), AgentToolNames.CONFIRM_KEY, enumeration(names(TaskConfirm.values())),
-												AgentToolNames.INPUTS_KEY, map(TYPE, OBJECT), AgentToolNames.OUTPUTS_KEY, map(TYPE, OBJECT),
+												AgentToolNames.INPUTS_KEY, map(TYPE, TYPE_OBJECT), AgentToolNames.OUTPUTS_KEY, map(TYPE, TYPE_OBJECT),
 												AgentToolNames.CONFIRMS_KEY, array(string()), AgentToolNames.HOLDS_KEY, array(hold),
-												AgentToolNames.SCANNED_KEY, map(TYPE, BOOLEAN), AgentToolNames.INVALID_KEY, array(problem)),
+												AgentToolNames.SCANNED_KEY, map(TYPE, TYPE_BOOLEAN), AgentToolNames.INVALID_KEY, array(problem)),
 											AgentToolNames.TASK_KEY, AgentToolNames.TITLE_KEY, AgentToolNames.DESCRIPTION_KEY, AgentToolNames.EXAMPLES_KEY, AgentToolNames.STORE_KEY,
 											AgentToolNames.EFFECT_KEY, AgentToolNames.CONFIRM_KEY, AgentToolNames.INPUTS_KEY, AgentToolNames.OUTPUTS_KEY, AgentToolNames.CONFIRMS_KEY,
 											AgentToolNames.HOLDS_KEY, AgentToolNames.SCANNED_KEY);
@@ -454,7 +454,9 @@ final class AgentTools {
 									"Schema (each with an x-skyve object giving its Skyve type, domain and document), the " +
 									"confirm texts its steps meet and what they would hold for the person (scanned is false " +
 									"for a Java task, whose steps cannot be read, so its lists say nothing); a task that " +
-									"is not valid lists its problems under invalid, and cannot run.",
+									"is not valid lists its problems under invalid, and cannot run. x-skyve is Skyve's own " +
+									"keyword: a client compiling these schemas with Ajv's strict mode must register it " +
+									"(addKeyword) or compile them non-strict.",
 								freeze(object(map(AgentToolNames.TASK_KEY, string()), AgentToolNames.TASK_KEY)),
 								freeze(output),
 								AgentScope.read);
@@ -469,7 +471,7 @@ final class AgentTools {
 		Map<String, Object> saved = object(map(AgentToolNames.MODULE_KEY, string(), AgentToolNames.DOCUMENT_KEY, string(), Bean.DOCUMENT_ID, string()),
 											AgentToolNames.MODULE_KEY, AgentToolNames.DOCUMENT_KEY, Bean.DOCUMENT_ID);
 		Map<String, Object> output = object(map(AgentToolNames.RUN_KEY, string(), AgentToolNames.STATUS_KEY, enumeration(List.of(AgentToolNames.DONE_STATUS)),
-												AgentToolNames.OUTPUTS_KEY, map(TYPE, OBJECT), AgentToolNames.SAVED_KEY, array(saved)),
+												AgentToolNames.OUTPUTS_KEY, map(TYPE, TYPE_OBJECT), AgentToolNames.SAVED_KEY, array(saved)),
 											AgentToolNames.RUN_KEY, AgentToolNames.STATUS_KEY, AgentToolNames.OUTPUTS_KEY, AgentToolNames.SAVED_KEY);
 		return write(AgentToolNames.RUN_TASK,
 						"Run a task",
@@ -481,7 +483,7 @@ final class AgentTools {
 							"taskLimit: it went over the run's limits. Every failure after the run starts has the run's " +
 							"id and saved (the records saved so far, which stay saved) in its detail: check them before " +
 							"running it again. A task whose confirm is not none cannot run yet.",
-						object(map(AgentToolNames.TASK_KEY, string(), AgentToolNames.INPUTS_KEY, map(TYPE, OBJECT)), AgentToolNames.TASK_KEY),
+						object(map(AgentToolNames.TASK_KEY, string(), AgentToolNames.INPUTS_KEY, map(TYPE, TYPE_OBJECT)), AgentToolNames.TASK_KEY),
 						output);
 	}
 
@@ -506,8 +508,8 @@ final class AgentTools {
 	 * @return a new schema; never {@code null}
 	 */
 	private static @Nonnull Map<String, Object> filters() {
-		Map<String, Object> filterValue = map(TYPE, List.of(STRING, NUMBER, BOOLEAN, NULL, ARRAY),
-												ITEMS, map(TYPE, List.of(STRING, NUMBER, BOOLEAN)),
+		Map<String, Object> filterValue = map(TYPE, List.of(TYPE_STRING, TYPE_NUMBER, TYPE_BOOLEAN, TYPE_NULL, TYPE_ARRAY),
+												ITEMS, map(TYPE, List.of(TYPE_STRING, TYPE_NUMBER, TYPE_BOOLEAN)),
 												MAX_ITEMS, Integer.valueOf(AgentToolNames.MAX_IN_VALUES));
 		Map<String, Object> op = enumeration(FilterOp.codes());
 		op.put(DESCRIPTION, NOT_EQUALS_NOTE);
@@ -557,7 +559,7 @@ final class AgentTools {
 		text.put(MIN_LENGTH, Integer.valueOf(AgentToolNames.MIN_SEARCH_TEXT));
 		text.put(MAX_LENGTH, Integer.valueOf(AgentToolNames.MAX_SEARCH_TEXT));
 		Map<String, Object> findColumn = object(map(AgentToolNames.NAME_KEY, string(), AgentToolNames.TITLE_KEY, string(), AgentToolNames.TYPE_KEY, string()), AgentToolNames.NAME_KEY, AgentToolNames.TITLE_KEY);
-		Map<String, Object> findRow = object(map(Bean.DOCUMENT_ID, string(), AgentToolNames.DESCRIPTION_KEY, string(), AgentToolNames.VALUES_KEY, map(TYPE, OBJECT)),
+		Map<String, Object> findRow = object(map(Bean.DOCUMENT_ID, string(), AgentToolNames.DESCRIPTION_KEY, string(), AgentToolNames.VALUES_KEY, map(TYPE, TYPE_OBJECT)),
 												Bean.DOCUMENT_ID, AgentToolNames.VALUES_KEY);
 		Map<String, Object> found = object(map(AgentToolNames.BINDING_KEY, string(), AgentToolNames.COLUMNS_KEY, array(findColumn), AgentToolNames.ROWS_KEY, array(findRow),
 												AgentToolNames.START_KEY, JsonSchemas.integer(), AgentToolNames.LIMIT_KEY, JsonSchemas.integer(), AgentToolNames.TOTAL_ROWS_KEY, JsonSchemas.integer(), AgentToolNames.MORE_KEY, bool()),
@@ -857,7 +859,7 @@ final class AgentTools {
 													AgentToolNames.OPTIONS_TRUNCATED_KEY, bool()),
 												AgentToolNames.BINDING_KEY, AgentToolNames.LABEL_KEY, AgentToolNames.EDITABLE_KEY);
 		Map<String, Object> row = object(map(Bean.DOCUMENT_ID, string(), AgentToolNames.MODULE_KEY, string(), AgentToolNames.DOCUMENT_KEY, string(),
-												AgentToolNames.PARENT_ID_KEY, string(), AgentToolNames.VALUES_KEY, map(TYPE, OBJECT),
+												AgentToolNames.PARENT_ID_KEY, string(), AgentToolNames.VALUES_KEY, map(TYPE, TYPE_OBJECT),
 												AgentToolNames.CAN_ZOOM_KEY, bool(), AgentToolNames.CAN_REMOVE_KEY, bool()),
 											Bean.DOCUMENT_ID, AgentToolNames.VALUES_KEY, AgentToolNames.CAN_ZOOM_KEY, AgentToolNames.CAN_REMOVE_KEY);
 		List<String> kinds = List.of(AgentToolNames.DATA_GRID_KIND, AgentToolNames.DATA_REPEATER_KIND, AgentToolNames.LIST_GRID_KIND, AgentToolNames.LIST_REPEATER_KIND, AgentToolNames.TREE_GRID_KIND);
@@ -931,7 +933,7 @@ final class AgentTools {
 	 * @return a new schema; never {@code null}
 	 */
 	private static @Nonnull Map<String, Object> value() {
-		return map(TYPE, List.of(STRING, NUMBER, BOOLEAN, NULL));
+		return map(TYPE, List.of(TYPE_STRING, TYPE_NUMBER, TYPE_BOOLEAN, TYPE_NULL));
 	}
 
 	/**
@@ -942,6 +944,6 @@ final class AgentTools {
 	 * @return a new schema; never {@code null}
 	 */
 	private static @Nonnull Map<String, Object> observedValue() {
-		return map(TYPE, List.of(STRING, NUMBER, BOOLEAN, OBJECT, NULL));
+		return map(TYPE, List.of(TYPE_STRING, TYPE_NUMBER, TYPE_BOOLEAN, TYPE_OBJECT, TYPE_NULL));
 	}
 }

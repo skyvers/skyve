@@ -755,7 +755,7 @@ class AgentTaskRunRulesH2Test extends AbstractSkyveTest {
 	 */
 	@Test
 	@SuppressWarnings("unchecked")
-	void describeTaskNamesNoDocumentTheUserCannotOpen() throws Exception {
+	void describeTaskNamesNoDocumentTheUserCannotOpen() {
 		TaskMetaData task = task("Related", "creates", null, """
 				<description>Takes a category.</description>
 				<inputs><input name="category" document="AgentFixture" attribute="category" /></inputs>

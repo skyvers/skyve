@@ -35,19 +35,19 @@ final class JsonSchemas {
 	/** The keyword of a number's greatest value. */
 	static final String MAXIMUM = "maximum";
 	/** The type {@value}. */
-	static final String OBJECT = "object";
+	static final String TYPE_OBJECT = "object";
 	/** The type {@value}. */
-	static final String ARRAY = "array";
+	static final String TYPE_ARRAY = "array";
 	/** The type {@value}. */
-	static final String STRING = "string";
+	static final String TYPE_STRING = "string";
 	/** The type {@value}. */
-	static final String NUMBER = "number";
+	static final String TYPE_NUMBER = "number";
 	/** The type {@value}. */
-	static final String INTEGER = "integer";
+	static final String TYPE_INTEGER = "integer";
 	/** The type {@value}. */
-	static final String BOOLEAN = "boolean";
+	static final String TYPE_BOOLEAN = "boolean";
 	/** The type {@value}. */
-	static final String NULL = "null";
+	static final String TYPE_NULL = "null";
 
 	/**
 	 * Prevents construction: the class is static.
@@ -64,7 +64,7 @@ final class JsonSchemas {
 	 * @return a new schema; never {@code null}
 	 */
 	static @Nonnull Map<String, Object> object(@Nonnull Map<String, Object> properties, @Nonnull List<String> required) {
-		Map<String, Object> result = map(TYPE, OBJECT, PROPERTIES, properties);
+		Map<String, Object> result = map(TYPE, TYPE_OBJECT, PROPERTIES, properties);
 		if (! required.isEmpty()) {
 			result.put(REQUIRED, List.copyOf(required));
 		}
@@ -90,7 +90,7 @@ final class JsonSchemas {
 	 * @return a new schema; never {@code null}
 	 */
 	static @Nonnull Map<String, Object> array(@Nonnull Map<String, Object> items) {
-		return map(TYPE, ARRAY, ITEMS, items);
+		return map(TYPE, TYPE_ARRAY, ITEMS, items);
 	}
 
 	/**
@@ -99,7 +99,7 @@ final class JsonSchemas {
 	 * @return a new schema; never {@code null}
 	 */
 	static @Nonnull Map<String, Object> string() {
-		return map(TYPE, STRING);
+		return map(TYPE, TYPE_STRING);
 	}
 
 	/**
@@ -109,7 +109,7 @@ final class JsonSchemas {
 	 * @return a new schema; never {@code null}
 	 */
 	static @Nonnull Map<String, Object> string(@Nonnull String description) {
-		return map(TYPE, STRING, DESCRIPTION, description);
+		return map(TYPE, TYPE_STRING, DESCRIPTION, description);
 	}
 
 	/**
@@ -119,7 +119,7 @@ final class JsonSchemas {
 	 * @return a new schema; never {@code null}
 	 */
 	static @Nonnull Map<String, Object> enumeration(@Nonnull List<String> values) {
-		return map(TYPE, STRING, "enum", values);
+		return map(TYPE, TYPE_STRING, "enum", values);
 	}
 
 	/**
@@ -128,7 +128,7 @@ final class JsonSchemas {
 	 * @return a new schema; never {@code null}
 	 */
 	static @Nonnull Map<String, Object> bool() {
-		return map(TYPE, BOOLEAN);
+		return map(TYPE, TYPE_BOOLEAN);
 	}
 
 	/**
@@ -137,7 +137,7 @@ final class JsonSchemas {
 	 * @return a new schema; never {@code null}
 	 */
 	static @Nonnull Map<String, Object> integer() {
-		return map(TYPE, INTEGER);
+		return map(TYPE, TYPE_INTEGER);
 	}
 
 	/**
@@ -148,7 +148,7 @@ final class JsonSchemas {
 	 * @return a new schema; never {@code null}
 	 */
 	static @Nonnull Map<String, Object> integer(int min, int max) {
-		return map(TYPE, INTEGER, MINIMUM, Integer.valueOf(min), MAXIMUM, Integer.valueOf(max));
+		return map(TYPE, TYPE_INTEGER, MINIMUM, Integer.valueOf(min), MAXIMUM, Integer.valueOf(max));
 	}
 
 	/**
