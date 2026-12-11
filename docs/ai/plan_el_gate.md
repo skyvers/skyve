@@ -9,6 +9,7 @@ Status:
 - **The same day he revised 141.** Skyve decimals stay `Decimal2/5/10` in EL, and the gate steers to their methods,
   as in Java. `Decimal.compareTo` gains whole numbers. E1 follows from this.
 - **He also ruled that nothing in this plan is deferred.** Everything below is built in this run (decision 151).
+- `compareTo` also takes doubles and floats (decision 152).
 - Nothing is built until Mike says go.
 
 The draft written during 3a's phase gate is `~/skyve-sail-work/el-gate/PLAN-DRAFT.md`. This plan replaces it.
@@ -40,7 +41,8 @@ binding's Skyve type from metadata.
 **Decimals keep their Skyve types** (141 as revised). EL's operators are wrong on them, so the gate refuses operators
 with a decimal side, and steers to the `Decimal` methods Java code already uses (`add`, `multiply`, `greaterThan`).
 They keep the receiver's type and scale, rounding half up. Nothing changes for metadata at run time. Only one thing
-changes in Java: `Decimal.compareTo` and its `lessThan` family accept whole numbers exactly, where today they throw.
+changes in Java: `Decimal.compareTo` and its `lessThan` family accept whole numbers and doubles, where today they
+throw (decision 152).
 
 The same typer runs over metadata `{el:}` and `{rtel:}` in `generateDomain`, **as warnings**. Metadata keeps full EL,
 and every operator on a decimal there is reported with its method replacement.
@@ -67,7 +69,7 @@ checks.
 - **141, as revised by Mike on 12 December:** Skyve `Decimal` values stay `Decimal2/5/10` in EL, metadata included.
   - The gate refuses EL's operators with a decimal side, and steers to the `Decimal` methods.
   - `Decimal.compareTo` (and `lessThan`, `greaterThan`, `lessThanOrEqual`, `greaterThanOrEqual`) accepts `Integer`,
-    `Long`, `Short`, `Byte` and `BigInteger` exactly.
+    `Long`, `Short`, `Byte` and `BigInteger` exactly, and `Double` and `Float` as decision 152 says.
   - The first wording, "`BigDecimal` everywhere", was dropped. It changed the type every metadata expression sees,
     flipped `1.00 == 1` to false, broke the Decimal-only methods, and rounded differently from Java code.
 - **142:** The temporal and spatial methods are exposed through the gate's allow-list.
@@ -89,6 +91,13 @@ checks.
   - E7's `count`;
   - E8's flag;
   - FreeMarker member access in stored report templates (safe-el's follow-up), confirmed by Mike.
+- **152 (Mike, 12 December):** `Decimal.compareTo` and its `lessThan` family also accept doubles and floats.
+  - A `Double` converts through `BigDecimal.valueOf`, the shortest decimal that is that double, so 0.10 equals 0.1.
+  - A `Float` converts through `Float.toString`, so `0.1f` is 0.1.
+  - NaN and the infinities still throw `IllegalArgumentException`.
+  - A double from a calculation compares as itself: `0.1 + 0.2` is 0.30000000000000004.
+  - In gated EL, decimal literals are still refused, so a double comes only from a geometry measure:
+    `bean.maxArea.greaterThan(geom.area)` compares without rounding the area first.
 - From 3a: FOR-MIKE-3a 7 (c), "the parse-tree check is decided before 3b lets agents write tasks". This run is that
   check. It also closes 3a's gap D33: a variable set from an expression is typed by its declaration, not at scale 0.
 
@@ -132,7 +141,8 @@ Probes of Expressly 6.0.0, the version Skyve ships, run on 12 December.
    - error messages with "did you mean".
 2. **New functions** on `ELFunctions`, usable in full EL too: E4's time functions, E7's collection functions, and
    `today()`, `now()` and `format(value, pattern)`.
-3. **141's Java fix:** `Decimal.compareTo` and its `lessThan` family accept whole numbers exactly.
+3. **141's Java fix and 152:** `Decimal.compareTo` and its `lessThan` family accept whole numbers exactly, and doubles
+   and floats through their shortest decimal.
 4. **Task decimals back to Skyve types.** 3a hands EL a `BigDecimal` for a task's decimals (`TaskTypes`,
    `DataELResolver.bigDecimal`, the Decimal constructors in task mode). They become `Decimal2/5/10` again, typed by
    their declarations.
@@ -374,10 +384,16 @@ Every refusal gives:
   - Warnings go to the generator's output and the startup validation log, and the last line is a count per rule.
   - An unknown binding is already an error there, and stays one.
 - **141's fix.**
-  - `Decimal.compareTo(Number)` compares a whole-number `Number` exactly, as `BigDecimal.valueOf(long)` or the
-    `BigInteger`, and still refuses a `Double` or `Float`.
-  - The four comparison methods use `compareTo`, so they follow.
-  - Java callers that passed a whole number got an `IllegalArgumentException` before. Now they get an answer.
+  - `Decimal.compareTo(Number)` compares:
+    - a whole-number `Number` exactly, as `BigDecimal.valueOf(long)` or the `BigInteger`;
+    - a `Double` as `BigDecimal.valueOf(double)`;
+    - a `Float` as `new BigDecimal(Float.toString(f))`.
+  - NaN and the infinities throw `IllegalArgumentException`, naming the value.
+  - The four comparison methods use `compareTo`, so they follow. `equals` and `hashCode` do not change.
+  - Java callers that passed a whole number or a double got an `IllegalArgumentException` before. Now they get an
+    answer.
+  - The comparison methods' argument is a geometry measure, a whole number or a decimal, so the gate's
+    narrowing-scale rule does not apply to them.
 - **Completion.**
   - In data mode, `completeWithoutPrefixOrSuffix` parses the fragment, types the receiver, and offers its attributes,
     allowed methods and functions.
@@ -502,8 +518,10 @@ As in 3a, with the lighter-gates rules.
    - Each wrong answer in "What EL does today" has a test that pins the method's right answer, through a real
      `Decimal2` attribute.
    - Metadata results are unchanged: a test pins today's results.
-4. **`compareTo`.** It and the four comparison methods answer for `Integer`, `Long`, `Short`, `Byte` and
-   `BigInteger`, and still refuse `Double` and `Float`.
+4. **`compareTo`.**
+   - It and the four comparison methods answer for `Integer`, `Long`, `Short`, `Byte` and `BigInteger` exactly.
+   - They answer for `Double` and `Float` through the shortest decimal: 0.10 equals `0.1` and `0.1f`.
+   - NaN, positive infinity and negative infinity throw, each with a red.
 5. **Task decimals.**
    - Task inputs and variables reach EL as `Decimal2/5/10`.
    - 3a's claim task still makes a 22.00 claim with tax 2.00.
