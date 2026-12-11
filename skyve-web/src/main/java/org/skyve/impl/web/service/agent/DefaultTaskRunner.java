@@ -179,13 +179,15 @@ public final class DefaultTaskRunner implements TaskRunner {
 		}
 		finally {
 			caller.cancelOpen();
-			LOGGER.info("Agent task run {} of {} by {} as {} {} in {} ms",
-							run,
-							OWASP.sanitiseLog(key),
-							OWASP.sanitiseLog(principal.key()),
-							OWASP.sanitiseLog(user.getName()),
-							outcome,
-							Long.valueOf(System.currentTimeMillis() - started));
+			if (LOGGER.isInfoEnabled()) {
+				LOGGER.info("Agent task run {} of {} by {} as {} {} in {} ms",
+								run,
+								OWASP.sanitiseLog(key),
+								OWASP.sanitiseLog(principal.key()),
+								OWASP.sanitiseLog(user.getName()),
+								outcome,
+								Long.valueOf(System.currentTimeMillis() - started));
+			}
 		}
 		return result;
 	}
@@ -292,7 +294,6 @@ public final class DefaultTaskRunner implements TaskRunner {
 	 * @param prefix what the inputs' names are prefixed with in a refusal, such as {@code lines[2].}; never {@code null}
 	 * @return the decoded values by name; never {@code null}
 	 */
-	@SuppressWarnings("unchecked")
 	private static @Nonnull Map<String, Object> decode(@Nonnull Customer customer,
 														@Nonnull String moduleName,
 														@Nullable Document defaultDocument,
@@ -323,35 +324,72 @@ public final class DefaultTaskRunner implements TaskRunner {
 					throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "The input " + label + " is required");
 				}
 			}
-			if (value == null) {
-				result.put(name, null);
+			result.put(name, (value == null) ? null : decodeValue(customer, input, shape, value, label));
+		}
+		return result;
+	}
+
+	/**
+	 * Decodes one given input value: a content input as its file, a collection input as its decoded items, anything
+	 * else by its attribute, as an expression sees it.
+	 *
+	 * @param customer the customer; never {@code null}
+	 * @param input the input; never {@code null}
+	 * @param shape its shape; never {@code null}
+	 * @param value the value, as JSON reads it; never {@code null}
+	 * @param label the input's name in a refusal; never {@code null}
+	 * @return the decoded value, or {@code null} where the attribute's decoding gives none
+	 * @throws AgentRefusal as {@link #inputs(Customer, TaskEntry, Map)}
+	 */
+	private static @Nullable Object decodeValue(@Nonnull Customer customer,
+												@Nonnull TaskInput input,
+												@Nonnull Shape shape,
+												@Nonnull Object value,
+												@Nonnull String label) {
+		AttributeType type = shape.type();
+		if (AgentValues.isContent(type)) {
+			return file(value, label);
+		}
+		if (type == AttributeType.collection) {
+			return items(customer, input, shape, value, label);
+		}
+		return TaskValues.forExpression(AgentValues.decode(shape.attribute(), label, value));
+	}
+
+	/**
+	 * Decodes a collection input's items, each an object of the input's nested inputs.
+	 *
+	 * @param customer the customer; never {@code null}
+	 * @param input the collection input; never {@code null}
+	 * @param shape its shape; never {@code null}
+	 * @param value the value, as JSON reads it; never {@code null}
+	 * @param label the input's name in a refusal; never {@code null}
+	 * @return the decoded items; never {@code null}
+	 * @throws AgentRefusal {@value AgentRefusal#TYPE_MISMATCH} for a value that is not a list of objects;
+	 * 			{@value AgentRefusal#BAD_REQUEST} for more items than the input's {@code max}
+	 */
+	@SuppressWarnings("unchecked")
+	private static @Nonnull List<Object> items(@Nonnull Customer customer,
+												@Nonnull TaskInput input,
+												@Nonnull Shape shape,
+												@Nonnull Object value,
+												@Nonnull String label) {
+		if (! (value instanceof List<?> items)) {
+			throw new AgentRefusal(AgentRefusal.TYPE_MISMATCH, label + " is a list and cannot take " + value);
+		}
+		Integer max = input.getMax();
+		int most = (max == null) ? AttributeSchemas.DEFAULT_MAX_ITEMS : max.intValue();
+		if (items.size() > most) {
+			throw new AgentRefusal(AgentRefusal.BAD_REQUEST, label + " takes at most " + most + " items");
+		}
+		Document element = AttributeSchemas.elementDocument(customer, shape);
+		List<Object> result = new ArrayList<>(items.size());
+		for (int i = 0, l = items.size(); i < l; i++) {
+			String itemLabel = label + '[' + i + ']';
+			if (! (items.get(i) instanceof Map<?, ?> item)) {
+				throw new AgentRefusal(AgentRefusal.TYPE_MISMATCH, itemLabel + " is an object of its inputs");
 			}
-			else if (AgentValues.isContent(shape.type())) {
-				result.put(name, file(value, label));
-			}
-			else if (shape.type() == AttributeType.collection) {
-				if (! (value instanceof List<?> items)) {
-					throw new AgentRefusal(AgentRefusal.TYPE_MISMATCH, label + " is a list and cannot take " + value);
-				}
-				Integer max = input.getMax();
-				int most = (max == null) ? AttributeSchemas.DEFAULT_MAX_ITEMS : max.intValue();
-				if (items.size() > most) {
-					throw new AgentRefusal(AgentRefusal.BAD_REQUEST, label + " takes at most " + most + " items");
-				}
-				Document element = AttributeSchemas.elementDocument(customer, shape);
-				List<Object> decoded = new ArrayList<>(items.size());
-				for (int i = 0, l = items.size(); i < l; i++) {
-					String itemLabel = label + '[' + i + ']';
-					if (! (items.get(i) instanceof Map<?, ?> item)) {
-						throw new AgentRefusal(AgentRefusal.TYPE_MISMATCH, itemLabel + " is an object of its inputs");
-					}
-					decoded.add(decode(customer, element.getOwningModuleName(), element, input.getInputs(), (Map<String, Object>) item, itemLabel + '.'));
-				}
-				result.put(name, decoded);
-			}
-			else {
-				result.put(name, TaskValues.forExpression(AgentValues.decode(shape.attribute(), label, value)));
-			}
+			result.add(decode(customer, element.getOwningModuleName(), element, input.getInputs(), (Map<String, Object>) item, itemLabel + '.'));
 		}
 		return result;
 	}

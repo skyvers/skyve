@@ -55,7 +55,7 @@ final class TaskCaller {
 	private static final int MAX_CANCELS = 100;
 
 	/** The engine calls each user's task runs make a minute on this node. */
-	private static final FixedWindowCounter STEPS = new FixedWindowCounter("Agent task steps", Integer.MAX_VALUE);
+	private static final FixedWindowCounter STEP_COUNTER = new FixedWindowCounter("Agent task steps", Integer.MAX_VALUE);
 
 	/** The logger. */
 	private static final Logger LOGGER = SkyveLoggerFactory.getLogger(TaskCaller.class);
@@ -169,7 +169,7 @@ final class TaskCaller {
 		if (AgentToolNames.OPEN.equals(tool) && (open.size() >= budget.maxOpenConversations())) {
 			throw tooManyConversations();
 		}
-		int retryAfterSeconds = STEPS.count(userKey, budget.stepsPerMinute(), System.currentTimeMillis());
+		int retryAfterSeconds = STEP_COUNTER.count(userKey, budget.stepsPerMinute(), System.currentTimeMillis());
 		if (retryAfterSeconds > 0) {
 			throw new LimitReachedException(STEPS_PER_MINUTE,
 											budget.stepsPerMinute(),
@@ -343,7 +343,9 @@ final class TaskCaller {
 			AgentAnswer answer = EXT.getAgentService().call(principal, AgentToolNames.CANCEL, arguments);
 			Map<String, Object> result = answer.result();
 			if (result == null) {
-				LOGGER.warn("Agent task run {} could not cancel a conversation: {}", OWASP.sanitiseLog(principal.taskRun()), answer.code());
+				if (LOGGER.isWarnEnabled()) {
+					LOGGER.warn("Agent task run {} could not cancel a conversation: {}", OWASP.sanitiseLog(principal.taskRun()), answer.code());
+				}
 				return null;
 			}
 			return (result.get(AgentToolNames.CONVERSATION_KEY) instanceof String below) ? below : null;

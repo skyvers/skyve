@@ -74,6 +74,8 @@ final class AttributeSchemas {
 	/** The JSON Schema type {@value}. */
 	private static final String STRING = "string";
 	/** The JSON Schema type {@value}. */
+	private static final String INTEGER = "integer";
+	/** The JSON Schema type {@value}. */
 	private static final String OBJECT = "object";
 	/** The {@value AgentToolNames#X_SKYVE_KEY} member {@value}: a bound input's attribute. */
 	private static final String ATTRIBUTE = "attribute";
@@ -111,6 +113,22 @@ final class AttributeSchemas {
 	}
 
 	/**
+	 * What an input or output declares of its shape: its name, and the attribute it is bound to (with the module and
+	 * document that name it) or the wire type it is typed as.
+	 *
+	 * @param name the input's or output's name; never {@code null}
+	 * @param module the module it names, or {@code null} for the task's (or its collection's element document's)
+	 * @param document the document it names, or {@code null}
+	 * @param attribute the attribute it names, or {@code null} for a typed one
+	 * @param type the wire type it names, or {@code null} for a bound one
+	 */
+	private record Declared(@Nonnull String name,
+							@Nullable String module,
+							@Nullable String document,
+							@Nullable String attribute,
+							@Nullable TaskInputType type) {}
+
+	/**
 	 * Resolves an input or output.
 	 *
 	 * @param customer the customer; never {@code null}
@@ -118,29 +136,26 @@ final class AttributeSchemas {
 	 * 			element document's; never {@code null}
 	 * @param defaultDocument the document an input that names none is of (a nested input's collection's element
 	 * 			document), or {@code null} for none
-	 * @param name the input's or output's name; never {@code null}
-	 * @param module the module it names, or {@code null} for {@code moduleName}
-	 * @param document the document it names, or {@code null}
-	 * @param attribute the attribute it names, or {@code null} for a typed one
-	 * @param type the wire type it names, or {@code null} for a bound one
+	 * @param declared what it declares; never {@code null}
 	 * @return the shape; never {@code null}
 	 * @throws IllegalStateException if it names neither an attribute (with a document) nor a type, or a document or
 	 * 			attribute that does not resolve; the validator refuses such a task
 	 */
-	static @Nonnull Shape shape(@Nonnull Customer customer,
-								@Nonnull String moduleName,
-								@Nullable Document defaultDocument,
-								@Nonnull String name,
-								@Nullable String module,
-								@Nullable String document,
-								@Nullable String attribute,
-								@Nullable TaskInputType type) {
+	private static @Nonnull Shape shape(@Nonnull Customer customer,
+										@Nonnull String moduleName,
+										@Nullable Document defaultDocument,
+										@Nonnull Declared declared) {
+		String name = declared.name();
+		String attribute = declared.attribute();
 		if (attribute == null) {
+			TaskInputType type = declared.type();
 			if (type == null) {
 				throw new IllegalStateException("The task's " + name + " names neither an attribute nor a type");
 			}
 			return new Shape(field(name, type), null, moduleName);
 		}
+		String module = declared.module();
+		String document = declared.document();
 		String owningModuleName = (module == null) ? moduleName : module;
 		Document bound = (document == null) ? defaultDocument : FileTaskCatalogue.document(customer, owningModuleName, document);
 		if (bound == null) {
@@ -162,10 +177,14 @@ final class AttributeSchemas {
 	 * @param defaultDocument a nested input's collection's element document, or {@code null}
 	 * @param input the input; never {@code null}
 	 * @return the shape; never {@code null}
-	 * @throws IllegalStateException as {@link #shape(Customer, String, Document, String, String, String, String, TaskInputType)}
+	 * @throws IllegalStateException if it names neither an attribute (with a document) nor a type, or a document or
+	 * 			attribute that does not resolve; the validator refuses such a task
 	 */
 	static @Nonnull Shape shape(@Nonnull Customer customer, @Nonnull String moduleName, @Nullable Document defaultDocument, @Nonnull TaskInput input) {
-		return shape(customer, moduleName, defaultDocument, input.getName(), input.getModule(), input.getDocument(), input.getAttribute(), input.getType());
+		return shape(customer,
+						moduleName,
+						defaultDocument,
+						new Declared(input.getName(), input.getModule(), input.getDocument(), input.getAttribute(), input.getType()));
 	}
 
 	/**
@@ -175,10 +194,13 @@ final class AttributeSchemas {
 	 * @param moduleName the task's module; never {@code null}
 	 * @param output the output; never {@code null}
 	 * @return the shape; never {@code null}
-	 * @throws IllegalStateException as {@link #shape(Customer, String, Document, String, String, String, String, TaskInputType)}
+	 * @throws IllegalStateException as {@link #shape(Customer, String, Document, TaskInput)}
 	 */
 	static @Nonnull Shape shape(@Nonnull Customer customer, @Nonnull String moduleName, @Nonnull TaskOutput output) {
-		return shape(customer, moduleName, null, output.getName(), output.getModule(), output.getDocument(), output.getAttribute(), output.getType());
+		return shape(customer,
+						moduleName,
+						null,
+						new Declared(output.getName(), output.getModule(), output.getDocument(), output.getAttribute(), output.getType()));
 	}
 
 	/**
@@ -453,11 +475,11 @@ final class AttributeSchemas {
 				}
 			}
 			case integer -> {
-				result.put(TYPE, "integer");
+				result.put(TYPE, INTEGER);
 				result.put("minimum", Integer.valueOf(Integer.MIN_VALUE));
 				result.put("maximum", Integer.valueOf(Integer.MAX_VALUE));
 			}
-			case longInteger -> result.put(TYPE, "integer");
+			case longInteger -> result.put(TYPE, INTEGER);
 			case decimal2, decimal5, decimal10 -> {
 				result.put(TYPE, "number");
 				result.put(DESCRIPTION, "A number with at most " + AgentValues.scale(type) +
@@ -521,7 +543,7 @@ final class AttributeSchemas {
 		Map<String, Object> properties = new LinkedHashMap<>();
 		properties.put(AgentContent.FILE_NAME_KEY, Map.of(TYPE, STRING));
 		properties.put(AgentContent.CONTENT_TYPE_KEY, Map.of(TYPE, STRING));
-		properties.put(AgentContent.SIZE_KEY, Map.of(TYPE, "integer", "minimum", Integer.valueOf(0)));
+		properties.put(AgentContent.SIZE_KEY, Map.of(TYPE, INTEGER, "minimum", Integer.valueOf(0)));
 		result.putAll(object(properties, List.of(AgentContent.FILE_NAME_KEY, AgentContent.CONTENT_TYPE_KEY, AgentContent.SIZE_KEY)));
 		result.put(DESCRIPTION, "A file: its name, its content type and its size in bytes.");
 	}

@@ -63,20 +63,53 @@ final class FileTaskCatalogue implements TaskCatalogue {
 		String lowerText = (text == null) ? null : text.toLowerCase(Locale.ROOT);
 		List<TaskEntry> result = new ArrayList<>();
 		for (Module candidate : customer.getModules()) {
-			String moduleName = candidate.getName();
-			if ((module == null) || module.equals(moduleName)) {
-				for (String name : repository.getTaskNames(customer, candidate)) {
-					TaskMetaData task = repository.getTask(customer, candidate, name);
-					if ((task != null) && ((effect == null) || (task.getEffect().compareTo(effect) <= 0)) && isVisible(user, candidate, task)) {
-						TaskEntry entry = entry(moduleName, task);
-						if ((lowerText == null) || matches(entry, lowerText)) {
-							result.add(entry);
-						}
-					}
-				}
+			if ((module == null) || module.equals(candidate.getName())) {
+				addListed(repository, user, candidate, lowerText, effect, result);
 			}
 		}
 		return result;
+	}
+
+	/**
+	 * Adds a module's tasks that a search lists, in the repository's order.
+	 *
+	 * @param repository the repository; never {@code null}
+	 * @param user the user; never {@code null}
+	 * @param module the module; never {@code null}
+	 * @param lowerText the text, in lower case, or {@code null} for any
+	 * @param effect the most effect asked for, or {@code null} for any
+	 * @param result the list to add to; never {@code null}
+	 */
+	private static void addListed(@Nonnull ProvidedRepository repository,
+									@Nonnull User user,
+									@Nonnull Module module,
+									@Nullable String lowerText,
+									@Nullable TaskEffect effect,
+									@Nonnull List<TaskEntry> result) {
+		Customer customer = user.getCustomer();
+		String moduleName = module.getName();
+		for (String name : repository.getTaskNames(customer, module)) {
+			TaskMetaData task = repository.getTask(customer, module, name);
+			if ((task != null) && isListed(user, module, task, effect)) {
+				TaskEntry entry = entry(moduleName, task);
+				if ((lowerText == null) || matches(entry, lowerText)) {
+					result.add(entry);
+				}
+			}
+		}
+	}
+
+	/**
+	 * Indicates whether a search lists a task: its effect is at most the one asked for, and the user may see it.
+	 *
+	 * @param user the user; never {@code null}
+	 * @param module the task's module; never {@code null}
+	 * @param task the task; never {@code null}
+	 * @param effect the most effect asked for, or {@code null} for any
+	 * @return {@code true} if it does
+	 */
+	private static boolean isListed(@Nonnull User user, @Nonnull Module module, @Nonnull TaskMetaData task, @Nullable TaskEffect effect) {
+		return ((effect == null) || (task.getEffect().compareTo(effect) <= 0)) && isVisible(user, module, task);
 	}
 
 	/**

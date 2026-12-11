@@ -195,11 +195,11 @@ final class TaskInterpreter implements TaskStatementVisitor {
 	 */
 	@Nonnull List<Map<String, Object>> getSaved() {
 		List<Map<String, Object>> result = new ArrayList<>(saved.size());
-		for (List<String> record : saved) {
+		for (List<String> key : saved) {
 			Map<String, Object> entry = new LinkedHashMap<>(4);
-			entry.put(AgentToolNames.MODULE_KEY, record.get(0));
-			entry.put(AgentToolNames.DOCUMENT_KEY, record.get(1));
-			entry.put(Bean.DOCUMENT_ID, record.get(2));
+			entry.put(AgentToolNames.MODULE_KEY, key.get(0));
+			entry.put(AgentToolNames.DOCUMENT_KEY, key.get(1));
+			entry.put(Bean.DOCUMENT_ID, key.get(2));
 			result.add(entry);
 		}
 		return result;
@@ -502,10 +502,10 @@ final class TaskInterpreter implements TaskStatementVisitor {
 
 	@Override
 	public void visit(@Nonnull TaskOkStatement step) {
-		Map<String, Object> record = observation();
+		Map<String, Object> before = observation();
 		Map<String, Object> arguments = confirmed(step.getConfirmed());
 		Map<String, Object> result = converse(AgentToolNames.OK, arguments);
-		addSaved(record, (String) result.get(Bean.DOCUMENT_ID));
+		addSaved(before, (String) result.get(Bean.DOCUMENT_ID));
 	}
 
 	@Override
@@ -782,18 +782,8 @@ final class TaskInterpreter implements TaskStatementVisitor {
 			throw new StepFailedException(DefaultTaskRunner.TOO_MANY, total + " records matched; at most " + MAX_CANDIDATES + " can be chosen from", null, path, statement);
 		}
 		if (total > 1) {
-			List<Map<String, Object>> candidates = new ArrayList<>(rows.size());
-			for (Object row : rows) {
-				if (row instanceof Map<?, ?> entry) {
-					Map<String, Object> candidate = new LinkedHashMap<>(4);
-					candidate.put(Bean.DOCUMENT_ID, entry.get(Bean.DOCUMENT_ID));
-					Object description = entry.get(AgentToolNames.DESCRIPTION_KEY);
-					putIfNotNull(candidate, AgentToolNames.DESCRIPTION_KEY, (description == null) ? entry.get(Bean.BIZ_KEY) : description);
-					candidates.add(candidate);
-				}
-			}
 			Map<String, Object> detail = new LinkedHashMap<>(2);
-			detail.put(DefaultTaskRunner.CANDIDATES_KEY, candidates);
+			detail.put(DefaultTaskRunner.CANDIDATES_KEY, candidates(rows));
 			throw new StepFailedException(DefaultTaskRunner.AMBIGUOUS, total + " records matched", detail, path, statement);
 		}
 		Object row = rows.isEmpty() ? null : rows.get(0);
@@ -801,6 +791,27 @@ final class TaskInterpreter implements TaskStatementVisitor {
 			return bizId;
 		}
 		throw new IllegalStateException("The record found has no bizId");
+	}
+
+	/**
+	 * Returns the candidates of an ambiguous {@code find}: each row's bizId and its description (its bizKey when the
+	 * row has no description).
+	 *
+	 * @param rows the rows the engine answered; never {@code null}
+	 * @return the candidates; never {@code null}
+	 */
+	private static @Nonnull List<Map<String, Object>> candidates(@Nonnull List<?> rows) {
+		List<Map<String, Object>> result = new ArrayList<>(rows.size());
+		for (Object row : rows) {
+			if (row instanceof Map<?, ?> entry) {
+				Map<String, Object> candidate = new LinkedHashMap<>(4);
+				candidate.put(Bean.DOCUMENT_ID, entry.get(Bean.DOCUMENT_ID));
+				Object description = entry.get(AgentToolNames.DESCRIPTION_KEY);
+				putIfNotNull(candidate, AgentToolNames.DESCRIPTION_KEY, (description == null) ? entry.get(Bean.BIZ_KEY) : description);
+				result.add(candidate);
+			}
+		}
+		return result;
 	}
 
 	@Override
@@ -845,13 +856,13 @@ final class TaskInterpreter implements TaskStatementVisitor {
 											maxIterations,
 											"The forEach at " + path + " would iterate " + size + " times, over " + maxIterations);
 		}
-		String var = step.getVar();
+		String variable = step.getVar();
 		String bodyPath = path + ".body";
 		Frame level = frame();
 		for (Object item : items) {
 			Map<String, Object> local = new LinkedHashMap<>(2);
-			if (var != null) {
-				local.put(var, item);
+			if (variable != null) {
+				local.put(variable, item);
 			}
 			level.locals.addLast(local);
 			try {

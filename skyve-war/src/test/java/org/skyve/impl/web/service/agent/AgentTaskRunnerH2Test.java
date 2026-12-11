@@ -3,6 +3,7 @@ package org.skyve.impl.web.service.agent;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -526,7 +527,7 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 		Map<String, Object> several = map(assertRefused(run("Listed", Map.of("name", FARES)), TASK_FAILED), CAUSE);
 
 		assertAll(() -> assertNotNull(outputs(one).get("category")),
-					() -> assertFalse(fares.equals(outputs(one).get("category")), "Taxi Fares, not Fares"),
+					() -> assertNotEquals(fares, outputs(one).get("category"), "Taxi Fares, not Fares"),
 					() -> assertEquals(DefaultTaskRunner.NO_MATCH, none.get(CODE)),
 					() -> assertEquals(DefaultTaskRunner.AMBIGUOUS, several.get(CODE)),
 					() -> assertEquals(2, list(map(several, DefaultTaskRunner.DETAIL_KEY), DefaultTaskRunner.CANDIDATES_KEY).size(), several.toString()));
