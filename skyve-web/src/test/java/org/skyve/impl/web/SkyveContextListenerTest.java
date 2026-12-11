@@ -53,6 +53,7 @@ import org.skyve.impl.geoip.GeoIPServiceStaticSingleton;
 import org.skyve.impl.mail.MailServiceStaticSingleton;
 import org.skyve.impl.mail.NoOpMailService;
 import org.skyve.impl.metadata.controller.CustomisationsStaticSingleton;
+import org.skyve.impl.metadata.controller.NoCustomisations;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.repository.task.TaskValidator;
 import org.skyve.impl.metadata.view.HorizontalAlignment;
@@ -68,6 +69,7 @@ import org.skyve.metadata.user.User;
 import org.skyve.persistence.DataStore;
 import org.skyve.persistence.DynamicPersistence;
 import org.skyve.report.ReportFormat;
+import org.skyve.metadata.controller.AllowedMethods;
 import org.skyve.util.GeoIPService;
 import org.skyve.util.IPGeolocation;
 import org.skyve.util.Mail;
@@ -495,6 +497,24 @@ class SkyveContextListenerTest {
 		}
 	}
 
+	/**
+	 * Customisations that allow one of their own methods in stored report templates.
+	 */
+	public static class ReportMethodsCustomisations extends NoCustomisations {
+		@Override
+		public void registerAllowedMethods() {
+			AllowedMethods.allow(ReportMethodsCustomisations.class, "allowedInStoredReportTemplates");
+		}
+
+		/**
+		 * @return	a value
+		 */
+		@SuppressWarnings("static-method") // a method for a template to call
+		public String allowedInStoredReportTemplates() {
+			return "allowed";
+		}
+	}
+
 	public static class TestGeoIPService implements GeoIPService {
 		@Override
 		public IPGeolocation geolocate(String ipAddress) {
@@ -599,6 +619,47 @@ class SkyveContextListenerTest {
 			AbstractPersistence.IMPLEMENTATION_CLASS = originalPersistenceImplementation;
 			AbstractPersistence.DYNAMIC_IMPLEMENTATION_CLASS = originalDynamicPersistenceImplementation;
 			UtilImpl.DEV_LOGIN_FILTER_USED = savedDevLoginFilterUsed;
+			deleteTree(tempDir);
+		}
+	}
+
+	/**
+	 * Startup asks the configured customisations for the methods stored report templates may call.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void testPopulateUtilImplRegistersAllowedMethods() throws Exception {
+		Customisations originalCustomisations = CustomisationsStaticSingleton.get();
+		String savedPropertiesFilePath = System.getProperty("PROPERTIES_FILE_PATH");
+		Class<? extends AbstractPersistence> originalPersistenceImplementation = AbstractPersistence.IMPLEMENTATION_CLASS;
+		Class<? extends DynamicPersistence> originalDynamicPersistenceImplementation = AbstractPersistence.DYNAMIC_IMPLEMENTATION_CLASS;
+		Path tempDir = Files.createTempDirectory("skyve-context-listener-report-methods");
+		try {
+			Path configFile = writeConfiguration(tempDir, false);
+			String json = Files.readString(configFile);
+			String customised = json.replace("\"customisationsClass\":null", "\"customisationsClass\":\"" + ReportMethodsCustomisations.class.getName() + "\"");
+			assertNotEquals(json, customised, "the configuration names the customisations");
+			Files.writeString(configFile, customised);
+			System.setProperty("PROPERTIES_FILE_PATH", configFile.toString());
+			Method method = ReportMethodsCustomisations.class.getMethod("allowedInStoredReportTemplates");
+			assertFalse(AllowedMethods.isAllowed(ReportMethodsCustomisations.class, method), "not allowed before startup");
+
+			ProvidedRepository originalRepository = ProvidedRepositoryFactory.get();
+			ProvidedRepositoryFactory.set(mock(ProvidedRepository.class));
+			try {
+				invokePopulateUtilImpl(configFile, tempDir);
+			}
+			finally {
+				ProvidedRepositoryFactory.set(originalRepository);
+			}
+
+			assertTrue(AllowedMethods.isAllowed(ReportMethodsCustomisations.class, method));
+		}
+		finally {
+			restoreProperty("PROPERTIES_FILE_PATH", savedPropertiesFilePath);
+			AbstractPersistence.IMPLEMENTATION_CLASS = originalPersistenceImplementation;
+			AbstractPersistence.DYNAMIC_IMPLEMENTATION_CLASS = originalDynamicPersistenceImplementation;
+			CustomisationsStaticSingleton.set(originalCustomisations);
 			deleteTree(tempDir);
 		}
 	}

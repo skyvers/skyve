@@ -1229,6 +1229,7 @@ public class SkyveContextListener implements ServletContextListener {
 		Customisations customisations = CustomisationsStaticSingleton.get();
 		customisations.registerCustomExpressions();
 		customisations.registerCustomFormatters();
+		customisations.registerAllowedMethods();
 
 		configureMailServiceAndSmtp(properties, factories);
 		configureServiceFactories(factories);
