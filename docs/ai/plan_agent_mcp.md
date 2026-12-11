@@ -467,27 +467,30 @@ The gated EL run (Mike, 12 December, from the discussion of 137; it runs after 3
 140. **Scope**: agent task expressions and every user-entered `{el:}` and `{rtel:}` (`{rtel:}` typed as `{el:}` there);
      metadata keeps full EL, and **the typer runs over metadata expressions in `generateDomain` as warnings in the
      first build**.
-141. **Skyve `Decimal` values reach EL as `BigDecimal` everywhere**, metadata included (today EL computes them as `Long`
-     and truncates).
+141. **Skyve decimals stay `Decimal2/5/10` in EL** (revised by Mike on 12 December; the first wording was "reach EL
+     as `BigDecimal` everywhere"). The gate refuses EL's operators with a decimal side, and steers to the `Decimal`
+     methods, as in Java. `Decimal.compareTo` and its `lessThan` family accept whole numbers exactly. Metadata keeps
+     its run-time behaviour; its operators on decimals become warnings.
 142. **The temporal and spatial methods are exposed** through the gate's allow-list: `toLocalDate`, before and after and
      the like on temporal values, and the spatial relations (touches and the rest) on geometry.
 
 The EL gate plan's questions ([plan_el_gate.md](plan_el_gate.md)), all accepted as recommended by Mike on 12 December:
 
-143. **E1** Decimals reach EL as a plain `BigDecimal` at the attribute's scale; `==` against a decimal and the
-     Decimal-only methods change in metadata, with warnings and a release note. **Reopened with 141 the same day.**
+143. **E1** Follows from 141 as revised: metadata keeps its decimal behaviour, and each operator on a decimal there is
+     a warning with its method replacement.
 144. **E2** Metadata warnings apply the wrong-answer rules only, not the not-allowed ones.
 145. **E3** The gate is on from the release. A scan job lists refused stored rows once after the upgrade, and on demand.
 146. **E4** Time between dates comes from functions (`daysBetween` and the rest), not `until` with `ChronoUnit`.
-147. **E5** Geometry measures are allowed in comparisons and inside `round`, and refused in arithmetic.
-148. **E6** Constructive spatial operations are refused for now.
-149. **E7** `size`, `sum`, `min` and `max` over collections now. `count` with a condition waits for a need.
-150. **E8** A short expression guide in `describeSystem`, with the full lists as the MCP resource `skyve://expressions`.
+147. **E5** Geometry measures are allowed in comparisons and through `newDecimal2/5/10(x)`, and refused in arithmetic.
+148. **E6** Constructive spatial operations are allowed, with at most 10,000 input points (extended by 151).
+149. **E7** `size`, `sum`, `min`, `max` and `count(list, 'condition')` over collections (extended by 151).
+150. **E8** A short expression guide in `describeSystem`, the full lists as the MCP resource `skyve://expressions`, and
+     also from `describeSystem` behind a flag (extended by 151).
+151. **Nothing in the EL gate plan is deferred** (Mike, 12 December). This brings in E6's limited operations, E7's
+     `count`, E8's flag, and FreeMarker member access in stored report templates (safe-el's follow-up).
 
 ### Open decisions
 
-- **141 and 143 (E1), reopened by Mike on 12 December:** plain `BigDecimal` in EL, or Skyve's `Decimal2/5/10` and their
-  methods. See plan_el_gate.md, "Decision 141, reopened".
 
 - **FOR-MIKE-3a 8, `x-skyve` inside a task's input schema.** A client that compiles `describeTask`'s schemas with a
   bare strict Ajv refuses the keyword; the Inspector `--strict`, both SDKs and Claude Code accept it. 3a carries on
@@ -960,7 +963,7 @@ the agent track's phases 0 to 2 need nothing from Flows, so they run side by sid
 | | 1b | Engine contracts and the conversation tools over the 1a layer, from the spike's answers | 0, 1a | Medium |
 | | 2 | Full operation coverage: grids, zoom, lookups, content, questions; the `agent` UX/UI; browserless SAIL executor | 1b | Large |
 | | 3 | Task metadata: XSD, loading from files and the database, validation, runner, preview and commit, the task catalogue, saving a session as a task; behaviour `forEach` | 2 | Medium to large; three sub-phases (decision 108): 3a done, see Phase 3a results |
-| Between 3a and 3b | EL gate | A checking tokenizer, parser and metadata-driven typer in front of EL for agent task expressions and user-entered `{el:}`/`{rtel:}`, warnings over metadata expressions in `generateDomain`, Skyve decimals as `BigDecimal` in EL, an allow-list of pure temporal, spatial, string and enum methods (decisions 138 to 142). Its own plan, from the draft written during 3a's phase gate | 3a | Medium (about 700 to 1,000 main lines) |
+| Between 3a and 3b | EL gate | A checking tokenizer, parser and metadata-driven typer in front of EL for agent task expressions and user-entered `{el:}`/`{rtel:}`, warnings over metadata expressions in `generateDomain`, Skyve decimals kept as `Decimal2/5/10` with the gate steering to their methods, `Decimal.compareTo` taking whole numbers, FreeMarker member access in stored report templates, the PrimeFaces filter race in SAIL, an allow-list of pure temporal, spatial, string and enum methods (decisions 138 to 151). Its own plan: plan_el_gate.md | 3a | Medium (about 700 to 1,000 main lines) |
 | After 3 | F2 | Flows condensed and reshaped: the process and behaviour model as Skyve metadata with two stores; process identity and role grants; the four-point validator; hold or skip; parking; versions | F1, 3 | Large |
 | | F3 | An agent as the actor of an activity; the inbox as a tool; an activity implemented by a task; the generic UI that lets a person run a task | F2, 1, 3 | Medium to large |
 | Later | 4 | Ontology: generated baseline, overlay XML, exposure as resources | 3 | Medium |

@@ -2,220 +2,192 @@
 
 12 December 2026. Branch `el-gate`, from `agent-3` at the close of 3a (ec9578014d), worktree `~/skyve-el-gate`.
 It is merged back into `agent-3` when it closes, and 3b starts after it (decision 138's discussion, Mike, 12 December).
-Mike's decisions 138 to 142 of [plan_agent_mcp.md](plan_agent_mcp.md) are settled. **Mike accepted every
-recommendation for E1 to E8 on 12 December**; they are decisions 143 to 150. **He then reopened 141, with E1, which
-follows from it.** The question is whether to give EL plain `BigDecimal` values, or to keep Skyve's `Decimal2/5/10`
-objects and their methods (see [Decision 141, reopened](#decision-141-reopened)). Nothing is built until that is
-settled and Mike says go.
 
-The draft written during 3a's phase gate is `~/skyve-sail-work/el-gate/PLAN-DRAFT.md`; this plan replaces it.
+Status:
+- Mike's decisions 138 to 142 of [plan_agent_mcp.md](plan_agent_mcp.md) are settled.
+- **Mike accepted every recommendation for E1 to E8 on 12 December.** They are decisions 143 to 150.
+- **The same day he revised 141.** Skyve decimals stay `Decimal2/5/10` in EL, and the gate steers to their methods,
+  as in Java. `Decimal.compareTo` gains whole numbers. E1 follows from this.
+- **He also ruled that nothing in this plan is deferred.** Everything below is built in this run (decision 151).
+- Nothing is built until Mike says go.
+
+The draft written during 3a's phase gate is `~/skyve-sail-work/el-gate/PLAN-DRAFT.md`. This plan replaces it.
 
 ## Summary
 
-Expressions that people and agents type, rather than developers, should be checked before EL runs them. They come from
-agent tasks, Communication templates, the Configuration emails, stored report templates, import columns and Tag
-conditions. Today safe-el's data mode stops the dangerous ones: method calls, class access, lambdas. Nothing stops the
-**wrong** ones. EL quietly truncates Skyve decimals, divides whole numbers into binary fractions, compares `1.0` and
-`1.00` as different, and turns an enum string with the wrong case into a run-time exception.
+Some expressions are typed by people and agents rather than developers. They come from:
+- agent tasks;
+- Communication templates;
+- the Configuration emails;
+- stored report templates;
+- import columns;
+- Tag conditions.
+
+They should be checked before EL runs them. Today safe-el's data mode stops the dangerous ones: method calls, class
+access and lambdas. Nothing stops the **wrong** ones. EL quietly:
+- truncates Skyve decimals in arithmetic and comparisons;
+- divides whole numbers into binary fractions;
+- compares `1.0` and `1.00` as different;
+- turns an enum string with the wrong case into a run-time exception.
 
 The run builds a **gate**: Skyve's own tokenizer, parser and typer for a strict subset of EL. The typer knows every
 binding's Skyve type from metadata.
 - What the gate accepts is handed to EL unchanged, so it means exactly what it means in EL.
-- What it refuses gets a message that says where, what was found, what was expected, and how to write it instead.
+- What it refuses gets a message that says where the problem is, what was found, what was expected, and how to write
+  it instead.
 - New behaviour comes only from functions that exist in full EL too.
 
-The same typer runs over metadata `{el:}` and `{rtel:}` in `generateDomain`, **as warnings**. Metadata keeps full EL.
+**Decimals keep their Skyve types** (141 as revised). EL's operators are wrong on them, so the gate refuses operators
+with a decimal side, and steers to the `Decimal` methods Java code already uses (`add`, `multiply`, `greaterThan`).
+They keep the receiver's type and scale, rounding half up. Nothing changes for metadata at run time. Only one thing
+changes in Java: `Decimal.compareTo` and its `lessThan` family accept whole numbers exactly, where today they throw.
 
-Separately, **Skyve decimals reach EL as `BigDecimal` everywhere**, metadata included, which makes decimal arithmetic
-and comparison right.
+The same typer runs over metadata `{el:}` and `{rtel:}` in `generateDomain`, **as warnings**. Metadata keeps full EL,
+and every operator on a decimal there is reported with its method replacement.
 
-Size: Medium. About 700 to 1,000 lines of main code and as many of tests. It removes most of 3a's stopgap checks.
+The run also does two other things:
+- It restricts FreeMarker's member access in stored report templates, safe-el's open follow-up.
+- It fixes the PrimeFaces filter race that 3a's phase gate found in SAIL.
+
+Size: Medium to Large. About 1,100 to 1,400 lines of main code, and as many of tests. It removes most of 3a's stopgap
+checks.
 
 ## Decisions already made
 
-- **138** A gate in front of EL, not a new language. Rejected: changing EL's meaning, JavaScript, and a main-code
-  dependency on one EL implementation's parser. Tests may use Expressly's parser, as a reference.
-- **139** Refuse, don't redefine. New behaviour only as functions that also exist in full EL (static methods on
-  `ELFunctions`, in its default namespace).
-- **140** Scope: agent task expressions and every user-entered `{el:}`/`{rtel:}` (rows 1-5, 9-10, 12, 16-17, 19 and
-  29 of safe-el's inventory, `~/skyve-sail-work/safe-el/inventory.md`). `{rtel:}` is typed as `{el:}` there. Metadata
-  keeps full EL, with the typer's warnings in `generateDomain` in this run.
-- **141** Skyve `Decimal` values reach EL as `BigDecimal` everywhere, metadata included.
-- **142** The temporal and spatial methods are exposed through the gate's allow-list.
+- **138:** A gate in front of EL, not a new language.
+  - Rejected: changing EL's meaning, JavaScript, and a main-code dependency on one EL implementation's parser.
+  - Tests may use Expressly's parser as a reference.
+- **139:** Refuse, don't redefine. New behaviour comes only as functions that also exist in full EL: static methods on
+  `ELFunctions`, in its default namespace.
+- **140:** The scope.
+  - Agent task expressions.
+  - Every user-entered `{el:}`/`{rtel:}`: rows 1-5, 9-10, 12, 16-17, 19 and 29 of safe-el's inventory
+    (`~/skyve-sail-work/safe-el/inventory.md`). There, `{rtel:}` is typed as `{el:}`.
+  - Metadata keeps full EL, with the typer's warnings in `generateDomain` in this run.
+- **141, as revised by Mike on 12 December:** Skyve `Decimal` values stay `Decimal2/5/10` in EL, metadata included.
+  - The gate refuses EL's operators with a decimal side, and steers to the `Decimal` methods.
+  - `Decimal.compareTo` (and `lessThan`, `greaterThan`, `lessThanOrEqual`, `greaterThanOrEqual`) accepts `Integer`,
+    `Long`, `Short`, `Byte` and `BigInteger` exactly.
+  - The first wording, "`BigDecimal` everywhere", was dropped. It changed the type every metadata expression sees,
+    flipped `1.00 == 1` to false, broke the Decimal-only methods, and rounded differently from Java code.
+- **142:** The temporal and spatial methods are exposed through the gate's allow-list.
+- **143 (E1):** follows from 141. Metadata keeps its decimal behaviour, and every operator on a decimal there is a
+  warning with its method replacement. Step 0 counts them over skyve-war and Apps.
+- **144 (E2):** Metadata warnings apply the wrong-answer rules only.
+- **145 (E3):** The gate is on from the release. A scan job lists refused stored rows once after the upgrade, and on
+  demand.
+- **146 (E4):** Time between dates comes from functions such as `daysBetween`.
+- **147 (E5):** Geometry measures are allowed in comparisons, and through `newDecimal2/5/10(x)`. They are refused in
+  arithmetic.
+- **148 (E6), as decision 151 extends it:** Constructive spatial operations are allowed, with a limit on their input
+  points.
+- **149 (E7), as decision 151 extends it:** `size`, `sum`, `min`, `max`, and `count(list, 'condition')`.
+- **150 (E8), as decision 151 extends it:** The guide's core goes in `describeSystem`, and its full lists in the
+  resource `skyve://expressions`. `describeSystem` can also return the full lists, behind a flag.
+- **151:** Nothing in this plan is deferred (Mike, 12 December). This brings in:
+  - E6's limited constructive operations;
+  - E7's `count`;
+  - E8's flag;
+  - FreeMarker member access in stored report templates (safe-el's follow-up), on the orchestrator's reading of "as in
+    plan".
 - From 3a: FOR-MIKE-3a 7 (c), "the parse-tree check is decided before 3b lets agents write tasks". This run is that
-  check.
+  check. It also closes 3a's gap D33: a variable set from an expression is typed by its declaration, not at scale 0.
 
 ## What EL does today
 
-A probe of Expressly 6.0.0, the version Skyve ships, run on 12 December. `h` is a stand-in `Number` subclass shaped
-like Skyve's `Decimal`, holding 0.50. Step 0 repeats the probe with `Decimal2` itself, through `BindingELResolver`.
+Probes of Expressly 6.0.0, the version Skyve ships, run on 12 December.
+
+**Operators.** `h` is a `Decimal2` holding 0.50; `bd` is a `BigDecimal`.
 
 | Expression | EL gives | Right answer | Why |
 |---|---|---|---|
 | `h + h`, `h * 3`, `-h` | `0` (`Long`) | 1.00, 1.50, -0.50 | A `Number` that is not a `BigDecimal` is coerced to `Long` |
 | `h > 0` | `false` | true | Comparisons coerce it to `Long` too: **decimal conditions are wrong in metadata today** |
 | `h / 2` | `0.25` (`Double`) | 0.25 exactly | `/` on non-`BigDecimal` operands is `Double` division |
-| `7 / 2`, `7 div 2` | `3.5` (`Double`) | 3 or 3.50, as chosen | Whole numbers divide as `Double` |
+| `h == 1` | `true` for 1.00 and for 1.50 | true, then false | Coerced to `Long` |
+| `7 / 2`, `7 div 2` | `3.5` (`Double`) | as chosen | Whole numbers divide as `Double` |
 | `7 mod 2` | `1` (`Long`) | 1 | Exact |
 | `bd mod 2` (`bd` = 7.5) | `1.5` (`Double`) | 1.5 exactly | `mod` with a `BigDecimal` side is `Double` |
-| `bd / 2` | `3.8` | 3.75 | `BigDecimal` division rounds half up to the **dividend's** scale |
-| `bd * 0.1` | `0.7500000000000000416…` | 0.75 | A decimal literal is a `Double`, then made exact |
 | `0.1 + 0.2` | `0.30000000000000004` | 0.3 | Decimal literals are `Double` |
-| `1.0 == 1.00` (`BigDecimal`) | `false` | true | `==` with a `BigDecimal` side is `equals`, which compares scale |
-| `h == 1` with `h` 1.00 | `true` | true | Coerced to `Long`, so 1.50 == 1 is also `true` |
-| `status == 'Open'` (constant `open`) | `IllegalArgumentException` at run time | refuse when typed | String coerced by `Enum.valueOf` |
+| `status == 'Open'` (constant `open`) | `IllegalArgumentException` at run time | refused when typed | The string is coerced by `Enum.valueOf` |
 
-Two consequences for decision 141:
+**Decimal methods.** `rate` is a `Decimal5` holding 0.12345.
 
-- **`==` changes.** With decimals as `BigDecimal`, `bean.amount == 1` for 1.00 turns from `true` to `false` (scale),
-  and 1.50 == 1 turns from `true` to `false` (right). The gate refuses `==` with a decimal side and steers to
-  `same(a, b)`. Metadata gets a warning (E1).
-- **Decimal-only methods stop resolving** on a `BigDecimal`: `lessThan`, `greaterThan`, `lessThanOrEqual`,
-  `greaterThanOrEqual`, `approximately`, `bigDecimalValue`. A grep of skyve-war's shipped `{el:}` finds none. The three
-  arithmetic expressions it does have are `(bean.xCount + 1).intValue()` on integers, which 141 does not touch.
-  Step 0 counts the same over Apps.
+| Expression | EL gives |
+|---|---|
+| `h.add(h)`, `h.multiply(rate)`, `ten.divide(three)` | 1.00, 0.06, 3.33, each a `Decimal2` |
+| `h.add(rate)` / `rate.add(h)` | 0.62 (`Decimal2`) / 0.62345 (`Decimal5`): the receiver decides the type and scale |
+| `h.greaterThan(Decimal2.ZERO)` | `true` |
+| `h.greaterThan(0)` | `IllegalArgumentException`: `Decimal.compareTo` takes only a `Decimal` or `BigDecimal` (141's fix) |
+| `h.add(1)` | `MethodNotFoundException` |
+| `Decimal2(1)` | `MethodNotFoundException`: the constructors are ambiguous for a whole number; `Decimal2('1')` and `newDecimal2(1)` work |
+| `h.add(null)` / `null.add(h)` | `NullPointerException` / `null` |
+| `h == h2`, both `Decimal2` | correct: two non-standard `Number`s compare by `equals`, and both have scale 2 |
 
 ## Scope
 
-### In scope
+1. **The gate:**
+   - tokenizer, parser and tree;
+   - typer;
+   - method allow-list;
+   - error messages with "did you mean".
+2. **New functions** on `ELFunctions`, usable in full EL too: E4's time functions, E7's collection functions, and
+   `today()`, `now()` and `format(value, pattern)`.
+3. **141's Java fix:** `Decimal.compareTo` and its `lessThan` family accept whole numbers exactly.
+4. **Task decimals back to Skyve types.** 3a hands EL a `BigDecimal` for a task's decimals (`TaskTypes`,
+   `DataELResolver.bigDecimal`, the Decimal constructors in task mode). They become `Decimal2/5/10` again, typed by
+   their declarations.
+5. **Wiring.** The gate goes in front of:
+   - every data-mode `evaluate`, `format` and `validate`;
+   - the task mode.
 
-1. **The gate.** Tokenizer, parser and tree; typer; method allow-list; error messages with "did you mean".
-2. **New functions** on `ELFunctions`, usable in full EL too (see the per-type table).
-3. **Decision 141.** `BindingELResolver`, `DataELResolver` and the validation resolvers hand EL a `BigDecimal` for
-   every Skyve `Decimal`, at its scale. Results convert back to the declared type wherever Skyve knows it.
-4. **Wiring.** The gate in front of every data-mode `evaluate`, `format` and `validate`, and of the task mode. It
-   replaces 3a's `TaskExpressionText` lexical check, the typed-placeholder validation in `TaskExpressionEvaluator` and
-   the run-time scale check (D-G). Typed completion from the gate replaces evaluating the penultimate expression.
-5. **Metadata warnings** in `generateDomain` and in the startup metadata validation, with a count per rule.
-6. **A scan job** that lists every stored row whose expression the gate refuses.
-7. **The expression guide** served to agents, and a one-page developer document.
-8. **The release note** in `docs/skyve-12-changes.md`: decimals in EL, the gate, the warnings, the scan job.
-9. **The PrimeFaces filter race in SAIL**, found at 3a's phase gate (see [The PrimeFaces filter race](#the-primefaces-filter-race)).
+   It replaces three of 3a's checks:
+   - the `TaskExpressionText` lexical check;
+   - the typed-placeholder validation in `TaskExpressionEvaluator`;
+   - the run-time scale check (D-G).
 
-### Out of scope
+   Typed completion from the gate replaces evaluating the penultimate expression.
+6. **Constructive spatial operations** (E6), with the input limit enforced at run time.
+7. **Metadata warnings** in `generateDomain` and in the startup metadata validation, with a count per rule.
+8. **A scan job** that lists every stored row whose expression the gate refuses.
+9. **The expression guide:**
+   - its core in `describeSystem`;
+   - its full lists as the resource `skyve://expressions`, and from `describeSystem` behind a flag;
+   - a one-page developer document.
+10. **FreeMarker member access** in templates stored in `ReportTemplate` rows.
+11. **The release note** in `docs/skyve-12-changes.md`. It covers:
+    - the gate;
+    - decimals in user and agent expressions;
+    - the `compareTo` change;
+    - the metadata warnings;
+    - the scan job;
+    - FreeMarker.
+12. **The PrimeFaces filter race in SAIL**, found at 3a's phase gate.
 
-- FreeMarker's own member access in stored report templates. This is safe-el's follow-up and is still unscheduled.
-- Behaviour statements stored as data (Flows, F2). They will use the data mode once it exists.
-- Changing what metadata EL accepts. Its warnings stay warnings.
-- Agents writing tasks. That is 3b (saved tasks) and 3c (`draftTask`).
+Not in this run, because other phases or repositories own them:
+- behaviour statements stored as data: Flows, phase F2, another repository;
+- agents writing tasks: 3b (saved tasks) and 3c (`draftTask`).
 
-## Decision 141, reopened
-
-Mike, 12 December: is handing EL a `BigDecimal` right, or should EL keep Skyve's `Decimal2/5/10` objects, with
-people and agents using their methods (`add`, `multiply`, `greaterThan`), as in Java? A probe of real `Decimal2`
-values in Expressly 6.0.0 (12 December):
-
-| Expression (`h` is `Decimal2` 0.50, `rate` is `Decimal5` 0.12345) | EL gives |
-|---|---|
-| `h.add(h)`, `h.multiply(rate)`, `ten.divide(three)` | 1.00, 0.06, 3.33, each a `Decimal2` (the receiver's type and scale, half up) |
-| `h.add(rate)` / `rate.add(h)` | 0.62 (`Decimal2`) / 0.62345 (`Decimal5`): the receiver decides |
-| `h.greaterThan(Decimal2.ZERO)` | `true` |
-| `h.greaterThan(0)` | `IllegalArgumentException`: `Decimal.compareTo` takes only a `Decimal` or `BigDecimal` |
-| `h.add(1)` | `MethodNotFoundException` |
-| `Decimal2(1)` | `MethodNotFoundException`: the constructors are ambiguous for a whole number; `Decimal2('1')` works |
-| `h.add(null)` / `null.add(h)` | `NullPointerException` / `null`; operators treat `null` as 0 |
-
-The options and the recommendation are in Mike's discussion of 12 December, recorded here once he decides.
-
-## Questions for Mike
-
-Each has options and a recommendation. "Accept all recommendations" settles them all.
-
-**E1. What decision 141 does to metadata that compares or calls methods on decimals.** **Accepted by Mike on 12 December: (a), reopened with 141.**
-
-- (a) **Plain `BigDecimal` at the attribute's scale.**
-  - `==` against a decimal changes, as above.
-  - The six Decimal-only methods stop resolving in EL.
-  - `generateDomain` warns on both, step 0 counts them over skyve-war and Apps, and the release note lists them with
-    their replacements: `same(a, b)`, `a lt b`, and plain arithmetic.
-- (b) A `BigDecimal` subclass that keeps the Decimal-only methods.
-  - Fewer expressions break.
-  - But there would be a second decimal type in EL, and `equals` would be asymmetric between it and a plain
-    `BigDecimal`. That is the kind of quiet wrong answer this run removes.
-- *Recommended: (a).* Shipped Skyve has no such call. Apps' count decides whether the release note needs a migration
-  table.
-
-**E2. Which rules metadata warnings apply.** **Accepted by Mike on 12 December: (a).**
-
-- (a) **The wrong-answer rules only:**
-  - decimal truncation;
-  - binary fractions (decimal literals, whole-number `/`, `mod` with a decimal);
-  - `==` with a decimal side;
-  - an enum string that is not a constant;
-  - `==` across temporal types;
-  - an unknown binding.
-
-  Not the not-allowed rules (method calls, class references, imports), which metadata uses on purpose: `intValue()`,
-  `newGeometry`.
-- (b) Every rule: metadata would print hundreds of warnings about things that are fine there.
-- (c) (a), plus a single count of not-allowed forms per module, as a measure for later.
-- *Recommended: (a).*
-
-**E3. Stored rows the gate refuses, on upgrade.** **Accepted by Mike on 12 December: (a).**
-
-- (a) **The gate is on from the release.**
-  - Saving a refused expression fails with the gate's message.
-  - A refused stored expression fails where it is evaluated, loudly, as data mode does today for a refused form.
-  - The scan job runs once at startup after the upgrade, beside `ValidateMetaDataJob`, and on demand. It logs every
-    refused row with its message and replacement.
-- (b) As (a), plus a `skyve.json` switch to `warn`: evaluate refused stored rows as data mode does today, and log.
-  The switch is the escape hatch for a customer whose emails would stop.
-- (c) Warn-only for one release, then enforce.
-- *Recommended: (a)*, as with your "fail loudly over skip". (b) is the fallback if Apps or a customer database shows
-  many refused rows in step 0.
-
-**E4. Time between two dates.** **Accepted by Mike on 12 December: (a).**
-
-- (a) **Functions `daysBetween`, `weeksBetween`, `monthsBetween`, `yearsBetween`, `hoursBetween`, `minutesBetween`**
-  on `ELFunctions`, typed by the gate. They read plainly and need no class import.
-- (b) Allow `until(other, ChronoUnit.DAYS)` on the `java.time` values, which needs `ChronoUnit` imported as a class.
-- *Recommended: (a).*
-
-**E5. Geometry measures (`getArea`, `getLength`, `distance`), which return a binary `double`.** **Accepted by Mike on 12 December: (a).**
-
-- (a) **Allowed in comparisons** (`distance(a, b) lt 1000`) and inside `round(x, places)`, which gives a `BigDecimal`.
-  Refused in arithmetic, and when set into a decimal attribute.
-- (b) Refused entirely.
-- (c) Allowed freely, accepting binary results.
-- *Recommended: (a).*
-
-**E6. Constructive spatial operations (`buffer`, `union`, `intersection`, `difference`, `convexHull`).** **Accepted by Mike on 12 December: (a).**
-
-- (a) **Refused in this run.** They cost CPU and memory on large geometries, and nothing asks for them yet.
-- (b) Allowed, with a limit on input points.
-- *Recommended: (a).*
-
-**E7. Functions over collections.** **Accepted by Mike on 12 December: (a).**
-
-- (a) **`size(list)`, `sum(list, 'attr')`, `min(list, 'attr')` and `max(list, 'attr')` now.** The attribute name is a
-  string literal the typer checks against the element document. `count(list, condition)` waits for a need.
-- (b) (a) plus `count(list, 'condition')`, the condition a literal expression typed against the element document.
-- *Recommended: (a).*
-
-**E8. Where agents read the expression guide.** **Accepted by Mike on 12 December: (a).**
-
-- (a) **A one-screen core in `describeSystem` under `expressions`**, plus the full lists as an MCP resource
-  `skyve://expressions`. The benchmark measures whether clients read the resource. If they don't, the lists move into
-  `describeSystem` behind a flag.
-- (b) Everything in `describeSystem`.
-- (c) The resource only.
-- *Recommended: (a).*
+Metadata keeps full EL (decision 140): its warnings stay warnings.
 
 ## The language the gate accepts
 
-A strict subset of EL 6. Every form in it parses the same in Expressly; the corpus test checks this.
+A strict subset of EL 6. Every form in it parses the same in Expressly, and the corpus test checks this.
 
-- **Literals:** strings in `'…'` or `"…"`; whole numbers; `true`, `false`, `null`.
-  - Refused: decimal and exponent literals. The message gives the replacement, `Decimal2('0.1')` for `0.1`.
+- **Literals:**
+  - Allowed: strings in `'…'` or `"…"`; whole numbers; `true`, `false` and `null`.
+  - Refused: decimal and exponent literals. The message gives the replacement: `Decimal2('0.1')` for `0.1`, at the
+    scale of the decimal it meets.
 - **Names:**
-  - The context's variables:
-    - `bean` in metadata and data mode;
+  - the context's variables:
+    - `bean` in data mode;
     - a task's inputs and variables, and the agent view's map;
-    - `user` and `stash` in data mode, untyped (see below).
-  - Enum constants by their type's simple name, as `ELExpressionEvaluator.ENUM_BEANS` already binds them.
-  - The constructors `Decimal2(…)`, `Decimal5(…)` and `Decimal10(…)`.
-- **Access:** `.name`, `['literal']`, and `[n]` on a collection with a whole-number index.
-  - Task mode keeps 3a's rewrite of `bean.a.b` to `bean['a.b']`.
+    - `user` and `stash` in data mode, untyped (see below);
+  - enum constants by their type's simple name, as `ELExpressionEvaluator.ENUM_BEANS` already binds them;
+  - `Decimal2('…')`, `Decimal5('…')` and `Decimal10('…')` with a string literal, and the `Decimal2.ZERO` family of
+    constants.
+- **Access:** `.name`, `['literal']`, and `[n]` on a collection with a whole-number index. Task mode keeps 3a's
+  rewrite of `bean.a.b` to `bean['a.b']`.
 - **Operators:**
   - arithmetic: `+ - * / div % mod`, and unary `-`;
   - comparison: `== != < > <= >= eq ne lt gt le ge`;
@@ -224,32 +196,36 @@ A strict subset of EL 6. Every form in it parses the same in Expressly; the corp
   - `? :`;
   - text joining: `+=`;
   - parentheses.
+
+  Each operator is allowed only on the types the per-type table allows it on.
 - **Calls:** functions on the gate's list, in the default namespace; methods on the allow-list of their receiver's
   type.
 - **Refused:**
   - `;`, `=` and `->`;
   - set, list and map literals;
-  - static fields and methods other than enum constants and the Decimal constructors;
+  - static fields and methods other than those above;
   - class names;
-  - `${`/`#{` inside an expression;
+  - `${` or `#{` inside an expression;
   - any method not on the list.
-- **Size:** 3a's limits move into the gate: `MAX_DEPTH` nesting and the unbounded-text refusal. The run budgets,
-  such as `maxStatements`, stay where they are.
+- **Size:** 3a's limits move into the gate: `MAX_DEPTH` nesting and the unbounded-text refusal. The run budgets, such
+  as `maxStatements`, stay where they are.
 
 ## The typer
 
-- Every binding gets its Skyve attribute type from metadata, through `BindUtil.getMetaDataForBinding`.
+- **Bindings.** Every binding gets its Skyve attribute type from metadata, through `BindUtil.getMetaDataForBinding`.
   - Collection elements are typed by the element document.
-  - Task inputs and variables are typed by their declarations, and the agent view's map by its widgets.
+  - Task inputs and variables are typed by their declarations.
+  - The agent view's map is typed by its widgets.
   - Java generics are never consulted.
-- Values are typed by the **declared** document. An attribute only a subtype has is refused, and the message names the
-  subtype.
-- **Untyped values** (`stash`, `user` attributes, application prefixes; data mode only) may only be:
+- **The declared document.** Values are typed by the document an attribute declares. An attribute that only a subtype
+  has is refused, and the message names the subtype.
+- **Untyped values** (`stash`, `user` attributes and application prefixes, in data mode only) may only be:
   - compared with `null`;
   - tested with `empty`;
   - joined as text.
 
-  Arithmetic, `==` against a decimal and method calls on them are refused: "convert first: `Decimal2(stash.rate)`".
+  Arithmetic, comparison with a typed value, and method calls on them are refused, with "convert first:
+  `newDecimal2FromString(stash.rate)`".
 - **The result** is checked against the target where the context has one:
   - a condition must be `bool`;
   - a task `set` must be the attribute's type, with the conversions 3a's `TaskLiterals` allows;
@@ -257,18 +233,42 @@ A strict subset of EL 6. Every form in it parses the same in Expressly; the corp
 
 ### Per type
 
-| Skyve type | Value in EL | Refused | Steered to, or added |
+| Skyve type | Value in EL | Refused | Steered to |
 |---|---|---|---|
 | text, memo, markup, colour, id | `String` | arithmetic | `+=` joins text; the text methods |
-| integer, longInteger | `Integer`/`Long` | `/` and `div` of two whole numbers | `Decimal2(count) / 3`; `mod` of whole numbers is exact. Overflow is documented: it cannot be caught |
-| decimal2, decimal5, decimal10 | `BigDecimal` at the type's scale (141) | decimal literals; `==`/`!=` with a decimal side; `mod` with a decimal side; a `Double` anywhere | `Decimal2('0.1')`; functions `same(a, b)` and `round(x, places)`. The message states that `/` rounds half up to the dividend's scale |
+| integer, longInteger | `Integer`/`Long` | `/` and `div` of two whole numbers | `newDecimal2(count).divide(newDecimal2(3))`; `mod` of whole numbers is exact. Overflow wraps silently in EL. It cannot be detected without changing EL, so the guide documents it |
+| decimal2, decimal5, decimal10 | `Decimal2/5/10` (141) | every operator with a decimal side, comparisons and `==`/`!=` included; decimal literals; a method whose argument has a larger scale than its receiver (`h.add(rate)` rounds `rate` silently) | `a.add(b)`, `subtract`, `multiply`, `divide`, `negate`, `abs`, `min`, `max`; `a.greaterThan(0)`, `lessThan`, `greaterThanOrEqual`, `lessThanOrEqual`; `a.compareTo(b) == 0` for equality; a whole number as `newDecimal2(count)`; a wider value made narrower explicitly with `newDecimal2FromDecimal(rate)` |
 | bool | `Boolean` | arithmetic | `and`, `or`, `not` |
-| enum | the generated enum | a string that is not a constant name | "did you mean" with the constant names. Enum methods stay refused (safe-el, FOR-MIKE answer (a)) |
-| date, time, dateTime, timestamp | `DateOnly`, `TimeOnly`, `DateTime`, `Timestamp` | arithmetic; `==` across two temporal types; every mutator | comparisons; the temporal methods; functions `today()`, `now()`, `format(value, pattern)` and E4's |
+| enum | the generated enum | a string that is not a constant name | "did you mean", with the constant names. Enum methods stay refused (safe-el, FOR-MIKE answer (a)) |
+| date, time, dateTime, timestamp | `DateOnly`, `TimeOnly`, `DateTime`, `Timestamp` | arithmetic; `==` across two temporal types; every mutator | comparisons; the temporal methods; `today()`, `now()`, `format(value, pattern)` and E4's functions |
 | association, inverseOne | bean | `==` between beans; method calls | typed access; `empty`; `bean.contact.bizId == x` |
-| collection, inverseMany | list of beans | arithmetic; a non-whole index | `[n]`; `empty`; E7's functions |
+| collection, inverseMany | list of beans | arithmetic; an index that is not a whole number | `[n]`; `empty`; E7's functions |
 | content, image | content id `String` | methods; joining text | `empty` |
-| geometry | JTS `Geometry` | arithmetic; `==`; mutators; E6 | the spatial methods; E5 |
+| geometry | JTS `Geometry` | arithmetic; `==`; mutators | the spatial methods (E5, E6) |
+
+**Nulls.** EL gives `null` for a method called on a null receiver, and a condition reads `null` as false. A null
+argument throws. The typer cannot know whether a value is null, so the messages and the guide show the guard:
+`empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`.
+
+### Functions
+
+All of these are static methods on `ELFunctions`, in the default namespace, so they work in full EL too.
+
+- **Time:**
+  - `today()`, `now()`, `format(value, pattern)`;
+  - `daysBetween`, `weeksBetween`, `monthsBetween`, `yearsBetween`, `hoursBetween` and `minutesBetween`. Each takes
+    two values of the same temporal type, and returns a `Long`.
+- **Collections:**
+  - `size(list)`;
+  - `sum(list, 'attr')`, `min(list, 'attr')` and `max(list, 'attr')`. They give the attribute's own type: a
+    `Decimal2` sums with `Decimal.add`, a whole number as a `Long`. Nulls are skipped.
+  - `count(list, 'condition')`.
+
+  Each `'attr'` and `'condition'` must be a string literal. The typer checks it against the element document: a
+  condition is typed as a `bool` expression with `bean` as the element. `count` always evaluates its condition in data
+  mode, so a condition can never be full EL, even in metadata.
+- **Existing functions the gate allows:** `newDecimal2/5/10(number)`, `newDecimal2/5/10FromString`,
+  `newDecimal2/5/10FromDecimal`, and the `newDateOnly`-style constructors from `java.time` values.
 
 ### Method allow-list
 
@@ -277,7 +277,19 @@ it. Mutators never are: `Date.setTime`, the deprecated `Date` setters, and JTS `
 `normalize`.
 
 - **Text:** `toUpperCase`, `toLowerCase`, `trim`, `strip`, `substring`, `length`, `isEmpty`, `isBlank`, `contains`,
-  `startsWith`, `endsWith`, `indexOf`, `replace` (literal text). `repeat` is refused (memory).
+  `startsWith`, `endsWith`, `indexOf`, `replace` (literal text). `repeat` is refused, because it can exhaust memory.
+- **Skyve decimals:** `add`, `subtract`, `multiply`, `divide`, `negate`, `abs`, `min`, `max`, `compareTo`,
+  `lessThan`, `greaterThan`, `lessThanOrEqual`, `greaterThanOrEqual`, `signum`, `scale`.
+  - `pow` is refused (exponent bomb).
+  - `approximately` takes a binary `double` tolerance, so it is refused in favour of `compareTo`.
+  - `bigDecimalValue()` is refused in gated text. It works in full EL, so metadata can use it: `h.bigDecimalValue()`
+    gives the `BigDecimal` at its scale. (It is a method, not a property: `h.bigDecimalValue` is not found.)
+    - Once a value is a `BigDecimal`, EL's operators apply with their own traps:
+      - `==` compares scale (`one.bigDecimalValue() == 1` is false);
+      - `/` rounds to the dividend's scale (`0.50 / 3` is 0.17);
+      - `mod` gives a `Double`;
+      - a decimal literal is a binary fraction made exact.
+    - Refusing it keeps one way to do decimal arithmetic: the methods. *Orchestrator's call, for Mike to confirm.*
 - **Skyve temporal types:**
   - `toLocalDate`, `toLocalDateTime` and `toLocalTime`, by type (`TimeOnly` has only `toLocalTime`);
   - `before`, `after`, `compareTo`, `getTime`.
@@ -289,17 +301,23 @@ it. Mutators never are: `Date.setTime`, the deprecated `Date` setters, and JTS `
   - `withDayOfMonth`, `withMonth`, `withYear`;
   - `atStartOfDay`, `toLocalDate`, `toLocalTime`.
 
-  They are immutable, so none of them change the bean. Setting a `java.time` result into a Skyve temporal attribute
+  They are immutable, so none of them changes the bean. Setting a `java.time` result into a Skyve temporal attribute
   converts it, as `newDateOnlyFromLocalDate` does.
 - **Geometry:**
   - relations: `intersects`, `touches`, `contains`, `within`, `covers`, `coveredBy`, `crosses`, `overlaps`,
     `disjoint`, `equalsTopo`, `isWithinDistance(g, d)`;
   - checks: `isEmpty`, `isValid`, `isSimple`;
   - parts: `getCentroid`, `getEnvelope`, `getGeometryType`, `getNumPoints`, `getDimension`;
-  - measures: `getArea`, `getLength`, `distance`, as E5 says.
-- **Decimal (`BigDecimal`):** `abs`, `negate`, `signum`, `scale`, `compareTo`, `max`, `min`.
-  - `setScale` is refused in favour of `round(x, places)`, which has no `RoundingMode` to import.
-  - `pow` is refused (exponent bomb).
+  - measures (E5): `getArea`, `getLength`, `distance`. They give a binary `double`, so they are allowed only:
+    - in comparisons (`a.distance(b) lt 1000`);
+    - as the argument of `newDecimal2/5/10(x)`.
+  - constructive operations (E6): `buffer(d)`, `union(g)`, `intersection(g)`, `difference(g)`, `symDifference(g)`,
+    `convexHull()`.
+    - **The limit:** the input points (`getNumPoints()` of the receiver and the argument together) must be at most
+      10,000.
+    - `DataELResolver` checks it before it invokes the method. Over the limit, the expression is refused with a message
+      that names the limit.
+    - `buffer` keeps JTS's default segments.
 - **Collections:** no methods; E7's functions instead.
 
 ### Messages
@@ -309,62 +327,90 @@ Every refusal gives:
 - the type found and the type expected;
 - a full replacement expression where one exists.
 
-"Did you mean" covers attributes, enum constants, methods and functions, within edit distance 2. Example:
+"Did you mean" covers attributes, enum constants, methods and functions, within an edit distance of 2. Examples:
 
-> `bean.total * 0.1` at column 14: `0.1` is a binary fraction. Write `bean.total * Decimal2('0.1')`.
+> `bean.total * 0.1` at column 12: `*` with a `decimal2` side gives a wrong answer in EL. Write
+> `bean.total.multiply(Decimal2('0.1'))`.
+
+> `bean.amount > 0` at column 13: `>` with a `decimal2` side truncates in EL. Write `bean.amount.greaterThan(0)`.
 
 ## Implementation
 
 ### Where the gate sits
 
-- A new package, `org.skyve.impl.bind.gate`, in skyve-core:
+- **The package.** A new package, `org.skyve.impl.bind.gate`, in skyve-core:
   - `ExpressionTokenizer`;
   - `ExpressionParser`, and the tree records;
   - `ExpressionTyper`;
   - `MethodAllowList`;
-  - `GateFunctions` (the signatures of the new `ELFunctions`);
+  - `GateFunctions`, the signatures of the new `ELFunctions`;
   - `ExpressionGate`, the entry point.
-- `ExpressionGate.check(text, GateContext)` returns a `GateResult`: the result type, and the problems, each with
-  position, rule, found, expected and replacement.
-- A `GateContext` gives:
+- **The API.** `ExpressionGate.check(text, GateContext)` returns a `GateResult`: the result type, and the problems.
+  Each problem gives the position, rule, found, expected and replacement.
+- **The context.** A `GateContext` gives:
   - the customer and the document;
   - the task's declared names, or none;
   - the mode: task, data, or metadata warnings;
   - the target type, or none.
-- **Data mode:** `ELExpressionEvaluator.evaluateData`, `formatData`, `validateData`, `BindUtil.evaluateConditionData`
-  and `validateConditionData` call the gate first, then today's `DataELResolver` path. The resolver stays as the
-  second layer.
-  - At evaluation the bean's own document types the expression, so `validateData` without a document checks syntax
-    and allowed forms only, as today.
-  - Results are cached by text and document in a bounded cache. A Communication sent to thousands of contacts types
-    its body once.
-- **Task mode:** `TaskExpressionEvaluator.typeOf` and `evaluate` call the gate with the task's names. The following
-  are deleted, with their tests replaced by gate tests:
-  - `TaskExpressionText`'s lexical check;
-  - the typed-placeholder evaluation;
-  - the run-time scale check (D-G, gap D33).
-- **Metadata:** `LocalDesignRepository` and `ViewValidator`, where they call `ExpressionEvaluator.validate`, also run
-  the gate in warnings mode, under 140's scope and E2's rules.
-  - Warnings go to the generator's output and the startup validation log.
-  - The last line is a count per rule.
+- **Data mode.**
+  - These call the gate first, then today's `DataELResolver` path:
+    - `ELExpressionEvaluator.evaluateData`, `formatData` and `validateData`;
+    - `BindUtil.evaluateConditionData` and `validateConditionData`.
+  - The resolver stays as the second layer, and enforces E6's limit.
+  - At evaluation, the bean's own document types the expression. `validateData` without a document checks syntax and
+    allowed forms only, as today.
+  - Results are cached by text and document, in a bounded cache, so a Communication sent to thousands of contacts
+    types its body once.
+- **Task mode.**
+  - `TaskExpressionEvaluator.typeOf` and `evaluate` call the gate with the task's names.
+  - A task's decimals reach EL as `Decimal2/5/10` (scope item 4).
+  - These are deleted, and their tests are replaced by gate tests:
+    - `TaskExpressionText`'s lexical check;
+    - the typed-placeholder evaluation;
+    - the run-time scale check (D-G);
+    - the `BigDecimal` typing placeholders.
+- **Metadata.**
+  - `LocalDesignRepository` and `ViewValidator`, where they call `ExpressionEvaluator.validate`, also run the gate in
+    warnings mode, under 140's scope and E2's rules.
+  - Warnings go to the generator's output and the startup validation log, and the last line is a count per rule.
   - An unknown binding is already an error there, and stays one.
-- **Decision 141:**
-  - `BindingELResolver.getValue`, `DataELResolver` and the validation resolvers return `Decimal.bigDecimalValue()`
-    for a Skyve `Decimal`.
-  - Where Skyve sets an EL result into an attribute, or checks it against a return type, a `BigDecimal` converts to
-    the declared `Decimal2/5/10`. These are the behaviour `set`, default values, and `validateTypesafe`'s return-type
-    check. Step 0 lists every such site.
-  - Display formats a `BigDecimal` by the binding's converter where there is one. Otherwise it shows its scale.
-- **Completion:** `completeWithoutPrefixOrSuffix` in data mode parses the fragment, types the receiver and offers its
-  attributes, allowed methods and functions. Nothing is evaluated.
+- **141's fix.**
+  - `Decimal.compareTo(Number)` compares a whole-number `Number` exactly, as `BigDecimal.valueOf(long)` or the
+    `BigInteger`, and still refuses a `Double` or `Float`.
+  - The four comparison methods use `compareTo`, so they follow.
+  - Java callers that passed a whole number got an `IllegalArgumentException` before. Now they get an answer.
+- **Completion.**
+  - In data mode, `completeWithoutPrefixOrSuffix` parses the fragment, types the receiver, and offers its attributes,
+    allowed methods and functions.
+  - Nothing is evaluated.
 
 ### The scan job
 
 - `ExpressionScanJob` in skyve-ext, scheduled like `ValidateMetaDataJob`.
-- It runs over safe-el's rows: Communication fields, Configuration emails, ReportTemplate `<@format>`, ImportExportColumn
-  and Tag conditions.
+- It covers safe-el's rows:
+  - Communication fields;
+  - the Configuration emails;
+  - ReportTemplate `<@format>` expressions, plus the FreeMarker check below;
+  - ImportExportColumn;
+  - Tag conditions.
 - It writes each refused row (document, bizId, field, message, replacement) to the job log.
 - It runs once at startup after an upgrade (E3), and from the Control Panel.
+
+### FreeMarker member access in stored report templates
+
+safe-el restricted `<@format>`'s EL in templates stored in `ReportTemplate` rows, but left FreeMarker's own
+`${bean.method()}` to FreeMarker's default policy.
+
+- **The change.** Templates from the datastore loader get their own FreeMarker `Configuration`, whose object wrapper
+  has a whitelisting `MemberAccessPolicy`.
+  - Allowed: property reads (getters) on Skyve beans, plus the values the gate allows: text, numbers, Skyve decimals
+    and temporal types, enums, and lists.
+  - Refused: every other method.
+- **What stays.** `?new` stays blocked, and `?api` stays off. Project templates, which safe-el marks, keep today's
+  configuration.
+- **Errors.** A refused member access fails the report with FreeMarker's message, which names the member.
+- **Step 0** lists the methods that shipped and Apps report templates call, so the whitelist does not break them. The
+  scan job reports stored templates that use a refused member.
 
 ### The PrimeFaces filter race
 
@@ -380,122 +426,160 @@ unfiltered.
   - `requestSent()` counts any request since the mark, so the step waits for that stale request's response, and the
     next step reads the old rows.
   - A value of several characters can do the same between keys.
-- **The fix.** The page hook records each data table request's filter text (from `pfAjaxSend`'s request data). The
-  step waits until a request carrying the wanted text has been answered, not just any request. The same applies when
-  a filter is deleted (the wanted text is empty).
-  - Waiting for that request is a condition wait, so it keeps the no-sleeps rule.
-  - The stream checks the other typed-filter paths (the Vue grid's text filter, SmartClient's filter editor) for the
-    same stale request, and fixes any it finds the same way.
-- **The red.** It must make the stale request come first every time, for example with the table's
-  `cfg.filterDelay` set to 0 by a script step, plus the held-requests calls (`AwaitHeldRequests`,
-  `ReleaseRequests`). The old code must fail it, and the new code pass it.
+- **The fix.** The page hook records the filter text each data table request carries, from `pfAjaxSend`'s request
+  data.
+  - The step waits until a request carrying the wanted text has been answered, not just any request.
+  - The same applies when a filter is deleted: the wanted text is then empty.
+  - This is a condition wait, so it keeps the no-sleeps rule.
+  - The stream checks the other typed-filter paths for the same stale request, and fixes any it finds the same way.
+    These are the Vue grid's text filter and SmartClient's filter editor.
+- **The red.** It must make the stale request come first every time. One way is to set the table's `cfg.filterDelay`
+  to 0 with a script step, and use the held-requests calls (`AwaitHeldRequests`, `ReleaseRequests`). The old code
+  must fail it, and the new code pass it.
 
 ### Streams
 
-As 3a: each stream in its own worktree and rsync'd Maven mirror, on Opus. There is one combined review per stream, and
-one Opus correctness review before the phase gate. Streams touch only the files they own.
+As in 3a:
+- each stream runs in its own worktree and rsync'd Maven mirror, on Opus;
+- there is one combined review per stream, and one Opus correctness review before the phase gate;
+- streams touch only the files they own.
 
-**The seam** is committed first by the orchestrator: the `gate` package's tree records, `GateContext`, `GateResult`, the
-`ExpressionGate` interface with a stub that accepts everything, and the new `ELFunctions` signatures.
+**The seam** is committed first by the orchestrator:
+- the `gate` package's tree records, `GateContext` and `GateResult`;
+- the `ExpressionGate` interface, with a stub that accepts everything;
+- the new `ELFunctions` signatures.
 
 | Stream | Builds | Owns |
 |---|---|---|
-| G1 `el-syntax` | Tokenizer, parser, tree; the corpus test against Expressly's parser (test scope); refusals of forms | `gate` tokenizer and parser classes, their tests |
-| G2 `el-types` | Typer, method allow-list, functions, messages and "did you mean"; the per-type refusals | `gate` typer, allow-list and message classes; `ELFunctions` |
-| G3 `el-decimals` | Decision 141 in the resolvers and the conversion sites; metadata warnings in `generateDomain` and startup validation; the warning counts over skyve-war and Apps | `BindingELResolver`, `ValidationELResolver`, `ValidationEnumELResolver`, `LocalDesignRepository`, `ViewValidator`, `DomainGenerator`, the conversion sites step 0 lists |
-| G5 `sail-pf-filter` | The PrimeFaces filter race fix and its red; the converters suite run twice under load | skyve-sail `PrimeFacesSelenide` (the filter methods and the page hook), and the Vue or SmartClient filter code if the check finds the same race; the red's SAIL fixture |
-| G4 `el-wiring` | The gate in data and task mode; deleting 3a's stopgaps; completion; the scan job; the guide in `describeSystem` and the resource; the developer document and release note | `ELExpressionEvaluator`, `DataELResolver`, `TaskExpressionEvaluator`, `TaskExpressionText`, `BindUtil`'s data-condition methods, skyve-web `TaskExpressions` and `AgentDiscovery`, the scan job, the admin Control Panel action, `docs/` |
+| G1 `el-syntax` | Tokenizer, parser and tree; the corpus test against Expressly's parser (test scope); refusals of forms | `gate` tokenizer and parser classes, their tests |
+| G2 `el-types` | Typer, method allow-list, the functions (`count` included), messages and "did you mean"; the per-type refusals | `gate` typer, allow-list and message classes; `ELFunctions` |
+| G3 `el-decimals` | 141's `compareTo` fix and its tests; metadata warnings in `generateDomain` and startup validation; the warning counts over skyve-war and Apps | `Decimal` and its tests, `LocalDesignRepository`, `ViewValidator`, `DomainGenerator` |
+| G4 `el-wiring` | The gate in data and task mode; task decimals back to Skyve types; deleting 3a's stopgaps; E6's limit in the resolver; completion; the scan job; the guide in `describeSystem` (with the flag) and the resource; the developer document and release note | `ELExpressionEvaluator`, `DataELResolver`, `TaskExpressionEvaluator`, `TaskExpressionText`, `TaskTypes`, `BindUtil`'s data-condition methods, skyve-web `TaskExpressions`, `AgentDiscovery` and the MCP resource, the scan job, the admin Control Panel action, `docs/` |
+| G5 `sail-pf-filter` | The PrimeFaces filter race fix and its red; the converters suite run twice under load | skyve-sail `PrimeFacesSelenide` (the filter methods and the page hook), the Vue or SmartClient filter code if the check finds the same race, the red's SAIL fixture |
+| G6 `ftl-access` | FreeMarker member access for stored templates, its reds, the scan job's FreeMarker check (handed to G4 as a method) | skyve-ext `report/freemarker` |
 
-G5 touches nothing of the others, and starts at once. G1, G2 and G3 start together on the seam. G4 starts on the seam's stub, and takes G1 and G2 as they merge.
-`DataELResolver` is G4's: G3 hands G4 the one-line decimal change in it.
+G5 and G6 touch nothing of the others, and start at once. G1, G2 and G3 start together on the seam. G4 starts on the
+seam's stub, and takes G1 and G2 as they merge.
 
 ### Order
 
-0. **Step 0, the orchestrator, before the seam.** See "Facts to settle by running" 1 to 4. Their answers may change
-   E1 to E3.
+0. **Step 0**, by the orchestrator, before the seam. See "Facts to settle by running", 1 to 4.
 1. The seam.
-2. G1, G2, G3, G4 and G5.
-3. The phase gate. The report to Mike. Stop.
+2. G1 to G6.
+3. The phase gate, then the report to Mike. Stop.
 
 ### Gates
 
-As 3a, with the lighter-gates rules:
-- **Stream:** its tests; every refusal red (check patched out, test failing); changed lines covered; ECJ 0 new; Sonar 0
-  on changed lines; one combined review.
+As in 3a, with the lighter-gates rules.
+
+- **Stream:**
+  - its tests;
+  - every refusal red (the check patched out, the test failing);
+  - changed lines covered;
+  - ECJ 0 new;
+  - Sonar 0 on changed lines;
+  - one combined review.
 - **Phase:**
   - the full suite;
   - the checklist;
   - reds again on the final tree;
-  - the Opus correctness review fixed;
+  - the Opus correctness review, fixed;
   - the review-miner rubric, PR and code-slop reviews;
-  - browser SAIL: the kitchen-sink suites and the converters suite, because decimals display through EL;
-  - the Apps SAIL suite, because 141 changes metadata EL in a real application;
+  - browser SAIL: the kitchen-sink suites and the converters suite;
+  - the Apps SAIL suite, because data-mode wiring, `compareTo` and FreeMarker reach a real application;
   - the real-client run, with the AI benchmark below.
-- **Ports:** 730 (8810) for the server and 740 (8820) for browser legs, unless Mike says otherwise at go.
+- **Ports:** 730 (8810) for the server and 740 (8820) for the browser legs, unless Mike says otherwise at go.
 
 ## Acceptance checklist
 
 1. Every form and type rule in "The language the gate accepts" and the per-type table has a test that refuses it,
    with its message, and a red.
-2. The corpus test: every expression the gate accepts, from the tests and from every shipped skyve-war and Apps
-   `{el:}`, parses in Expressly to the same tree shape. Every refused form either fails to parse there or is in the
-   refused list.
-3. Decimal arithmetic and comparison are exact in metadata, data mode and tasks. Each wrong answer in "What EL does
-   today" has a test that pins the corrected one, through a real `Decimal2` attribute.
-4. `generateDomain` prints the warnings for skyve-war's modules, with a count per rule. The run records:
-   - the counts for skyve-war and Apps;
-   - the number of shipped expressions whose result changes under 141.
-5. Data mode and the task mode refuse through the gate at save, at validation and at evaluation. Each of safe-el's
+2. **The corpus test.**
+   - Every expression the gate accepts parses in Expressly to the same tree shape. The expressions come from the tests
+     and from every shipped skyve-war and Apps `{el:}`.
+   - Every refused form either fails to parse in Expressly or is on the refused list.
+3. **Decimals.**
+   - Every operator with a decimal side is refused in data and task mode, with the method replacement.
+   - Each wrong answer in "What EL does today" has a test that pins the method's right answer, through a real
+     `Decimal2` attribute.
+   - Metadata results are unchanged: a test pins today's results.
+4. **`compareTo`.** It and the four comparison methods answer for `Integer`, `Long`, `Short`, `Byte` and
+   `BigInteger`, and still refuse `Double` and `Float`.
+5. **Task decimals.**
+   - Task inputs and variables reach EL as `Decimal2/5/10`.
+   - 3a's claim task still makes a 22.00 claim with tax 2.00.
+   - A variable set from an expression has its declared scale (gap D33).
+6. **Metadata warnings.** `generateDomain` prints the warnings for skyve-war's modules, with a count per rule. The run
+   records the counts for skyve-war and Apps.
+7. **Data mode and task mode** refuse through the gate at save, at validation and at evaluation. Each of safe-el's
    inventory rows has a test.
-6. 3a's `TaskExpressionText` check, typed placeholders and run-time scale check are gone. All of 3a's expression tests
-   still pass, or are replaced by gate tests that refuse the same text.
-7. Completion offers typed attributes, methods and functions, and evaluates nothing.
-8. The scan job lists the refused rows of a seeded database, and nothing for clean ones.
-9. The guide appears in `describeSystem`, and the resource reads back.
-10. Gate cost: under 50 µs per check of a typical template expression. A cached check is a map lookup.
-11. The developer document and the release note are written.
-12. The PrimeFaces filter red fails on the old code and passes on the new. The converters suite is green twice in a
-    row on a loaded machine, with no rerun.
+8. **3a's stopgaps are gone:** `TaskExpressionText`'s check, the typed placeholders and the run-time scale check. Every
+   3a expression test still passes, or is replaced by a gate test that refuses the same text.
+9. **Functions.** E4's and E7's functions, `count` included, work in data mode, task mode and full EL.
+   - A literal that names no attribute is refused.
+   - A literal that is not a valid condition is refused.
+10. **Constructive spatial operations** work under the limit and are refused over it, each with a red.
+11. **Completion** offers typed attributes, methods and functions, and evaluates nothing.
+12. **The scan job** lists the refused rows of a seeded database (FreeMarker ones included), and nothing for clean
+    ones.
+13. **The guide** appears in `describeSystem`, in full with the flag, and the resource reads back.
+14. **FreeMarker.**
+    - A stored template that calls a refused method fails with the member's name, with a red.
+    - Shipped and project templates render as before.
+15. **The gate's cost:** under 50 µs per check of a typical template expression. A cached check is a map lookup.
+16. **The developer document and the release note** are written.
+17. **The PrimeFaces filter.**
+    - The red fails on the old code and passes on the new.
+    - The converters suite is green twice in a row, on a loaded machine, with no rerun.
 
 ## Facts to settle by running
 
-1. **Step 0: decimals in metadata.** The probe above, with `Decimal2` through `BindingELResolver`, in a skyve-core test.
-   Then list every site where an EL result is set or type-checked, for 141's conversion.
-2. **Step 0: counts.** Over skyve-war and Apps (read only, nothing committed), count the metadata expressions that:
-   - do arithmetic or comparison on decimals;
-   - use `==` with a decimal side;
-   - call a Decimal-only method;
+1. **Step 0: today's decimal behaviour in metadata.** The operator probe above, with `Decimal2` through
+   `BindingELResolver`, in a skyve-core test. This test becomes checklist 3's pin.
+2. **Step 0: counts.** Over skyve-war and Apps, read only and nothing committed, count the metadata expressions that:
+   - use an operator with a decimal side;
+   - use a decimal literal;
+   - divide whole numbers;
    - compare an enum with a string.
 
-   These counts settle E1. If Apps has many, they also settle E3.
-3. **Step 0: stored rows.** Run the gate as a throwaway check over the stored expressions of a copy of an Apps
-   database, if one is at hand. Otherwise over the kitchen-sink seed data. This also feeds E3.
-4. **Step 0: Expressly's grammar.** List the EL 6 productions, and mark each as in or out of the subset. The list
-   becomes the corpus test's checklist.
-5. **The gate's cost** at the phase gate (checklist 10).
-6. **Display of decimals** after 141: the converters suite, and a list view with decimal columns in SmartClient and
-   PrimeFaces.
+   They go in the release note.
+3. **Step 0: stored rows.** Run the gate as a throwaway check over the stored expressions and report templates of a
+   copy of an Apps database, if one is at hand. Otherwise, use the kitchen-sink seed data.
+4. **Step 0: Expressly's grammar and FreeMarker's use.**
+   - List the EL 6 productions, and mark each as in or out of the subset. The list becomes the corpus test's
+     checklist.
+   - List the methods that shipped and Apps report templates call (for G6).
+5. **The gate's cost,** at the phase gate (checklist 15).
 
 ## AI validation plan
 
-- **The benchmark:** plain-English requests through the real-client harness, about 20 of them. Examples: "send a
-  reminder 3 days before the due date", "tax at 10% of the total", "only open claims".
-- **Clients:** Claude Code headless with `--model` set to a frontier model, Haiku, and older models where available.
+- **The benchmark:** about 20 plain-English requests through the real-client harness. Examples:
+  - "send a reminder 3 days before the due date";
+  - "tax at 10% of the total";
+  - "only open claims";
+  - "count the overdue lines".
+- **Clients:** Claude Code headless, with `--model` set to a frontier model, to Haiku, and to older models where
+  available.
 - **Measures:**
-  - the first-draft acceptance rate;
+  - the rate at which a first draft is accepted;
   - the fix rounds needed;
-  - whether the agent read the guide.
-- **The comparison:** the gate's subset against today's data-mode EL. The question is whether the gate's messages make
-  agents right sooner. Results go in a "Results" section added at the close.
+  - whether the agent read the guide (the resource, or `describeSystem` with the flag).
+- **The comparison:** the gate's subset against today's data-mode EL. The question is whether the gate's messages,
+  and the decimal methods, make agents right sooner.
+- **Results** go in a "Results" section added at the close.
 
 ## Size
 
-- **Main code**, about 700 to 1,000 lines:
-  - tokenizer about 150;
-  - parser and tree about 300;
-  - typer about 300 to 400;
-  - allow-lists, functions and messages;
-  - G3's resolver and conversion changes, and the scan job, about 150 more.
+- **Main code:** about 1,100 to 1,400 lines.
+  - Tokenizer: about 150.
+  - Parser and tree: about 300.
+  - Typer: about 350 to 450.
+  - Allow-lists, functions (`count` included) and messages.
+  - `compareTo` and task decimals: about 60.
+  - The scan job and E6's limit: about 150.
+  - FreeMarker: about 100 to 150.
 - **Tests:** about the same.
-- **Removed:** the typed-placeholder validation in `TaskExpressionEvaluator`, most of `TaskExpressionText` (370 lines),
-  and the run-time scale check.
+- **Removed:**
+  - the typed-placeholder validation and `BigDecimal` placeholders in `TaskExpressionEvaluator` and `DataELResolver`;
+  - most of `TaskExpressionText` (370 lines);
+  - the run-time scale check.
