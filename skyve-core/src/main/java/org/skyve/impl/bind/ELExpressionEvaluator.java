@@ -176,8 +176,33 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 		 * @param validation	{@code true} when the processor's beans are typed placeholders
 		 */
 		private DataContext(@Nonnull ELContext context, @Nonnull String expression, boolean validation) {
+			this(context, new DataELResolver(context.getELResolver(), expression, validation));
+		}
+
+		/**
+		 * Creates the context of the task mode, whose resolver resolves the names itself and adds the task rules.
+		 *
+		 * @param context	the task processor's context
+		 * @param expression	the expression to be evaluated, for refusal messages
+		 * @param names	{@code bean} and the task's inputs and variables, as values, or typed placeholders to validate
+		 * @param customer	the customer whose metadata types {@code bean} when validating, or {@code null} at run time
+		 */
+		private DataContext(@Nonnull ELContext context,
+							@Nonnull String expression,
+							@Nonnull Map<String, Object> names,
+							@Nullable Customer customer) {
+			this(context, new DataELResolver(context.getELResolver(), expression, names, customer));
+		}
+
+		/**
+		 * Creates the context with its resolver.
+		 *
+		 * @param context	the processor's context
+		 * @param resolver	the resolver that restricts the processor's
+		 */
+		private DataContext(@Nonnull ELContext context, @Nonnull DataELResolver resolver) {
 			this.context = context;
-			resolver = new DataELResolver(context.getELResolver(), expression, validation);
+			this.resolver = resolver;
 			setLocale(context.getLocale());
 		}
 
@@ -723,7 +748,7 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 	 * @param start the index of the opening quote
 	 * @return the index after the closing quote, or the expression length when the literal is not closed
 	 */
-	private static int endOfStringLiteral(@Nonnull CharSequence expression, int start) {
+	static int endOfStringLiteral(@Nonnull CharSequence expression, int start) {
 		char quote = expression.charAt(start);
 		int length = expression.length();
 		int i = start + 1;
@@ -750,7 +775,7 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 	 * @param end the index after the last character of the word
 	 * @return {@code true} if the word is {@code bean}, is not a property of something else and is not a function name
 	 */
-	private static boolean isBeanReference(@Nonnull CharSequence expression, int start, int end) {
+	static boolean isBeanReference(@Nonnull CharSequence expression, int start, int end) {
 		if (((end - start) != BEAN_VARIABLE.length()) || (! BEAN_VARIABLE.contentEquals(expression.subSequence(start, end)))) {
 			return false;
 		}
@@ -1163,6 +1188,96 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 		refuseUnboundedText(expression);
 		ELContext context = new DataContext(processor.getELManager().getELContext(), expression, validation);
 		return ELManager.getExpressionFactory().createValueExpression(context, "${" + expression + '}', Object.class).getValue(context);
+	}
+
+	/**
+	 * Evaluates an expression of an agent's task in the task mode: the data mode with the task rules of
+	 * {@link DataELResolver}, and the text the task mode cannot bound refused before parsing
+	 * ({@link TaskExpressionText#refuse(String)}). A dotted binding after {@code bean} reads the longest binding the view
+	 * shows ({@link TaskExpressionText#bracketBeanBindings(String, Set)}).
+	 *
+	 * @param expression the EL expression without prefix or suffix
+	 * @param names {@code bean}, the current view's visible fields as a map by binding, and the task's inputs and
+	 * 			variables by name
+	 * @return the value, a Skyve decimal as a {@link BigDecimal}, or {@code null}
+	 * @throws RefusedExpressionException when the expression uses a form the task mode refuses, or its value is a
+	 * 			binary fraction ({@link TaskExpressionText#isBinaryFraction(Object)})
+	 */
+	static @Nullable Object evaluateTask(@Nonnull String expression, @Nonnull Map<String, Object> names) {
+		TaskExpressionText.refuse(expression);
+		Object bean = names.get(BEAN_VARIABLE);
+		String text = (bean instanceof Map<?, ?> fields) ? TaskExpressionText.bracketBeanBindings(expression, fields.keySet()) : expression;
+		ELContext context = new DataContext(newSkyveTaskProcessor(null).getELManager().getELContext(), expression, names, null);
+		return taskResult(expression, ELManager.getExpressionFactory().createValueExpression(context, "${" + text + '}', Object.class).getValue(context));
+	}
+
+	/**
+	 * Evaluates an expression of an agent's task against typed placeholders, in the task mode, to type it. A fixed
+	 * function and a {@code Decimal} constructor give a placeholder of their type, and are not run.
+	 *
+	 * @param expression the EL expression without prefix or suffix
+	 * @param names {@code bean}, the current document if a record is open, and the task's inputs and variables as
+	 * 			typed placeholders by name
+	 * @param customer the customer whose metadata types {@code bean}
+	 * @return the placeholder the expression evaluates to: a value of its type, a {@code Class}, a document for an
+	 * 			association, a list for a collection, or {@code null}
+	 * @throws RefusedExpressionException when the expression uses a form the task mode refuses, or its type is a
+	 * 			binary fraction
+	 */
+	static @Nullable Object validateTask(@Nonnull String expression, @Nonnull Map<String, Object> names, @Nonnull Customer customer) {
+		TaskExpressionText.refuse(expression);
+		ELContext context = new DataContext(newSkyveTaskProcessor(customer).getELManager().getELContext(), expression, names, customer);
+		Object result = ELManager.getExpressionFactory().createValueExpression(context, "${" + expression + '}', Object.class).getValue(context);
+		if (result instanceof DataELResolver.TypedFunction) {
+			throw new DomainException("Expression " + expression + " names a function without calling it", false);
+		}
+		return taskResult(expression, result);
+	}
+
+	/**
+	 * Returns the value of an expression of an agent's task as a task value.
+	 *
+	 * @param expression the EL expression without prefix or suffix
+	 * @param result the value, or when typing its placeholder
+	 * @return the value, a Skyve decimal as a {@link BigDecimal}
+	 * @throws RefusedExpressionException when the value is a binary fraction, which no task value is
+	 */
+	private static @Nullable Object taskResult(@Nonnull String expression, @Nullable Object result) {
+		if (TaskExpressionText.isBinaryFraction(result)) {
+			throw new RefusedExpressionException(expression, "a division or remainder of whole numbers, which EL computes as a binary double: " +
+																"make one operand a decimal, such as Decimal2(count) / 2");
+		}
+		return DataELResolver.bigDecimal(result);
+	}
+
+	/**
+	 * Returns the fixed function of a name, which a task's input or variable may not shadow.
+	 *
+	 * @param name the name
+	 * @return the function, or {@code null} if there is none
+	 */
+	static @Nullable Method fixedFunction(@Nonnull String name) {
+		return FIXED_FUNCTIONS.get(':' + name);
+	}
+
+	/**
+	 * Creates the processor of the task mode: the fixed functions and the {@code Decimal} imports, and no beans and no
+	 * binding resolver, as the task mode's resolver resolves the names; to validate, the validation resolver.
+	 *
+	 * @param customer the customer to validate for, or {@code null} to evaluate
+	 * @return a new processor, to be used only through the task mode's {@link DataContext}
+	 */
+	private static @Nonnull ELProcessor newSkyveTaskProcessor(@Nullable Customer customer) {
+		ELProcessor result = new ELProcessor();
+		ELManager manager = result.getELManager();
+		manager.setELContext(new FunctionContext(manager.getELContext()));
+		manager.importClass(Decimal2.class.getCanonicalName());
+		manager.importClass(Decimal5.class.getCanonicalName());
+		manager.importClass(Decimal10.class.getCanonicalName());
+		if (customer != null) {
+			manager.addELResolver(new ValidationELResolver(customer));
+		}
+		return result;
 	}
 
 	/**
