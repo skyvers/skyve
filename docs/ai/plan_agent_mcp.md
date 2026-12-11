@@ -963,7 +963,7 @@ the agent track's phases 0 to 2 need nothing from Flows, so they run side by sid
 | | 1b | Engine contracts and the conversation tools over the 1a layer, from the spike's answers | 0, 1a | Medium |
 | | 2 | Full operation coverage: grids, zoom, lookups, content, questions; the `agent` UX/UI; browserless SAIL executor | 1b | Large |
 | | 3 | Task metadata: XSD, loading from files and the database, validation, runner, preview and commit, the task catalogue, saving a session as a task; behaviour `forEach` | 2 | Medium to large; three sub-phases (decision 108): 3a done, see Phase 3a results |
-| Between 3a and 3b | EL gate | A checking tokenizer, parser and metadata-driven typer in front of EL for agent task expressions and user-entered `{el:}`/`{rtel:}`, warnings over metadata expressions in `generateDomain`, Skyve decimals kept as `Decimal2/5/10` with the gate steering to their methods, `Decimal.compareTo` taking whole numbers, FreeMarker member access in stored report templates, the PrimeFaces filter race in SAIL, an allow-list of pure temporal, spatial, string and enum methods (decisions 138 to 151). Its own plan: plan_el_gate.md | 3a | Medium (about 700 to 1,000 main lines) |
+| Between 3a and 3b | EL gate | A checking tokenizer, parser and metadata-driven typer in front of EL for agent task expressions and user-entered `{el:}`/`{rtel:}`, warnings over metadata expressions in `generateDomain`, Skyve decimals kept as `Decimal2/5/10` with the gate steering to their methods, `Decimal.compareTo` taking whole numbers, FreeMarker member access in stored report templates, the PrimeFaces filter race in SAIL, an allow-list of pure temporal, spatial, string and decimal methods (decisions 138 to 151). Its own plan: plan_el_gate.md | 3a | Medium to Large (about 1,100 to 1,400 main lines) |
 | After 3 | F2 | Flows condensed and reshaped: the process and behaviour model as Skyve metadata with two stores; process identity and role grants; the four-point validator; hold or skip; parking; versions | F1, 3 | Large |
 | | F3 | An agent as the actor of an activity; the inbox as a tool; an activity implemented by a task; the generic UI that lets a person run a task | F2, 1, 3 | Medium to large |
 | Later | 4 | Ontology: generated baseline, overlay XML, exposure as resources | 3 | Medium |
@@ -1540,7 +1540,7 @@ Not verified: a run that really reaches `maxSeconds` (shown with a past deadline
 PostgreSQL, SQL Server and MySQL (generated, run on H2 only).
 
 FOR-MIKE-3a 1 to 7 are decisions 131 to 137; FOR-MIKE-3a 8 is open (see Open decisions). **Next: the EL gate run**
-(decisions 138 to 142), with its own plan, then 3b.
+(decisions 138 to 151), with its own plan (plan_el_gate.md), then 3b.
 
 ### Later phases
 
