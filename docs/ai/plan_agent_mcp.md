@@ -472,7 +472,22 @@ The gated EL run (Mike, 12 December, from the discussion of 137; it runs after 3
 142. **The temporal and spatial methods are exposed** through the gate's allow-list: `toLocalDate`, before and after and
      the like on temporal values, and the spatial relations (touches and the rest) on geometry.
 
+The EL gate plan's questions ([plan_el_gate.md](plan_el_gate.md)), all accepted as recommended by Mike on 12 December:
+
+143. **E1** Decimals reach EL as a plain `BigDecimal` at the attribute's scale; `==` against a decimal and the
+     Decimal-only methods change in metadata, with warnings and a release note. **Reopened with 141 the same day.**
+144. **E2** Metadata warnings apply the wrong-answer rules only, not the not-allowed ones.
+145. **E3** The gate is on from the release. A scan job lists refused stored rows once after the upgrade, and on demand.
+146. **E4** Time between dates comes from functions (`daysBetween` and the rest), not `until` with `ChronoUnit`.
+147. **E5** Geometry measures are allowed in comparisons and inside `round`, and refused in arithmetic.
+148. **E6** Constructive spatial operations are refused for now.
+149. **E7** `size`, `sum`, `min` and `max` over collections now. `count` with a condition waits for a need.
+150. **E8** A short expression guide in `describeSystem`, with the full lists as the MCP resource `skyve://expressions`.
+
 ### Open decisions
+
+- **141 and 143 (E1), reopened by Mike on 12 December:** plain `BigDecimal` in EL, or Skyve's `Decimal2/5/10` and their
+  methods. See plan_el_gate.md, "Decision 141, reopened".
 
 - **FOR-MIKE-3a 8, `x-skyve` inside a task's input schema.** A client that compiles `describeTask`'s schemas with a
   bare strict Ajv refuses the keyword; the Inspector `--strict`, both SDKs and Claude Code accept it. 3a carries on

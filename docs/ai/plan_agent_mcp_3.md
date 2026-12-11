@@ -1163,7 +1163,8 @@ As phase 2, with the lighter-gates rules:
 - **Found at 3a's phase gate, not caused by 3a** (12 December):
   - The PrimeFaces converters SAIL script once checked a data table's rows before its column filter had applied
     (`pf-converters-numbers` step 179, on a machine with a load average near 48). It passed when rerun. The filter
-    step does not wait for the filter to apply.
+    step does not wait for the filter to apply. *Cause and fix in [plan_el_gate.md](plan_el_gate.md), "The
+    PrimeFaces filter race", stream G5 of the EL gate run.*
   - `StateUtilConcurrencyTest` flaked twice under the same load.
   - The deployed server logs `BindUtil` "obtaining bean property contact ... deproxy" errors from Quartz workers
     during the SAIL suites (24 lines).

@@ -2,8 +2,11 @@
 
 12 December 2026. Branch `el-gate`, from `agent-3` at the close of 3a (ec9578014d), worktree `~/skyve-el-gate`.
 It is merged back into `agent-3` when it closes, and 3b starts after it (decision 138's discussion, Mike, 12 December).
-Mike's decisions 138 to 142 of [plan_agent_mcp.md](plan_agent_mcp.md) are settled. **Questions E1 to E8 below are
-open**. When answered they become decisions 143 onwards. Nothing is built until Mike says go.
+Mike's decisions 138 to 142 of [plan_agent_mcp.md](plan_agent_mcp.md) are settled. **Mike accepted every
+recommendation for E1 to E8 on 12 December**; they are decisions 143 to 150. **He then reopened 141, with E1, which
+follows from it.** The question is whether to give EL plain `BigDecimal` values, or to keep Skyve's `Decimal2/5/10`
+objects and their methods (see [Decision 141, reopened](#decision-141-reopened)). Nothing is built until that is
+settled and Mike says go.
 
 The draft written during 3a's phase gate is `~/skyve-sail-work/el-gate/PLAN-DRAFT.md`; this plan replaces it.
 
@@ -87,6 +90,7 @@ Two consequences for decision 141:
 6. **A scan job** that lists every stored row whose expression the gate refuses.
 7. **The expression guide** served to agents, and a one-page developer document.
 8. **The release note** in `docs/skyve-12-changes.md`: decimals in EL, the gate, the warnings, the scan job.
+9. **The PrimeFaces filter race in SAIL**, found at 3a's phase gate (see [The PrimeFaces filter race](#the-primefaces-filter-race)).
 
 ### Out of scope
 
@@ -95,11 +99,29 @@ Two consequences for decision 141:
 - Changing what metadata EL accepts. Its warnings stay warnings.
 - Agents writing tasks. That is 3b (saved tasks) and 3c (`draftTask`).
 
+## Decision 141, reopened
+
+Mike, 12 December: is handing EL a `BigDecimal` right, or should EL keep Skyve's `Decimal2/5/10` objects, with
+people and agents using their methods (`add`, `multiply`, `greaterThan`), as in Java? A probe of real `Decimal2`
+values in Expressly 6.0.0 (12 December):
+
+| Expression (`h` is `Decimal2` 0.50, `rate` is `Decimal5` 0.12345) | EL gives |
+|---|---|
+| `h.add(h)`, `h.multiply(rate)`, `ten.divide(three)` | 1.00, 0.06, 3.33, each a `Decimal2` (the receiver's type and scale, half up) |
+| `h.add(rate)` / `rate.add(h)` | 0.62 (`Decimal2`) / 0.62345 (`Decimal5`): the receiver decides |
+| `h.greaterThan(Decimal2.ZERO)` | `true` |
+| `h.greaterThan(0)` | `IllegalArgumentException`: `Decimal.compareTo` takes only a `Decimal` or `BigDecimal` |
+| `h.add(1)` | `MethodNotFoundException` |
+| `Decimal2(1)` | `MethodNotFoundException`: the constructors are ambiguous for a whole number; `Decimal2('1')` works |
+| `h.add(null)` / `null.add(h)` | `NullPointerException` / `null`; operators treat `null` as 0 |
+
+The options and the recommendation are in Mike's discussion of 12 December, recorded here once he decides.
+
 ## Questions for Mike
 
 Each has options and a recommendation. "Accept all recommendations" settles them all.
 
-**E1. What decision 141 does to metadata that compares or calls methods on decimals.**
+**E1. What decision 141 does to metadata that compares or calls methods on decimals.** **Accepted by Mike on 12 December: (a), reopened with 141.**
 
 - (a) **Plain `BigDecimal` at the attribute's scale.**
   - `==` against a decimal changes, as above.
@@ -113,7 +135,7 @@ Each has options and a recommendation. "Accept all recommendations" settles them
 - *Recommended: (a).* Shipped Skyve has no such call. Apps' count decides whether the release note needs a migration
   table.
 
-**E2. Which rules metadata warnings apply.**
+**E2. Which rules metadata warnings apply.** **Accepted by Mike on 12 December: (a).**
 
 - (a) **The wrong-answer rules only:**
   - decimal truncation;
@@ -129,7 +151,7 @@ Each has options and a recommendation. "Accept all recommendations" settles them
 - (c) (a), plus a single count of not-allowed forms per module, as a measure for later.
 - *Recommended: (a).*
 
-**E3. Stored rows the gate refuses, on upgrade.**
+**E3. Stored rows the gate refuses, on upgrade.** **Accepted by Mike on 12 December: (a).**
 
 - (a) **The gate is on from the release.**
   - Saving a refused expression fails with the gate's message.
@@ -142,14 +164,14 @@ Each has options and a recommendation. "Accept all recommendations" settles them
 - *Recommended: (a)*, as with your "fail loudly over skip". (b) is the fallback if Apps or a customer database shows
   many refused rows in step 0.
 
-**E4. Time between two dates.**
+**E4. Time between two dates.** **Accepted by Mike on 12 December: (a).**
 
 - (a) **Functions `daysBetween`, `weeksBetween`, `monthsBetween`, `yearsBetween`, `hoursBetween`, `minutesBetween`**
   on `ELFunctions`, typed by the gate. They read plainly and need no class import.
 - (b) Allow `until(other, ChronoUnit.DAYS)` on the `java.time` values, which needs `ChronoUnit` imported as a class.
 - *Recommended: (a).*
 
-**E5. Geometry measures (`getArea`, `getLength`, `distance`), which return a binary `double`.**
+**E5. Geometry measures (`getArea`, `getLength`, `distance`), which return a binary `double`.** **Accepted by Mike on 12 December: (a).**
 
 - (a) **Allowed in comparisons** (`distance(a, b) lt 1000`) and inside `round(x, places)`, which gives a `BigDecimal`.
   Refused in arithmetic, and when set into a decimal attribute.
@@ -157,20 +179,20 @@ Each has options and a recommendation. "Accept all recommendations" settles them
 - (c) Allowed freely, accepting binary results.
 - *Recommended: (a).*
 
-**E6. Constructive spatial operations (`buffer`, `union`, `intersection`, `difference`, `convexHull`).**
+**E6. Constructive spatial operations (`buffer`, `union`, `intersection`, `difference`, `convexHull`).** **Accepted by Mike on 12 December: (a).**
 
 - (a) **Refused in this run.** They cost CPU and memory on large geometries, and nothing asks for them yet.
 - (b) Allowed, with a limit on input points.
 - *Recommended: (a).*
 
-**E7. Functions over collections.**
+**E7. Functions over collections.** **Accepted by Mike on 12 December: (a).**
 
 - (a) **`size(list)`, `sum(list, 'attr')`, `min(list, 'attr')` and `max(list, 'attr')` now.** The attribute name is a
   string literal the typer checks against the element document. `count(list, condition)` waits for a need.
 - (b) (a) plus `count(list, 'condition')`, the condition a literal expression typed against the element document.
 - *Recommended: (a).*
 
-**E8. Where agents read the expression guide.**
+**E8. Where agents read the expression guide.** **Accepted by Mike on 12 December: (a).**
 
 - (a) **A one-screen core in `describeSystem` under `expressions`**, plus the full lists as an MCP resource
   `skyve://expressions`. The benchmark measures whether clients read the resource. If they don't, the lists move into
@@ -344,6 +366,30 @@ Every refusal gives:
 - It writes each refused row (document, bizId, field, message, replacement) to the job log.
 - It runs once at startup after an upgrade (E3), and from the Control Panel.
 
+### The PrimeFaces filter race
+
+Found at 3a's phase gate: `pf-converters-numbers` step 179 checked a data table's rows while they were still
+unfiltered.
+
+- **The cause.** `PrimeFacesSelenide.typeFacesFilter` selects the old text with Ctrl+A (Cmd+A), then types the value
+  in a second `sendKeys`.
+  - PrimeFaces 13 counts the chord's key-up as a filter key: `PrimeFaces.utils.ignoreFilterKey` lets clipboard keys
+    through, and Ctrl+A is one. So the chord starts the table's filter delay.
+  - When the machine is slow enough that the next `sendKeys` comes after the delay, a request goes out with the
+    **old** text.
+  - `requestSent()` counts any request since the mark, so the step waits for that stale request's response, and the
+    next step reads the old rows.
+  - A value of several characters can do the same between keys.
+- **The fix.** The page hook records each data table request's filter text (from `pfAjaxSend`'s request data). The
+  step waits until a request carrying the wanted text has been answered, not just any request. The same applies when
+  a filter is deleted (the wanted text is empty).
+  - Waiting for that request is a condition wait, so it keeps the no-sleeps rule.
+  - The stream checks the other typed-filter paths (the Vue grid's text filter, SmartClient's filter editor) for the
+    same stale request, and fixes any it finds the same way.
+- **The red.** It must make the stale request come first every time, for example with the table's
+  `cfg.filterDelay` set to 0 by a script step, plus the held-requests calls (`AwaitHeldRequests`,
+  `ReleaseRequests`). The old code must fail it, and the new code pass it.
+
 ### Streams
 
 As 3a: each stream in its own worktree and rsync'd Maven mirror, on Opus. There is one combined review per stream, and
@@ -357,9 +403,10 @@ one Opus correctness review before the phase gate. Streams touch only the files 
 | G1 `el-syntax` | Tokenizer, parser, tree; the corpus test against Expressly's parser (test scope); refusals of forms | `gate` tokenizer and parser classes, their tests |
 | G2 `el-types` | Typer, method allow-list, functions, messages and "did you mean"; the per-type refusals | `gate` typer, allow-list and message classes; `ELFunctions` |
 | G3 `el-decimals` | Decision 141 in the resolvers and the conversion sites; metadata warnings in `generateDomain` and startup validation; the warning counts over skyve-war and Apps | `BindingELResolver`, `ValidationELResolver`, `ValidationEnumELResolver`, `LocalDesignRepository`, `ViewValidator`, `DomainGenerator`, the conversion sites step 0 lists |
+| G5 `sail-pf-filter` | The PrimeFaces filter race fix and its red; the converters suite run twice under load | skyve-sail `PrimeFacesSelenide` (the filter methods and the page hook), and the Vue or SmartClient filter code if the check finds the same race; the red's SAIL fixture |
 | G4 `el-wiring` | The gate in data and task mode; deleting 3a's stopgaps; completion; the scan job; the guide in `describeSystem` and the resource; the developer document and release note | `ELExpressionEvaluator`, `DataELResolver`, `TaskExpressionEvaluator`, `TaskExpressionText`, `BindUtil`'s data-condition methods, skyve-web `TaskExpressions` and `AgentDiscovery`, the scan job, the admin Control Panel action, `docs/` |
 
-G1, G2 and G3 start together on the seam. G4 starts on the seam's stub, and takes G1 and G2 as they merge.
+G5 touches nothing of the others, and starts at once. G1, G2 and G3 start together on the seam. G4 starts on the seam's stub, and takes G1 and G2 as they merge.
 `DataELResolver` is G4's: G3 hands G4 the one-line decimal change in it.
 
 ### Order
@@ -367,7 +414,7 @@ G1, G2 and G3 start together on the seam. G4 starts on the seam's stub, and take
 0. **Step 0, the orchestrator, before the seam.** See "Facts to settle by running" 1 to 4. Their answers may change
    E1 to E3.
 1. The seam.
-2. G1, G2, G3 and G4.
+2. G1, G2, G3, G4 and G5.
 3. The phase gate. The report to Mike. Stop.
 
 ### Gates
@@ -407,6 +454,8 @@ As 3a, with the lighter-gates rules:
 9. The guide appears in `describeSystem`, and the resource reads back.
 10. Gate cost: under 50 µs per check of a typical template expression. A cached check is a map lookup.
 11. The developer document and the release note are written.
+12. The PrimeFaces filter red fails on the old code and passes on the new. The converters suite is green twice in a
+    row on a loaded machine, with no rerun.
 
 ## Facts to settle by running
 
