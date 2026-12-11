@@ -11,10 +11,14 @@ import java.time.format.DateTimeParseException;
 import java.time.format.ResolverStyle;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
+import org.skyve.impl.bind.ELExpressionEvaluator;
+import org.skyve.impl.metadata.behaviour.ForEachStatement;
 import org.skyve.impl.metadata.behaviour.IfStatement;
 import org.skyve.impl.metadata.behaviour.InvokeStatement;
 import org.skyve.impl.metadata.behaviour.InvokeStaticStatement;
@@ -37,6 +41,7 @@ import org.skyve.util.ExpressionEvaluator;
 
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
+import jakarta.el.ELProcessor;
 
 /**
  * Validates a task against the metadata of a customer, and scans what its steps can reach: one validator for every
@@ -66,6 +71,8 @@ public final class TaskValidator {
 
 	/** The path of the task's root element, for the problems of its attributes. */
 	private static final String TASK = "task";
+	/** The start of an {@code el} expression, which a behaviour {@code forEach}'s variables are defined for. */
+	private static final String EL_START = '{' + ELExpressionEvaluator.EL_PREFIX + ':';
 	/** A decimal literal, as the wire takes one ({@code AgentValues}). */
 	private static final Pattern PLAIN_DECIMAL = Pattern.compile("-?\\d+(\\.\\d+)?");
 	/** A date literal. */
@@ -177,7 +184,9 @@ public final class TaskValidator {
 	/**
 	 * Validates a behaviour action file's statements against its document: every binding resolves (inherited
 	 * attributes and index forms included), and every expression validates with the full expression language, as the
-	 * file is deployed code (P6); an {@code if}'s condition is a boolean.
+	 * file is deployed code (P6); an {@code if}'s condition is a boolean. A {@code forEach}'s binding is a collection,
+	 * and its body is validated against the collection's element document, with its {@code var} (and an enclosing
+	 * {@code forEach}'s) a variable of {@code {el:...}} expressions, as the body runs.
 	 *
 	 * @param customer the customer whose metadata (with its overrides) the action is checked against; never {@code null}
 	 * @param document the action's document; never {@code null}
@@ -188,8 +197,7 @@ public final class TaskValidator {
 																@Nonnull Document document,
 																@Nonnull ActionMetaData action) {
 		List<TaskProblem> result = new ArrayList<>();
-		Module module = TaskBindings.moduleOf(customer, document);
-		statements(customer, module, document, "statements", action.getStatements(), result);
+		statements(customer, document, Map.of(), "statements", action.getStatements(), result);
 		return result;
 	}
 
@@ -199,15 +207,16 @@ public final class TaskValidator {
 	 * Validates a list of behaviour statements.
 	 *
 	 * @param customer the customer; never {@code null}
-	 * @param module the document's module; never {@code null}
-	 * @param document the action's document; never {@code null}
+	 * @param document the statements' current document: the action's, or a {@code forEach}'s element document;
+	 * 			never {@code null}
+	 * @param variables the documents of the enclosing {@code forEach}es' {@code var}s, by name; never {@code null}
 	 * @param path the list's path; never {@code null}
 	 * @param statements the statements; never {@code null}
 	 * @param result the problems found so far, added to; never {@code null}
 	 */
 	private static void statements(@Nonnull Customer customer,
-									@Nonnull Module module,
 									@Nonnull Document document,
+									@Nonnull Map<String, Document> variables,
 									@Nonnull String path,
 									@Nonnull List<StatementMetaData> statements,
 									@Nonnull List<TaskProblem> result) {
@@ -216,53 +225,158 @@ public final class TaskValidator {
 			String at = path + '[' + i++ + ']';
 			if (statement instanceof IfStatement ifStatement) {
 				at += ".if";
-				expression(customer, module, document, at + "@condition", ifStatement.getCondition(), Boolean.class, result);
-				statements(customer, module, document, at + ".then", ifStatement.getThenStatements(), result);
-				statements(customer, module, document, at + ".else", ifStatement.getElseStatements(), result);
+				expression(customer, document, variables, at + "@condition", ifStatement.getCondition(), Boolean.class, result);
+				statements(customer, document, variables, at + ".then", ifStatement.getThenStatements(), result);
+				statements(customer, document, variables, at + ".else", ifStatement.getElseStatements(), result);
 			}
 			else if (statement instanceof SetStatement set) {
 				at += ".set";
-				String binding = set.getBinding();
-				try {
-					TaskBindings.resolve(customer, document, binding, true);
-				}
-				catch (MetaDataException e) {
-					result.add(new TaskProblem(at + "@binding", TaskProblem.BINDING, TaskWalker.message(e)));
-				}
-				expression(customer, module, document, at + "@expression", set.getExpression(), null, result);
+				binding(customer, document, at + "@binding", set.getBinding(), result);
+				expression(customer, document, variables, at + "@expression", set.getExpression(), null, result);
 			}
 			else if (statement instanceof InvokeStatement invoke) {
 				at += (invoke instanceof InvokeStaticStatement) ? ".invokeStatic" : ".invoke";
 				int j = 0;
 				for (MethodArgument argument : invoke.getArguments()) {
-					expression(customer, module, document, at + ".arguments[" + j++ + "]@expression", argument.getExpression(), null, result);
+					expression(customer, document, variables, at + ".arguments[" + j++ + "]@expression", argument.getExpression(), null, result);
 				}
+			}
+			else if (statement instanceof ForEachStatement forEach) {
+				forEach(customer, document, variables, at + ".forEach", forEach, result);
 			}
 		}
 	}
 
 	/**
-	 * Validates a behaviour expression with the full expression language, as the document's conditions are validated.
+	 * Validates a behaviour {@code set}'s binding: it resolves on the current document, index forms included.
 	 *
 	 * @param customer the customer; never {@code null}
-	 * @param module the document's module; never {@code null}
-	 * @param document the action's document; never {@code null}
+	 * @param document the current document; never {@code null}
+	 * @param path the attribute's path; never {@code null}
+	 * @param binding the binding; never {@code null}
+	 * @param result the problems found so far, added to; never {@code null}
+	 */
+	private static void binding(@Nonnull Customer customer,
+								@Nonnull Document document,
+								@Nonnull String path,
+								@Nonnull String binding,
+								@Nonnull List<TaskProblem> result) {
+		try {
+			TaskBindings.resolve(customer, document, binding, true);
+		}
+		catch (MetaDataException e) {
+			result.add(new TaskProblem(path, TaskProblem.BINDING, TaskWalker.message(e)));
+		}
+	}
+
+	/**
+	 * Validates a behaviour {@code forEach}: its binding is a collection of the current document (a collection or an
+	 * inverse many), and its body is validated against the collection's element document, with its {@code var} added
+	 * to the variables. A body whose element document is not known is not validated.
+	 *
+	 * @param customer the customer; never {@code null}
+	 * @param document the current document; never {@code null}
+	 * @param variables the documents of the enclosing {@code forEach}es' {@code var}s, by name; never {@code null}
+	 * @param at the statement's path; never {@code null}
+	 * @param forEach the statement; never {@code null}
+	 * @param result the problems found so far, added to; never {@code null}
+	 */
+	private static void forEach(@Nonnull Customer customer,
+								@Nonnull Document document,
+								@Nonnull Map<String, Document> variables,
+								@Nonnull String at,
+								@Nonnull ForEachStatement forEach,
+								@Nonnull List<TaskProblem> result) {
+		String binding = forEach.getBinding();
+		Document element = null;
+		try {
+			TaskBindings.Target target = TaskBindings.resolve(customer, document, binding, true);
+			Attribute attribute = target.attribute();
+			AttributeType type = (attribute == null) ? null : attribute.getAttributeType();
+			if ((type == AttributeType.collection) || (type == AttributeType.inverseMany)) {
+				element = TaskBindings.related(customer, target);
+			}
+			else {
+				result.add(new TaskProblem(at + "@binding", TaskProblem.FOR_EACH, binding + " of " + TaskBindings.qualifiedName(document) + " is not a collection"));
+			}
+		}
+		catch (MetaDataException e) {
+			result.add(new TaskProblem(at + "@binding", TaskProblem.BINDING, TaskWalker.message(e)));
+		}
+		if (element != null) {
+			Map<String, Document> bodyVariables = variables;
+			String varName = forEach.getVar();
+			if (varName != null) {
+				bodyVariables = new LinkedHashMap<>(variables);
+				bodyVariables.put(varName, element);
+			}
+			statements(customer, element, bodyVariables, at, forEach.getStatements(), result);
+		}
+	}
+
+	/**
+	 * Validates a behaviour expression with the full expression language, as the document's conditions are validated.
+	 * An {@code {el:...}} expression in a {@code forEach} body with variables is validated with them defined, as
+	 * {@code BeanHost} evaluates it; any other expression as the document's conditions are.
+	 *
+	 * @param customer the customer; never {@code null}
+	 * @param document the current document; never {@code null}
+	 * @param variables the documents of the enclosing {@code forEach}es' {@code var}s, by name; never {@code null}
 	 * @param path the attribute's path; never {@code null}
 	 * @param expression the expression; never {@code null}
 	 * @param returnType the type it must have, or {@code null} for any (a {@code set} coerces its value at run time)
 	 * @param result the problems found so far, added to; never {@code null}
 	 */
 	private static void expression(@Nonnull Customer customer,
-									@Nonnull Module module,
 									@Nonnull Document document,
+									@Nonnull Map<String, Document> variables,
 									@Nonnull String path,
 									@Nonnull String expression,
 									@Nullable Class<?> returnType,
 									@Nonnull List<TaskProblem> result) {
-		String error = ExpressionEvaluator.validate(expression, returnType, customer, module, document);
+		String error;
+		if ((! variables.isEmpty()) && expression.startsWith(EL_START) && expression.endsWith("}")) {
+			error = validateWithVariables(customer, document, variables, expression.substring(EL_START.length(), expression.length() - 1).trim(), returnType);
+		}
+		else {
+			error = ExpressionEvaluator.validate(expression, returnType, customer, TaskBindings.moduleOf(customer, document), document);
+		}
 		if (error != null) {
 			result.add(new TaskProblem(path, TaskProblem.EXPRESSION, expression + " is not valid: " + error));
 		}
+	}
+
+	/**
+	 * Validates an {@code el} expression against a document with the {@code forEach} variables defined, each typed by
+	 * its element document, as the validation of a document's conditions types {@code bean}.
+	 *
+	 * @param customer the customer; never {@code null}
+	 * @param document the current document, typing {@code bean}; never {@code null}
+	 * @param variables the documents of the variables, by name; never {@code null}
+	 * @param el the expression without its prefix and suffix; never {@code null}
+	 * @param returnType the type it must have, or {@code null} for any
+	 * @return what is wrong, or {@code null} when it is valid
+	 */
+	private static @Nullable String validateWithVariables(@Nonnull Customer customer,
+															@Nonnull Document document,
+															@Nonnull Map<String, Document> variables,
+															@Nonnull String el,
+															@Nullable Class<?> returnType) {
+		ELProcessor processor = ELExpressionEvaluator.newSkyveValidationProcessor(customer, document);
+		variables.forEach(processor::defineBean);
+		Object evaluation;
+		try {
+			evaluation = processor.eval(el);
+		}
+		catch (RuntimeException e) {
+			String message = e.getMessage();
+			return (message == null) ? (el + " is malformed and caused an exception " + e.getClass()) : message;
+		}
+		if ((returnType == null) || (evaluation == null)) {
+			return null;
+		}
+		Class<?> type = (evaluation instanceof Class<?> evaluationClass) ? evaluationClass : evaluation.getClass();
+		return returnType.isAssignableFrom(type) ? null : (el + " is a " + type.getSimpleName() + ", not a " + returnType.getSimpleName());
 	}
 
 	// ======== the contract ========

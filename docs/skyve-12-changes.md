@@ -1784,15 +1784,16 @@ read, and its statements were not checked. Now every file is validated in full: 
 `behaviour.xsd`; each `set` binding must resolve on the document (through its references, inherited attributes and
 index forms such as `rows[0].name` included); and each expression (an `if` condition, which must be a boolean, a
 `set` expression, and an `invoke` or `invokeStatic` argument) must validate with the full expression language, as
-document conditions do. An action file that is not used anywhere and has rotted fails the build. Fix it or delete
-it.
+document conditions do. A `forEach` binding must be a collection (or inverse many) of the document, and its body is
+checked against the collection's element document, with its `var` (and an enclosing `forEach`'s) usable in `{el:...}`
+expressions. An action file that is not used anywhere and has rotted fails the build. Fix it or delete it.
 
 **Tasks are validated the same way.** Every task of every module of every customer (`modules/<module>/tasks/`, and
 the customer's overrides and additions), called or not, is validated with its statements: the documents, bindings,
 actions and roles they name, the inputs and outputs, the variables, the expressions and their types, the declared
 `effect` against what the steps can do, `confirm="human"` where the effect is `deletes` or `external`, and `call`
-cycles and depth (at most 5 calls deep). A task's file name must be its name. A Java task's class must implement
-`TaskImplementation`; when it does not compile yet, its source must be in the metadata tree.
+cycles and depth (at most 5 calls deep). A task whose name is not its file name cannot be read. A Java task's class
+must implement `TaskImplementation`; when it does not compile yet, its source must be in the metadata tree.
 
 **What you see.** Every problem of a customer is listed in one exception, one problem a line, rather than the first
 only:

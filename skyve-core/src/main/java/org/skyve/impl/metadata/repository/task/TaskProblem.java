@@ -17,10 +17,11 @@ import jakarta.annotation.Nonnull;
  * @param message the problem, in plain text for the author; never {@code null}
  */
 public record TaskProblem(@Nonnull String path, @Nonnull String code, @Nonnull String message) {
-	/** The task could not be read: its file is not well formed, or not valid against {@code task.xsd}. */
+	/**
+	 * The task could not be read: its file is not well formed, not valid against {@code task.xsd}, or its
+	 * {@code name} is not its file's name.
+	 */
 	public static final String LOAD = "load";
-	/** The task's {@code name} is not its file's name. */
-	public static final String NAME = "name";
 	/** The task has both or neither of {@code <steps>} and {@code <java>}. */
 	public static final String IMPLEMENTATION = "implementation";
 	/** The declared {@code effect} is less than the effect the steps derive. */

@@ -1574,7 +1574,8 @@ final class TaskWalker implements TaskStatementVisitor {
 	 * @param at the attribute's path; never {@code null}
 	 * @param expression the expression; never {@code null}
 	 * @param document the current document, or {@code null}
-	 * @return the type, or {@code null} (reported) if the expression is refused or cannot be typed
+	 * @return the type, or {@code null} if the expression is refused or cannot be typed (reported), or its type is not
+	 * 			known (until stream S2's evaluator merges)
 	 */
 	private @Nullable Class<?> typeOf(@Nonnull String at, @Nonnull String expression, @Nullable Document document) {
 		if (isStored() && UUID.matcher(expression).find()) {
@@ -1588,6 +1589,10 @@ final class TaskWalker implements TaskStatementVisitor {
 		}
 		catch (DomainException e) {
 			problem(at, TaskProblem.EXPRESSION, expression + " cannot be typed: " + message(e));
+		}
+		catch (@SuppressWarnings("unused") UnsupportedOperationException e) {
+			// until stream S2's evaluator merges, and then removed: the seam's stub types only literals and variables, so the
+			// type of any other expression is not known yet (decision D24 of the validator stream)
 		}
 		return null;
 	}

@@ -3,6 +3,7 @@ package org.skyve.impl.metadata.repository.task;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.abort;
@@ -30,14 +31,12 @@ import org.skyve.impl.generate.DomainGenerator;
 import org.skyve.impl.metadata.repository.LocalDesignRepository;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.util.UtilImpl;
-import org.skyve.impl.util.XMLMetaData;
 import org.skyve.metadata.MetaDataException;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.module.Module;
 import org.skyve.metadata.repository.ProvidedRepository;
 
 import jakarta.annotation.Nonnull;
-import jakarta.annotation.Nullable;
 import util.AbstractH2Test;
 
 /**
@@ -47,10 +46,10 @@ import util.AbstractH2Test;
  * problems, one nothing names, one that cannot be read, and three behaviour action files no view or privilege names
  * (one of which cannot be read). The validation fails once, naming every problem of every file. A second fixture
  * customer, {@code taskfresh}, has a module of its own whose documents are new (no class is generated for them) and a
- * task that uses them, which validates on the first generate.
+ * task that uses them, which validates on the first generate. The kitchen sink's own fixture tasks, which the fixture
+ * customer has too, validate with no problem.
  *
- * <p>Until the repository path for task files merges (stream S1), the tree is read by a {@link LocalDesignRepository}
- * that lists and reads the customer's task files itself, as that path will.
+ * <p>The tree is read by a {@link LocalDesignRepository}, as {@code generateDomain} reads the application's.
  */
 @SuppressWarnings({"java:S5960", "static-method"}) // assertions are test-only; JUnit runs instance test methods
 class TaskValidationTreeH2Test extends AbstractH2Test {
@@ -81,7 +80,7 @@ class TaskValidationTreeH2Test extends AbstractH2Test {
 		internalBefore();
 		makeTheTree(Path.of(Objects.requireNonNull(UtilImpl.getAbsoluteBasePath())));
 		ProvidedRepository original = ProvidedRepositoryFactory.get();
-		tree = new TaskFileRepository(temp.toString() + '/');
+		tree = new LocalDesignRepository(temp.toString() + '/');
 		ProvidedRepositoryFactory.set(tree);
 		try {
 			MetaDataException e = assertThrows(MetaDataException.class, () -> DomainGenerator.validate(CUSTOMER_NAME));
@@ -106,6 +105,25 @@ class TaskValidationTreeH2Test extends AbstractH2Test {
 		}
 		checks.add(() -> assertEquals(15, fileNames(TASKS).size(), "the task fixtures in the tree"));
 		checks.add(() -> assertEquals(3, fileNames(ACTIONS).size(), "the action fixtures in the tree"));
+		assertAll(checks);
+	}
+
+	/**
+	 * The kitchen sink's own fixture tasks, which the fixture customer has with its own, validate with no problem.
+	 *
+	 * @throws IOException if the kitchen sink's tasks cannot be listed
+	 */
+	@Test
+	void theKitchenSinksOwnTasksValidateClean() throws IOException {
+		List<String> own;
+		try (Stream<Path> paths = Files.list(temp.resolve("modules/kitchensink/tasks"))) {
+			own = paths.map(path -> path.getFileName().toString().replace(".xml", "")).sorted().toList();
+		}
+		List<Executable> checks = new ArrayList<>();
+		checks.add(() -> assertEquals(7, own.size(), "the kitchen sink's own tasks"));
+		for (String task : own) {
+			checks.add(() -> assertFalse(message.contains("\nTask kitchensink." + task + ' '), task + " has a problem in " + message));
+		}
 		assertAll(checks);
 	}
 
@@ -136,7 +154,7 @@ class TaskValidationTreeH2Test extends AbstractH2Test {
 					expect(problems, "Task kitchensink.CallCycleA", "steps[0].call@task [callCycle]"),
 					expect(problems, "Task kitchensink.CallCycleB", "steps[0].call@task [callCycle]"),
 					expect(problems, "Task kitchensink.Unreferenced", "task@confirm [confirm]"),
-					expect(problems, "Task kitchensink.WrongName", "task@name [name]"),
+					expect(problems, "Task kitchensink.WrongName", "task [load]"),
 					expect(problems, "Task kitchensink.Malformed", "task [load]"),
 					expect(problems, "Action kitchensink.AgentGridFixture.Malformed", "action [load]"),
 					expect(problems, "Action kitchensink.AgentGridFixture.BadBinding", "statements[0].set@binding [binding]"),
@@ -168,7 +186,8 @@ class TaskValidationTreeH2Test extends AbstractH2Test {
 					() -> assertContains("NoSuchAction"),
 					() -> assertContains("noSuchRole"),
 					() -> assertContains("UnderstatedEffect task@effect [effect] The steps can have the effect creates, more than the declared reads"),
-					() -> assertContains("WrongName task@name [name] is RightName, not its file's name"),
+					() -> assertContains("WrongName task [load] cannot be read: Task is defined with file name of "),
+					() -> assertContains(" but the name attribute is RightName"),
 					() -> assertContains("A task has <steps> or <java>, and this one has both"),
 					() -> assertContains("A task has <steps> or <java>, and this one has neither"),
 					() -> assertContains("Malformed task [load] cannot be read: Could not unmarshal task at "),
@@ -285,53 +304,6 @@ class TaskValidationTreeH2Test extends AbstractH2Test {
 		}
 		catch (@SuppressWarnings("unused") UnsupportedOperationException e) {
 			abort("no symbolic links on this file system");
-		}
-	}
-
-	/**
-	 * A design repository over the tree that lists and reads the customer's task files, under
-	 * {@code customers/<customer>/modules/<module>/tasks/}, as the repository path for task files (stream S1) will.
-	 */
-	private static final class TaskFileRepository extends LocalDesignRepository {
-		/**
-		 * Reads the tree.
-		 *
-		 * @param path the tree, ending in a slash
-		 */
-		TaskFileRepository(@Nonnull String path) {
-			super(path);
-		}
-
-		@Override
-		public @Nonnull List<String> getTaskNames(@Nullable Customer customer, @Nonnull Module module) {
-			File[] files = folder(customer, module).listFiles((directory, name) -> name.endsWith(".xml"));
-			List<String> result = new ArrayList<>();
-			if (files != null) {
-				for (File file : files) {
-					String name = file.getName();
-					result.add(name.substring(0, name.length() - 4));
-				}
-			}
-			result.sort(null);
-			return result;
-		}
-
-		@Override
-		public @Nullable TaskMetaData getTask(@Nullable Customer customer, @Nonnull Module module, @Nonnull String taskName) {
-			File file = new File(folder(customer, module), taskName + ".xml");
-			return file.exists() ? XMLMetaData.unmarshalTaskFile(file.getPath()) : null;
-		}
-
-		/**
-		 * Returns the customer's task folder of a module.
-		 *
-		 * @param customer the customer, or {@code null}
-		 * @param module the module
-		 * @return the folder, which need not exist
-		 */
-		private @Nonnull File folder(@Nullable Customer customer, @Nonnull Module module) {
-			String customerName = (customer == null) ? "" : customer.getName();
-			return new File(absolutePath + "customers/" + customerName + "/modules/" + module.getName() + "/tasks");
 		}
 	}
 }

@@ -448,10 +448,6 @@ public class LocalDesignRepository extends FileSystemRepository {
 				problems.add(prefix + "task [" + TaskProblem.LOAD + "] cannot be read: " + messageOf(e));
 			}
 			if (task != null) {
-				String name = task.getName();
-				if (! taskName.equals(name)) {
-					problems.add(prefix + "task@name [" + TaskProblem.NAME + "] is " + name + ", not its file's name");
-				}
 				for (TaskProblem problem : TaskValidator.validate(customer, module, task, TaskStore.file)) {
 					problems.add(prefix + line(problem));
 				}

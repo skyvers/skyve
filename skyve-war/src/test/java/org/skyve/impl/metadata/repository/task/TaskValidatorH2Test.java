@@ -928,6 +928,38 @@ class TaskValidatorH2Test extends AbstractH2Test {
 										heads(TaskValidator.validateAction(c, grid, XMLMetaData.unmarshalActionString(bad)))));
 	}
 
+	/**
+	 * A behaviour {@code forEach} is over a collection of the action's document (a collection or an inverse many), and
+	 * its body is validated against the element document with its {@code var}, and an enclosing one's, defined.
+	 */
+	@Test
+	void anActionFilesForEachIsOverACollectionAndItsBodyOverItsElement() {
+		Document all = c.getModule("test").getDocument(c, "AllAttributesPersistent");
+		String good = action("<forEach binding=\"aggregatedCollection\" var=\"outer\">" +
+								"<set binding=\"text\" expression=\"{el:outer.text}\" />" +
+								"<forEach binding=\"inverseAggregatedAssociation\" var=\"inner\">" +
+								"<if condition=\"{el:inner.booleanFlag}\"><then><set binding=\"text\" expression=\"{el:outer.text}\" /></then></if>" +
+								"</forEach>" +
+								"</forEach>" +
+								"<forEach binding=\"composedCollection\"><set binding=\"text\" expression=\"{el:bean.text}\" /></forEach>");
+		String bad = action("<forEach binding=\"text\"><set binding=\"text\" expression=\"{el:bean.text}\" /></forEach>" +
+								"<forEach binding=\"noSuch\"><set binding=\"text\" expression=\"{el:bean.text}\" /></forEach>" +
+								"<forEach binding=\"aggregatedCollection\" var=\"row\">" +
+								"<set binding=\"noSuch\" expression=\"{el:row.text}\" />" +
+								"<set binding=\"text\" expression=\"{el:row.noSuch}\" />" +
+								"<if condition=\"{el:row.text}\"><then><set binding=\"text\" expression=\"{el:bean.text}\" /></then></if>" +
+								"<invoke method=\"toString\"><arguments><argument typeName=\"java.lang.String\" expression=\"{el:row.}\" /></arguments></invoke>" +
+								"</forEach>");
+		assertAll(() -> assertEquals(List.of(), heads(TaskValidator.validateAction(c, all, XMLMetaData.unmarshalActionString(good)))),
+					() -> assertEquals(List.of("statements[0].forEach@binding [forEach]",
+												"statements[1].forEach@binding [binding]",
+												"statements[2].forEach[0].set@binding [binding]",
+												"statements[2].forEach[1].set@expression [expression]",
+												"statements[2].forEach[2].if@condition [expression]",
+												"statements[2].forEach[3].invoke.arguments[0]@expression [expression]"),
+										heads(TaskValidator.validateAction(c, all, XMLMetaData.unmarshalActionString(bad)))));
+	}
+
 	// ======== helpers ========
 
 	/**
