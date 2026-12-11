@@ -51,9 +51,10 @@ import jakarta.el.ELProcessor;
  *
  * <p>The checks are the contract's (the name is the repository's, see
  * {@code LocalDesignRepository.validateCustomerForGenerateDomain}): exactly one of {@code <steps>} and {@code <java>};
- * the roles are the module's; the inputs are bound to attributes that exist (inherited ones included), or typed, with
- * defaults that parse as their type, and collection inputs with their nested inputs; each output is bound or typed and
- * assigned by a {@code get}, {@code find} or {@code call}; a Java class implements {@link TaskImplementation}; the steps
+ * the roles are the module's; the inputs are bound to attributes that exist (inherited ones included) and are not
+ * inverses, or typed, with defaults that parse as their type, and collection inputs with their nested inputs; each
+ * output is bound (not to a collection or an inverse) or typed, and assigned by a {@code get}, {@code find} or
+ * {@code call}; a Java class implements {@link TaskImplementation}; the steps
  * are walked by {@link TaskWalker}, which checks every statement against the current document and types every
  * expression through {@code TaskExpressionEvaluator.typeOf} (the task mode, never the full EL); the declared effect is
  * at least the steps' (the plan's derivation, from metadata actions' policies only, as {@code generateDomain} cannot
@@ -439,6 +440,13 @@ public final class TaskValidator {
 			TaskBindings.Target target = inputTarget(customer, module, input, at, type, element, result);
 			Attribute attribute = (target == null) ? null : target.attribute();
 			AttributeType attributeType = attributeType(type, attribute);
+			if ((attributeType == AttributeType.inverseOne) || (attributeType == AttributeType.inverseMany)) {
+				// an inverse is set from the records that point at this one, so no value of a run's sets it
+				result.add(new TaskProblem(at + "@attribute",
+											TaskProblem.TYPE,
+											input.getAttribute() + " is an inverse, which an input cannot be: an input sets a field, an association or a collection"));
+				continue;
+			}
 			collection(customer, module, input, at, target, attributeType, result);
 			String defaultValue = input.getDefault();
 			if ((defaultValue != null) && (attributeType != null)) {
@@ -516,7 +524,7 @@ public final class TaskValidator {
 									@Nullable TaskBindings.Target target,
 									@Nullable AttributeType attributeType,
 									@Nonnull List<TaskProblem> result) {
-		boolean collection = (attributeType == AttributeType.collection) || (attributeType == AttributeType.inverseMany);
+		boolean collection = (attributeType == AttributeType.collection);
 		List<TaskInput> nested = input.getInputs();
 		Integer max = input.getMax();
 		if (! collection) {

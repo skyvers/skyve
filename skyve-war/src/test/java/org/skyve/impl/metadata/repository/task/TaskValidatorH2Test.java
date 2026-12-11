@@ -371,6 +371,28 @@ class TaskValidatorH2Test extends AbstractH2Test {
 	}
 
 	/**
+	 * An input bound to an inverse (one or many) is a type problem, as no value of a run sets an inverse, with nothing
+	 * else said of it; a collection input and an association input are not.
+	 */
+	@Test
+	void anInputIsNotAnInverse() {
+		TaskMetaData task = task("Inputs", "effect=\"reads\"",
+									"<inputs>" +
+										"<input name=\"one\" module=\"test\" document=\"InverseOneToOnePersistent\" attribute=\"invAggAssociation\" />" +
+										"<input name=\"many\" module=\"test\" document=\"InverseOneToManyPersistent\" attribute=\"invAggAssociation\" max=\"2\">" +
+											"<input name=\"text\" attribute=\"text\" />" +
+										"</input>" +
+										"<input name=\"rows\" document=\"AgentGridFixture\" attribute=\"rows\" max=\"2\"><input name=\"name\" attribute=\"name\" /></input>" +
+										"<input name=\"category\" document=\"AgentGridFixture\" attribute=\"category\" />" +
+									"</inputs>",
+									NEW_GRID + "<cancel />");
+		List<TaskProblem> problems = validate(task);
+		assertAll(() -> assertEquals(List.of("inputs[0]@attribute [type]", "inputs[1]@attribute [type]"), heads(problems)),
+					() -> assertEquals("invAggAssociation is an inverse, which an input cannot be: an input sets a field, an association or a collection",
+										problems.get(0).message()));
+	}
+
+	/**
 	 * A bound output is one value a run can return: an output bound to a collection or an inverse is a type problem
 	 * (the runner cannot return one), and one bound to a field or an association is not.
 	 */
