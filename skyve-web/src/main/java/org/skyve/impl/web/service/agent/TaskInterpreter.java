@@ -235,11 +235,29 @@ final class TaskInterpreter implements TaskStatementVisitor {
 		}
 
 		/**
-		 * Returns the bizIds of the rows of a grid of the current view, read a page at a time.
+		 * Returns the bizIds of every row of a grid of the current view, read a page at a time, up to one more than
+		 * the loop may take.
 		 */
 		@Override
 		public @Nonnull List<Object> snapshot(@Nonnull String binding) {
-			return gridRows(binding);
+			int most = caller.getBudget().maxIterations() + 1;
+			List<Object> result = new ArrayList<>();
+			int offset = 0;
+			while (result.size() < most) {
+				Map<String, Object> arguments = onCurrent();
+				arguments.put(AgentToolNames.BINDING_KEY, binding);
+				arguments.put(AgentToolNames.OFFSET_KEY, Integer.valueOf(offset));
+				arguments.put(AgentToolNames.LIMIT_KEY, Integer.valueOf(AgentToolNames.MAX_ROWS_LIMIT));
+				Map<String, Object> page = grid(converse(AgentToolNames.ROWS, arguments), binding);
+				Set<String> ids = (page == null) ? Set.of() : rowIds(page);
+				result.addAll(ids);
+				offset += AgentToolNames.MAX_ROWS_LIMIT;
+				Object total = (page == null) ? null : page.get(AgentToolNames.TOTAL_KEY);
+				if (ids.isEmpty() || (! (total instanceof Number number)) || (offset >= number.intValue())) {
+					break;
+				}
+			}
+			return result;
 		}
 
 		/**
@@ -707,26 +725,40 @@ final class TaskInterpreter implements TaskStatementVisitor {
 				added = (String) result.get(Bean.DOCUMENT_ID);
 			}
 			else {
-				Map<String, Object> grid = grid(result, binding);
-				Set<String> after = (grid == null) ? Set.of() : rowIds(grid);
-				Set<String> made = new HashSet<>(after);
-				made.removeAll(before);
-				if (made.isEmpty() && (grid != null) && (grid.get(AgentToolNames.TOTAL_KEY) instanceof Number total) && (total.intValue() > after.size())) {
-					// the view shows a page of the rows, and the new row is the last, beyond it
-					made = lastRow(binding, total.intValue());
-					made.removeAll(before);
-				}
-				if (made.size() != 1) {
-					throw new StepFailedException(AgentRefusal.UNSUPPORTED,
-													"The row added to " + binding + " is not among the rows the view shows",
-													null,
-													path,
-													statement);
-				}
-				added = made.iterator().next();
+				added = addedRow(binding, before, result);
 			}
 			frame().variables.put(variable, added);
 		}
+	}
+
+	/**
+	 * Returns the bizId of the row an {@code add} to an inline grid made: the one row its answer shows that was not
+	 * there before, or, when the view shows a page of the rows and the new row is beyond it, the grid's last row.
+	 *
+	 * @param binding the grid's binding; never {@code null}
+	 * @param before the bizIds of the rows the view showed before the add; never {@code null}
+	 * @param result the add's answer; never {@code null}
+	 * @return the new row's bizId; never {@code null}
+	 * @throws StepFailedException {@value AgentRefusal#UNSUPPORTED} if there is not exactly one new row
+	 */
+	private @Nonnull String addedRow(@Nonnull String binding, @Nonnull Set<String> before, @Nonnull Map<String, Object> result) {
+		Map<String, Object> grid = grid(result, binding);
+		Set<String> after = (grid == null) ? Set.of() : rowIds(grid);
+		Set<String> made = new HashSet<>(after);
+		made.removeAll(before);
+		if (made.isEmpty() && (grid != null) && (grid.get(AgentToolNames.TOTAL_KEY) instanceof Number total) && (total.intValue() > after.size())) {
+			// the view shows a page of the rows, and the new row is the last, beyond it
+			made = lastRow(binding, total.intValue());
+			made.removeAll(before);
+		}
+		if (made.size() != 1) {
+			throw new StepFailedException(AgentRefusal.UNSUPPORTED,
+											"The row added to " + binding + " is not among the rows the view shows",
+											null,
+											path,
+											statement);
+		}
+		return made.iterator().next();
 	}
 
 	/**
@@ -1041,34 +1073,6 @@ final class TaskInterpreter implements TaskStatementVisitor {
 		List<TaskStatement> body = step.getStatements();
 		String bodyPath = path + ".body";
 		StatementHost.runForEach(current, over, items, step.getVar(), max, body, (against, listed) -> runListed(against, listed, body, bodyPath));
-	}
-
-	/**
-	 * Returns the bizIds of every row of a grid of the current view, read a page at a time, up to one more than the
-	 * loop may take.
-	 *
-	 * @param binding the grid's binding, or a list grid's name; never {@code null}
-	 * @return the bizIds, in the grid's order; never {@code null}
-	 */
-	private @Nonnull List<Object> gridRows(@Nonnull String binding) {
-		int most = caller.getBudget().maxIterations() + 1;
-		List<Object> result = new ArrayList<>();
-		int offset = 0;
-		while (result.size() < most) {
-			Map<String, Object> arguments = onCurrent();
-			arguments.put(AgentToolNames.BINDING_KEY, binding);
-			arguments.put(AgentToolNames.OFFSET_KEY, Integer.valueOf(offset));
-			arguments.put(AgentToolNames.LIMIT_KEY, Integer.valueOf(AgentToolNames.MAX_ROWS_LIMIT));
-			Map<String, Object> page = grid(converse(AgentToolNames.ROWS, arguments), binding);
-			Set<String> ids = (page == null) ? Set.of() : rowIds(page);
-			result.addAll(ids);
-			offset += AgentToolNames.MAX_ROWS_LIMIT;
-			Object total = (page == null) ? null : page.get(AgentToolNames.TOTAL_KEY);
-			if (ids.isEmpty() || (! (total instanceof Number number)) || (offset >= number.intValue())) {
-				break;
-			}
-		}
-		return result;
 	}
 
 	@Override
