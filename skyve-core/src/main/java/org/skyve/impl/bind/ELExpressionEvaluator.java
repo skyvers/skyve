@@ -1261,6 +1261,19 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 	}
 
 	/**
+	 * Returns the names of the fixed functions, without their empty prefix.
+	 *
+	 * @return a new set of the names, such as {@code newDateOnly}; never {@code null}
+	 */
+	static @Nonnull Set<String> fixedFunctionNames() {
+		Set<String> result = new HashSet<>();
+		for (String key : FIXED_FUNCTIONS.keySet()) {
+			result.add(key.substring(key.indexOf(':') + 1));
+		}
+		return result;
+	}
+
+	/**
 	 * Creates the processor of the task mode: the fixed functions and the {@code Decimal} imports, and no beans and no
 	 * binding resolver, as the task mode's resolver resolves the names; to validate, the validation resolver.
 	 *

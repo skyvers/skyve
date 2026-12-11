@@ -11,6 +11,11 @@
 				<textField binding="name" />
 			</item>
 		</row>
+		<row>
+			<item>
+				<textField binding="parent.name" />
+			</item>
+		</row>
 	</form>
 	<actions>
 		<defaults />

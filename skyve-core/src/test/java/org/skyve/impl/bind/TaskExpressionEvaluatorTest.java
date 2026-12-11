@@ -341,8 +341,8 @@ class TaskExpressionEvaluatorTest {
 					() -> assertNotRefused("is reserved", () -> TaskExpressionEvaluator.evaluate("{el:1}", reserved, bean)),
 					() -> assertEquals(Map.class, TaskExpressionEvaluator.typeOf("{el:bean}", reservedType, customer, document)),
 					() -> assertNotRefused("The name newDecimal2 is reserved", () -> TaskExpressionEvaluator.evaluate("{el:1}", function, bean)),
-					() -> assertNotRefused("The name newDateOnly is reserved",
-											() -> TaskExpressionEvaluator.typeOf("{el:1}", functionType, customer, document)));
+					// typing leaves a variable named like a fixed function out, as the validator reports it at its declaration
+					() -> assertEquals(DateOnly.class, TaskExpressionEvaluator.typeOf("{el:newDateOnly()}", functionType, customer, document)));
 	}
 
 	/**
