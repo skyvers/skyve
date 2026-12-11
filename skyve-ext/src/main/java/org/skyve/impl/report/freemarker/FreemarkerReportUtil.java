@@ -56,7 +56,6 @@ import freemarker.cache.ClassTemplateLoader;
 import freemarker.cache.ConditionalTemplateConfigurationFactory;
 import freemarker.cache.FileExtensionMatcher;
 import freemarker.cache.MergingTemplateConfigurationFactory;
-import freemarker.cache.MultiTemplateLoader;
 import freemarker.cache.OrMatcher;
 import freemarker.cache.StringTemplateLoader;
 import freemarker.cache.TemplateLoader;
@@ -111,8 +110,8 @@ public final class FreemarkerReportUtil {
 		resolver = new PathMatchingResourcePatternResolver(cl);
 
 		// Define a multi-template loader in the order we want templates discovered
-		MultiTemplateLoader mtl = new MultiTemplateLoader(new TemplateLoader[] { strl, sdtl, ctl, ctl2 });
-		cfg.setTemplateLoader(mtl);
+		// (the sources record their loader, so that templates stored as data are marked by what was loaded)
+		cfg.setTemplateLoader(new SkyveTemplateLoader(new TemplateLoader[] { strl, sdtl, ctl, ctl2 }, sdtl));
 
 		// From here we will set the settings recommended for new projects. These
 		// aren't the defaults for backward compatibilty.
@@ -145,7 +144,7 @@ public final class FreemarkerReportUtil {
 						new FileExtensionMatcher("html"),
 						new FileExtensionMatcher("htm")),
 						tcHTML),
-				new StoredTemplateConfigurationFactory(sdtl)));
+				new StoredTemplateConfigurationFactory()));
 
 		// define shared variables for custom directives
 		cfg.setSharedVariable("content", new ContentDirective());
