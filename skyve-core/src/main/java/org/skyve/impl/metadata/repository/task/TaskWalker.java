@@ -1,0 +1,1709 @@
+package org.skyve.impl.metadata.repository.task;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+import org.skyve.domain.messages.DomainException;
+import org.skyve.impl.bind.RefusedExpressionException;
+import org.skyve.impl.bind.TaskExpressionEvaluator;
+import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
+import org.skyve.impl.metadata.repository.behaviour.ActionMetaData;
+import org.skyve.impl.metadata.task.TaskActionStatement;
+import org.skyve.impl.metadata.task.TaskAddStatement;
+import org.skyve.impl.metadata.task.TaskCallResult;
+import org.skyve.impl.metadata.task.TaskCallStatement;
+import org.skyve.impl.metadata.task.TaskCallWith;
+import org.skyve.impl.metadata.task.TaskCancelStatement;
+import org.skyve.impl.metadata.task.TaskDeleteStatement;
+import org.skyve.impl.metadata.task.TaskFailStatement;
+import org.skyve.impl.metadata.task.TaskFindStatement;
+import org.skyve.impl.metadata.task.TaskForEachStatement;
+import org.skyve.impl.metadata.task.TaskGetStatement;
+import org.skyve.impl.metadata.task.TaskIfStatement;
+import org.skyve.impl.metadata.task.TaskNewStatement;
+import org.skyve.impl.metadata.task.TaskOkStatement;
+import org.skyve.impl.metadata.task.TaskOpenStatement;
+import org.skyve.impl.metadata.task.TaskRemoveStatement;
+import org.skyve.impl.metadata.task.TaskSaveStatement;
+import org.skyve.impl.metadata.task.TaskSelectStatement;
+import org.skyve.impl.metadata.task.TaskSetStatement;
+import org.skyve.impl.metadata.task.TaskStatement;
+import org.skyve.impl.metadata.task.TaskStatementVisitor;
+import org.skyve.impl.metadata.task.TaskStatements;
+import org.skyve.impl.metadata.task.TaskWhere;
+import org.skyve.impl.metadata.task.TaskWhereOperator;
+import org.skyve.impl.metadata.task.TaskZoomInStatement;
+import org.skyve.impl.metadata.task.TaskZoomOutStatement;
+import org.skyve.impl.metadata.view.widget.bound.tabular.ListGrid;
+import org.skyve.metadata.MetaDataException;
+import org.skyve.metadata.controller.AgentPolicy;
+import org.skyve.metadata.customer.Customer;
+import org.skyve.metadata.model.Attribute.AttributeType;
+import org.skyve.metadata.model.document.Document;
+import org.skyve.metadata.module.Module;
+import org.skyve.metadata.module.query.MetaDataQueryColumn;
+import org.skyve.metadata.module.query.MetaDataQueryDefinition;
+import org.skyve.metadata.repository.ProvidedRepository;
+import org.skyve.metadata.router.UxUi;
+import org.skyve.metadata.view.Action;
+import org.skyve.metadata.view.View;
+import org.skyve.metadata.view.View.ViewType;
+import org.skyve.util.OWASP;
+import org.skyve.util.Util;
+
+import jakarta.annotation.Nonnull;
+import jakarta.annotation.Nullable;
+
+/**
+ * The task validator's one walk over a task's statements: it interprets the steps to track the conversations and the
+ * current document through {@code new}, {@code open}, {@code zoomIn}, {@code add}, {@code zoomOut}, {@code ok},
+ * {@code cancel}, {@code delete}, {@code forEach} and {@code if}, as the conversation engine moves them; it checks each
+ * statement against the current document (bindings, actions, expressions with their types, variables); and it scans
+ * what the steps can reach: the derived effect, the view confirm texts and the holds (P10).
+ *
+ * <p>An {@code if}'s branches start from the same state; where they end on different documents, the walk reports
+ * {@link TaskProblem#BRANCHES} rather than guess which one later statements are on, and goes on from the first branch
+ * that does not end in {@code fail}. A {@code forEach}'s body must end on the document it started on, as it may run
+ * any number of times. A document that did not resolve leaves the statements after it unchecked against it, so that one
+ * mistake is reported once. {@code onFailure} starts where a step failed, which the walk cannot know: its statements are
+ * checked against the documents they open themselves.
+ *
+ * <p>Threading: not thread-safe; one instance per walk.
+ */
+final class TaskWalker implements TaskStatementVisitor {
+	/** The names a task may not give an input, output or variable: the expression context's own. */
+	static final Set<String> RESERVED_NAMES = Set.of("bean", "user", "stash");
+	/** The variables {@code onFailure} defines, each a {@link String}. */
+	static final List<String> FAILURE_VARIABLES = List.of("failedStep", "failureCode", "failureMessage");
+	/** A UUID, the shape of a bizId, anywhere in a literal (P18). */
+	private static final Pattern UUID = Pattern.compile("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
+	/** The engine's confirmation text of a delete when the view gives none ({@code ConversationEngine}). */
+	private static final String DELETE_CONFIRMATION_KEY = "ui.delete.confirmation";
+	/** The built-in actions that confirm, by name. */
+	private static final String SAVE = "Save";
+	/** The OK action's name. */
+	private static final String OK = "OK";
+	/** The Delete action's name. */
+	private static final String DELETE = "Delete";
+	/** A problem path's suffix for a statement's {@code binding} attribute. */
+	private static final String AT_BINDING = "@binding";
+	/** A problem path's suffix for a statement's {@code variable} attribute. */
+	private static final String AT_VARIABLE = "@variable";
+	/** A problem path's suffix for a statement's {@code expression} attribute. */
+	private static final String AT_EXPRESSION = "@expression";
+	/** A problem path's suffix for a statement's {@code name} attribute. */
+	private static final String AT_NAME = "@name";
+	/** A problem path's suffix for a statement's {@code input} attribute. */
+	private static final String AT_INPUT = "@input";
+	/** A problem path's suffix for a statement's {@code task} attribute. */
+	private static final String AT_TASK = "@task";
+	/** The words between a value and its type in a type problem's message. */
+	private static final String IS_A = " is a ";
+
+	/**
+	 * A frame of a conversation: a record, or a row or association zoomed into.
+	 *
+	 * @param document the frame's document, or {@code null} when it did not resolve (or is not known, in
+	 * 			{@code onFailure})
+	 * @param persisted {@code false} for a record that a {@code new} or {@code add} made and nothing saved yet
+	 */
+	private record Frame(@Nullable Document document, boolean persisted) {
+		// a value
+	}
+
+	/**
+	 * What the walk knows at a point of the steps.
+	 */
+	private static final class State {
+		/** The open conversations, the current last; each a stack of frames, the record first. */
+		private final List<List<Frame>> conversations = new ArrayList<>();
+		/** The inputs and variables defined here, with their types. */
+		private final Map<String, Class<?>> variables = new LinkedHashMap<>();
+		/** Whether where the steps are is not known ({@code onFailure}), so that no statement needs a record here. */
+		private boolean unknown;
+		/** Whether a {@code fail} ended this path. */
+		private boolean ended;
+
+		/**
+		 * Returns a copy of this state, for a branch.
+		 *
+		 * @return the copy; never {@code null}
+		 */
+		@Nonnull State copy() {
+			State result = new State();
+			for (List<Frame> conversation : conversations) {
+				result.conversations.add(new ArrayList<>(conversation));
+			}
+			result.variables.putAll(variables);
+			result.unknown = unknown;
+			result.ended = ended;
+			return result;
+		}
+
+		/**
+		 * Describes where the steps are: the documents of the open conversations and their frames.
+		 *
+		 * @return the description, such as {@code kitchensink.AgentFixture > kitchensink.AgentFixtureCategory}; never
+		 * 			{@code null}
+		 */
+		@Nonnull String where() {
+			StringBuilder result = new StringBuilder(64);
+			for (List<Frame> conversation : conversations) {
+				if (! result.isEmpty()) {
+					result.append(" | ");
+				}
+				boolean first = true;
+				for (Frame frame : conversation) {
+					if (! first) {
+						result.append(" > ");
+					}
+					first = false;
+					Document document = frame.document();
+					result.append((document == null) ? "?" : TaskBindings.qualifiedName(document));
+				}
+			}
+			return result.isEmpty() ? "no record" : result.toString();
+		}
+	}
+
+	/** The customer whose metadata the task is checked against. */
+	private final @Nonnull Customer customer;
+	/** The task's module. */
+	private final @Nonnull Module module;
+	/** Where the task is kept, which sets P18's rules. */
+	private final @Nonnull TaskStore store;
+	/** Whether to read the agent policy of Java actions, which instantiates them. */
+	private final boolean javaActions;
+	/** The keys ({@code <module>.<Name>}) of the tasks being walked, the outermost first, this task last. */
+	private final @Nonnull List<String> chain;
+	/** The problems found; for a nested walk (a callee's scan), not reported. */
+	private final @Nonnull List<TaskProblem> problems = new ArrayList<>();
+	/** The variables a {@code get}, {@code find} or {@code call} assigns anywhere in the steps. */
+	private final @Nonnull Set<String> assigned = new HashSet<>();
+	/** The call chains, from this task, that come back to a task already in {@link #chain}. */
+	private final @Nonnull List<List<String>> cycles = new ArrayList<>();
+	/** The call chains, from this task, that nest deeper than the limit. */
+	private final @Nonnull List<List<String>> tooDeep = new ArrayList<>();
+	/** The views for the agent UX/UI read so far, by document and view name. */
+	private final @Nonnull Map<String, AgentViewWidgets> views = new HashMap<>();
+	/** The derived effect so far. */
+	private @Nonnull TaskEffect effect = TaskEffect.reads;
+	/** The view confirm texts met so far, in order. */
+	private final @Nonnull Set<String> confirms = new LinkedHashSet<>();
+	/** The holds met so far, in order. */
+	private final @Nonnull Set<TaskHold> holds = new LinkedHashSet<>();
+	/** Whether everything the steps reach was scanned: {@code false} once a {@code call} reaches a Java task. */
+	private boolean scanned = true;
+	/** Where the walk is. */
+	private @Nonnull State state = new State();
+	/** The path of the statement being visited, such as {@code steps[2].set}. */
+	private @Nonnull String here = "";
+
+	/**
+	 * Creates a walk.
+	 *
+	 * @param customer the customer whose metadata the task is checked against; never {@code null}
+	 * @param module the task's module; never {@code null}
+	 * @param store where the task is kept; never {@code null}
+	 * @param javaActions whether to read the agent policy of Java actions
+	 * @param chain the keys of the tasks being walked, this task last; never {@code null}
+	 */
+	TaskWalker(@Nonnull Customer customer,
+				@Nonnull Module module,
+				@Nonnull TaskStore store,
+				boolean javaActions,
+				@Nonnull List<String> chain) {
+		this.customer = customer;
+		this.module = module;
+		this.store = store;
+		this.javaActions = javaActions;
+		this.chain = chain;
+	}
+
+	/**
+	 * Walks a task: its steps from no record with its inputs defined, then its {@code onFailure} from an unknown place
+	 * with the inputs and the failure variables defined.
+	 *
+	 * @param inputs the inputs' names and types; never {@code null}
+	 * @param steps the steps, or {@code null} for none
+	 * @param onFailure the {@code onFailure} statements, or {@code null} for none
+	 */
+	void walk(@Nonnull Map<String, Class<?>> inputs, @Nullable TaskStatements steps, @Nullable TaskStatements onFailure) {
+		if (steps != null) {
+			state = new State();
+			state.variables.putAll(inputs);
+			walk("steps", steps.getStatements());
+		}
+		if (onFailure != null) {
+			state = new State();
+			state.unknown = true;
+			state.variables.putAll(inputs);
+			for (String name : FAILURE_VARIABLES) {
+				state.variables.put(name, String.class);
+			}
+			walk("onFailure", onFailure.getStatements());
+		}
+	}
+
+	/**
+	 * Returns the problems found.
+	 *
+	 * @return the problems, in the order met; never {@code null}
+	 */
+	@Nonnull List<TaskProblem> problems() {
+		return problems;
+	}
+
+	/**
+	 * Returns whether a {@code get}, {@code find} or {@code call} assigns a variable anywhere in the steps.
+	 *
+	 * @param name the variable's name; never {@code null}
+	 * @return {@code true} if a statement assigns it
+	 */
+	boolean assigns(@Nonnull String name) {
+		return assigned.contains(name);
+	}
+
+	/**
+	 * Returns what the walk scanned.
+	 *
+	 * @return the derived effect, the confirm texts and the holds; never {@code null}
+	 */
+	@Nonnull TaskScan scan() {
+		return new TaskScan(effect, List.copyOf(confirms), List.copyOf(holds), scanned);
+	}
+
+	/**
+	 * Walks a list of statements.
+	 *
+	 * @param path the list's path, such as {@code steps} or {@code steps[1].if.then}; never {@code null}
+	 * @param statements the statements; never {@code null}
+	 */
+	private void walk(@Nonnull String path, @Nonnull List<TaskStatement> statements) {
+		String outer = here;
+		int i = 0;
+		for (TaskStatement statement : statements) {
+			here = path + '[' + i++ + ']';
+			statement.accept(this);
+		}
+		here = outer;
+	}
+
+	// ======== the statements ========
+
+	/**
+	 * Opens a new record of a document in a new conversation.
+	 */
+	@Override
+	public void visit(@Nonnull TaskNewStatement statement) {
+		String at = at("new");
+		Document document = document(at, statement.getModule(), statement.getDocument());
+		open(document, false);
+	}
+
+	/**
+	 * Opens a record of a document by its bizId in a new conversation.
+	 */
+	@Override
+	public void visit(@Nonnull TaskOpenStatement statement) {
+		String at = at("open");
+		Document document = document(at, statement.getModule(), statement.getDocument());
+		String bizId = statement.getBizId();
+		refuseLiteralBizId(at + "@bizId", bizId);
+		expectType(at + "@bizId", bizId, null, String.class);
+		open(document, true);
+	}
+
+	/**
+	 * Zooms into a row of a grid, a record of a list grid, or an association.
+	 */
+	@Override
+	public void visit(@Nonnull TaskZoomInStatement statement) {
+		String at = at("zoomIn");
+		String binding = statement.getBinding();
+		String row = statement.getRow();
+		Frame frame = current(at);
+		Document document = (frame == null) ? null : frame.document();
+		if (row != null) {
+			refuseLiteralBizId(at + "@row", row);
+			expectType(at + "@row", row, document, String.class);
+		}
+		if ((frame == null) || (document == null)) {
+			pushUnknown(frame);
+			return;
+		}
+		handlers(at, document, frame, binding);
+		try {
+			TaskBindings.Target target = TaskBindings.resolve(customer, document, binding, false);
+			if (isRelation(target.type())) {
+				push(new Frame(TaskBindings.related(customer, target), true));
+			}
+			else {
+				problem(at + AT_BINDING, TaskProblem.BINDING, binding + " of " + TaskBindings.qualifiedName(document) + " is not an association or a collection to zoom into");
+				push(new Frame(null, true));
+			}
+		}
+		catch (MetaDataException e) {
+			Document listed = listGridDocument(at + AT_BINDING, document, frame, binding, e);
+			if (listed != null) {
+				open(listed, true);
+			}
+			else {
+				push(new Frame(null, true));
+			}
+		}
+	}
+
+	/**
+	 * Zooms out of the row or association zoomed into.
+	 */
+	@Override
+	public void visit(@Nonnull TaskZoomOutStatement statement) {
+		String at = at("zoomOut");
+		if (state.unknown) {
+			return;
+		}
+		List<Frame> conversation = conversation(at);
+		if (conversation == null) {
+			return;
+		}
+		if (conversation.size() < 2) {
+			problem(at, TaskProblem.ZOOM_OUT, "Nothing is zoomed into here: the steps are at the record of " + state.where());
+		}
+		else {
+			conversation.remove(conversation.size() - 1);
+		}
+	}
+
+	/**
+	 * Saves the record and ends its conversation.
+	 */
+	@Override
+	public void visit(@Nonnull TaskOkStatement statement) {
+		String at = at("ok");
+		refuseConfirmed(at, statement.getConfirmed());
+		Frame top = recordFrame(at, OK);
+		if (top != null) {
+			commit(top);
+			confirm(top, OK);
+		}
+		close();
+	}
+
+	/**
+	 * Ends the conversation without saving.
+	 */
+	@Override
+	public void visit(@Nonnull TaskCancelStatement statement) {
+		String at = at("cancel");
+		if (! state.unknown) {
+			conversation(at);
+		}
+		close();
+	}
+
+	/**
+	 * Saves the record; the conversation goes on.
+	 */
+	@Override
+	public void visit(@Nonnull TaskSaveStatement statement) {
+		String at = at("save");
+		refuseConfirmed(at, statement.getConfirmed());
+		Frame top = recordFrame(at, SAVE);
+		if (top != null) {
+			commit(top);
+			confirm(top, SAVE);
+			List<Frame> conversation = state.conversations.get(state.conversations.size() - 1);
+			conversation.set(0, new Frame(top.document(), true));
+		}
+	}
+
+	/**
+	 * Deletes the record and ends its conversation: always a hold for the person (decision 69).
+	 */
+	@Override
+	public void visit(@Nonnull TaskDeleteStatement statement) {
+		String at = at("delete");
+		refuseConfirmed(at, statement.getConfirmed());
+		Frame top = recordFrame(at, DELETE);
+		if (top != null) {
+			raise(TaskEffect.deletes);
+			Document document = top.document();
+			if (document != null) {
+				holds.add(new TaskHold(TaskHold.Kind.delete, TaskBindings.qualifiedName(document)));
+				AgentViewWidgets widgets = widgets(document, top);
+				Action action = (widgets == null) ? null : widgets.implicitAction(DELETE);
+				String text = confirmation(action);
+				confirms.add((text == null) ?
+								OWASP.messageText(Util.nullSafeI18n(DELETE_CONFIRMATION_KEY, document.getLocalisedSingularAlias())) :
+								text);
+			}
+		}
+		close();
+	}
+
+	/**
+	 * Adds a row to a data grid (zoomed into unless the grid is inline), a record from a list grid (in a conversation of
+	 * its own), or a new record for a lookup (zoomed into).
+	 */
+	@Override
+	public void visit(@Nonnull TaskAddStatement statement) {
+		String at = at("add");
+		String binding = statement.getBinding();
+		String variable = statement.getVariable();
+		Frame frame = current(at);
+		Document document = (frame == null) ? null : frame.document();
+		if ((frame != null) && (document != null)) {
+			handlers(at, document, frame, binding);
+			add(at, document, frame, binding);
+		}
+		else {
+			pushUnknown(frame);
+		}
+		if (variable != null) {
+			define(at + AT_VARIABLE, variable, String.class);
+		}
+	}
+
+	/**
+	 * Removes a row of a data grid.
+	 */
+	@Override
+	public void visit(@Nonnull TaskRemoveStatement statement) {
+		String at = at("remove");
+		grid(at, statement.getBinding(), statement.getRow());
+	}
+
+	/**
+	 * Selects a row of a grid, or clears the selection.
+	 */
+	@Override
+	public void visit(@Nonnull TaskSelectStatement statement) {
+		String at = at("select");
+		grid(at, statement.getBinding(), statement.getRow());
+	}
+
+	/**
+	 * Sets a field, or an inline grid's cell, to an expression's value, typed by the field's attribute.
+	 */
+	@Override
+	public void visit(@Nonnull TaskSetStatement statement) {
+		String at = at("set");
+		String binding = statement.getBinding();
+		String expression = statement.getExpression();
+		String grid = statement.getGrid();
+		String row = statement.getRow();
+		Frame frame = current(at);
+		Document document = (frame == null) ? null : frame.document();
+		Class<?> type = typeOf(at + AT_EXPRESSION, expression, document);
+		if (row != null) {
+			refuseLiteralBizId(at + "@row", row);
+			expectType(at + "@row", row, document, String.class);
+		}
+		if ((frame == null) || (document == null)) {
+			return;
+		}
+		handlers(at, document, frame, (grid == null) ? binding : grid);
+		Document target = setTarget(at, document, grid, row);
+		if (target == null) {
+			return;
+		}
+		AttributeType attributeType = settable(at + AT_BINDING, target, binding);
+		if (attributeType == null) {
+			return;
+		}
+		if ((type != null) && (! TaskTypes.accepts(attributeType, type))) {
+			problem(at + AT_EXPRESSION, TaskProblem.TYPE, expression + IS_A + type.getSimpleName() + ", which " + binding + " (" + attributeType + ") cannot take");
+		}
+		if ((attributeType == AttributeType.association) && isStored() && (expression.indexOf('{') < 0)) {
+			problem(at + AT_EXPRESSION, TaskProblem.STORED_BIZ_ID, "A stored task may not name a record by a literal bizId");
+		}
+	}
+
+	/**
+	 * Returns the document a {@code set} sets a field of: the current one, or an inline grid's element for a cell, which
+	 * needs its row (and a row needs its grid).
+	 *
+	 * @param at the statement's path; never {@code null}
+	 * @param document the current document; never {@code null}
+	 * @param grid the inline grid's binding, or {@code null} for a field of the current document
+	 * @param row the cell's row, or {@code null}
+	 * @return the document, or {@code null} (reported) when the grid does not resolve
+	 */
+	private @Nullable Document setTarget(@Nonnull String at, @Nonnull Document document, @Nullable String grid, @Nullable String row) {
+		if (grid == null) {
+			if (row != null) {
+				problem(at + "@row", TaskProblem.BINDING, "A row is only for an inline grid's cell: name its grid too");
+			}
+			return document;
+		}
+		if (row == null) {
+			problem(at + "@row", TaskProblem.BINDING, "An inline grid's cell needs the row it is in");
+		}
+		return element(at + "@grid", document, grid);
+	}
+
+	/**
+	 * Reads a field into a variable.
+	 */
+	@Override
+	public void visit(@Nonnull TaskGetStatement statement) {
+		String at = at("get");
+		String binding = statement.getBinding();
+		String variable = statement.getVariable();
+		Frame frame = current(at);
+		Class<?> type = Object.class;
+		Document document = (frame == null) ? null : frame.document();
+		if (document != null) {
+			try {
+				type = TaskTypes.variableType(TaskBindings.resolve(customer, document, binding, false));
+			}
+			catch (MetaDataException e) {
+				problem(at + AT_BINDING, TaskProblem.BINDING, message(e));
+			}
+		}
+		assigned.add(variable);
+		define(at + AT_VARIABLE, variable, type);
+	}
+
+	/**
+	 * Finds one record by a lookup's search, or by a list's filter, into a variable holding its bizId.
+	 */
+	@Override
+	public void visit(@Nonnull TaskFindStatement statement) {
+		String at = at("find");
+		String binding = statement.getBinding();
+		String search = statement.getSearch();
+		String documentName = statement.getDocument();
+		String queryName = statement.getQuery();
+		String moduleName = statement.getModule();
+		List<TaskWhere> where = statement.getWhere();
+		boolean list = (binding == null) && (search == null) && ((documentName == null) != (queryName == null));
+		if ((binding != null) && (search != null) && (documentName == null) && (queryName == null) && (moduleName == null) && where.isEmpty()) {
+			findByLookup(at, binding, search);
+		}
+		else if (list) {
+			findInList(at, moduleName, documentName, queryName, where);
+		}
+		else {
+			problem(at, TaskProblem.FIND, "A find is a lookup (binding and search) or a list (one of document and query, with module and where)");
+		}
+		String variable = statement.getVariable();
+		assigned.add(variable);
+		define(at + AT_VARIABLE, variable, String.class);
+	}
+
+	/**
+	 * Runs an action of the current document: at least {@code updates}, and a hold and {@code external} when its agent
+	 * policy is {@code human}; refused at validation when it is {@code never}.
+	 */
+	@Override
+	public void visit(@Nonnull TaskActionStatement statement) {
+		String at = at("action");
+		String name = statement.getName();
+		refuseConfirmed(at, statement.getConfirmed());
+		Frame frame = current(at);
+		raise(TaskEffect.updates);
+		Document document = (frame == null) ? null : frame.document();
+		if ((frame == null) || (document == null)) {
+			return;
+		}
+		ProvidedRepository repository = repository();
+		ActionMetaData metaDataAction = repository.getMetaDataAction(customer, document, name);
+		if ((metaDataAction == null) && (repository.getJavaClass(customer, actionKey(document, name)) == null)) {
+			problem(at + AT_NAME, TaskProblem.ACTION, TaskBindings.qualifiedName(document) + " has no action " + name);
+			return;
+		}
+		AgentPolicy policy = policy(document, name, metaDataAction);
+		if (policy == AgentPolicy.never) {
+			problem(at + AT_NAME, TaskProblem.ACTION, name + " has agent policy never: an agent may never run it");
+		}
+		AgentViewWidgets widgets = widgets(document, frame);
+		Action action = (widgets == null) ? null : widgets.customAction(name);
+		if ((widgets != null) && (action == null)) {
+			problem(at + AT_NAME, TaskProblem.ACTION, "The agent view of " + TaskBindings.qualifiedName(document) + " does not offer " + name + ", so an agent cannot run it");
+		}
+		String text = confirmation(action);
+		if (text != null) {
+			confirms.add(text);
+		}
+	}
+
+	/**
+	 * Walks both branches from the same state, and joins them.
+	 */
+	@Override
+	public void visit(@Nonnull TaskIfStatement statement) {
+		String at = at("if");
+		String condition = statement.getCondition();
+		Class<?> type = typeOf(at + "@condition", condition, currentDocument());
+		if ((type != null) && (type != Object.class) && (type != Boolean.class)) {
+			problem(at + "@condition", TaskProblem.TYPE, condition + IS_A + type.getSimpleName() + ", not a boolean");
+		}
+		State entry = state;
+		state = entry.copy();
+		walk(at + ".then", statement.getThen().getStatements());
+		State then = state;
+		state = entry.copy();
+		TaskStatements otherwise = statement.getElse();
+		if (otherwise != null) {
+			walk(at + ".else", otherwise.getStatements());
+		}
+		state = join(at, then, state);
+	}
+
+	/**
+	 * Walks the body once, with the item variable defined, and checks that it ends where it started.
+	 */
+	@Override
+	public void visit(@Nonnull TaskForEachStatement statement) {
+		String at = at("forEach");
+		String input = statement.getInput();
+		String variable = statement.getVariable();
+		String binding = statement.getBinding();
+		Integer max = statement.getMax();
+		int sources = ((input == null) ? 0 : 1) + ((variable == null) ? 0 : 1) + ((binding == null) ? 0 : 1);
+		Class<?> itemType = Object.class;
+		if (sources != 1) {
+			problem(at, TaskProblem.FOR_EACH, "A forEach names exactly one of input, variable and binding, not " + sources);
+		}
+		else if (input != null) {
+			itemType = forEachInput(at, input);
+		}
+		else if (variable != null) {
+			forEachVariable(at, variable);
+		}
+		else {
+			itemType = String.class;
+			forEachBinding(at, Objects.requireNonNull(binding));
+		}
+		if ((max != null) && (max.intValue() < 1)) {
+			problem(at + "@max", TaskProblem.FOR_EACH, "max must be at least 1, not " + max);
+		}
+		State entry = state;
+		state = entry.copy();
+		String item = statement.getVar();
+		if (item != null) {
+			define(at + "@var", item, itemType);
+		}
+		walk(at, statement.getStatements());
+		State body = state;
+		if ((! body.ended) && (! body.where().equals(entry.where()))) {
+			problem(at, TaskProblem.BRANCHES, "The body starts at " + entry.where() + " but ends at " + body.where() + ": it must end where it starts, as it may run any number of times");
+		}
+		state = entry;
+	}
+
+	/**
+	 * Calls another task: its inputs from {@code with}, its outputs into variables; its scan is this task's too.
+	 */
+	@Override
+	public void visit(@Nonnull TaskCallStatement statement) {
+		String at = at("call");
+		Callee callee = callee(at, statement.getTask());
+		callWith(at, statement.getWith(), callee);
+		callResults(at, statement.getResults(), callee);
+		if (callee != null) {
+			callScan(at, callee);
+		}
+	}
+
+	/**
+	 * Checks a call's {@code with}: each input given once, known to the callee and of a type it takes, and every
+	 * required input given.
+	 *
+	 * @param at the statement's path; never {@code null}
+	 * @param with the arguments; never {@code null}
+	 * @param callee the callee, or {@code null} when it did not resolve
+	 */
+	private void callWith(@Nonnull String at, @Nonnull List<TaskCallWith> with, @Nullable Callee callee) {
+		Map<String, Class<?>> calleeInputs = (callee == null) ? Map.of() : TaskTypes.inputTypes(customer, callee.module(), callee.task());
+		Set<String> given = new HashSet<>();
+		int i = 0;
+		for (TaskCallWith argument : with) {
+			String path = at + ".with[" + i++ + ']';
+			String input = argument.getInput();
+			String expression = argument.getExpression();
+			Class<?> type = typeOf(path + AT_EXPRESSION, expression, currentDocument());
+			if (! given.add(input)) {
+				problem(path + AT_INPUT, TaskProblem.DUPLICATE, input + " is given twice");
+			}
+			if (callee != null) {
+				argument(path, callee.key(), calleeInputs.get(input), input, expression, type);
+			}
+		}
+		if (callee != null) {
+			for (String required : TaskTypes.requiredInputs(customer, callee.module(), callee.task())) {
+				if (! given.contains(required)) {
+					problem(at, TaskProblem.CALL, callee.key() + " needs its input " + required + ", which the call does not give");
+				}
+			}
+		}
+	}
+
+	/**
+	 * Checks one argument of a call against the callee's input.
+	 *
+	 * @param path the argument's path; never {@code null}
+	 * @param key the callee's key; never {@code null}
+	 * @param expected the type of the callee's input, or {@code null} if it has no input of that name
+	 * @param input the input's name; never {@code null}
+	 * @param expression the argument's expression; never {@code null}
+	 * @param type the expression's type, or {@code null} when it is not known
+	 */
+	private void argument(@Nonnull String path,
+							@Nonnull String key,
+							@Nullable Class<?> expected,
+							@Nonnull String input,
+							@Nonnull String expression,
+							@Nullable Class<?> type) {
+		if (expected == null) {
+			problem(path + AT_INPUT, TaskProblem.CALL, key + " has no input " + input);
+		}
+		else if ((type != null) && (! TaskTypes.compatible(expected, type))) {
+			problem(path + AT_EXPRESSION, TaskProblem.TYPE, expression + IS_A + type.getSimpleName() + ", which input " + input + " (" + expected.getSimpleName() + ") cannot take");
+		}
+	}
+
+	/**
+	 * Checks a call's {@code results}: each output known to the callee; each variable defined with the output's type.
+	 *
+	 * @param at the statement's path; never {@code null}
+	 * @param results the results; never {@code null}
+	 * @param callee the callee, or {@code null} when it did not resolve
+	 */
+	private void callResults(@Nonnull String at, @Nonnull List<TaskCallResult> results, @Nullable Callee callee) {
+		Map<String, Class<?>> calleeOutputs = (callee == null) ? Map.of() : TaskTypes.outputTypes(customer, callee.module(), callee.task());
+		int i = 0;
+		for (TaskCallResult result : results) {
+			String path = at + ".results[" + i++ + ']';
+			String output = result.getOutput();
+			String variable = result.getVariable();
+			Class<?> type = Object.class;
+			if (callee != null) {
+				Class<?> declared = calleeOutputs.get(output);
+				if (declared == null) {
+					problem(path + "@output", TaskProblem.CALL, callee.key() + " has no output " + output);
+				}
+				else {
+					type = declared;
+				}
+			}
+			assigned.add(variable);
+			define(path + AT_VARIABLE, variable, type);
+		}
+	}
+
+	/**
+	 * Ends the run with a message: the path ends here.
+	 */
+	@Override
+	public void visit(@Nonnull TaskFailStatement statement) {
+		String at = at("fail");
+		typeOf(at + "@message", statement.getMessage(), currentDocument());
+		state.ended = true;
+	}
+
+	// ======== the walk's parts ========
+
+	/**
+	 * A callee resolved for the customer.
+	 *
+	 * @param key the callee's key, {@code <module>.<Name>}; never {@code null}
+	 * @param module the callee's module; never {@code null}
+	 * @param task the callee; never {@code null}
+	 */
+	private record Callee(@Nonnull String key, @Nonnull Module module, @Nonnull TaskMetaData task) {
+		// a value
+	}
+
+	/**
+	 * The repository the validation reads; always set by the time metadata is validated.
+	 *
+	 * @return the repository; never {@code null}
+	 * @throws NullPointerException if no repository is set
+	 */
+	private static @Nonnull ProvidedRepository repository() {
+		return Objects.requireNonNull(ProvidedRepositoryFactory.get(), "No repository is set");
+	}
+
+	/**
+	 * Resolves a {@code call}'s callee for the customer: a name in this task's module, or {@code <module>.<Name>}.
+	 *
+	 * @param at the statement's path; never {@code null}
+	 * @param name the {@code task} attribute; never {@code null}
+	 * @return the callee, or {@code null} (reported) if it does not resolve
+	 */
+	private @Nullable Callee callee(@Nonnull String at, @Nonnull String name) {
+		int dot = name.indexOf('.');
+		String moduleName = (dot < 0) ? module.getName() : name.substring(0, dot);
+		String taskName = name.substring(dot + 1);
+		Module calleeModule = module(at + AT_TASK, moduleName);
+		if (calleeModule == null) {
+			return null;
+		}
+		String key = moduleName + '.' + taskName;
+		try {
+			TaskMetaData task = repository().getTask(customer, calleeModule, taskName);
+			if (task == null) {
+				problem(at + AT_TASK, TaskProblem.CALL, "There is no task " + key + " for customer " + customer.getName());
+				return null;
+			}
+			return new Callee(key, calleeModule, task);
+		}
+		catch (MetaDataException e) {
+			problem(at + AT_TASK, TaskProblem.CALL, key + " cannot be read: " + message(e));
+			return null;
+		}
+	}
+
+	/**
+	 * Adds a callee's scan to this task's, walking it with this chain; a cycle or a chain past the limit is not walked,
+	 * and is reported at this statement (by the outermost walk only).
+	 *
+	 * @param at the statement's path; never {@code null}
+	 * @param callee the callee; never {@code null}
+	 */
+	private void callScan(@Nonnull String at, @Nonnull Callee callee) {
+		String key = callee.key();
+		List<String> calleeChain = new ArrayList<>(chain);
+		calleeChain.add(key);
+		List<List<String>> calleeCycles = new ArrayList<>();
+		List<List<String>> calleeTooDeep = new ArrayList<>();
+		if (chain.contains(key)) {
+			calleeCycles.add(calleeChain);
+		}
+		else if (calleeChain.size() > TaskValidator.MAX_CALL_DEPTH + 1) {
+			calleeTooDeep.add(calleeChain);
+		}
+		else {
+			TaskMetaData task = callee.task();
+			TaskStatements steps = task.getSteps();
+			if (steps == null) {
+				raise(task.getEffect());
+				scanned = false;
+			}
+			else {
+				TaskWalker walker = new TaskWalker(customer, callee.module(), TaskStore.file, javaActions, calleeChain);
+				walker.walk(TaskTypes.inputTypes(customer, callee.module(), task), steps, task.getOnFailure());
+				TaskScan calleeScan = walker.scan();
+				raise(calleeScan.effect());
+				confirms.addAll(calleeScan.confirms());
+				holds.addAll(calleeScan.holds());
+				scanned = scanned && calleeScan.scanned();
+				calleeCycles.addAll(walker.cycles);
+				calleeTooDeep.addAll(walker.tooDeep);
+			}
+		}
+		cycles.addAll(calleeCycles);
+		tooDeep.addAll(calleeTooDeep);
+		if (chain.size() == 1) {
+			for (List<String> cycle : calleeCycles) {
+				problem(at + AT_TASK, TaskProblem.CALL_CYCLE, "The call comes back to a task already running: " + String.join(" -> ", cycle));
+			}
+			for (List<String> deep : calleeTooDeep) {
+				problem(at + AT_TASK, TaskProblem.CALL_DEPTH, "The calls nest deeper than " + TaskValidator.MAX_CALL_DEPTH + ": " + String.join(" -> ", deep));
+			}
+		}
+	}
+
+	/**
+	 * Checks a lookup {@code find}: the binding is an association of the current document.
+	 *
+	 * @param at the statement's path; never {@code null}
+	 * @param binding the lookup's binding; never {@code null}
+	 * @param search the search expression; never {@code null}
+	 */
+	private void findByLookup(@Nonnull String at, @Nonnull String binding, @Nonnull String search) {
+		Frame frame = current(at);
+		Document document = (frame == null) ? null : frame.document();
+		expectType(at + "@search", search, document, String.class);
+		if (document != null) {
+			try {
+				TaskBindings.Target target = TaskBindings.resolve(customer, document, binding, false);
+				AttributeType type = target.type();
+				if ((type != AttributeType.association) && (type != AttributeType.inverseOne)) {
+					problem(at + AT_BINDING, TaskProblem.FIND, binding + " of " + TaskBindings.qualifiedName(document) + " is not an association to look a record up for");
+				}
+			}
+			catch (MetaDataException e) {
+				problem(at + AT_BINDING, TaskProblem.BINDING, message(e));
+			}
+		}
+	}
+
+	/**
+	 * Checks a list {@code find}: the document or query exists, and each {@code where} names a column of it.
+	 *
+	 * @param at the statement's path; never {@code null}
+	 * @param moduleName the module, or {@code null} for the task's
+	 * @param documentName the document, or {@code null} for a query
+	 * @param queryName the query, or {@code null} for a document
+	 * @param where the filter; never {@code null}
+	 */
+	private void findInList(@Nonnull String at,
+								@Nullable String moduleName,
+								@Nullable String documentName,
+								@Nullable String queryName,
+								@Nonnull List<TaskWhere> where) {
+		Document document = (documentName == null) ? null : document(at, moduleName, documentName);
+		MetaDataQueryDefinition query = (documentName == null) ? listQuery(at, moduleName, Objects.requireNonNull(queryName)) : null;
+		int i = 0;
+		for (TaskWhere filter : where) {
+			filter(at + ".where[" + i++ + ']', filter, document, query);
+		}
+	}
+
+	/**
+	 * Returns the query a list {@code find} names.
+	 *
+	 * @param at the statement's path; never {@code null}
+	 * @param moduleName the module, or {@code null} for the task's
+	 * @param queryName the query; never {@code null}
+	 * @return the query, or {@code null} (reported) if the module or the query does not exist
+	 */
+	private @Nullable MetaDataQueryDefinition listQuery(@Nonnull String at, @Nullable String moduleName, @Nonnull String queryName) {
+		Module queryModule = (moduleName == null) ? module : module(at + "@module", moduleName);
+		if (queryModule == null) {
+			return null;
+		}
+		MetaDataQueryDefinition result = queryModule.getMetaDataQuery(queryName);
+		if (result == null) {
+			problem(at + "@query", TaskProblem.FIND, "Module " + queryModule.getName() + " has no query " + queryName);
+		}
+		return result;
+	}
+
+	/**
+	 * Checks one {@code where} of a list {@code find}: its operator's expression, and its column.
+	 *
+	 * @param path the filter's path; never {@code null}
+	 * @param filter the filter; never {@code null}
+	 * @param document the listed document, or {@code null} for a query or one that did not resolve
+	 * @param query the listed query, or {@code null} for a document or one that did not resolve
+	 */
+	private void filter(@Nonnull String path,
+						@Nonnull TaskWhere filter,
+						@Nullable Document document,
+						@Nullable MetaDataQueryDefinition query) {
+		String column = filter.getColumn();
+		TaskWhereOperator op = filter.getOp();
+		String expression = filter.getExpression();
+		boolean unary = (op == TaskWhereOperator.NULL) || (op == TaskWhereOperator.NOT_NULL);
+		if (unary && (expression != null)) {
+			problem(path + AT_EXPRESSION, TaskProblem.FIND, op.code() + " takes no expression");
+		}
+		else if ((! unary) && (expression == null)) {
+			problem(path + AT_EXPRESSION, TaskProblem.FIND, op.code() + " needs an expression");
+		}
+		if (expression != null) {
+			typeOf(path + AT_EXPRESSION, expression, currentDocument());
+		}
+		if (document != null) {
+			try {
+				TaskBindings.resolve(customer, document, column, false);
+			}
+			catch (MetaDataException e) {
+				problem(path + "@column", TaskProblem.BINDING, message(e));
+			}
+		}
+		else if ((query != null) && (! hasColumn(query, column))) {
+			problem(path + "@column", TaskProblem.FIND, "Query " + query.getName() + " has no column " + column);
+		}
+	}
+
+	/**
+	 * Checks a {@code forEach} over an input: it is a collection input of the task.
+	 *
+	 * @param at the statement's path; never {@code null}
+	 * @param input the input's name; never {@code null}
+	 * @return the type of an item; never {@code null}
+	 */
+	private @Nonnull Class<?> forEachInput(@Nonnull String at, @Nonnull String input) {
+		Class<?> type = state.variables.get(input);
+		if (type == null) {
+			problem(at + AT_INPUT, TaskProblem.INPUT, "There is no input " + input);
+		}
+		else if (type != List.class) {
+			problem(at + AT_INPUT, TaskProblem.FOR_EACH, input + " is not a collection input");
+		}
+		return Map.class;
+	}
+
+	/**
+	 * Checks a {@code forEach} over a variable: it is defined here, and may hold a list.
+	 *
+	 * @param at the statement's path; never {@code null}
+	 * @param variable the variable's name; never {@code null}
+	 */
+	private void forEachVariable(@Nonnull String at, @Nonnull String variable) {
+		Class<?> type = state.variables.get(variable);
+		if (type == null) {
+			problem(at + AT_VARIABLE, TaskProblem.VARIABLE, "There is no variable " + variable + " here");
+		}
+		else if ((type != Object.class) && (! List.class.isAssignableFrom(type))) {
+			problem(at + AT_VARIABLE, TaskProblem.FOR_EACH, variable + IS_A + type.getSimpleName() + ", not a list");
+		}
+	}
+
+	/**
+	 * Checks a {@code forEach} over a grid: the binding is a collection, or a list grid, of the current document.
+	 *
+	 * @param at the statement's path; never {@code null}
+	 * @param binding the grid's binding, or a list grid's query or model name; never {@code null}
+	 */
+	private void forEachBinding(@Nonnull String at, @Nonnull String binding) {
+		Frame frame = current(at);
+		Document document = (frame == null) ? null : frame.document();
+		if ((frame != null) && (document != null)) {
+			try {
+				TaskBindings.Target target = TaskBindings.resolve(customer, document, binding, false);
+				if (! isCollection(target.type())) {
+					problem(at + AT_BINDING, TaskProblem.FOR_EACH, binding + " of " + TaskBindings.qualifiedName(document) + " is not a collection");
+				}
+			}
+			catch (MetaDataException e) {
+				listGridDocument(at + AT_BINDING, document, frame, binding, e);
+			}
+		}
+	}
+
+	/**
+	 * Checks a {@code remove} or {@code select}: the binding is a collection, or a list grid, of the current document,
+	 * and the row is typed as a bizId.
+	 *
+	 * @param at the statement's path; never {@code null}
+	 * @param binding the grid's binding, or a list grid's query or model name; never {@code null}
+	 * @param row the row expression, or {@code null}
+	 */
+	private void grid(@Nonnull String at, @Nonnull String binding, @Nullable String row) {
+		Frame frame = current(at);
+		Document document = (frame == null) ? null : frame.document();
+		if (row != null) {
+			refuseLiteralBizId(at + "@row", row);
+			expectType(at + "@row", row, document, String.class);
+		}
+		if ((frame == null) || (document == null)) {
+			return;
+		}
+		handlers(at, document, frame, binding);
+		try {
+			TaskBindings.Target target = TaskBindings.resolve(customer, document, binding, false);
+			if (! isCollection(target.type())) {
+				problem(at + AT_BINDING, TaskProblem.BINDING, binding + " of " + TaskBindings.qualifiedName(document) + " is not a grid's collection");
+			}
+		}
+		catch (MetaDataException e) {
+			listGridDocument(at + AT_BINDING, document, frame, binding, e);
+		}
+	}
+
+	/**
+	 * Moves the walk as an {@code add} does.
+	 *
+	 * @param at the statement's path; never {@code null}
+	 * @param document the current document; never {@code null}
+	 * @param frame the current frame; never {@code null}
+	 * @param binding the data grid's or lookup's binding, or a list grid's query or model name; never {@code null}
+	 */
+	private void add(@Nonnull String at, @Nonnull Document document, @Nonnull Frame frame, @Nonnull String binding) {
+		try {
+			TaskBindings.Target target = TaskBindings.resolve(customer, document, binding, false);
+			AttributeType type = target.type();
+			if (isCollection(type)) {
+				AgentViewWidgets widgets = widgets(document, frame);
+				if ((widgets == null) || (! widgets.isInlineGrid(binding))) {
+					push(new Frame(TaskBindings.related(customer, target), false));
+				}
+			}
+			else if (isRelation(type)) {
+				push(new Frame(TaskBindings.related(customer, target), false));
+			}
+			else {
+				problem(at + AT_BINDING, TaskProblem.BINDING, binding + " of " + TaskBindings.qualifiedName(document) + " is not a grid's collection or a lookup's association to add to");
+				push(new Frame(null, false));
+			}
+		}
+		catch (MetaDataException e) {
+			Document listed = listGridDocument(at + AT_BINDING, document, frame, binding, e);
+			if (listed != null) {
+				open(listed, false);
+			}
+			else {
+				push(new Frame(null, false));
+			}
+		}
+	}
+
+	/**
+	 * Resolves a binding that is not an attribute as a list grid of the frame's view: its query's document.
+	 *
+	 * @param at the binding's path; never {@code null}
+	 * @param document the current document; never {@code null}
+	 * @param frame the current frame; never {@code null}
+	 * @param binding the binding; never {@code null}
+	 * @param notAnAttribute why the binding is not an attribute, reported if it is not a list grid either; never
+	 * 			{@code null}
+	 * @return the list grid's document, or {@code null} (reported) if the view has no such list grid, or the list grid
+	 * 			lists a model, whose document only its class knows
+	 */
+	private @Nullable Document listGridDocument(@Nonnull String at,
+													@Nonnull Document document,
+													@Nonnull Frame frame,
+													@Nonnull String binding,
+													@Nonnull MetaDataException notAnAttribute) {
+		AgentViewWidgets widgets = widgets(document, frame);
+		ListGrid grid = (widgets == null) ? null : widgets.listGrid(binding);
+		if (grid == null) {
+			problem(at, TaskProblem.BINDING, message(notAnAttribute));
+			return null;
+		}
+		String queryName = grid.getQueryName();
+		if (queryName == null) {
+			problem(at, TaskProblem.BINDING, "List grid " + binding + " lists a model, whose document a task cannot know before it runs: list a query instead");
+			return null;
+		}
+		// the view's own validation, which runs first, checks that its list grid's query exists
+		MetaDataQueryDefinition query = Objects.requireNonNull(TaskBindings.moduleOf(customer, document).getMetaDataQuery(queryName));
+		return document(at, query.getDocumentModule(customer).getName(), query.getDocumentName());
+	}
+
+	/**
+	 * Resolves a grid's binding on a document to its element document.
+	 *
+	 * @param at the grid's path; never {@code null}
+	 * @param document the current document; never {@code null}
+	 * @param grid the grid's binding; never {@code null}
+	 * @return the element document, or {@code null} (reported) if the binding is not a collection
+	 */
+	private @Nullable Document element(@Nonnull String at, @Nonnull Document document, @Nonnull String grid) {
+		try {
+			TaskBindings.Target target = TaskBindings.resolve(customer, document, grid, false);
+			if (isCollection(target.type())) {
+				return TaskBindings.related(customer, target);
+			}
+			problem(at, TaskProblem.BINDING, grid + " of " + TaskBindings.qualifiedName(document) + " is not a grid's collection");
+		}
+		catch (MetaDataException e) {
+			problem(at, TaskProblem.BINDING, message(e));
+		}
+		return null;
+	}
+
+	/**
+	 * Resolves a {@code set}'s binding, which must be a field a value can be set on.
+	 *
+	 * @param at the binding's path; never {@code null}
+	 * @param document the document the binding is on; never {@code null}
+	 * @param binding the binding; never {@code null}
+	 * @return the attribute's type, or {@code null} (reported) if the binding is not a settable field
+	 */
+	private @Nullable AttributeType settable(@Nonnull String at, @Nonnull Document document, @Nonnull String binding) {
+		try {
+			TaskBindings.Target target = TaskBindings.resolve(customer, document, binding, false);
+			AttributeType type = target.type();
+			if (type == null) {
+				problem(at, TaskProblem.BINDING, binding + " is an implicit attribute, which cannot be set");
+			}
+			else if (isCollection(type) || (type == AttributeType.inverseOne)) {
+				problem(at, TaskProblem.BINDING, binding + IS_A + type + ", which cannot be set: add or remove its rows");
+			}
+			else {
+				return type;
+			}
+		}
+		catch (MetaDataException e) {
+			problem(at, TaskProblem.BINDING, message(e));
+		}
+		return null;
+	}
+
+	/**
+	 * Notes the holds of the server actions a widget's handlers run, and their effect; a handler's action whose policy
+	 * is {@code never} is a problem, as the engine refuses the statement that would run it.
+	 *
+	 * @param at the statement's path; never {@code null}
+	 * @param document the current document; never {@code null}
+	 * @param frame the current frame; never {@code null}
+	 * @param binding the widget's binding; never {@code null}
+	 */
+	private void handlers(@Nonnull String at, @Nonnull Document document, @Nonnull Frame frame, @Nonnull String binding) {
+		AgentViewWidgets widgets = widgets(document, frame);
+		if (widgets != null) {
+			for (String className : widgets.serverActions(binding)) {
+				if (policy(document, className, repository().getMetaDataAction(customer, document, className)) == AgentPolicy.never) {
+					problem(at, TaskProblem.ACTION, binding + "'s handler runs " + className + ", whose agent policy is never: an agent may never run it");
+				}
+			}
+		}
+	}
+
+	/**
+	 * Reads an action's agent policy, notes a hold and {@code external} for {@code human}, and answers it. A Java
+	 * action's policy is read only when {@link #javaActions} is set; one that cannot be read is held, never taken as
+	 * {@code allow}.
+	 *
+	 * @param document the action's document; never {@code null}
+	 * @param className the action's class (resource) name; never {@code null}
+	 * @param metaDataAction the metadata action of that name, or {@code null} for a Java action
+	 * @return the policy, or {@code null} when it was not read
+	 */
+	private @Nullable AgentPolicy policy(@Nonnull Document document, @Nonnull String className, @Nullable ActionMetaData metaDataAction) {
+		AgentPolicy result = null;
+		if (metaDataAction != null) {
+			AgentPolicy declared = metaDataAction.getAgentPolicy();
+			result = (declared == null) ? AgentPolicy.allow : declared;
+		}
+		else if (javaActions) {
+			try {
+				result = document.getServerSideAction(customer, className, false).getAgentPolicy();
+			}
+			catch (@SuppressWarnings("unused") MetaDataException | ClassCastException e) {
+				result = AgentPolicy.human;
+			}
+		}
+		if (result == AgentPolicy.human) {
+			raise(TaskEffect.external);
+			holds.add(new TaskHold(TaskHold.Kind.action, TaskBindings.qualifiedName(document) + '.' + className));
+		}
+		return result;
+	}
+
+	/**
+	 * Notes the confirmation text of a built-in action of the record's view.
+	 *
+	 * @param top the record's frame; never {@code null}
+	 * @param implicitName the action, {@code Save} or {@code OK}; never {@code null}
+	 */
+	private void confirm(@Nonnull Frame top, @Nonnull String implicitName) {
+		Document document = top.document();
+		if (document != null) {
+			AgentViewWidgets widgets = widgets(document, top);
+			String text = confirmation((widgets == null) ? null : widgets.implicitAction(implicitName));
+			if (text != null) {
+				confirms.add(text);
+			}
+		}
+	}
+
+	/**
+	 * Returns an action's confirmation text, as the engine shows it.
+	 *
+	 * @param action the action, or {@code null}
+	 * @return the text as plain text, or {@code null} for none
+	 */
+	private static @Nullable String confirmation(@Nullable Action action) {
+		String text = (action == null) ? null : action.getLocalisedConfirmationText();
+		return (text == null) ? null : OWASP.messageText(text);
+	}
+
+	/**
+	 * Returns the widgets of the agent UX/UI view the engine shows a frame in: the create view of a record not yet
+	 * saved, else the edit view.
+	 *
+	 * @param document the frame's document; never {@code null}
+	 * @param frame the frame; never {@code null}
+	 * @return the widgets, or {@code null} if the document has no view
+	 */
+	private @Nullable AgentViewWidgets widgets(@Nonnull Document document, @Nonnull Frame frame) {
+		String viewName = frame.persisted() ? ViewType.edit.toString() : ViewType.create.toString();
+		String key = TaskBindings.qualifiedName(document) + '/' + viewName;
+		if (views.containsKey(key)) {
+			return views.get(key);
+		}
+		AgentViewWidgets result = null;
+		try {
+			View view = document.getView(UxUi.AGENT_NAME, customer, viewName);
+			result = AgentViewWidgets.of(customer, document, view, UxUi.AGENT_NAME);
+		}
+		catch (@SuppressWarnings("unused") MetaDataException e) {
+			// no view: no widget, handler or confirmation to scan
+		}
+		views.put(key, result);
+		return result;
+	}
+
+	/**
+	 * Notes the effect of a save of a record: {@code creates} for a new one, else {@code updates}.
+	 *
+	 * @param top the record's frame; never {@code null}
+	 */
+	private void commit(@Nonnull Frame top) {
+		raise(top.persisted() ? TaskEffect.updates : TaskEffect.creates);
+	}
+
+	/**
+	 * Raises the derived effect.
+	 *
+	 * @param to the effect a statement has; never {@code null}
+	 */
+	private void raise(@Nonnull TaskEffect to) {
+		if (to.compareTo(effect) > 0) {
+			effect = to;
+		}
+	}
+
+	/**
+	 * Joins the states of an {@code if}'s branches: a branch that ended in {@code fail} gives way to the other; where
+	 * both go on to different documents, reports it and goes on from the first.
+	 *
+	 * @param at the statement's path; never {@code null}
+	 * @param then the state after the then branch; never {@code null}
+	 * @param otherwise the state after the else branch (the entry state without one); never {@code null}
+	 * @return the state after the statement; never {@code null}
+	 */
+	private @Nonnull State join(@Nonnull String at, @Nonnull State then, @Nonnull State otherwise) {
+		if (then.ended) {
+			return otherwise;
+		}
+		if (otherwise.ended) {
+			return then;
+		}
+		State result = then.copy();
+		// a variable is defined after the if only when both branches define it
+		result.variables.keySet().retainAll(otherwise.variables.keySet());
+		for (Map.Entry<String, Class<?>> variable : result.variables.entrySet()) {
+			if (variable.getValue() != otherwise.variables.get(variable.getKey())) {
+				variable.setValue(Object.class);
+			}
+		}
+		String thenWhere = then.where();
+		String otherwiseWhere = otherwise.where();
+		if (! thenWhere.equals(otherwiseWhere)) {
+			problem(at, TaskProblem.BRANCHES, "The branches end at different documents, " + thenWhere + " and " + otherwiseWhere + ": the statements after them could not know which they are on");
+			return result;
+		}
+		// the branches have the same conversations and frames: a record is saved after the if only when both saved it
+		for (int c = 0; c < result.conversations.size(); c++) {
+			List<Frame> conversation = result.conversations.get(c);
+			List<Frame> other = otherwise.conversations.get(c);
+			for (int f = 0; f < conversation.size(); f++) {
+				Frame frame = conversation.get(f);
+				conversation.set(f, new Frame(frame.document(), frame.persisted() && other.get(f).persisted()));
+			}
+		}
+		return result;
+	}
+
+	/**
+	 * Opens a conversation on a record.
+	 *
+	 * @param document the record's document, or {@code null} when it did not resolve
+	 * @param persisted whether the record is saved already
+	 */
+	private void open(@Nullable Document document, boolean persisted) {
+		List<Frame> conversation = new ArrayList<>(4);
+		conversation.add(new Frame(document, persisted));
+		state.conversations.add(conversation);
+		state.unknown = false;
+	}
+
+	/**
+	 * Zooms the current conversation into a frame.
+	 *
+	 * @param frame the frame; never {@code null}
+	 */
+	private void push(@Nonnull Frame frame) {
+		state.conversations.get(state.conversations.size() - 1).add(frame);
+	}
+
+	/**
+	 * Zooms into a frame whose document cannot be known, when the current frame's is not.
+	 *
+	 * @param frame the current frame, or {@code null} for none (reported, so nothing is pushed)
+	 */
+	private void pushUnknown(@Nullable Frame frame) {
+		if ((frame != null) && (! state.conversations.isEmpty())) {
+			push(new Frame(null, true));
+		}
+	}
+
+	/**
+	 * Ends the current conversation, if any.
+	 */
+	private void close() {
+		if (! state.conversations.isEmpty()) {
+			state.conversations.remove(state.conversations.size() - 1);
+		}
+	}
+
+	/**
+	 * Returns the current conversation, reporting a statement that needs one where there is none.
+	 *
+	 * @param at the statement's path; never {@code null}
+	 * @return the conversation, or {@code null} (reported) if none is open
+	 */
+	private @Nullable List<Frame> conversation(@Nonnull String at) {
+		if (state.conversations.isEmpty()) {
+			problem(at, TaskProblem.NO_RECORD, "No record is open here: new or open one first");
+			return null;
+		}
+		return state.conversations.get(state.conversations.size() - 1);
+	}
+
+	/**
+	 * Returns the current frame, reporting a statement that needs one where there is none.
+	 *
+	 * @param at the statement's path; never {@code null}
+	 * @return the frame, or {@code null} if none is open (reported unless the place is unknown)
+	 */
+	private @Nullable Frame current(@Nonnull String at) {
+		if (state.conversations.isEmpty()) {
+			if (! state.unknown) {
+				problem(at, TaskProblem.NO_RECORD, "No record is open here: new or open one first");
+			}
+			return null;
+		}
+		List<Frame> conversation = state.conversations.get(state.conversations.size() - 1);
+		return conversation.get(conversation.size() - 1);
+	}
+
+	/**
+	 * Returns the current document.
+	 *
+	 * @return the document, or {@code null} when no record is open or its document is not known
+	 */
+	private @Nullable Document currentDocument() {
+		if (state.conversations.isEmpty()) {
+			return null;
+		}
+		List<Frame> conversation = state.conversations.get(state.conversations.size() - 1);
+		return conversation.get(conversation.size() - 1).document();
+	}
+
+	/**
+	 * Returns the record frame for a save, OK or delete, which the engine refuses below the record.
+	 *
+	 * @param at the statement's path; never {@code null}
+	 * @param action the statement's action, for the message; never {@code null}
+	 * @return the record's frame, or {@code null} (reported unless the place is unknown) if there is none or the steps
+	 * 			are zoomed in
+	 */
+	private @Nullable Frame recordFrame(@Nonnull String at, @Nonnull String action) {
+		Frame frame = current(at);
+		if (frame == null) {
+			return null;
+		}
+		List<Frame> conversation = state.conversations.get(state.conversations.size() - 1);
+		if (conversation.size() > 1) {
+			problem(at, TaskProblem.ZOOMED_IN, action + " is only at the record, but the steps are zoomed into " + state.where() + ": zoomOut first");
+			return null;
+		}
+		return frame;
+	}
+
+	/**
+	 * Resolves a module the customer has.
+	 *
+	 * @param at the path to report at; never {@code null}
+	 * @param moduleName the module's name; never {@code null}
+	 * @return the module, or {@code null} (reported) if the customer does not have it
+	 */
+	private @Nullable Module module(@Nonnull String at, @Nonnull String moduleName) {
+		for (Module candidate : customer.getModules()) {
+			if (moduleName.equals(candidate.getName())) {
+				return candidate;
+			}
+		}
+		problem(at, TaskProblem.MODULE, "Customer " + customer.getName() + " has no module " + moduleName);
+		return null;
+	}
+
+	/**
+	 * Resolves a statement's document in its module.
+	 *
+	 * @param at the statement's path; never {@code null}
+	 * @param moduleName the {@code module} attribute, or {@code null} for the task's module
+	 * @param documentName the {@code document} attribute; never {@code null}
+	 * @return the document, or {@code null} (reported) if it does not resolve
+	 */
+	private @Nullable Document document(@Nonnull String at, @Nullable String moduleName, @Nonnull String documentName) {
+		Module documentModule = (moduleName == null) ? module : module(at + "@module", moduleName);
+		if (documentModule == null) {
+			return null;
+		}
+		if (! documentModule.getDocumentRefs().containsKey(documentName)) {
+			problem(at + "@document", TaskProblem.DOCUMENT, "Module " + documentModule.getName() + " has no document " + documentName);
+			return null;
+		}
+		// a document the module refers to loads: the module's own validation, which runs first, checks it
+		return documentModule.getDocument(customer, documentName);
+	}
+
+	/**
+	 * Defines a variable from here on.
+	 *
+	 * @param at the attribute's path; never {@code null}
+	 * @param name the variable's name; never {@code null}
+	 * @param type its type; never {@code null}
+	 */
+	private void define(@Nonnull String at, @Nonnull String name, @Nonnull Class<?> type) {
+		if (RESERVED_NAMES.contains(name)) {
+			problem(at, TaskProblem.RESERVED, name + " is reserved for expressions");
+		}
+		state.variables.put(name, type);
+	}
+
+	/**
+	 * Types an expression and checks it is of a type.
+	 *
+	 * @param at the attribute's path; never {@code null}
+	 * @param expression the expression; never {@code null}
+	 * @param document the current document, or {@code null}
+	 * @param expected the type the statement needs; never {@code null}
+	 */
+	private void expectType(@Nonnull String at, @Nonnull String expression, @Nullable Document document, @Nonnull Class<?> expected) {
+		Class<?> type = typeOf(at, expression, document);
+		if ((type != null) && (! TaskTypes.compatible(expected, type))) {
+			problem(at, TaskProblem.TYPE, expression + IS_A + type.getSimpleName() + ", not a " + expected.getSimpleName());
+		}
+	}
+
+	/**
+	 * Types an expression in the task mode, with the variables defined here and {@code bean} as the current document's
+	 * fields; a stored task's UUID-shaped literal is reported too (P18).
+	 *
+	 * @param at the attribute's path; never {@code null}
+	 * @param expression the expression; never {@code null}
+	 * @param document the current document, or {@code null}
+	 * @return the type, or {@code null} (reported) if the expression is refused or cannot be typed
+	 */
+	private @Nullable Class<?> typeOf(@Nonnull String at, @Nonnull String expression, @Nullable Document document) {
+		if (isStored() && UUID.matcher(expression).find()) {
+			problem(at, TaskProblem.STORED_BIZ_ID, "A stored task may not hold a bizId, or anything shaped like one");
+		}
+		try {
+			return TaskExpressionEvaluator.typeOf(expression, state.variables, customer, document);
+		}
+		catch (RefusedExpressionException e) {
+			problem(at, TaskProblem.EXPRESSION_REFUSED, expression + " is refused: " + message(e));
+		}
+		catch (DomainException e) {
+			problem(at, TaskProblem.EXPRESSION, expression + " cannot be typed: " + message(e));
+		}
+		return null;
+	}
+
+	/**
+	 * Reports a stored task's literal bizId (P18).
+	 *
+	 * @param at the attribute's path; never {@code null}
+	 * @param expression the expression naming a record; never {@code null}
+	 */
+	private void refuseLiteralBizId(@Nonnull String at, @Nonnull String expression) {
+		if (isStored() && (expression.indexOf('{') < 0)) {
+			problem(at, TaskProblem.STORED_BIZ_ID, "A stored task may not name a record by a literal bizId");
+		}
+	}
+
+	/**
+	 * Reports a stored task's {@code confirmed="true"} (P18).
+	 *
+	 * @param at the statement's path; never {@code null}
+	 * @param confirmed the {@code confirmed} attribute, or {@code null}
+	 */
+	private void refuseConfirmed(@Nonnull String at, @Nullable Boolean confirmed) {
+		if (isStored() && Boolean.TRUE.equals(confirmed)) {
+			problem(at + "@confirmed", TaskProblem.STORED_CONFIRMED, "A stored task may not confirm a view's confirmation text itself: give the task confirm=\"human\" instead");
+		}
+	}
+
+	/**
+	 * Returns whether the task is kept in the database, where P18's rules apply.
+	 *
+	 * @return {@code true} for a saved task or an administrator's override
+	 */
+	private boolean isStored() {
+		return store != TaskStore.file;
+	}
+
+	/**
+	 * Returns the path of the statement being visited.
+	 *
+	 * @param element the statement's element name; never {@code null}
+	 * @return the path, such as {@code steps[2].set}; never {@code null}
+	 */
+	private @Nonnull String at(@Nonnull String element) {
+		return here + '.' + element;
+	}
+
+	/**
+	 * Reports a problem.
+	 *
+	 * @param path where it is; never {@code null}
+	 * @param code its code; never {@code null}
+	 * @param message what it is; never {@code null}
+	 */
+	private void problem(@Nonnull String path, @Nonnull String code, @Nonnull String message) {
+		problems.add(new TaskProblem(path, code, message));
+	}
+
+	/**
+	 * Returns the repository key of a document's Java action.
+	 *
+	 * @param document the document; never {@code null}
+	 * @param className the action's class name; never {@code null}
+	 * @return {@code modules/<module>/<document>/actions/<class>}; never {@code null}
+	 */
+	private static @Nonnull String actionKey(@Nonnull Document document, @Nonnull String className) {
+		return ProvidedRepository.MODULES_NAMESPACE + document.getOwningModuleName() + '/' + document.getName() + '/' +
+				ProvidedRepository.ACTIONS_NAMESPACE + className;
+	}
+
+	/**
+	 * Returns whether a query has a column of a name, as the {@code query} tool names its columns: by binding, or by
+	 * name when it has none.
+	 *
+	 * @param query the query; never {@code null}
+	 * @param column the column's name; never {@code null}
+	 * @return {@code true} if it has
+	 */
+	private static boolean hasColumn(@Nonnull MetaDataQueryDefinition query, @Nonnull String column) {
+		for (MetaDataQueryColumn candidate : query.getColumns()) {
+			String binding = candidate.getBinding();
+			if (column.equals((binding == null) ? candidate.getName() : binding)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Returns whether an attribute type is a relation, which can be zoomed into.
+	 *
+	 * @param type the type, or {@code null} for an implicit attribute
+	 * @return {@code true} for an association, collection or inverse
+	 */
+	private static boolean isRelation(@Nullable AttributeType type) {
+		return isCollection(type) || (type == AttributeType.association) || (type == AttributeType.inverseOne);
+	}
+
+	/**
+	 * Returns whether an attribute type is a collection, which a grid shows.
+	 *
+	 * @param type the type, or {@code null} for an implicit attribute
+	 * @return {@code true} for a collection or an inverse many
+	 */
+	private static boolean isCollection(@Nullable AttributeType type) {
+		return (type == AttributeType.collection) || (type == AttributeType.inverseMany);
+	}
+
+	/**
+	 * Returns an exception's message, or its class when it has none.
+	 *
+	 * @param e the exception; never {@code null}
+	 * @return the message; never {@code null}
+	 */
+	static @Nonnull String message(@Nonnull Exception e) {
+		String result = e.getMessage();
+		return (result == null) ? e.getClass().getSimpleName() : result;
+	}
+}

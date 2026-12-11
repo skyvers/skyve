@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<task name="UnknownRole" effect="reads"
+		xmlns="http://www.skyve.org/xml/task"
+		xsi:schemaLocation="http://www.skyve.org/xml/task ../../../../../schemas/task.xsd"
+		xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<description>Bad: names a role the module does not have.</description>
+	<roles>
+		<role name="noSuchRole" />
+	</roles>
+	<steps>
+		<new document="AgentGridFixture" />
+		<cancel />
+	</steps>
+</task>

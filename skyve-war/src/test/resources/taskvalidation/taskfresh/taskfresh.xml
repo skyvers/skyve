@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!-- A fixture of TaskValidationTreeH2Test: a customer with a module of its own whose documents are new (no class is generated for them) and a task that uses them, which validates on the first generate -->
+<customer name="taskfresh"
+			xmlns="http://www.skyve.org/xml/customer"
+			xsi:schemaLocation="http://www.skyve.org/xml/customer ../../schemas/customer.xsd"
+			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<uiResources logo="skyve-logo-black.png" />
+	<defaultDateConverter>DD_MMM_YYYY</defaultDateConverter>
+	<defaultTimeConverter>HH24_MI</defaultTimeConverter>
+	<defaultDateTimeConverter>DD_MMM_YYYY_HH24_MI</defaultDateTimeConverter>
+	<defaultTimestampConverter>DD_MMM_YYYY_HH24_MI_SS</defaultTimestampConverter>
+	<modules homeModule="admin">
+		<module name="admin" />
+		<module name="fresh" />
+	</modules>
+</customer>

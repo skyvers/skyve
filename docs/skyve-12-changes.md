@@ -1767,6 +1767,38 @@ Bizlet and its views, at the next metadata reload, and its rows keep the scope t
 missing or unreadable customer's version of a module is refused, but Skyve cannot tell a single document's
 override that has gone from one that you removed on purpose, so it does not refuse it. To remove one, restart Skyve.
 
+### Tasks and behaviour action files are validated by generateDomain
+
+**A broken behaviour action file now fails the build.** `generateDomain` (and the startup check that
+`ValidateMetaDataJob` runs) reads every behaviour action file of every document that a module owns, and each
+customer's, whether or not a view or a privilege names it. Before, only an action file that something named was
+read, and its statements were not checked. Now every file is validated in full: it must be readable against
+`behaviour.xsd`; each `set` binding must resolve on the document (through its references, inherited attributes and
+index forms such as `rows[0].name` included); and each expression (an `if` condition, which must be a boolean, a
+`set` expression, and an `invoke` or `invokeStatic` argument) must validate with the full expression language, as
+document conditions do. An action file that is not used anywhere and has rotted fails the build. Fix it or delete
+it.
+
+**Tasks are validated the same way.** Every task of every module of every customer (`modules/<module>/tasks/`, and
+the customer's overrides and additions), called or not, is validated with its statements: the documents, bindings,
+actions and roles they name, the inputs and outputs, the variables, the expressions and their types, the declared
+`effect` against what the steps can do, `confirm="human"` where the effect is `deletes` or `external`, and `call`
+cycles and depth (at most 5 calls deep). A task's file name must be its name. A Java task's class must implement
+`TaskImplementation`; when it does not compile yet, its source must be in the metadata tree.
+
+**What you see.** Every problem of a customer is listed in one exception, one problem a line, rather than the first
+only:
+
+```
+Customer demo has 2 problem(s) in its tasks and behaviour action files:
+Task kitchensink.Approve steps[1].set@binding [binding] amount: kitchensink.Claim has no attribute amount
+Action kitchensink.Claim.Recalculate statements[0].set@expression [expression] {el:bean.} is not valid: ...
+```
+
+Each line names the file, the path of the statement and attribute in it, the problem's code in brackets, and what is
+wrong. At startup, `ValidateMetaDataJob` now validates every customer before it fails, and names each customer whose
+metadata is not valid.
+
 ### Scopes after a save or a delete
 
 This fixes a data security fault in every earlier version. It affects you if a document extends another with

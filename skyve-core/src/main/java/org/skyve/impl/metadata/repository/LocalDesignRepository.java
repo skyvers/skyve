@@ -1,11 +1,15 @@
 package org.skyve.impl.metadata.repository;
 
+import java.io.File;
 import java.sql.Connection;
+import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map.Entry;
+import java.util.Objects;
 import java.util.Set;
 import java.util.StringTokenizer;
+import java.util.TreeSet;
 
 import org.skyve.domain.Bean;
 import org.skyve.domain.types.formatters.Formatter;
@@ -28,7 +32,12 @@ import org.skyve.impl.metadata.module.query.MetaDataQueryReferenceImpl;
 import org.skyve.impl.metadata.module.query.QueryReferenceImpl;
 import org.skyve.impl.metadata.module.query.SQLReferenceImpl;
 import org.skyve.impl.metadata.repository.customer.CustomerModuleRoleMetaData;
+import org.skyve.impl.metadata.repository.behaviour.ActionMetaData;
 import org.skyve.impl.metadata.repository.customer.CustomerRoleMetaData;
+import org.skyve.impl.metadata.repository.task.TaskMetaData;
+import org.skyve.impl.metadata.repository.task.TaskProblem;
+import org.skyve.impl.metadata.repository.task.TaskStore;
+import org.skyve.impl.metadata.repository.task.TaskValidator;
 import org.skyve.impl.metadata.user.ActionPrivilege;
 import org.skyve.impl.metadata.user.Privilege;
 import org.skyve.impl.metadata.user.RoleImpl;
@@ -90,6 +99,8 @@ import jakarta.annotation.Nullable;
  */
 public class LocalDesignRepository extends FileSystemRepository {
 	private static final String FOR_CUSTOMER = " for customer ";
+	/** The suffix of a behaviour action file. */
+	private static final String ACTION_FILE_SUFFIX = ".xml";
 	private static final String IN_DOCUMENT = " in document ";
 	private static final String IN_INVERSE = " in Inverse ";
 	private static final String IN_MODULE = " in module ";
@@ -305,10 +316,14 @@ public class LocalDesignRepository extends FileSystemRepository {
 	 * Validates customer-level references required for generate-domain.
 	 *
 	 * <p>This includes home module existence, module entry references and layout
-	 * compatibility, and module-qualified role references used by feature flags.
+	 * compatibility, and module-qualified role references used by feature flags; then every task of
+	 * every module of the customer (referenced or not) and every behaviour action file of every
+	 * document the modules own (P6), each through {@link TaskValidator}, with all their problems
+	 * listed in one exception.
 	 *
 	 * @param customer the customer to validate
-	 * @throws MetaDataException when any customer-level reference is invalid
+	 * @throws MetaDataException when any customer-level reference is invalid, or naming every
+	 * 			problem of the customer's tasks and behaviour action files
 	 */
 	@Override
 	@SuppressWarnings("java:S3776") // Complexity OK
@@ -385,6 +400,147 @@ public class LocalDesignRepository extends FileSystemRepository {
 		validateFeatureRoles(customer, customerImpl.getAgentRoles());
 
 		// TODO check the converter type corresponds to the type required.
+
+		validateTasksAndActionFiles(customer);
+	}
+
+	/**
+	 * Validates every task of every module of a customer, referenced or not, and every behaviour
+	 * action file of every document the modules own, loaded whether a view or privilege names it or
+	 * not, collecting all their problems before failing once.
+	 *
+	 * <p>Complexity: O(t + a) validations for t tasks and a action files, each walking its statements
+	 * and reading the views it reaches.
+	 *
+	 * @param customer the customer to validate
+	 * @throws MetaDataException naming every problem found, one per line, if there are any
+	 */
+	private void validateTasksAndActionFiles(@Nonnull Customer customer) {
+		List<String> problems = new ArrayList<>();
+		for (Module module : customer.getModules()) {
+			validateTasks(customer, module, problems);
+			validateActionFiles(customer, module, problems);
+		}
+		if (! problems.isEmpty()) {
+			throw new MetaDataException("Customer " + customer.getName() + " has " + problems.size() +
+											" problem(s) in its tasks and behaviour action files:\n" +
+											String.join("\n", problems));
+		}
+	}
+
+	/**
+	 * Validates every task of a module for a customer, the customer's overrides and additions included.
+	 *
+	 * @param customer the customer
+	 * @param module the module
+	 * @param problems the problems found so far, one line each, added to
+	 */
+	private void validateTasks(@Nonnull Customer customer, @Nonnull Module module, @Nonnull List<String> problems) {
+		String moduleName = module.getName();
+		for (String taskName : getTaskNames(customer, module)) {
+			String prefix = "Task " + moduleName + '.' + taskName + ' ';
+			TaskMetaData task = null;
+			try {
+				// a task the module lists is found, or reading its file throws
+				task = Objects.requireNonNull(getTask(customer, module, taskName));
+			}
+			catch (MetaDataException e) {
+				problems.add(prefix + "task [" + TaskProblem.LOAD + "] cannot be read: " + messageOf(e));
+			}
+			if (task != null) {
+				String name = task.getName();
+				if (! taskName.equals(name)) {
+					problems.add(prefix + "task@name [" + TaskProblem.NAME + "] is " + name + ", not its file's name");
+				}
+				for (TaskProblem problem : TaskValidator.validate(customer, module, task, TaskStore.file)) {
+					problems.add(prefix + line(problem));
+				}
+			}
+		}
+	}
+
+	/**
+	 * Validates every behaviour action file of the documents a module owns for a customer, the
+	 * customer's overrides and additions included.
+	 *
+	 * @param customer the customer
+	 * @param module the module
+	 * @param problems the problems found so far, one line each, added to
+	 */
+	private void validateActionFiles(@Nonnull Customer customer, @Nonnull Module module, @Nonnull List<String> problems) {
+		String moduleName = module.getName();
+		for (Entry<String, DocumentRef> entry : module.getDocumentRefs().entrySet()) {
+			if (moduleName.equals(entry.getValue().getOwningModuleName())) {
+				String documentName = entry.getKey();
+				Document document = module.getDocument(customer, documentName);
+				for (String actionName : actionFileNames(customer, moduleName, documentName)) {
+					String prefix = "Action " + moduleName + '.' + documentName + '.' + actionName + ' ';
+					try {
+						// the action's file is there, so it is found, or reading it throws
+						ActionMetaData action = Objects.requireNonNull(getMetaDataAction(customer, document, actionName));
+						for (TaskProblem problem : TaskValidator.validateAction(customer, document, action)) {
+							problems.add(prefix + line(problem));
+						}
+					}
+					catch (MetaDataException e) {
+						problems.add(prefix + "action [" + TaskProblem.LOAD + "] cannot be read: " + messageOf(e));
+					}
+				}
+			}
+		}
+	}
+
+	/**
+	 * Returns the names of a document's behaviour action files: the module's and the customer's.
+	 *
+	 * @param customer the customer
+	 * @param moduleName the document's module
+	 * @param documentName the document
+	 * @return the action names, sorted
+	 */
+	private @Nonnull Set<String> actionFileNames(@Nonnull Customer customer, @Nonnull String moduleName, @Nonnull String documentName) {
+		Set<String> result = new TreeSet<>();
+		String folder = MODULES_NAMESPACE + moduleName + '/' + documentName + '/' + ACTIONS_NAMESPACE;
+		addActionFileNames(new File(absolutePath + folder), result);
+		addActionFileNames(new File(absolutePath + CUSTOMERS_NAMESPACE + customer.getName() + '/' + folder), result);
+		return result;
+	}
+
+	/**
+	 * Adds the names of the behaviour action files in a folder.
+	 *
+	 * @param folder the folder, which need not exist
+	 * @param names the names, added to
+	 */
+	private static void addActionFileNames(@Nonnull File folder, @Nonnull Set<String> names) {
+		File[] files = folder.listFiles((directory, name) -> name.endsWith(ACTION_FILE_SUFFIX));
+		if (files != null) {
+			for (File file : files) {
+				String name = file.getName();
+				names.add(name.substring(0, name.length() - ACTION_FILE_SUFFIX.length()));
+			}
+		}
+	}
+
+	/**
+	 * Formats a problem as a line of the customer's exception.
+	 *
+	 * @param problem the problem
+	 * @return its path, code and message
+	 */
+	private static @Nonnull String line(@Nonnull TaskProblem problem) {
+		return problem.path() + " [" + problem.code() + "] " + problem.message();
+	}
+
+	/**
+	 * Returns an exception's message, with its cause's, which names what could not be read.
+	 *
+	 * @param e the exception
+	 * @return the message
+	 */
+	private static @Nonnull String messageOf(@Nonnull Exception e) {
+		Throwable cause = e.getCause();
+		return (cause == null) ? String.valueOf(e.getMessage()) : (e.getMessage() + ": " + cause.getMessage());
 	}
 
 	/**

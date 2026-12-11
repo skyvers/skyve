@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!-- A fixture of TaskValidationTreeH2Test: a customer whose kitchen sink overrides hold bad task and behaviour action files, each of which generateDomain's validation must name -->
+<customer name="taskfix"
+			xmlns="http://www.skyve.org/xml/customer"
+			xsi:schemaLocation="http://www.skyve.org/xml/customer ../../schemas/customer.xsd"
+			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<uiResources logo="skyve-logo-black.png" />
+	<defaultDateConverter>DD_MMM_YYYY</defaultDateConverter>
+	<defaultTimeConverter>HH24_MI</defaultTimeConverter>
+	<defaultDateTimeConverter>DD_MMM_YYYY_HH24_MI</defaultDateTimeConverter>
+	<defaultTimestampConverter>DD_MMM_YYYY_HH24_MI_SS</defaultTimestampConverter>
+	<modules homeModule="admin">
+		<module name="admin" />
+		<module name="kitchensink" />
+	</modules>
+</customer>

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<action name="BadBinding"
+		xmlns="http://www.skyve.org/xml/behaviour"
+		xsi:schemaLocation="http://www.skyve.org/xml/behaviour ../../../../../../schemas/behaviour.xsd"
+		xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<documentation>
+		<![CDATA[
+			Bad: no view or privilege names this file, and it sets an attribute the document does not have.
+		]]>
+	</documentation>
+	<set binding="noSuchAttribute" expression="{el:bean.name}" />
+</action>

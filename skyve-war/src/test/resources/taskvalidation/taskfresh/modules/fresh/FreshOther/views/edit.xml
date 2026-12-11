@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!-- The new document's own view: a view that Skyve scaffolds for a document with a relation reads the related document's generated class, so the first generate with validation needs views of its own -->
+<view name="edit" title="FreshOther"
+		xmlns="http://www.skyve.org/xml/view"
+		xsi:schemaLocation="http://www.skyve.org/xml/view ../../../../../../schemas/view.xsd"
+		xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<form>
+		<column />
+		<row>
+			<item>
+				<textField binding="name" />
+			</item>
+		</row>
+	</form>
+	<actions>
+		<defaults />
+	</actions>
+</view>

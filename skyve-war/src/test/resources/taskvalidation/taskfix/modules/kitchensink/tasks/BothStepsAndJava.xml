@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<task name="BothStepsAndJava" effect="reads"
+		xmlns="http://www.skyve.org/xml/task"
+		xsi:schemaLocation="http://www.skyve.org/xml/task ../../../../../schemas/task.xsd"
+		xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<description>Bad: has both steps and a Java implementation.</description>
+	<steps>
+		<new document="AgentGridFixture" />
+		<cancel />
+	</steps>
+	<java className="org.skyve.impl.metadata.repository.task.FixtureTaskImplementation" />
+</task>
