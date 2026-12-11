@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 
 import org.skyve.CORE;
@@ -927,32 +928,166 @@ public abstract class MutableCachedRepository extends ProvidedRepositoryFactory 
 	}
 
 	/**
-	 * Returns the names of a module's tasks, with the customer's additions.
+	 * Returns the names of a module's tasks, with the customer's additions, from the keys of the task files found
+	 * (or tasks put) for the module and for the customer's version of it.
 	 *
-	 * <p>Stub until stream S1's part 2 (the task file path): answers no task.
+	 * <p>Complexity: O(k) in the number of cached keys.
 	 *
 	 * @param customer the customer whose additions to include, or {@code null} for the module's own tasks
 	 * @param module the module
-	 * @return the task names; never {@code null}
+	 * @return the task names, each once, sorted; never {@code null}
 	 */
 	@Override
 	public @Nonnull List<String> getTaskNames(@Nullable Customer customer, @Nonnull Module module) {
-		return List.of();
+		String moduleName = module.getName();
+		String vanillaPrefix = taskKey(null, moduleName, "");
+		String customerPrefix = (customer == null) ? null : taskKey(customer.getName(), moduleName, "");
+		Set<String> result = new TreeSet<>();
+		for (String key : cache.keySet()) {
+			addTaskName(result, key, vanillaPrefix);
+			if (customerPrefix != null) {
+				addTaskName(result, key, customerPrefix);
+			}
+		}
+		return new ArrayList<>(result);
 	}
 
 	/**
-	 * Resolves a module's task, the customer's override first.
+	 * Adds the task name of a key directly below a module's tasks key.
 	 *
-	 * <p>Stub until stream S1's part 2 (the task file path): answers no task.
+	 * @param names	the names to add to
+	 * @param key	a cache key
+	 * @param tasksPrefix	the module's tasks key, ending in {@code tasks/}
+	 */
+	private static void addTaskName(@Nonnull Set<String> names, @Nonnull String key, @Nonnull String tasksPrefix) {
+		int prefixLength = tasksPrefix.length();
+		if ((key.length() > prefixLength) && key.startsWith(tasksPrefix) && (key.indexOf('/', prefixLength) < 0)) {
+			names.add(key.substring(prefixLength));
+		}
+	}
+
+	/**
+	 * Resolves a module's task, the customer's override or addition first, loading and converting it on first use.
+	 *
+	 * <p>In development mode, a task is loaded again when its file is newer than the cached one and the reload-check
+	 * throttle has elapsed.
 	 *
 	 * @param customer the customer whose override or addition to prefer, or {@code null} for the module's own task
 	 * @param module the task's module
 	 * @param taskName the task's name
 	 * @return the task, or {@code null} when there is none of that name
+	 * @throws MetaDataException if the task's file cannot be read, is not valid against {@code task.xsd}, names a
+	 * 			task other than its file, or has no name, effect or description
 	 */
 	@Override
 	public @Nullable TaskMetaData getTask(@Nullable Customer customer, @Nonnull Module module, @Nonnull String taskName) {
-		return null;
+		String moduleName = module.getName();
+		TaskMetaData result = null;
+		if (customer != null) {
+			result = getTaskInternal(customer.getName(), moduleName, taskName);
+		}
+		if (result == null) { // not overridden or added by the customer
+			result = getTaskInternal(null, moduleName, taskName);
+		}
+		return result;
+	}
+
+	@SuppressWarnings("java:S2789") // a null Optional is a key that is not in the cache
+	private @Nullable TaskMetaData getTaskInternal(@Nullable String customerName,
+													@Nonnull String moduleName,
+													@Nonnull String taskName) {
+		String key = taskKey(customerName, moduleName, taskName);
+		Optional<MetaData> result = cache.get(key);
+		if (result == null) { // no such task
+			return null;
+		}
+		if (result.isEmpty()) {
+			result = loadTaskIntoCache(customerName, moduleName, taskName, key, result);
+		}
+		else if (UtilImpl.DEV_MODE) {
+			TaskMetaData task = (TaskMetaData) result.get();
+			long currentTimeMillis = System.currentTimeMillis();
+			if (task.getLastCheckedMillis() < (currentTimeMillis - RELOAD_CHECK_THROTTLE_MILLIS)) {
+				task.setLastCheckedMillis(currentTimeMillis);
+				if (task.getLastModifiedMillis() < taskLastModifiedMillis(customerName, moduleName, taskName)) {
+					result = loadTaskIntoCache(customerName, moduleName, taskName, key, result);
+				}
+			}
+		}
+		return result.isEmpty() ? null : (TaskMetaData) result.get();
+	}
+
+	/**
+	 * Loads a task, converts it and caches it under its key.
+	 *
+	 * @return the cached task, or {@code current} when this repository loads no task
+	 */
+	private @Nonnull Optional<MetaData> loadTaskIntoCache(@Nullable String customerName,
+															@Nonnull String moduleName,
+															@Nonnull String taskName,
+															@Nonnull String key,
+															@Nonnull Optional<MetaData> current) {
+		TaskMetaData task = loadTask(customerName, moduleName, taskName);
+		if (task == null) {
+			return current;
+		}
+		Optional<MetaData> result = Optional.of(convertTask(customerName, moduleName, task));
+		cache.put(key, result);
+		return result;
+	}
+
+	private static @Nonnull TaskMetaData convertTask(@Nullable String customerName,
+														@Nonnull String moduleName,
+														@Nonnull TaskMetaData task) {
+		StringBuilder metaDataName = new StringBuilder(128);
+		metaDataName.append(moduleName).append('.').append(task.getName());
+		if (customerName != null) {
+			metaDataName.append(" (").append(customerName).append(')');
+		}
+		return task.convert(metaDataName.toString());
+	}
+
+	/**
+	 * Returns a task's cache key, {@code [customers/<customer>/]modules/<module>/tasks/<taskName>}.
+	 */
+	private static @Nonnull String taskKey(@Nullable String customerName, @Nonnull String moduleName, @Nonnull String taskName) {
+		StringBuilder result = new StringBuilder(128);
+		if (customerName != null) {
+			result.append(CUSTOMERS_NAMESPACE).append(customerName).append('/');
+		}
+		result.append(MODULES_NAMESPACE).append(moduleName).append('/').append(TASKS_NAMESPACE).append(taskName);
+		return result.toString();
+	}
+
+	/**
+	 * Converts and caches a customer's task, an override of the module's or an addition.
+	 *
+	 * @param customer the customer
+	 * @param module the task's module
+	 * @param task the task
+	 * @return the converted task
+	 */
+	@Override
+	public @Nonnull TaskMetaData putTask(@Nonnull Customer customer, @Nonnull Module module, @Nonnull TaskMetaData task) {
+		return putTask(customer.getName(), module.getName(), task);
+	}
+
+	/**
+	 * Converts and caches a module's task.
+	 *
+	 * @param module the task's module
+	 * @param task the task
+	 * @return the converted task
+	 */
+	@Override
+	public @Nonnull TaskMetaData putTask(@Nonnull Module module, @Nonnull TaskMetaData task) {
+		return putTask(null, module.getName(), task);
+	}
+
+	private @Nonnull TaskMetaData putTask(@Nullable String customerName, @Nonnull String moduleName, @Nonnull TaskMetaData task) {
+		TaskMetaData result = convertTask(customerName, moduleName, task);
+		cache.put(taskKey(customerName, moduleName, result.getName()), Optional.of(result));
+		return result;
 	}
 
 	@SuppressWarnings({"java:S2789", "java:S3776"}) // Complexity OK

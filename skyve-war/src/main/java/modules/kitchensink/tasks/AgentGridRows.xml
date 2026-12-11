@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task xmlns="http://www.skyve.org/xml/task" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.skyve.org/xml/task ../../../schemas/task.xsd"
+	name="AgentGridRows" effect="creates">
+	<documentation>
+		Fixture: the grids of kitchensink.AgentGridFixture. add on the rows grid (which zooms into the new row) and
+		zoomOut, select a row and clear the selection, zoomIn to a row by its bizId, add on the inline lines grid with
+		set on an inline cell (grid and row), forEach over a collection input (an item per iteration, its fields
+		through the item's name), forEach over a grid (its rows by bizId), remove a row, then save.
+	</documentation>
+	<description>Creates an agent grid fixture with a first row, a line for each line given, and every row renamed.</description>
+	<inputs>
+		<input name="gridName" document="AgentGridFixture" attribute="name" required="true"/>
+		<input name="firstAmount" document="AgentGridFixtureRow" attribute="amount"/>
+		<input name="lines" document="AgentGridFixture" attribute="lines" max="10">
+			<input name="name" document="AgentGridFixtureLine" attribute="name"/>
+			<input name="amount" document="AgentGridFixtureLine" attribute="amount"/>
+		</input>
+	</inputs>
+	<steps>
+		<new document="AgentGridFixture"/>
+		<set binding="name" expression="{el:gridName}"/>
+		<add binding="rows" variable="first"/>
+		<set binding="name" expression="First"/>
+		<zoomOut/>
+		<add binding="rows" variable="second"/>
+		<set binding="name" expression="Second"/>
+		<zoomOut/>
+		<select binding="rows" row="{el:first}"/>
+		<zoomIn binding="rows" row="{el:first}"/>
+		<set binding="amount" expression="{el:firstAmount}"/>
+		<zoomOut/>
+		<select binding="rows"/>
+		<forEach input="lines" var="line" max="10">
+			<add binding="lines" variable="added"/>
+			<set grid="lines" row="{el:added}" binding="name" expression="{el:line.name}"/>
+			<set grid="lines" row="{el:added}" binding="amount" expression="{el:line.amount}"/>
+		</forEach>
+		<remove binding="rows" row="{el:second}"/>
+		<forEach binding="rows" var="row">
+			<zoomIn binding="rows" row="{el:row}"/>
+			<set binding="name" expression="{el:gridName}"/>
+			<zoomOut/>
+		</forEach>
+		<save/>
+	</steps>
+</task>

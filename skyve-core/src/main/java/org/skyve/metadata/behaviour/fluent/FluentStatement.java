@@ -1,5 +1,6 @@
 package org.skyve.metadata.behaviour.fluent;
 
+import org.skyve.impl.metadata.behaviour.ForEachStatement;
 import org.skyve.impl.metadata.behaviour.IfStatement;
 import org.skyve.impl.metadata.behaviour.SetStatement;
 import org.skyve.impl.metadata.repository.behaviour.statement.StatementMetaData;
@@ -52,6 +53,9 @@ public abstract class FluentStatement<T extends FluentStatement<T>> {
 		}
 		if (statement instanceof SetStatement setStatement) {
 			return (T) new FluentSetStatement().from(setStatement);
+		}
+		if (statement instanceof ForEachStatement forEach) {
+			return (T) new FluentForEachStatement().from(forEach);
 		}
 		throw new IllegalStateException(statement + " not catered for");
 	}

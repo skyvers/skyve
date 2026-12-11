@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task xmlns="http://www.skyve.org/xml/task" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.skyve.org/xml/task ../../../schemas/task.xsd"
+	name="DeleteAgentFixture" effect="deletes" confirm="human">
+	<documentation>
+		Fixture: open by a bizId input with the module given, then a confirmed delete; a task that deletes needs
+		confirm="human".
+	</documentation>
+	<description>Deletes an agent fixture claim.</description>
+	<inputs>
+		<input name="claim" type="text" required="true" label="Claim" help="The claim's id"/>
+	</inputs>
+	<steps>
+		<open module="kitchensink" document="AgentFixture" bizId="{el:claim}"/>
+		<delete confirmed="true"/>
+	</steps>
+</task>

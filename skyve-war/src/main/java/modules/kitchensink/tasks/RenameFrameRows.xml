@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task xmlns="http://www.skyve.org/xml/task" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.skyve.org/xml/task ../../../schemas/task.xsd"
+	name="RenameFrameRows" effect="creates">
+	<documentation>
+		Fixture: find in a list (document with where clauses) on kitchensink.AgentFixtureCategory, set an association
+		to the found bizId, add and zoomOut on kitchensink.AgentFrameFixture's rows grid, forEach over the grid with a
+		max, ok, and onFailure with cancel.
+	</documentation>
+	<description>Creates an agent frame fixture in a category with two rows, each named after the fixture.</description>
+	<inputs>
+		<input name="name" document="AgentFrameFixture" attribute="name" required="true"/>
+		<input name="categoryName" type="text" required="true" label="Category"/>
+	</inputs>
+	<steps>
+		<find document="AgentFixtureCategory" variable="category">
+			<where column="name" op="equals" expression="{el:categoryName}"/>
+			<where column="active" op="equals" expression="{el:true}"/>
+		</find>
+		<new document="AgentFrameFixture"/>
+		<set binding="name" expression="{el:name}"/>
+		<set binding="category" expression="{el:category}"/>
+		<add binding="rows"/>
+		<zoomOut/>
+		<add binding="rows"/>
+		<zoomOut/>
+		<forEach binding="rows" var="row" max="2">
+			<zoomIn binding="rows" row="{el:row}"/>
+			<set binding="name" expression="{el:name}"/>
+			<zoomOut/>
+		</forEach>
+		<ok/>
+	</steps>
+	<onFailure>
+		<cancel/>
+	</onFailure>
+</task>

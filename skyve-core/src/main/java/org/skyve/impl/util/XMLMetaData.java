@@ -1194,6 +1194,7 @@ public class XMLMetaData {
 	@SuppressWarnings("java:S1192") // Attribute names intentionally repeat across element-specific order lists.
 	private static final Map<String, List<String>> ATTRIBUTE_ORDER = Map.<String, List<String>>ofEntries(
 			Map.entry("behaviour:action", List.of("name")),
+			Map.entry("behaviour:forEach", List.of("binding", "var", "max")),
 			Map.entry("behaviour:set", List.of("binding", "expression")),
 			Map.entry("common:property", List.of("key")),
 			Map.entry("document:association", List.of("name", "type", "embeddedColumnsPrefix", "required", "persistent", "sensitivity", "trackChanges", "audited", "usage", "deprecated")),
@@ -1633,7 +1634,7 @@ public class XMLMetaData {
 			}
 			// a task's optional list wrappers marshal empty when their lists are, and confirm="none" is the default
 			if (uri.equals(TASK_NAMESPACE) && (node.getParent() == null)) {
-				removeEmptyChildElements(node, new String[] { "examples", "inputs", "outputs", "roles" });
+				removeEmptyChildElements(node, new String[] { "examples", "inputs", "outputs", ROLES_ELEMENT });
 				Attribute confirm = node.attribute("confirm");
 				if ((confirm != null) && "none".equals(confirm.getValue())) {
 					node.remove(confirm);

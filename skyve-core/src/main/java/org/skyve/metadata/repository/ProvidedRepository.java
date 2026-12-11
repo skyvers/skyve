@@ -74,6 +74,16 @@ public interface ProvidedRepository extends CachedRepository {
 	final String MODELS_NAMESPACE = MODELS_NAME + '/';
 	final String ACTIONS_NAME = "actions";
 	final String ACTIONS_NAMESPACE = ACTIONS_NAME + '/';
+	/**
+	 * The folder of a module's agent tasks, {@code modules/<module>/tasks/}; never a document's folder.
+	 * @since 12.0
+	 */
+	final String TASKS_NAME = "tasks";
+	/**
+	 * The key segment of a module's agent tasks, {@code tasks/}.
+	 * @since 12.0
+	 */
+	final String TASKS_NAMESPACE = TASKS_NAME + '/';
 	final String IMAGES_NAME = "images";
 	final String IMAGES_NAMESPACE = IMAGES_NAME + '/';
 	final String REPORTS_NAME = "reports";

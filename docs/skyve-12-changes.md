@@ -282,6 +282,12 @@ Work through this list. Each item links to the detail.
     in a report template stored in `admin.ReportTemplate` is refused when the report runs. Metadata, and the report
     template files in your project, are unchanged. Run the SQL in
     [Expressions in stored templates](#expressions-in-stored-templates) to find the rows to check before you upgrade.
+42. **A project that keeps its own copy of `schemas/` must add `task.xsd`, and take the new `behaviour.xsd`.**
+    Without `task.xsd` no metadata loads: startup fails with "Could not initialize one of the metadata JAXB
+    contexts". A module folder called `tasks` is now the module's agent tasks, never a document's, so a document
+    named `tasks` must be renamed; and Java of yours that implements `OnDemandRepository` or `MutableRepository`
+    itself (not by extending Skyve's repositories) must add the task methods. See
+    [Task files and behaviour forEach](#task-files-and-behaviour-foreach).
 
 `skyve:assemble` does items 5 and 6 and most of 11, but it does not merge: it deletes and
 replaces the Skyve files in your project, among them everything under `WEB-INF/pages` (your own
@@ -1810,6 +1816,41 @@ To remove every such row at once:
 delete from ADM_SecurityUserRole where roleName = 'admin.ConversationEngine';
 delete from ADM_SecurityGroupRole where roleName = 'admin.ConversationEngine';
 ```
+
+### Task files and behaviour forEach
+
+**Task files.** A module's agent tasks are XML files in `modules/<module>/tasks/<Name>.xml`, in the namespace
+`http://www.skyve.org/xml/task` with the schema `schemas/task.xsd`. A customer overrides a module's task, or adds one,
+in `customers/<customer>/modules/<module>/tasks/`; the override or addition is that customer's alone. The task's
+`name` must be its file's name, or the task fails to load with "Task is defined with file name of ... but the name
+attribute is ...". The repository loads, caches, reloads (in dev mode) and evicts tasks as it does metadata actions,
+with the module. The new repository methods are `ProvidedRepository.getTaskNames` and `getTask`,
+`OnDemandRepository.loadTask` and `taskLastModifiedMillis`, and `MutableRepository.putTask`. The kitchen-sink module's
+`tasks/` folder holds examples that between them use every statement.
+
+**Behaviour `forEach`.** A metadata action (`behaviour.xsd`) can loop over a collection of the current bean:
+
+```xml
+<forEach binding="lines" var="line" max="100">
+	<set binding="amount" expression="{el:line.quantity * line.price}"/>
+</forEach>
+```
+
+- The body runs once for each element of a snapshot of the collection, so a body that adds or removes an element
+  neither skips one nor runs one twice. Each element is the body's current bean, as a zoom makes it: the `set` above
+  sets the line's `amount`.
+- `var` (optional) names the element in the body's `{el:...}` expressions, beside `bean`, `user` and `stash`, which it
+  cannot be. Nested loops see the names of the loops around them.
+- `max` defaults to 1,000. A collection with more elements fails the action with a `DomainException` before the body
+  runs. A binding whose value is `null` (through an empty association) runs nothing; one that is not a collection, or
+  holds something other than beans, fails with a `MetaDataException`.
+- `forEach` can go wherever the other statements can: in the action and in an `if`'s `then` and `else`. The fluent
+  class is `FluentForEachStatement`.
+- An action that uses `forEach` does not load on Skyve 10, and Skyve Flows' behaviour editor cannot edit it yet.
+
+`StatementMetaData` gains `execute(StatementHost)`, which the shared statements (`if`, `set`, `forEach`) implement and
+`execute(Bean)` runs against a `BeanHost`. A statement class of your own keeps working unchanged: the new method's
+default runs its `execute(Bean)`.
 
 ### The agent service
 

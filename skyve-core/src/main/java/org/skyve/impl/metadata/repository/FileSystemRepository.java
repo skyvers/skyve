@@ -26,6 +26,7 @@ import org.skyve.impl.metadata.repository.customer.CustomerModuleMetaData;
 import org.skyve.impl.metadata.repository.document.DocumentMetaData;
 import org.skyve.impl.metadata.repository.module.ModuleMetaData;
 import org.skyve.impl.metadata.repository.router.Router;
+import org.skyve.impl.metadata.repository.task.TaskMetaData;
 import org.skyve.impl.metadata.repository.view.ViewMetaData;
 import org.skyve.impl.metadata.view.WidgetReference;
 import org.skyve.impl.persistence.AbstractPersistence;
@@ -260,8 +261,12 @@ public abstract class FileSystemRepository extends MutableCachedRepository {
 					String moduleFileName = moduleFile.getName();
 					if (UtilImpl.XML_TRACE) XML_LOGGER.info("module file name = {}", moduleFileName);
 	
+					// the module's tasks folder is reserved: it is never a document's
+					if (TASKS_NAME.equals(moduleFileName)) {
+						populateTaskLocations(key, moduleFile);
+					}
 					// we have found some modules
-					if (moduleFile.isDirectory()) {
+					else if (moduleFile.isDirectory()) {
 						File[] documentFiles = moduleFile.listFiles();
 						if (documentFiles != null) {
 							for (File documentFile : documentFiles) {
@@ -436,6 +441,29 @@ public abstract class FileSystemRepository extends MutableCachedRepository {
 		} // if (module directory exists)
 	}
 	
+	/**
+	 * Adds a key for each task file in a module's {@code tasks} folder: {@code [customers/<c>/]modules/<m>/tasks/<Name>}
+	 * for {@code <Name>.xml}. Nothing else in the folder is metadata: a Java task's class is named by its file's
+	 * {@code <java className>}.
+	 *
+	 * @param moduleKey	the module's key, ending in {@code /}, such as {@code modules/admin/}
+	 * @param tasksFolder	the module's {@code tasks} file; nothing is added when it is not a folder
+	 */
+	private void populateTaskLocations(@Nonnull String moduleKey, @Nonnull File tasksFolder) {
+		File[] taskFiles = tasksFolder.listFiles();
+		if (taskFiles != null) {
+			for (File taskFile : taskFiles) {
+				String taskFileName = taskFile.getName();
+				if (taskFileName.endsWith(XML_SUFFIX) && taskFile.isFile()) {
+					String taskName = taskFileName.substring(0, taskFileName.length() - XML_SUFFIX.length());
+					String taskLocation = moduleKey + TASKS_NAMESPACE + taskName;
+					if (UtilImpl.XML_TRACE) XML_LOGGER.info("Task {}{}{}", taskName, TRACE_ARROW, taskLocation);
+					addKey(taskLocation);
+				}
+			}
+		}
+	}
+
 	/**
 	 * Loads the effective router by merging the global router and all discovered module routers.
 	 *
@@ -1074,6 +1102,55 @@ public abstract class FileSystemRepository extends MutableCachedRepository {
 	public long metaDataActionLastModifiedMillis(@Nullable String customerName, @Nonnull String moduleName, @Nonnull String documentName, @Nonnull String actionName) {
 		String path = actionPath(customerName, moduleName, documentName, actionName);
 		File f = new File(path);
+		if (f.exists()) {
+			return f.lastModified();
+		}
+		return Long.MIN_VALUE;
+	}
+
+	private @Nonnull String taskPath(@Nullable String customerName, @Nonnull String moduleName, @Nonnull String taskName) {
+		StringBuilder result = new StringBuilder(256);
+		result.append(absolutePath);
+		if (customerName != null) {
+			result.append(CUSTOMERS_NAMESPACE).append(customerName).append('/');
+		}
+		result.append(MODULES_NAMESPACE).append(moduleName).append('/');
+		result.append(TASKS_NAMESPACE).append(taskName).append(XML_SUFFIX);
+		return result.toString();
+	}
+
+	/**
+	 * Loads a module's agent task from its file, {@code [customers/<c>/]modules/<m>/tasks/<taskName>.xml}.
+	 *
+	 * @param customerName the customer name for an override or addition; may be {@code null}
+	 * @param moduleName the module name
+	 * @param taskName the task name, which is its file's name
+	 * @return the unmarshalled task
+	 * @throws MetaDataException if the file cannot be read, is not valid against {@code task.xsd}, or its name
+	 * 			attribute is not its file's name
+	 */
+	@Override
+	public @Nonnull TaskMetaData loadTask(@Nullable String customerName, @Nonnull String moduleName, @Nonnull String taskName) {
+		String path = taskPath(customerName, moduleName, taskName);
+		TaskMetaData result = XMLMetaData.unmarshalTaskFile(path);
+		String name = result.getName();
+		if (! taskName.equals(name)) {
+			throw new MetaDataException("Task is defined with file name of " + path + NAME_ATTRIBUTE_MISMATCH + name);
+		}
+		return result;
+	}
+
+	/**
+	 * Returns when a module's agent task file was last modified.
+	 *
+	 * @param customerName the customer name for an override or addition; may be {@code null}
+	 * @param moduleName the module name
+	 * @param taskName the task name
+	 * @return file timestamp in milliseconds, or {@link Long#MIN_VALUE} when the file is missing
+	 */
+	@Override
+	public long taskLastModifiedMillis(@Nullable String customerName, @Nonnull String moduleName, @Nonnull String taskName) {
+		File f = new File(taskPath(customerName, moduleName, taskName));
 		if (f.exists()) {
 			return f.lastModified();
 		}

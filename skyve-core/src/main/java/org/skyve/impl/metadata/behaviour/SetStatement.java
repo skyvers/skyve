@@ -1,11 +1,9 @@
 package org.skyve.impl.metadata.behaviour;
 
 import org.skyve.domain.Bean;
-import org.skyve.impl.bind.BindUtil;
 import org.skyve.impl.metadata.repository.behaviour.statement.StatementMetaData;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.util.XMLMetaData;
-import org.skyve.util.ExpressionEvaluator;
 
 import jakarta.annotation.Nonnull;
 import jakarta.xml.bind.annotation.XmlAttribute;
@@ -57,8 +55,24 @@ public class SetStatement extends StatementMetaData {
 		this.expression = UtilImpl.processStringValue(expression);
 	}
 
+	/**
+	 * Assigns the expression's value, evaluated against the bean, to the bean's binding, against a {@link BeanHost}.
+	 *
+	 * @param bean	the bean to assign
+	 */
 	@Override
 	public void execute(@Nonnull Bean bean) {
-		BindUtil.set(bean, binding, ExpressionEvaluator.evaluate(expression, bean));
+		execute(new BeanHost(bean));
+	}
+
+	/**
+	 * Assigns the expression's value, evaluated in the host's scope, to the binding of the host's current bean.
+	 *
+	 * @param host	the host to run against
+	 * @since 12.0
+	 */
+	@Override
+	public void execute(@Nonnull StatementHost host) {
+		StatementHost.runSet(host, binding, expression);
 	}
 }
