@@ -3,12 +3,14 @@
 	name="RenameFrameRows" effect="creates">
 	<documentation>
 		Fixture: find in a list (document with where clauses) on kitchensink.AgentFixtureCategory, set an association
-		to the found bizId, add and zoomOut on kitchensink.AgentFrameFixture's rows grid, forEach over the grid with a
-		max, ok, and onFailure with cancel.
+		to the found bizId, add and zoomOut on kitchensink.AgentGridFixture's rows grid, forEach over the grid with a
+		max, zooming into each row from the grid's record, ok, and onFailure with cancel. It renames rows through the
+		frames it zooms into; kitchensink.AgentFrameFixture's rows grid runs a handler a person must confirm on every
+		zoomOut, so no run could finish there.
 	</documentation>
-	<description>Creates an agent frame fixture in a category with two rows, each named after the fixture.</description>
+	<description>Creates an agent grid fixture in a category with two rows, each named after the fixture.</description>
 	<inputs>
-		<input name="name" document="AgentFrameFixture" attribute="name" required="true"/>
+		<input name="name" document="AgentGridFixture" attribute="name" required="true"/>
 		<input name="categoryName" type="text" required="true" label="Category"/>
 	</inputs>
 	<steps>
@@ -16,12 +18,14 @@
 			<where column="name" op="equals" expression="{el:categoryName}"/>
 			<where column="active" op="equals" expression="{el:true}"/>
 		</find>
-		<new document="AgentFrameFixture"/>
+		<new document="AgentGridFixture"/>
 		<set binding="name" expression="{el:name}"/>
 		<set binding="category" expression="{el:category}"/>
 		<add binding="rows"/>
+		<set binding="name" expression="First"/>
 		<zoomOut/>
 		<add binding="rows"/>
+		<set binding="name" expression="Second"/>
 		<zoomOut/>
 		<forEach binding="rows" var="row" max="2">
 			<zoomIn binding="rows" row="{el:row}"/>

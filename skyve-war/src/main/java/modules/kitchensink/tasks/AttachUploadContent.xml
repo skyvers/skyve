@@ -1,17 +1,18 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <task xmlns="http://www.skyve.org/xml/task" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.skyve.org/xml/task ../../../schemas/task.xsd"
-	name="AttachUploadContent" effect="creates">
+	name="AttachUploadContent" effect="reads">
 	<documentation>
 		Fixture: set on a content binding from a typed content input, which the runner sends as an attach, on
-		kitchensink.UploadFixture (the content fixture), then save.
+		kitchensink.UploadFixture (the content fixture), then cancel: the upload fixture is not persistent, so it
+		cannot be saved, and the task reads.
 	</documentation>
-	<description>Creates an upload fixture with a file attached as its link content.</description>
+	<description>Attaches a file as an upload fixture's link content, then cancels, as the fixture is not saved.</description>
 	<inputs>
 		<input name="file" type="content" required="true" label="File"/>
 	</inputs>
 	<steps>
 		<new document="UploadFixture"/>
 		<set binding="contentLinkNone" expression="{el:file}"/>
-		<save/>
+		<cancel/>
 	</steps>
 </task>

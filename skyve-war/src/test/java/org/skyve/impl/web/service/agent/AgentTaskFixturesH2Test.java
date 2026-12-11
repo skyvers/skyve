@@ -30,6 +30,7 @@ import org.skyve.impl.util.UtilImpl;
 import modules.kitchensink.domain.AgentFixture;
 import modules.kitchensink.domain.AgentFixtureCategory;
 import modules.kitchensink.domain.AgentGridFixture;
+import modules.kitchensink.domain.AgentGridFixtureRow;
 import modules.test.AbstractSkyveTest;
 
 /**
@@ -103,11 +104,11 @@ class AgentTaskFixturesH2Test extends AbstractSkyveTest {
 	}
 
 	/**
-	 * The upload task attaches its file to a new upload fixture, then its {@code save} fails {@code unsupported}, as
-	 * the upload fixture is not persistent, and nothing is saved.
+	 * The upload task attaches its file to a new upload fixture and cancels, as the upload fixture is not persistent:
+	 * it is done, and nothing is saved.
 	 */
 	@Test
-	void attachUploadContentStopsAtItsSave() {
+	void attachUploadContentAttachesAndCancels() {
 		Class<? extends AbstractContentManager> originalContentManager = AbstractContentManager.IMPLEMENTATION_CLASS;
 		boolean originalFileStorage = UtilImpl.CONTENT_FILE_STORAGE;
 		AbstractContentManager.IMPLEMENTATION_CLASS = FileSystemContentManager.class;
@@ -117,11 +118,9 @@ class AgentTaskFixturesH2Test extends AbstractSkyveTest {
 												"contentType", "text/plain",
 												"base64", Base64.getEncoder().encodeToString("A receipt".getBytes()));
 
-			Map<String, Object> failed = assertRefused(run("AttachUploadContent", Map.of("file", file)), DefaultTaskRunner.TASK_FAILED);
+			Map<String, Object> done = done(run("AttachUploadContent", Map.of("file", file)));
 
-			assertAll(() -> assertEquals("steps[2]", failed.get(DefaultTaskRunner.STEP_KEY), failed.toString()),
-						() -> assertEquals(AgentRefusal.UNSUPPORTED, cause(failed).get(AgentToolNames.CODE_KEY), failed.toString()),
-						() -> assertEquals(List.of(), failed.get(AgentToolNames.SAVED_KEY)));
+			assertEquals(List.of(), saved(done));
 		}
 		finally {
 			AbstractContentManager.IMPLEMENTATION_CLASS = originalContentManager;
@@ -177,31 +176,32 @@ class AgentTaskFixturesH2Test extends AbstractSkyveTest {
 	}
 
 	/**
-	 * The frame rows task finds the category and makes a frame fixture with a row, then the row's zoom out runs a
-	 * handler the person must confirm, which no run can in 3a: it fails there, and its {@code onFailure} cancels.
+	 * The frame rows task finds the category, makes a grid fixture in it with two rows, renames each row after the
+	 * fixture and saves it with OK.
 	 */
 	@Test
-	void renameFrameRowsStopsAtAHumanHandler() {
+	void renameFrameRowsSavesTheRowsRenamed() {
 		category(FARES, AgentFixtureCategory.Kind.travel, true, true);
 
-		Map<String, Object> failed = assertRefused(run("RenameFrameRows", Map.of("name", "Frame", "categoryName", FARES)), DefaultTaskRunner.TASK_FAILED);
+		AgentGridFixture grid = retrieve(AgentGridFixture.MODULE_NAME, AgentGridFixture.DOCUMENT_NAME,
+											savedId(done(run("RenameFrameRows", Map.of("name", "Frame", "categoryName", FARES)))));
 
-		assertAll(() -> assertEquals("zoomOut", failed.get(DefaultTaskRunner.STATEMENT_KEY), failed.toString()),
-					() -> assertEquals(AgentAnswer.HUMAN_CONFIRMATION_REQUIRED, cause(failed).get(AgentToolNames.CODE_KEY), failed.toString()),
-					() -> assertEquals(List.of(), failed.get(AgentToolNames.SAVED_KEY)));
+		assertAll(() -> assertEquals(FARES, Objects.requireNonNull(grid.getCategory()).getName()),
+					() -> assertEquals(List.of("Frame", "Frame"), grid.getRows().stream().map(AgentGridFixtureRow::getName).toList()));
 	}
 
 	/**
-	 * The actions task runs the toolbar action, then its {@code call} of the new claim task fails {@code badRequest},
-	 * as it does not give the callee's required category.
+	 * The actions task runs the toolbar action and reads its outcome, then calls the new claim task twice, without the
+	 * callee's optional category, answering the tax of the first: two claims are saved.
 	 */
 	@Test
-	void runActionsFixtureStopsAtItsCall() {
-		Map<String, Object> failed = assertRefused(run("RunActionsFixture", Map.of("amount", new BigDecimal("22.00"))), DefaultTaskRunner.TASK_FAILED);
+	void runActionsFixtureRunsItsActionAndCalls() {
+		Map<String, Object> done = done(run("RunActionsFixture", Map.of("amount", new BigDecimal("22.00"))));
 
-		assertAll(() -> assertEquals("steps[4]", failed.get(DefaultTaskRunner.STEP_KEY), failed.toString()),
-					() -> assertEquals(AgentRefusal.BAD_REQUEST, cause(failed).get(AgentToolNames.CODE_KEY), failed.toString()),
-					() -> assertTrue(String.valueOf(cause(failed).get(AgentToolNames.MESSAGE_KEY)).contains("categoryName"), failed.toString()));
+		Map<String, Object> outputs = outputs(done);
+		assertAll(() -> assertEquals(2, saved(done).size(), done.toString()),
+					() -> assertEquals(0, new BigDecimal("2.00").compareTo(new BigDecimal(String.valueOf(outputs.get("tax")))), done.toString()),
+					() -> assertTrue(outputs.containsKey("outcome"), done.toString()));
 	}
 
 	/**
@@ -236,14 +236,6 @@ class AgentTaskFixturesH2Test extends AbstractSkyveTest {
 	@SuppressWarnings("unchecked")
 	private static List<Map<String, Object>> saved(Map<String, Object> done) {
 		return (List<Map<String, Object>>) Objects.requireNonNull(done.get(AgentToolNames.SAVED_KEY), done::toString);
-	}
-
-	/**
-	 * Returns a failure's cause.
-	 */
-	@SuppressWarnings("unchecked")
-	private static Map<String, Object> cause(Map<String, Object> failed) {
-		return (Map<String, Object>) Objects.requireNonNull(failed.get(DefaultTaskRunner.CAUSE_KEY), failed::toString);
 	}
 
 	/**

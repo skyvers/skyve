@@ -3,7 +3,8 @@
 	name="RunActionsFixture" effect="updates">
 	<documentation>
 		Fixture: an action on kitchensink.ActionsFixture (RunFromToolbar) read back with get, then cancel; call of a
-		task by its name with a with and a result, and call of a task by its module and name.
+		task by its name with a with and a result, and call of a task by its module and name, both leaving out the
+		callee's optional categoryName.
 	</documentation>
 	<description>Runs the actions fixture's toolbar action and answers its outcome, then creates a claim through another task.</description>
 	<inputs>

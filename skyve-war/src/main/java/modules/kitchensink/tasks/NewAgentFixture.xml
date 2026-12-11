@@ -15,7 +15,7 @@
 		<input name="kind" document="AgentFixture" attribute="kind"/>
 		<input name="amount" document="AgentFixture" attribute="amount" required="true"/>
 		<input name="reference" type="text" required="true" label="Reference" help="The claim's reference, as on the receipt"/>
-		<input name="categoryName" type="text" label="Category" help="Part of the category's name; leave empty for none"/>
+		<input name="categoryName" type="text" required="false" label="Category" help="Part of the category's name; leave empty for none"/>
 	</inputs>
 	<outputs>
 		<output name="tax" document="AgentFixture" attribute="amountTax"/>
