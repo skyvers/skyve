@@ -117,7 +117,7 @@ class AgentTaskPathsH2Test extends AbstractSkyveTest {
 		tasks.put("Defaults", task("Defaults", "creates", null, """
 				<description>Runs on its defaults.</description>
 				<inputs>
-					<input name="count" type="integer" default="7" />
+					<input name="quantity" type="integer" default="7" />
 					<input name="price" type="decimal2" default="1.50" />
 					<input name="flag" type="bool" default="false" />
 					<input name="rows" document="AgentGridFixture" attribute="rows" required="false"><input name="name" attribute="name" /></input>
@@ -132,7 +132,7 @@ class AgentTaskPathsH2Test extends AbstractSkyveTest {
 				<steps>
 					<new document="KitchenSink" />
 					<forEach input="rows" var="row"><fail message="no rows were given" /></forEach>
-					<set binding="normalInteger" expression="{el:count}" />
+					<set binding="normalInteger" expression="{el:quantity}" />
 					<get binding="normalInteger" variable="number" />
 					<set binding="decimal2" expression="{el:price}" />
 					<get binding="decimal2" variable="amount" />

@@ -9,6 +9,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -875,7 +876,7 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 	 * @return the enumeration, or {@code null} if no related document declares one of that name
 	 * @throws MetaDataException if different enumerations of that name are declared at the closest distance
 	 */
-	static @Nullable Enumeration relatedEnumeration(@Nonnull Customer customer, @Nonnull Document document, @Nonnull String name) {
+	public static @Nullable Enumeration relatedEnumeration(@Nonnull Customer customer, @Nonnull Document document, @Nonnull String name) {
 		Set<String> visited = new HashSet<>();
 		visited.add(qualifiedName(document));
 		List<Document> level = relatedDocuments(customer, List.of(document), visited);
@@ -1114,7 +1115,7 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 	 * @param document the document whose attributes declare the enumerations
 	 * @return the static enumerations, local declarations first
 	 */
-	private static @Nonnull List<Enumeration> staticEnumerations(@Nonnull Customer customer, @Nonnull Document document) {
+	public static @Nonnull List<Enumeration> staticEnumerations(@Nonnull Customer customer, @Nonnull Document document) {
 		List<Enumeration> result = new ArrayList<>();
 		List<Enumeration> importedEnums = new ArrayList<>();
 		for (Attribute attribute : document.getAllAttributes(customer)) {
@@ -1440,6 +1441,21 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 			defineFunction(result, functions.getMethod("newOptimisticLock", String.class, Date.class));
 			defineFunction(result, functions.getMethod("newOptimisticLockFromString", String.class));
 			defineFunction(result, functions.getMethod("newGeometry", String.class));
+
+			defineFunction(result, functions.getMethod("today"));
+			defineFunction(result, functions.getMethod("now"));
+			defineFunction(result, functions.getMethod("format", Object.class, String.class));
+			defineFunction(result, functions.getMethod("daysBetween", Object.class, Object.class));
+			defineFunction(result, functions.getMethod("weeksBetween", Object.class, Object.class));
+			defineFunction(result, functions.getMethod("monthsBetween", Object.class, Object.class));
+			defineFunction(result, functions.getMethod("yearsBetween", Object.class, Object.class));
+			defineFunction(result, functions.getMethod("hoursBetween", Object.class, Object.class));
+			defineFunction(result, functions.getMethod("minutesBetween", Object.class, Object.class));
+			defineFunction(result, functions.getMethod("size", Collection.class));
+			defineFunction(result, functions.getMethod("sum", Collection.class, String.class));
+			defineFunction(result, functions.getMethod("min", Collection.class, String.class));
+			defineFunction(result, functions.getMethod("max", Collection.class, String.class));
+			defineFunction(result, functions.getMethod("count", Collection.class, String.class));
 		}
 		catch (NoSuchMethodException | SecurityException e) {
 			throw new DomainException("Cannot define EL functions", e);

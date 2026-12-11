@@ -800,13 +800,13 @@ class TaskValidatorH2Test extends AbstractH2Test {
 	 */
 	@Test
 	void anExpressionTheTaskModeRefusesOrCannotTypeIsAProblem() {
-		String inputs = "<inputs><input name=\"count\" type=\"integer\" /><input name=\"amount\" type=\"decimal2\" />" +
+		String inputs = "<inputs><input name=\"quantity\" type=\"integer\" /><input name=\"amount\" type=\"decimal2\" />" +
 							"<input name=\"label\" type=\"text\" /></inputs>";
 		String nested = "(".repeat(70) + "label" + ")".repeat(70);
 		TaskMetaData task = task("Expressions", "effect=\"reads\"", inputs,
 									NEW_GRID +
-									"<set binding=\"humanCount\" expression=\"{el:count * 1.5}\" />" +
-									"<set binding=\"humanCount\" expression=\"{el:count / 2}\" />" +
+									"<set binding=\"humanCount\" expression=\"{el:quantity * 1.5}\" />" +
+									"<set binding=\"humanCount\" expression=\"{el:quantity / 2}\" />" +
 									"<set binding=\"humanCount\" expression=\"{el:amount mod 3}\" />" +
 									"<set binding=\"name\" expression=\"{el:'" + "x".repeat(4100) + "'}\" />" +
 									"<set binding=\"name\" expression=\"{el:" + nested + "}\" />" +
@@ -1155,7 +1155,7 @@ class TaskValidatorH2Test extends AbstractH2Test {
 	void aCalleeExistsAndItsContractMatchesTheCall() {
 		callees.put("kitchensink.Callee", task("Callee", "effect=\"creates\"",
 												"<inputs>" +
-													"<input name=\"count\" type=\"integer\" />" +
+													"<input name=\"quantity\" type=\"integer\" />" +
 													"<input name=\"needed\" type=\"text\" required=\"true\" />" +
 													"<input name=\"rowName\" document=\"AgentGridFixtureRow\" attribute=\"name\" />" +
 													"<input name=\"optional\" type=\"text\" />" +
@@ -1169,7 +1169,7 @@ class TaskValidatorH2Test extends AbstractH2Test {
 									"<call task=\"noSuchModule.Callee\" />" +
 									"<call task=\"Unreadable\" />" +
 									"<call task=\"kitchensink.Callee\">" +
-										"<with input=\"count\" expression=\"{el:label}\" />" +
+										"<with input=\"quantity\" expression=\"{el:label}\" />" +
 										"<with input=\"noSuch\" expression=\"x\" />" +
 										"<with input=\"optional\" expression=\"x\" />" +
 										"<with input=\"optional\" expression=\"y\" />" +

@@ -5,6 +5,7 @@ import java.text.ParseException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.util.Collection;
 import java.util.Date;
 
 import org.locationtech.jts.geom.Geometry;
@@ -20,6 +21,7 @@ import org.skyve.domain.types.TimeOnly;
 import org.skyve.domain.types.Timestamp;
 
 import jakarta.annotation.Nonnull;
+import jakarta.annotation.Nullable;
 
 /**
  * Provides static constructors exposed to Skyve EL expressions.
@@ -434,5 +436,194 @@ public class ELFunctions {
 	 */
 	public static @Nonnull Geometry newGeometry(@Nonnull String wkt) throws org.locationtech.jts.io.ParseException {
 		return new WKTReader().read(wkt);
+	}
+
+	/**
+	 * Returns today's date.
+	 *
+	 * <p>Seam stub: throws until the EL gate's typer stream fills it.
+	 *
+	 * @return today
+	 */
+	public static @Nonnull DateOnly today() {
+		throw stub("today");
+	}
+
+	/**
+	 * Returns the date and time now.
+	 *
+	 * <p>Seam stub: throws until the EL gate's typer stream fills it.
+	 *
+	 * @return now
+	 */
+	public static @Nonnull DateTime now() {
+		throw stub("now");
+	}
+
+	/**
+	 * Formats a value with a pattern.
+	 *
+	 * <p>Seam stub: throws until the EL gate's typer stream fills it.
+	 *
+	 * @param value the value
+	 * @param pattern the pattern
+	 * @return the text
+	 */
+	public static @Nonnull String format(@Nullable Object value, @Nonnull String pattern) {
+		throw stub("format", value, pattern);
+	}
+
+	/**
+	 * Returns the whole days from one temporal value to another of the same type.
+	 *
+	 * <p>Seam stub: throws until the EL gate's typer stream fills it.
+	 *
+	 * @param from the first value
+	 * @param to the second value
+	 * @return the days, negative when {@code to} is before {@code from}
+	 */
+	public static long daysBetween(@Nonnull Object from, @Nonnull Object to) {
+		throw stub("daysBetween", from, to);
+	}
+
+	/**
+	 * Returns the whole weeks from one temporal value to another of the same type.
+	 *
+	 * <p>Seam stub: throws until the EL gate's typer stream fills it.
+	 *
+	 * @param from the first value
+	 * @param to the second value
+	 * @return the weeks, negative when {@code to} is before {@code from}
+	 */
+	public static long weeksBetween(@Nonnull Object from, @Nonnull Object to) {
+		throw stub("weeksBetween", from, to);
+	}
+
+	/**
+	 * Returns the whole months from one temporal value to another of the same type.
+	 *
+	 * <p>Seam stub: throws until the EL gate's typer stream fills it.
+	 *
+	 * @param from the first value
+	 * @param to the second value
+	 * @return the months, negative when {@code to} is before {@code from}
+	 */
+	public static long monthsBetween(@Nonnull Object from, @Nonnull Object to) {
+		throw stub("monthsBetween", from, to);
+	}
+
+	/**
+	 * Returns the whole years from one temporal value to another of the same type.
+	 *
+	 * <p>Seam stub: throws until the EL gate's typer stream fills it.
+	 *
+	 * @param from the first value
+	 * @param to the second value
+	 * @return the years, negative when {@code to} is before {@code from}
+	 */
+	public static long yearsBetween(@Nonnull Object from, @Nonnull Object to) {
+		throw stub("yearsBetween", from, to);
+	}
+
+	/**
+	 * Returns the whole hours from one temporal value to another of the same type.
+	 *
+	 * <p>Seam stub: throws until the EL gate's typer stream fills it.
+	 *
+	 * @param from the first value
+	 * @param to the second value
+	 * @return the hours, negative when {@code to} is before {@code from}
+	 */
+	public static long hoursBetween(@Nonnull Object from, @Nonnull Object to) {
+		throw stub("hoursBetween", from, to);
+	}
+
+	/**
+	 * Returns the whole minutes from one temporal value to another of the same type.
+	 *
+	 * <p>Seam stub: throws until the EL gate's typer stream fills it.
+	 *
+	 * @param from the first value
+	 * @param to the second value
+	 * @return the minutes, negative when {@code to} is before {@code from}
+	 */
+	public static long minutesBetween(@Nonnull Object from, @Nonnull Object to) {
+		throw stub("minutesBetween", from, to);
+	}
+
+	/**
+	 * Returns the number of elements of a list.
+	 *
+	 * <p>Seam stub: throws until the EL gate's typer stream fills it.
+	 *
+	 * @param values the list
+	 * @return its size
+	 */
+	public static long size(@Nullable Collection<?> values) {
+		throw stub("size", values);
+	}
+
+	/**
+	 * Returns the sum of an attribute over a list of beans, in the attribute's own type.
+	 *
+	 * <p>Seam stub: throws until the EL gate's typer stream fills it.
+	 *
+	 * @param values the beans
+	 * @param attribute the attribute's name, a string literal
+	 * @return the sum
+	 */
+	public static @Nullable Object sum(@Nullable Collection<?> values, @Nonnull String attribute) {
+		throw stub("sum", values, attribute);
+	}
+
+	/**
+	 * Returns the least value of an attribute over a list of beans, in the attribute's own type.
+	 *
+	 * <p>Seam stub: throws until the EL gate's typer stream fills it.
+	 *
+	 * @param values the beans
+	 * @param attribute the attribute's name, a string literal
+	 * @return the least value
+	 */
+	public static @Nullable Object min(@Nullable Collection<?> values, @Nonnull String attribute) {
+		throw stub("min", values, attribute);
+	}
+
+	/**
+	 * Returns the greatest value of an attribute over a list of beans, in the attribute's own type.
+	 *
+	 * <p>Seam stub: throws until the EL gate's typer stream fills it.
+	 *
+	 * @param values the beans
+	 * @param attribute the attribute's name, a string literal
+	 * @return the greatest value
+	 */
+	public static @Nullable Object max(@Nullable Collection<?> values, @Nonnull String attribute) {
+		throw stub("max", values, attribute);
+	}
+
+	/**
+	 * Returns the number of beans of a list for which a condition holds, the condition evaluated in the data mode with
+	 * {@code bean} as the element.
+	 *
+	 * <p>Seam stub: throws until the EL gate's typer stream fills it.
+	 *
+	 * @param values the beans
+	 * @param condition the condition, a string literal
+	 * @return the count
+	 */
+	public static long count(@Nullable Collection<?> values, @Nonnull String condition) {
+		throw stub("count", values, condition);
+	}
+
+	/**
+	 * Returns the exception a seam stub throws.
+	 *
+	 * @param name the function's name
+	 * @param arguments its arguments
+	 * @return the exception
+	 */
+	private static @Nonnull UnsupportedOperationException stub(@Nonnull String name, @Nullable Object... arguments) {
+		return new UnsupportedOperationException(name + " with " + ((arguments == null) ? 0 : arguments.length) + " arguments is an EL gate seam stub");
 	}
 }

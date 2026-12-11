@@ -217,7 +217,7 @@ class AgentTaskCatalogueH2Test extends AbstractSkyveTest {
 		tasks.put("Shapes", task("Shapes", "creates", null, """
 				<description>Takes every shape.</description>
 				<inputs>
-					<input name="count" type="integer" default="7" />
+					<input name="quantity" type="integer" default="7" />
 					<input name="greeting" type="text" default="Hello" />
 					<input name="big" type="longInteger" required="false" />
 					<input name="price" type="decimal2" default="1.50" />
@@ -240,7 +240,7 @@ class AgentTaskCatalogueH2Test extends AbstractSkyveTest {
 					</input>
 				</inputs>
 				<outputs>
-					<output name="count" type="integer" />
+					<output name="quantity" type="integer" />
 					<output name="file" type="content" />
 					<output name="lookup" document="KitchenSink" attribute="lookupDescription" />
 				</outputs>
@@ -257,9 +257,9 @@ class AgentTaskCatalogueH2Test extends AbstractSkyveTest {
 		AgentSchemas.assertWellFormed(inputs, "inputs");
 		AgentSchemas.assertWellFormed(outputs, "outputs");
 
-		assertAll(() -> assertEquals(INTEGER, map(in, "count").get(TYPE)),
-					() -> assertEquals(Integer.valueOf(Integer.MAX_VALUE), map(in, "count").get("maximum")),
-					() -> assertEquals(Long.valueOf(7), map(in, "count").get("default")),
+		assertAll(() -> assertEquals(INTEGER, map(in, "quantity").get(TYPE)),
+					() -> assertEquals(Integer.valueOf(Integer.MAX_VALUE), map(in, "quantity").get("maximum")),
+					() -> assertEquals(Long.valueOf(7), map(in, "quantity").get("default")),
 					() -> assertEquals("Hello", map(in, "greeting").get("default")),
 					() -> assertEquals(INTEGER, map(in, "big").get(TYPE)),
 					() -> assertFalse(map(in, "big").containsKey("maximum"), "a long integer has no bounds"),
@@ -286,7 +286,7 @@ class AgentTaskCatalogueH2Test extends AbstractSkyveTest {
 					() -> assertEquals(List.of("one", "two", "three"), domain.get("enum")),
 					() -> assertEquals("constant", map(domain, X_SKYVE).get("domain")),
 					() -> assertEquals(List.of("fileName", "contentType", "size"), map(out, "file").get(REQUIRED)),
-					() -> assertEquals(INTEGER, map(out, "count").get(TYPE)),
+					() -> assertEquals(INTEGER, map(out, "quantity").get(TYPE)),
 					() -> assertEquals(LOOKUP_DOCUMENT, map(map(out, "lookup"), X_SKYVE).get(AgentToolNames.DOCUMENT_KEY)),
 					() -> assertEquals(List.of("text"), inputs.get(REQUIRED), "the bound input whose attribute is required"),
 					() -> assertFalse(list(described, AgentToolNames.INVALID_KEY).isEmpty(), "no step assigns the outputs, so it is invalid"),
@@ -307,7 +307,7 @@ class AgentTaskCatalogueH2Test extends AbstractSkyveTest {
 					<input name="rows" document="AgentGridFixture" attribute="lines" required="false"><input name="nothing" attribute="noSuchAttribute" /></input>
 					<input name="nowhere" document="NoSuchDocument" attribute="name" required="false" />
 					<input name="flag" type="bool" default="yes" />
-					<input name="count" type="integer" default="many" />
+					<input name="quantity" type="integer" default="many" />
 				</inputs>
 				<outputs><output name="lines" document="AgentGridFixture" attribute="lines" /></outputs>
 				<steps><new document="AgentFixture" /></steps>
@@ -322,7 +322,7 @@ class AgentTaskCatalogueH2Test extends AbstractSkyveTest {
 					() -> assertEquals(Map.of(), map(inputs, "nowhere")),
 					() -> assertEquals("boolean", map(inputs, "flag").get(TYPE), inputs.toString()),
 					() -> assertFalse(map(inputs, "flag").containsKey("default"), "yes is not a boolean"),
-					() -> assertFalse(map(inputs, "count").containsKey("default"), "many is not an integer"),
+					() -> assertFalse(map(inputs, "quantity").containsKey("default"), "many is not an integer"),
 					() -> assertEquals(Map.of(), map(map(map(described, AgentToolNames.OUTPUTS_KEY), PROPERTIES), "lines")),
 					() -> assertTrue(paths.contains("outputs[0]@attribute"), paths.toString()));
 	}

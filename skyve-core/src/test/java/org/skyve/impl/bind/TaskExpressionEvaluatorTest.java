@@ -73,7 +73,7 @@ class TaskExpressionEvaluatorTest {
 	private static final String RATE = "rate";
 	private static final String CONTACT = "contact";
 	private static final String CONTACT_NAME = "contact.name";
-	private static final String COUNT = "count";
+	private static final String QUANTITY = "quantity";
 	private static final String NAME = "name";
 
 	/**
@@ -93,7 +93,7 @@ class TaskExpressionEvaluatorTest {
 		{"{el:items.stream()}", "the method stream on "},
 		{"{el:items.size()}", "the method size on "},
 		{"{el:'a'.length()}", "the method length on java.lang.String"},
-		{"{el:count.intValue()}", "the method intValue on java.lang.Long"},
+		{"{el:quantity.intValue()}", "the method intValue on java.lang.Long"},
 		// statics through an instance (safe-el review minor 1)
 		{"{el:true.getBoolean('x')}", "the method getBoolean on java.lang.Boolean"},
 		{"{el:(1).getLong('x')}", "the method getLong on java.lang.Long"},
@@ -102,11 +102,11 @@ class TaskExpressionEvaluatorTest {
 		{"{el:newDateOnly().time}", "the property time of org.skyve.domain.types.DateOnly"},
 		{"{el:bean.class}", "the property class"},
 		// assignment, lambdas, ;
-		{"{el:count = 1}", "an assignment to count"},
+		{"{el:quantity = 1}", "an assignment to quantity"},
 		{"{el:(a -> a + 1)(2)}", "a lambda expression"},
 		{"{el:(f -> f(f))(f -> f(f))}", "a lambda expression"},
 		{"{el:1; 2}", "a ;"},
-		{"{el:count; Runtime.getRuntime()}", "a ;"},
+		{"{el:quantity; Runtime.getRuntime()}", "a ;"},
 		// text that leaves the ${} that wraps the expression (safe-el re-check 1 M1)
 		{"{el:'}'${(f -> f(f))(f -> f(f))}'${'}", "a nested ${"},
 		{"{el:'a' + #{1}}", "a nested #{"},
@@ -115,7 +115,7 @@ class TaskExpressionEvaluatorTest {
 		{"{el:stash['k']}", "stash, which a task does not have"},
 		{"{el:newDecimal2FromString('0.5')}", "the function newDecimal2FromString"},
 		// decimal literals, which EL reads as binary doubles
-		{"{el:count * 1.5}", DECIMAL_LITERAL},
+		{"{el:quantity * 1.5}", DECIMAL_LITERAL},
 		{"{el:.5}", DECIMAL_LITERAL},
 		{"{el:1e3}", DECIMAL_LITERAL},
 		{"{el:1e-3}", DECIMAL_LITERAL},
@@ -124,14 +124,14 @@ class TaskExpressionEvaluatorTest {
 		{"{el:Decimal2(0.5)}", DECIMAL_LITERAL},
 		// a binary fraction as the value or a Decimal's argument: a whole-number division, a decimal's remainder and
 		// arithmetic on text give a Double, and its expansion in decimal arithmetic more than 10 places (D-G)
-		{"{el:count / 2}", BINARY},
+		{"{el:quantity / 2}", BINARY},
 		{"{el:amount mod 3}", BINARY},
-		{"{el:count / 7 * amount}", BINARY},
+		{"{el:quantity / 7 * amount}", BINARY},
 		{"{el:amount * (1 / 10)}", BINARY},
 		{"{el:amount * ('0.1' + 0)}", BINARY},
-		{"{el:Decimal2(count / 7)}", BINARY},
+		{"{el:Decimal2(quantity / 7)}", BINARY},
 		{"{el:Decimal5(1 / 3)}", BINARY},
-		{"{el:Decimal2(count / 7 * amount)}", BINARY},
+		{"{el:Decimal2(quantity / 7 * amount)}", BINARY},
 		// an exact product of more than 10 places, typed at its operands' scales: a Decimal type's, an input's or
 		// variable's type's, and an attribute's
 		{"{el:Decimal10('1.5') * amount}", BINARY},
@@ -245,23 +245,23 @@ class TaskExpressionEvaluatorTest {
 			{"{el:Decimal2('0.1') + Decimal2('0.2')}", new BigDecimal("0.30"), BigDecimal.class},
 			{"{el:Decimal2.ONE}", new BigDecimal("1.00"), BigDecimal.class},
 			{"{el:bean.amount + 1}", new BigDecimal("23.00"), BigDecimal.class},
-			{"{el:count * 2}", Long.valueOf(6), Long.class},
+			{"{el:quantity * 2}", Long.valueOf(6), Long.class},
 			// a Decimal of a whole number, of a whole-number variable and of a text input, and a division made decimal
 			{"{el:Decimal2(1)}", new BigDecimal("1.00"), BigDecimal.class},
-			{"{el:Decimal5(count)}", new BigDecimal("3.00000"), BigDecimal.class},
+			{"{el:Decimal5(quantity)}", new BigDecimal("3.00000"), BigDecimal.class},
 			{"{el:Decimal2(numberText)}", new BigDecimal("12.50"), BigDecimal.class},
-			{"{el:Decimal2(count) / 2}", new BigDecimal("1.50"), BigDecimal.class},
-			{"{el:Decimal2(count) / 3 * amount}", new BigDecimal("22.0000"), BigDecimal.class},
+			{"{el:Decimal2(quantity) / 2}", new BigDecimal("1.50"), BigDecimal.class},
+			{"{el:Decimal2(quantity) / 3 * amount}", new BigDecimal("22.0000"), BigDecimal.class},
 			{"{el:Decimal10('1.5')}", new BigDecimal("1.5000000000"), BigDecimal.class},
 			{"{el:Decimal5(Decimal10('1.5')) * amount}", new BigDecimal("33.0000000"), BigDecimal.class},
 			// typed at their operands' scales, a division keeps the dividend's, and a sum the larger
 			{"{el:rate / 3}", new BigDecimal("0.5000000000"), BigDecimal.class},
-			{"{el:rate / amount * count}", new BigDecimal("0.2045454546"), BigDecimal.class},
+			{"{el:rate / amount * quantity}", new BigDecimal("0.2045454546"), BigDecimal.class},
 			{"{el:rate + amount - bean.amount}", new BigDecimal("1.5000000000"), BigDecimal.class},
 			{"{el:Decimal5(rate) * Decimal5(rate)}", new BigDecimal("2.2500000000"), BigDecimal.class},
-			{"{el:count mod 2}", Long.valueOf(1), Long.class},
+			{"{el:quantity mod 2}", Long.valueOf(1), Long.class},
 			{"{el:Decimal2(amount * 10 / 100)}", new BigDecimal("2.20"), BigDecimal.class},
-			{"{el:count / 2 > 1}", Boolean.TRUE, Boolean.class},
+			{"{el:quantity / 2 > 1}", Boolean.TRUE, Boolean.class},
 			// a row of a data grid
 			{"{el:bean.items[0]}", Map.of(Bean.DOCUMENT_ID, "i1"), Map.class},
 			// fact 1: the flat map's dotted walk and empty
@@ -661,7 +661,7 @@ class TaskExpressionEvaluatorTest {
 		result.put(AMOUNT, new BigDecimal("22.00"));
 		result.put(RATE, new BigDecimal("1.5000000000"));
 		result.put("half", new BigDecimal("0.50"));
-		result.put(COUNT, Long.valueOf(3));
+		result.put(QUANTITY, Long.valueOf(3));
 		result.put(ITEMS, List.of("a", "b"));
 		result.put(NAME, "Ann");
 		result.put(NUMBER_TEXT, "12.5");
@@ -679,7 +679,7 @@ class TaskExpressionEvaluatorTest {
 		result.put(AMOUNT, Decimal2.class);
 		result.put(RATE, Decimal10.class);
 		result.put("half", Decimal2.class);
-		result.put(COUNT, Long.class);
+		result.put(QUANTITY, Long.class);
 		result.put(ITEMS, List.class);
 		result.put(NAME, String.class);
 		result.put(NUMBER_TEXT, String.class);

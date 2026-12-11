@@ -825,7 +825,7 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 		tasks.put("Typed", task("Typed", "creates", null, """
 				<description>Takes typed inputs.</description>
 				<inputs>
-					<input name="count" type="integer" required="true" />
+					<input name="quantity" type="integer" required="true" />
 					<input name="file" type="content" required="false" />
 					<input name="rows" document="AgentGridFixture" attribute="rows" max="1" required="false"><input name="name" attribute="name" /></input>
 				</inputs>
@@ -836,15 +836,15 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 				</steps>
 				"""));
 		tasks.put("Defaulted", task("Defaulted", "reads", null,
-									"<description>Has a bad default.</description><inputs><input name=\"count\" type=\"integer\" default=\"many\" /></inputs><steps><new document=\"AgentFixture\" /></steps>"));
+									"<description>Has a bad default.</description><inputs><input name=\"quantity\" type=\"integer\" default=\"many\" /></inputs><steps><new document=\"AgentFixture\" /></steps>"));
 		Long one = Long.valueOf(1);
 
-		assertAll(() -> assertRefused(run("Typed", Map.of("count", one, "other", "x")), AgentRefusal.BAD_REQUEST),
+		assertAll(() -> assertRefused(run("Typed", Map.of("quantity", one, "other", "x")), AgentRefusal.BAD_REQUEST),
 					() -> assertRefused(run("Typed", Map.of()), AgentRefusal.BAD_REQUEST),
-					() -> assertRefused(run("Typed", Map.of("count", one, "rows", List.of(Map.of("name", "a"), Map.of("name", "b")))), AgentRefusal.BAD_REQUEST),
-					() -> assertRefused(run("Typed", Map.of("count", "one")), AgentRefusal.TYPE_MISMATCH),
-					() -> assertRefused(run("Typed", Map.of("count", one, "file", "receipt.txt")), AgentRefusal.TYPE_MISMATCH),
-					() -> assertRefused(run("Typed", Map.of("count", one, "rows", List.of("a"))), AgentRefusal.TYPE_MISMATCH),
+					() -> assertRefused(run("Typed", Map.of("quantity", one, "rows", List.of(Map.of("name", "a"), Map.of("name", "b")))), AgentRefusal.BAD_REQUEST),
+					() -> assertRefused(run("Typed", Map.of("quantity", "one")), AgentRefusal.TYPE_MISMATCH),
+					() -> assertRefused(run("Typed", Map.of("quantity", one, "file", "receipt.txt")), AgentRefusal.TYPE_MISMATCH),
+					() -> assertRefused(run("Typed", Map.of("quantity", one, "rows", List.of("a"))), AgentRefusal.TYPE_MISMATCH),
 					() -> assertRefused(run("Defaulted", Map.of()), DefaultTaskRunner.TASK_INVALID),
 					() -> assertRefused(run("Nothing", Map.of()), AgentRefusal.NOT_FOUND),
 					() -> assertTrue(claims("typed").isEmpty(), "no step ran"));

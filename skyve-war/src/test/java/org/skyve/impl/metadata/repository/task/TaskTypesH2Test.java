@@ -119,7 +119,7 @@ class TaskTypesH2Test extends AbstractH2Test {
 																	"<input name=\"otherModule\" module=\"test\" document=\"AllAttributesPersistent\" attribute=\"normalInteger\" />" +
 																"</inputs>" +
 																"<outputs>" +
-																	"<output name=\"count\" type=\"integer\" />" +
+																	"<output name=\"quantity\" type=\"integer\" />" +
 																	"<output name=\"total\" type=\"decimal2\" />" +
 																	"<output name=\"rows\" document=\"AgentGridFixture\" attribute=\"rows\" />" +
 																	"<output name=\"unresolved\" document=\"AgentGridFixture\" attribute=\"noSuch\" />" +
@@ -136,7 +136,7 @@ class TaskTypesH2Test extends AbstractH2Test {
 					() -> assertEquals(Object.class, inputs.get("unresolved")),
 					() -> assertEquals(Integer.class, inputs.get("otherModule")),
 					() -> assertEquals(List.of("rowName", "needed"), TaskTypes.requiredInputs(c, kitchenSink, task)),
-					() -> assertEquals(Integer.class, outputs.get("count")),
+					() -> assertEquals(Integer.class, outputs.get("quantity")),
 					// an output is the callee's variable as it is, of no known scale
 					() -> assertEquals(BigDecimal.class, outputs.get("total")),
 					() -> assertEquals(List.class, outputs.get("rows")),
