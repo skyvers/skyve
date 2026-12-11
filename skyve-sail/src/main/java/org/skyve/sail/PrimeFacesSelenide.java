@@ -1744,12 +1744,15 @@ public class PrimeFacesSelenide extends Selenide<
 	/**
 	 * Filters a column of a PrimeFaces data table as a user does: shows the filters with the table's filter toggle if
 	 * they are hidden, then types the value into the column's filter, replacing its text. With no value, the filter's
-	 * text is deleted. Waits for the table's filter request (sent after its filter delay) and its response.
+	 * text is deleted. Waits until the table has answered a filter request carrying the value (or no text, for a
+	 * deleted filter), and for the page to be idle: an answer to a request carrying other text does not end the step.
 	 *
 	 * @param columnId	the column's client id (its header cell)
 	 * @param toggleId	the client id of the table's filter toggle, or null if it has none
 	 * @param value	the value, or null to clear the column's filter
 	 * @throws IllegalStateException	if the column has no text filter, or it is hidden and cannot be shown
+	 * @throws org.openqa.selenium.TimeoutException	if the table does not answer a filter request carrying the value in
+	 * 													time; the message names the text and the filter
 	 */
 	public void facesListGridFilter(@Nonnull String columnId, @Nullable String toggleId, @Nullable String value) {
 		waitForAjaxResponse();
@@ -1830,11 +1833,15 @@ public class PrimeFacesSelenide extends Selenide<
 	/**
 	 * Clears every column filter of a PrimeFaces data table as a user does: deletes the text of each filter that has
 	 * some, chooses the empty option of each combo filter and unsets each check box filter, showing the filters with
-	 * the table's filter toggle first if they are hidden. Waits for each filter request.
+	 * the table's filter toggle first if they are hidden. After deleting a text filter, waits until the table has
+	 * answered a filter request carrying no text in that filter; after a combo or check box filter, waits for the
+	 * request its change sends.
 	 *
 	 * @param gridId	the data table's client id
 	 * @param toggleId	the client id of the table's filter toggle, or null if it has none
 	 * @return the number of filters cleared
+	 * @throws org.openqa.selenium.TimeoutException	if the table does not answer a filter request carrying no text in a
+	 * 													deleted text filter in time; the message names the filter
 	 */
 	public int facesListGridClearFilters(@Nonnull String gridId, @Nullable String toggleId) {
 		int result = 0;
