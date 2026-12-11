@@ -470,7 +470,7 @@ As in 3a:
 | G2 `el-types` | Typer, method allow-list, the functions (`count` included), messages and "did you mean"; the per-type refusals | `gate` typer, allow-list and message classes; `ELFunctions` |
 | G3 `el-decimals` | 141's `compareTo` fix and its tests; metadata warnings in `generateDomain` and startup validation; the warning counts over skyve-war and Apps | `Decimal` and its tests, `LocalDesignRepository`, `ViewValidator`, `DomainGenerator` |
 | G4 `el-wiring` | The gate in data and task mode; task decimals back to Skyve types; deleting 3a's stopgaps; E6's limit in the resolver; completion; the scan job; the guide in `describeSystem` (with the flag) and the resource; the developer document and release note | `ELExpressionEvaluator`, `DataELResolver`, `TaskExpressionEvaluator`, `TaskExpressionText`, `TaskTypes`, `BindUtil`'s data-condition methods, skyve-web `TaskExpressions`, `AgentDiscovery` and the MCP resource, the scan job, the admin Control Panel action, `docs/` |
-| G5 `sail-pf-filter` | The PrimeFaces filter race fix and its red; the converters suite run twice under load | skyve-sail `PrimeFacesSelenide` (the filter methods and the page hook), the Vue or SmartClient filter code if the check finds the same race, the red's SAIL fixture |
+| G5 `sail-pf-filter` | The PrimeFaces filter race fix and its red; one converters suite run | skyve-sail `PrimeFacesSelenide` (the filter methods and the page hook), the Vue or SmartClient filter code if the check finds the same race, the red's SAIL fixture |
 | G6 `ftl-access` | FreeMarker member access for stored templates, its reds, the scan job's FreeMarker check (handed to G4 as a method) | skyve-ext `report/freemarker` |
 
 G5 and G6 touch nothing of the others, and start at once. G1, G2 and G3 start together on the seam. G4 starts on the
@@ -500,8 +500,14 @@ As in 3a, with the lighter-gates rules.
   - reds again on the final tree;
   - the Opus correctness review, fixed;
   - the review-miner rubric, PR and code-slop reviews;
-  - browser SAIL: the kitchen-sink suites and the converters suite;
-  - the Apps SAIL suite, because data-mode wiring, `compareTo` and FreeMarker reach a real application;
+  - browser SAIL, aimed at what the run changes (Mike, 12 December):
+    - **the admin suite in PrimeFaces and SmartClient.** Its members `02-contacts-communications`, `05-reports-misc`,
+      `06-import-export`, `07-reports` and `08-tags-communications` drive the screens where the gate now sits in front
+      of typed expressions, and where FreeMarker renders stored templates;
+    - **the converters suite once**, to show G5's fix in the real suite;
+    - not the kitchen-sink suites: nothing in this run changes how their views load or render;
+    - not the Apps SAIL suite: it drives Apps' menus, not its stored templates. Step 0's stored-row check and the scan
+      job cover Apps' risk;
   - the real-client run, with the AI benchmark below.
 - **Ports:** 730 (8810) for the server and 740 (8820) for the browser legs, unless Mike says otherwise at go.
 
@@ -545,9 +551,10 @@ As in 3a, with the lighter-gates rules.
     - Shipped and project templates render as before.
 15. **The gate's cost:** under 50 µs per check of a typical template expression. A cached check is a map lookup.
 16. **The developer document and the release note** are written.
-17. **The PrimeFaces filter.**
+17. **The admin SAIL suite** is green in PrimeFaces and SmartClient, with the gate and the FreeMarker policy on.
+18. **The PrimeFaces filter.**
     - The red fails on the old code and passes on the new.
-    - The converters suite is green twice in a row, on a loaded machine, with no rerun.
+    - The converters suite is green in one run, with no rerun.
 
 ## Facts to settle by running
 
