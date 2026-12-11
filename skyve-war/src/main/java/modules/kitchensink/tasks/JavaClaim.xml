@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<task name="JavaClaim"
+		effect="reads"
+		xmlns="http://www.skyve.org/xml/task"
+		xsi:schemaLocation="http://www.skyve.org/xml/task ../../../schemas/task.xsd"
+		xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<documentation>
+		<![CDATA[
+			The Java task of phase 3a (modules.kitchensink.JavaClaimTask): it works out the tax on an amount through a
+			new agent fixture's view, which it then cancels, saving nothing. With probeHidden it first sets Internal
+			Code, which is not on the view, so that the view guard refuses the call and the run fails.
+		]]>
+	</documentation>
+	<description>Works out the tax on an amount including tax, as an expense claim would, without saving anything.</description>
+	<inputs>
+		<input name="amount" document="AgentFixture" attribute="amount" required="true" />
+		<input name="probeHidden" type="bool" required="false" label="Probe Hidden" help="Sets a field that is not on the view first, which the guard refuses." />
+	</inputs>
+	<outputs>
+		<output name="tax" document="AgentFixture" attribute="amountTax" />
+	</outputs>
+	<roles>
+		<role name="dev" />
+	</roles>
+	<java className="modules.kitchensink.JavaClaimTask" />
+</task>

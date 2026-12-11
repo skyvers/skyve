@@ -420,7 +420,8 @@ final class AgentDiscovery {
 
 	/**
 	 * Answers {@value AgentToolNames#DESCRIBE_SYSTEM}: the modules the user can see, in the customer's order, each with
-	 * the lists and the edit items its menu offers the user and the documents of its own the user can see.
+	 * the lists and the edit items its menu offers the user and the documents of its own the user can see; and the
+	 * first {@value AgentToolNames#MAX_SYSTEM_TASKS} tasks the user can run ({@link AgentTasks#systemTasks}).
 	 *
 	 * <p>Complexity: O(m + d) time, where m is the number of menu items and d the number of documents of the modules
 	 * the user can see, and it builds each list model on the user's menu (running its application code) to find the
@@ -469,6 +470,7 @@ final class AgentDiscovery {
 		putIfNotNull(person, AgentToolNames.CONTACT_NAME_KEY, user.getContactName());
 		result.put(AgentToolNames.USER_KEY, person);
 		result.put(AgentToolNames.MODULES_KEY, modules);
+		result.put(AgentToolNames.TASKS_KEY, AgentTasks.systemTasks(user));
 		result.put(AgentToolNames.INSTRUCTIONS_KEY, AgentTools.INSTRUCTIONS);
 		return result;
 	}

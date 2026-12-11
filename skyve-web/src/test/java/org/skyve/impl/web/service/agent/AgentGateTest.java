@@ -62,28 +62,34 @@ class AgentGateTest {
 		((ThreadLocal<AbstractPersistence>) field.get(null)).remove();
 	}
 
+	/**
+	 * A principal with the read scope has the six read tools: the four of discovery and query, then
+	 * {@value AgentToolNames#SEARCH_TASKS} and {@value AgentToolNames#DESCRIBE_TASK}.
+	 */
 	@Test
-	void aPrincipalWithTheReadScopeHasTheFourToolsInOrder() {
+	void aPrincipalWithTheReadScopeHasTheSixToolsInOrder() {
 		List<String> names = new ArrayList<>();
 		for (AgentTool tool : service.tools(principal("a", AgentScope.read))) {
 			names.add(tool.name());
 		}
-		assertEquals(List.of("describeSystem", "describeDocument", "searchMetadata", "query"), names);
+		assertEquals(List.of("describeSystem", "describeDocument", "searchMetadata", "query", "searchTasks", "describeTask"), names);
 	}
 
 	/**
 	 * A principal with the write scope, as a write token's holds read too, has the read tools then the nineteen
-	 * conversation tools, {@value AgentToolNames#ATTACH} and {@value AgentToolNames#DOWNLOAD} after {@value AgentToolNames#ANSWER}.
+	 * conversation tools, {@value AgentToolNames#ATTACH} and {@value AgentToolNames#DOWNLOAD} after
+	 * {@value AgentToolNames#ANSWER}, and {@value AgentToolNames#RUN_TASK} last.
 	 */
 	@Test
-	void aPrincipalWithTheWriteScopeHasTheTwentyThreeToolsInOrder() {
+	void aPrincipalWithTheWriteScopeHasTheTwentySixToolsInOrder() {
 		List<String> names = new ArrayList<>();
 		for (AgentTool tool : service.tools(principal("a", AgentScope.read, AgentScope.write))) {
 			names.add(tool.name());
 		}
-		assertEquals(List.of("describeSystem", "describeDocument", "searchMetadata", "query",
+		assertEquals(List.of("describeSystem", "describeDocument", "searchMetadata", "query", "searchTasks", "describeTask",
 								"open", "observe", "set", "get", "action", "find", "save", "cancel", "delete",
-								"zoomIn", "zoomOut", "add", "remove", "select", "rows", "ok", "answer", "attach", "download"),
+								"zoomIn", "zoomOut", "add", "remove", "select", "rows", "ok", "answer", "attach", "download",
+								"runTask"),
 						names);
 	}
 

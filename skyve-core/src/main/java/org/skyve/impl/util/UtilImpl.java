@@ -520,6 +520,44 @@ public class UtilImpl {
 	 */
 	public static int AGENT_REQUESTS_PER_MINUTE = 120;
 
+	/** The default of {@link #AGENT_TASK_MAX_STEPS}: the one place it is written. */
+	public static final int DEFAULT_AGENT_TASK_MAX_STEPS = 500;
+	/** The default of {@link #AGENT_TASK_MAX_ITERATIONS}: the one place it is written. */
+	public static final int DEFAULT_AGENT_TASK_MAX_ITERATIONS = 200;
+	/** The default of {@link #AGENT_TASK_MAX_SECONDS}: the one place it is written. */
+	public static final int DEFAULT_AGENT_TASK_MAX_SECONDS = 60;
+	/** The default of {@link #AGENT_TASK_MAX_DEPTH}: the one place it is written. */
+	public static final int DEFAULT_AGENT_TASK_MAX_DEPTH = 5;
+	/** The default of {@link #AGENT_TASK_MAX_OPEN_CONVERSATIONS}: the one place it is written. */
+	public static final int DEFAULT_AGENT_TASK_MAX_OPEN_CONVERSATIONS = 10;
+	/** The default of {@link #AGENT_TASK_STEPS_PER_MINUTE}: the one place it is written. */
+	public static final int DEFAULT_AGENT_TASK_STEPS_PER_MINUTE = 3000;
+	/**
+	 * The most engine calls one agent task run makes, nested calls included (agent.task.maxSteps). At least 1.
+	 */
+	public static int AGENT_TASK_MAX_STEPS = DEFAULT_AGENT_TASK_MAX_STEPS;
+	/**
+	 * The most iterations of one forEach of an agent task (agent.task.maxIterations). At least 1.
+	 */
+	public static int AGENT_TASK_MAX_ITERATIONS = DEFAULT_AGENT_TASK_MAX_ITERATIONS;
+	/**
+	 * The most seconds one agent task run takes, checked before each step (agent.task.maxSeconds). At least 1.
+	 */
+	public static int AGENT_TASK_MAX_SECONDS = DEFAULT_AGENT_TASK_MAX_SECONDS;
+	/**
+	 * How deeply the tasks an agent task run calls may nest (agent.task.maxDepth). At least 1.
+	 */
+	public static int AGENT_TASK_MAX_DEPTH = DEFAULT_AGENT_TASK_MAX_DEPTH;
+	/**
+	 * The most conversations one agent task run has open at once (agent.task.maxOpenConversations). At least 1.
+	 */
+	public static int AGENT_TASK_MAX_OPEN_CONVERSATIONS = DEFAULT_AGENT_TASK_MAX_OPEN_CONVERSATIONS;
+	/**
+	 * The engine calls one user's agent task runs may make in a minute, all of them together, on each server
+	 * (agent.task.stepsPerMinute). At least 1.
+	 */
+	public static int AGENT_TASK_STEPS_PER_MINUTE = DEFAULT_AGENT_TASK_STEPS_PER_MINUTE;
+
 	// These 3 are used to create a user with all roles for the customer assigned, if the user does not already exist
 	public static String BOOTSTRAP_CUSTOMER = null;
 	public static String BOOTSTRAP_USER = null;
@@ -1074,6 +1112,12 @@ public class UtilImpl {
     	SAIL_RECORDING_MAXIMUM_STEPS = 5000;
 
     	AGENT_REQUESTS_PER_MINUTE = 120;
+    	AGENT_TASK_MAX_STEPS = DEFAULT_AGENT_TASK_MAX_STEPS;
+    	AGENT_TASK_MAX_ITERATIONS = DEFAULT_AGENT_TASK_MAX_ITERATIONS;
+    	AGENT_TASK_MAX_SECONDS = DEFAULT_AGENT_TASK_MAX_SECONDS;
+    	AGENT_TASK_MAX_DEPTH = DEFAULT_AGENT_TASK_MAX_DEPTH;
+    	AGENT_TASK_MAX_OPEN_CONVERSATIONS = DEFAULT_AGENT_TASK_MAX_OPEN_CONVERSATIONS;
+    	AGENT_TASK_STEPS_PER_MINUTE = DEFAULT_AGENT_TASK_STEPS_PER_MINUTE;
 
     	BOOTSTRAP_CUSTOMER = null;
     	BOOTSTRAP_USER = null;

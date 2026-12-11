@@ -113,7 +113,7 @@ class McpProtocolH2Test extends AbstractH2TestTruncate {
 					() -> assertEquals("complete", tools.get(RESULT_TYPE)),
 					() -> assertEquals(Long.valueOf(McpServlet.CACHE_MILLIS), tools.get(TTL_MS)),
 					() -> assertEquals("private", tools.get(CACHE_SCOPE), "the tools follow the token"),
-					() -> assertEquals(List.of(DESCRIBE_SYSTEM, "describeDocument", SEARCH_METADATA, "query"), names(tools)),
+					() -> assertEquals(List.of(DESCRIBE_SYSTEM, "describeDocument", SEARCH_METADATA, "query", "searchTasks", "describeTask"), names(tools)),
 					() -> assertEquals(Set.of("name", "title", "description", "inputSchema", "outputSchema"), list(tools, "tools").get(0).keySet()),
 					() -> assertEquals("complete", call.get(RESULT_TYPE)),
 					() -> assertEquals(Boolean.FALSE, call.get(IS_ERROR)),
@@ -153,7 +153,7 @@ class McpProtocolH2Test extends AbstractH2TestTruncate {
 					() -> assertNull(initializeRequest.getSession(false)),
 					() -> assertEquals(HttpServletResponse.SC_ACCEPTED, notified.getStatus()),
 					() -> assertEquals("", notified.getContentAsString()),
-					() -> assertEquals(4, list(tools, "tools").size()),
+					() -> assertEquals(6, list(tools, "tools").size()),
 					() -> assertNull(tools.get(RESULT_TYPE)),
 					() -> assertEquals(Boolean.FALSE, call.get(IS_ERROR)),
 					() -> assertEquals("ReportTemplate", map(call.get(STRUCTURED)).get("document"), "the Reports list (Tags are desktop only)"));

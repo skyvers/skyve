@@ -121,7 +121,7 @@ class McpServletH2Test extends AbstractH2TestTruncate {
 		for (Map<String, Object> tool : list(result, "tools")) {
 			names.add((String) tool.get("name"));
 		}
-		assertEquals(List.of("describeSystem", "describeDocument", "searchMetadata", "query"), names);
+		assertEquals(List.of("describeSystem", "describeDocument", "searchMetadata", "query", "searchTasks", "describeTask"), names);
 	}
 
 	@Test

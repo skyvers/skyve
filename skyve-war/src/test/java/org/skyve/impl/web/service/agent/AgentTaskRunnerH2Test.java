@@ -1,0 +1,899 @@
+package org.skyve.impl.web.service.agent;
+
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.skyve.impl.web.service.agent.AgentConversationClient.AGENT_USER;
+import static org.skyve.impl.web.service.agent.AgentConversationClient.assertRefused;
+import static org.skyve.impl.web.service.agent.AgentFixtures.DEV;
+import static org.skyve.impl.web.service.agent.AgentFixtures.agentUser;
+import static org.skyve.impl.web.service.agent.AgentFixtures.category;
+import static org.skyve.impl.web.service.agent.AgentFixtures.claim;
+import static org.skyve.impl.web.service.agent.TaskFixtures.file;
+import static org.skyve.impl.web.service.agent.TaskFixtures.task;
+
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.skyve.CORE;
+import org.skyve.agent.AgentAnswer;
+import org.skyve.agent.AgentPrincipal;
+import org.skyve.domain.Bean;
+import org.skyve.domain.types.Decimal2;
+import org.skyve.impl.agent.TaskRunnerStaticSingleton;
+import org.skyve.impl.content.AbstractContentManager;
+import org.skyve.impl.content.FileSystemContentManager;
+import org.skyve.impl.dialog.DialogsStaticSingleton;
+import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
+import org.skyve.impl.metadata.repository.task.TaskMetaData;
+import org.skyve.impl.persistence.AbstractPersistence;
+import org.skyve.impl.util.UtilImpl;
+import org.skyve.impl.web.WebContainer;
+import org.skyve.metadata.repository.ProvidedRepository;
+import org.skyve.metadata.task.TaskContext;
+import org.skyve.metadata.task.TaskImplementation;
+import org.skyve.persistence.DocumentQuery;
+import org.skyve.persistence.Persistence;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
+
+import modules.kitchensink.domain.AgentFixture;
+import modules.kitchensink.domain.AgentFixtureCategory;
+import modules.kitchensink.domain.AgentGridFixture;
+import modules.kitchensink.domain.AgentGridFixtureRow;
+import modules.test.AbstractSkyveTest;
+import util.TestDialogs;
+
+/**
+ * Runs tasks through the agent service's {@code runTask}, as an agent with a {@code write} token would: the kitchen
+ * sink's claim task and Java task; every statement; a step the caller may not take refused inside the run, with no
+ * later step run and {@code onFailure} run; a hold and a question failing the run with nothing attached; each limit of
+ * the budget; the inputs checked before any step; {@code find}'s outcomes; {@code call}; and the refusals before a
+ * run. The tasks are answered by a spy of the repository ({@link TaskFixtures#stubTasks}).
+ */
+@SuppressWarnings("java:S5960") // assertions are test-only
+class AgentTaskRunnerH2Test extends AbstractSkyveTest {
+	private static final String KITCHEN_SINK = TaskFixtures.KITCHEN_SINK;
+	private static final String MAKE_CLAIM = "MakeClaim";
+	private static final String JAVA_CLAIM = "JavaClaim";
+	private static final String TRAVEL = "Travel";
+	private static final String FARES = "Fares";
+	private static final String TASK_FAILED = DefaultTaskRunner.TASK_FAILED;
+	private static final String TASK_LIMIT = DefaultTaskRunner.TASK_LIMIT;
+	private static final String CAUSE = DefaultTaskRunner.CAUSE_KEY;
+	private static final String CODE = AgentToolNames.CODE_KEY;
+	private static final String STEP = DefaultTaskRunner.STEP_KEY;
+	private static final String LIMIT = AgentToolNames.LIMIT_KEY;
+	private static final String LATER = "later";
+	private static final String NOT_ON_VIEW = "notOnView";
+	/** The {@code onFailure} that records the failure in a claim whose reference is the failure's inner code. */
+	private static final String RECORD_FAILURE = """
+			<onFailure>
+				<cancel />
+				<new document="AgentFixture" />
+				<set binding="reference" expression="{el:failureCode}" />
+				<ok />
+			</onFailure>
+			""";
+	/** The steps after a failing step, which must not run: a claim whose reference is {@value #LATER}, saved. */
+	private static final String LATER_STEPS = """
+			<set binding="reference" expression="later" />
+			<ok />
+			""";
+
+	private final Map<String, TaskMetaData> tasks = new LinkedHashMap<>();
+	private ProvidedRepository repository;
+	private AgentConversationClient client;
+	private boolean originalAccessControl;
+	private boolean addedAgentRole;
+	private int[] originalBudget;
+
+	/**
+	 * Lets the customer's users use agents, switches access control off (no menu item of the agent's user reaches
+	 * every fixture), installs the task runner and a repository that answers the test's tasks, and makes a client for
+	 * an agent of a user with the kitchen sink's role.
+	 */
+	@BeforeEach
+	void agentSession() {
+		originalAccessControl = UtilImpl.ACCESS_CONTROL;
+		UtilImpl.ACCESS_CONTROL = false;
+		originalBudget = new int[] {UtilImpl.AGENT_TASK_MAX_STEPS,
+									UtilImpl.AGENT_TASK_MAX_ITERATIONS,
+									UtilImpl.AGENT_TASK_MAX_SECONDS,
+									UtilImpl.AGENT_TASK_MAX_DEPTH,
+									UtilImpl.AGENT_TASK_MAX_OPEN_CONVERSATIONS,
+									UtilImpl.AGENT_TASK_STEPS_PER_MINUTE};
+		addedAgentRole = AgentConversationClient.allowAgents(c);
+		TaskRunnerStaticSingleton.set(new DefaultTaskRunner());
+		repository = TaskFixtures.stubTasks(tasks);
+		client = new AgentConversationClient(u, agentUser(AGENT_USER, DEV));
+	}
+
+	/**
+	 * Restores the repository, the budget, access control, the customer's agent roles and the test user on the
+	 * persistence.
+	 */
+	@AfterEach
+	void restore() {
+		ProvidedRepositoryFactory.set(repository);
+		UtilImpl.AGENT_TASK_MAX_STEPS = originalBudget[0];
+		UtilImpl.AGENT_TASK_MAX_ITERATIONS = originalBudget[1];
+		UtilImpl.AGENT_TASK_MAX_SECONDS = originalBudget[2];
+		UtilImpl.AGENT_TASK_MAX_DEPTH = originalBudget[3];
+		UtilImpl.AGENT_TASK_MAX_OPEN_CONVERSATIONS = originalBudget[4];
+		UtilImpl.AGENT_TASK_STEPS_PER_MINUTE = originalBudget[5];
+		UtilImpl.ACCESS_CONTROL = originalAccessControl;
+		AgentConversationClient.disallowAgents(c, addedAgentRole);
+		AbstractPersistence.get().setUser(u);
+	}
+
+	/**
+	 * The claim task makes a travel claim of 22.00 in Fares (found by part of its name), whose tax at 10 percent is
+	 * 2.00 and its amount ex tax 20.00, saves it and approves it: the run answers the tax as its output and the claim
+	 * as saved, and the database holds the approved claim.
+	 */
+	@Test
+	void theClaimTaskMakesSavesAndApprovesAClaim() throws Exception {
+		String fares = category(FARES, AgentFixtureCategory.Kind.travel, true, true).getBizId();
+		tasks.put(MAKE_CLAIM, file(MAKE_CLAIM));
+
+		Map<String, Object> done = done(run(MAKE_CLAIM, inputs("kind", TRAVEL, "category", "are", "amount", new BigDecimal("22.00"))));
+		List<Map<String, Object>> saved = list(done, AgentToolNames.SAVED_KEY);
+		String bizId = (String) saved.get(0).get(Bean.DOCUMENT_ID);
+		AgentFixture claim = Objects.requireNonNull(AgentFixtures.retrieve(u, bizId), bizId);
+		AgentFixtureCategory category = claim.getCategory();
+
+		assertAll(() -> assertEquals(0, new BigDecimal("2.00").compareTo(new BigDecimal(String.valueOf(outputs(done).get("tax")))), done.toString()),
+					() -> assertEquals(1, saved.size(), saved.toString()),
+					() -> assertEquals(KITCHEN_SINK, saved.get(0).get(AgentToolNames.MODULE_KEY)),
+					() -> assertEquals(AgentFixture.DOCUMENT_NAME, saved.get(0).get(AgentToolNames.DOCUMENT_KEY)),
+					() -> assertEquals(new Decimal2("22.00"), claim.getAmount()),
+					() -> assertEquals(new Decimal2("20.00"), claim.getAmountExTax()),
+					() -> assertEquals(new Decimal2("2.00"), claim.getAmountTax()),
+					() -> assertEquals(fares, (category == null) ? null : category.getBizId()),
+					() -> assertEquals(Boolean.TRUE, claim.getApproved(), "Approve ran, confirmed"));
+	}
+
+	/**
+	 * A task confirmed {@code preview} or {@code human} is refused {@code unsupported} before any step: nothing is
+	 * saved.
+	 */
+	@Test
+	void aTaskConfirmedPreviewOrHumanIsUnsupported() {
+		String steps = "<description>Saves a claim.</description><steps><new document=\"AgentFixture\" /><set binding=\"reference\" expression=\"previewed\" /><ok /></steps>";
+		tasks.put("Previewed", task("Previewed", "creates", "preview", steps));
+		tasks.put("Confirmed", task("Confirmed", "creates", "human", steps));
+
+		AgentAnswer previewed = run("Previewed", Map.of());
+		AgentAnswer confirmed = run("Confirmed", Map.of());
+
+		assertAll(() -> assertRefused(previewed, AgentRefusal.UNSUPPORTED),
+					() -> assertRefused(confirmed, AgentRefusal.UNSUPPORTED),
+					() -> assertTrue(claims("previewed").isEmpty(), "no step ran"));
+	}
+
+	/**
+	 * A field that is not on the view is refused {@code notOnView} inside the run: the run fails {@code taskFailed}
+	 * at that step, the steps after it do not run, and {@code onFailure} runs with the failure's code.
+	 */
+	@Test
+	void aHiddenFieldFailsTheRunAndOnFailureRuns() {
+		assertStepRefused("<set binding=\"internalCode\" expression=\"X\" />", Map.of(), NOT_ON_VIEW);
+	}
+
+	/**
+	 * A disabled field is refused {@code disabled} inside the run.
+	 */
+	@Test
+	void aDisabledFieldFailsTheRun() {
+		assertStepRefused("<set binding=\"amountTax\" expression=\"1.00\" />", Map.of(), "disabled");
+	}
+
+	/**
+	 * An action the view does not offer (Approve, with no category) is refused {@code actionNotOffered} inside the run.
+	 */
+	@Test
+	void anActionNotOfferedFailsTheRun() {
+		assertStepRefused("<action name=\"Approve\" confirmed=\"true\" />", Map.of(), AgentRefusal.ACTION_NOT_OFFERED);
+	}
+
+	/**
+	 * A lookup value the lookup does not offer (an office category on a travel claim) is refused {@code notOffered}
+	 * inside the run.
+	 */
+	@Test
+	void aLookupValueNotOfferedFailsTheRun() {
+		String office = category("Stationery", AgentFixtureCategory.Kind.office, true, true).getBizId();
+		assertStepRefused("<set binding=\"kind\" expression=\"Travel\" /><set binding=\"category\" expression=\"{el:office}\" />",
+							Map.of("office", office),
+							AgentRefusal.NOT_OFFERED);
+	}
+
+	/**
+	 * A document the caller has no permission on ({@code admin.Contact}) is refused {@code security} inside the run.
+	 */
+	@Test
+	void aDocumentTheCallerCannotOpenFailsTheRun() {
+		assertStepRefused("<new module=\"admin\" document=\"Contact\" />", Map.of(), AgentRefusal.SECURITY);
+	}
+
+	/**
+	 * Runs a task that opens a new claim, takes a step that is refused, then would save a claim with the reference
+	 * {@value #LATER}, and records its failure in {@code onFailure}; asserts the run failed at that step with the inner
+	 * code, no later step ran, and {@code onFailure} ran with the code.
+	 */
+	private void assertStepRefused(String refusedSteps, Map<String, Object> inputs, String innerCode) {
+		StringBuilder declared = new StringBuilder("<description>Takes a step that is refused.</description>");
+		if (! inputs.isEmpty()) {
+			declared.append("<inputs>");
+			for (String name : inputs.keySet()) {
+				declared.append("<input name=\"").append(name).append("\" type=\"text\" />");
+			}
+			declared.append("</inputs>");
+		}
+		tasks.put("Refused", task("Refused", "creates", null,
+									declared + "<steps><new document=\"AgentFixture\" />" + refusedSteps + LATER_STEPS + "</steps>" + RECORD_FAILURE));
+
+		Map<String, Object> detail = assertRefused(run("Refused", inputs), TASK_FAILED);
+		Map<String, Object> cause = map(detail, CAUSE);
+
+		assertAll(() -> assertEquals(innerCode, cause.get(CODE), detail.toString()),
+					() -> assertTrue(((String) detail.get(STEP)).startsWith("steps["), detail.toString()),
+					() -> assertNotNull(detail.get(AgentToolNames.RUN_KEY), "the detail names the run"),
+					() -> assertTrue(claims(LATER).isEmpty(), "no step after the refused one ran"),
+					() -> assertEquals(1, claims(innerCode).size(), "onFailure ran, with failureCode"));
+	}
+
+	/**
+	 * A hold a Java task meets (a delete, which needs the person) fails the run {@code taskFailed} with the hold inside
+	 * and no confirmation attached, so no transport asks a person; the claim is not deleted.
+	 */
+	@Test
+	void aHoldInsideARunFailsWithNothingAttached() {
+		String bizId = claim(category(FARES, AgentFixtureCategory.Kind.travel, true, true)).getBizId();
+		tasks.put("Deleting", task("Deleting", "reads", null,
+									"<description>Deletes a claim.</description><inputs><input name=\"claim\" type=\"text\" /></inputs>" +
+										"<java className=\"" + DeletingTask.class.getName() + "\" />"));
+
+		AgentAnswer answer = run("Deleting", Map.of("claim", bizId));
+		Map<String, Object> cause = map(assertRefused(answer, TASK_FAILED), CAUSE);
+
+		assertAll(() -> assertEquals(AgentAnswer.HUMAN_CONFIRMATION_REQUIRED, cause.get(CODE), cause.toString()),
+					() -> assertNull(answer.confirmation(), "no confirmation attached"),
+					() -> assertNull(answer.question()),
+					() -> assertNotNull(AgentFixtures.retrieve(u, bizId), "the claim is not deleted"));
+	}
+
+	/**
+	 * A question application code asks inside a run (with the request's dialogs, as a live call has them) fails the
+	 * run {@code taskFailed} with the question inside, without its id, and no question attached.
+	 */
+	@Test
+	void aQuestionInsideARunFailsWithNothingAttached() {
+		tasks.put("Asking", task("Asking", "updates", null,
+									"<description>Runs an action that asks.</description><steps><new document=\"DialogsFixture\" /><action name=\"AskOnce\" /></steps>"));
+
+		DialogsStaticSingleton.setDefault();
+		WebContainer.setHttpServletRequestResponse(new MockHttpServletRequest("POST", "/mcp"), new MockHttpServletResponse());
+		AgentAnswer answer;
+		try {
+			answer = run("Asking", Map.of());
+		}
+		finally {
+			WebContainer.clear();
+			DialogsStaticSingleton.set(new TestDialogs());
+		}
+		Map<String, Object> cause = map(assertRefused(answer, TASK_FAILED), CAUSE);
+		Map<String, Object> pending = map(map(cause, DefaultTaskRunner.DETAIL_KEY), AgentRefusal.PENDING_QUESTION_KEY);
+
+		assertAll(() -> assertEquals(AgentAnswer.QUESTION_PENDING, cause.get(CODE), cause.toString()),
+					() -> assertNull(answer.question(), "no question attached"),
+					() -> assertNull(answer.confirmation()),
+					() -> assertFalse(pending.containsKey(AgentToolNames.ID_KEY), pending.toString()),
+					() -> assertNotNull(pending.get(AgentToolNames.MESSAGE_KEY), pending.toString()));
+	}
+
+	/**
+	 * The grid statements, in one task on the agent grid fixture: rows added and named, one zoomed into and read, one
+	 * removed, one selected; an inline line added and its cell set; {@code forEach} over a collection input and over
+	 * the grid's rows; {@code if} with {@code then}; then {@code save} and {@code ok}. The record holds what the steps
+	 * did, and the output is the first row's name.
+	 */
+	@Test
+	@SuppressWarnings("java:S5961") // one task's every statement, each checked
+	void everyGridStatementRunsInOneTask() {
+		tasks.put("Grid", task("Grid", "creates", null, """
+				<description>Fills in a grid fixture.</description>
+				<inputs>
+					<input name="extra" document="AgentGridFixture" attribute="rows" max="3">
+						<input name="name" attribute="name" />
+					</input>
+					<input name="amount" type="decimal2" />
+					<input name="keep" type="bool" />
+				</inputs>
+				<outputs>
+					<output name="firstName" document="AgentGridFixtureRow" attribute="name" />
+				</outputs>
+				<steps>
+					<new document="AgentGridFixture" />
+					<set binding="name" expression="Grid" />
+					<add binding="rows" variable="first" />
+					<set binding="name" expression="First" />
+					<zoomOut />
+					<add binding="rows" variable="second" />
+					<set binding="name" expression="Second" />
+					<zoomOut />
+					<forEach input="extra" var="item">
+						<add binding="rows" />
+						<set binding="name" expression="Extra" />
+						<zoomOut />
+					</forEach>
+					<zoomIn binding="rows" row="{el:first}" />
+					<get binding="name" variable="firstName" />
+					<zoomOut />
+					<remove binding="rows" row="{el:second}" />
+					<select binding="rows" row="{el:first}" />
+					<add binding="lines" variable="line" />
+					<set grid="lines" row="{el:line}" binding="name" expression="Line" />
+					<forEach binding="rows" var="row">
+						<zoomIn binding="rows" row="{el:row}" />
+						<set binding="amount" expression="{el:amount}" />
+						<zoomOut />
+					</forEach>
+					<if condition="{el:keep}">
+						<then><save /></then>
+						<else><fail message="not kept" /></else>
+					</if>
+					<ok />
+				</steps>
+				"""));
+
+		Map<String, Object> done = done(run("Grid", inputs("extra", List.of(Map.of("name", "One"), Map.of("name", "Two")),
+																"amount", new BigDecimal("3.50"),
+																"keep", Boolean.TRUE)));
+		List<Map<String, Object>> saved = list(done, AgentToolNames.SAVED_KEY);
+		String bizId = (String) saved.get(0).get(Bean.DOCUMENT_ID);
+		AgentGridFixture grid = gridFixture(bizId);
+		List<AgentGridFixtureRow> rows = grid.getRows();
+		List<String> names = new ArrayList<>();
+		for (AgentGridFixtureRow row : rows) {
+			names.add(row.getName());
+		}
+
+		assertAll(() -> assertEquals("First", outputs(done).get("firstName")),
+					() -> assertEquals(1, saved.size(), "saved once, though saved and then ok'd"),
+					() -> assertEquals("Grid", grid.getName()),
+					() -> assertEquals(List.of("First", "Extra", "Extra"), names, "the second row removed"),
+					() -> assertTrue(rows.stream().allMatch(row -> new Decimal2("3.50").equals(row.getAmount())), "forEach over the rows set each amount"),
+					() -> assertEquals(rows.get(0).getBizId(), grid.getSelectedRowId(), "the first row selected"),
+					() -> assertEquals(1, grid.getLines().size()),
+					() -> assertEquals("Line", grid.getLines().get(0).getName(), "the inline cell set"));
+	}
+
+	/**
+	 * {@code if}'s {@code else} and {@code fail}: a run told not to keep its record fails {@code taskFailed} at the
+	 * {@code fail}, inner code {@code fail}, with its message; nothing is saved.
+	 */
+	@Test
+	void failEndsTheRunWithItsMessage() {
+		tasks.put("Failing", task("Failing", "creates", null, """
+				<description>Fails unless told to keep.</description>
+				<inputs><input name="keep" type="bool" /></inputs>
+				<steps>
+					<new document="AgentFixture" />
+					<if condition="{el:keep}">
+						<then><ok /></then>
+						<else><fail message="Not kept" /></else>
+					</if>
+				</steps>
+				"""));
+
+		Map<String, Object> detail = assertRefused(run("Failing", Map.of("keep", Boolean.FALSE)), TASK_FAILED);
+		Map<String, Object> cause = map(detail, CAUSE);
+
+		assertAll(() -> assertEquals(DefaultTaskRunner.FAIL_CODE, cause.get(CODE)),
+					() -> assertEquals("Not kept", cause.get(AgentToolNames.MESSAGE_KEY)),
+					() -> assertEquals("steps[1].else[0]", detail.get(STEP)),
+					() -> assertEquals("fail", detail.get(DefaultTaskRunner.STATEMENT_KEY)));
+	}
+
+	/**
+	 * {@code open} by an input bizId, {@code get}, {@code cancel}, and {@code call} with its {@code with} and
+	 * {@code result}: the caller's output is what the called task read.
+	 */
+	@Test
+	void openGetCancelAndCallRunAcrossTasks() {
+		AgentFixture claim = claim(category(FARES, AgentFixtureCategory.Kind.travel, true, true));
+		tasks.put("Reopen", task("Reopen", "reads", null, """
+				<description>Reads a claim's amount.</description>
+				<inputs><input name="claim" type="text" /></inputs>
+				<outputs><output name="amount" type="decimal2" /></outputs>
+				<steps>
+					<open document="AgentFixture" bizId="{el:claim}" />
+					<get binding="amount" variable="amount" />
+					<cancel />
+				</steps>
+				"""));
+		tasks.put("Caller", task("Caller", "reads", null, """
+				<description>Calls Reopen.</description>
+				<inputs><input name="claim" type="text" /></inputs>
+				<outputs><output name="claimAmount" type="decimal2" /></outputs>
+				<steps>
+					<call task="Reopen">
+						<with input="claim" expression="{el:claim}" />
+						<result output="amount" variable="claimAmount" />
+					</call>
+				</steps>
+				"""));
+
+		Map<String, Object> done = done(run("Caller", Map.of("claim", claim.getBizId())));
+
+		assertAll(() -> assertEquals(0, new BigDecimal("22.00").compareTo(new BigDecimal(String.valueOf(outputs(done).get("claimAmount")))), done.toString()),
+					() -> assertTrue(list(done, AgentToolNames.SAVED_KEY).isEmpty(), "nothing saved"));
+	}
+
+	/**
+	 * {@code find} over a list (the categories' document list, which the menu offers) with a {@code where}: exactly
+	 * one row sets the variable; none fails {@code noMatch}; several fail {@code ambiguous} with the candidates.
+	 */
+	@Test
+	void findOverAListSetsOneRowOrFails() {
+		String fares = category(FARES, AgentFixtureCategory.Kind.travel, true, true).getBizId();
+		category("Taxi Fares", AgentFixtureCategory.Kind.travel, true, true);
+		tasks.put("Listed", task("Listed", "reads", null, """
+				<description>Finds a category by its name.</description>
+				<inputs><input name="name" type="text" /></inputs>
+				<outputs><output name="category" type="text" /></outputs>
+				<steps>
+					<find document="AgentFixtureCategory" variable="category">
+						<where column="name" op="contains" expression="{el:name}" />
+					</find>
+				</steps>
+				"""));
+
+		Map<String, Object> one = done(run("Listed", Map.of("name", "Taxi")));
+		Map<String, Object> none = map(assertRefused(run("Listed", Map.of("name", "Nothing")), TASK_FAILED), CAUSE);
+		Map<String, Object> several = map(assertRefused(run("Listed", Map.of("name", FARES)), TASK_FAILED), CAUSE);
+
+		assertAll(() -> assertNotNull(outputs(one).get("category")),
+					() -> assertFalse(fares.equals(outputs(one).get("category")), "Taxi Fares, not Fares"),
+					() -> assertEquals(DefaultTaskRunner.NO_MATCH, none.get(CODE)),
+					() -> assertEquals(DefaultTaskRunner.AMBIGUOUS, several.get(CODE)),
+					() -> assertEquals(2, list(map(several, DefaultTaskRunner.DETAIL_KEY), DefaultTaskRunner.CANDIDATES_KEY).size(), several.toString()));
+	}
+
+	/**
+	 * A lookup {@code find} that matches nothing fails {@code noMatch}; one that matches more than 20 fails
+	 * {@code tooMany}.
+	 */
+	@Test
+	void findOnALookupFailsForNoneOrTooMany() {
+		for (int i = 0; i <= TaskInterpreter.MAX_CANDIDATES; i++) {
+			category("Bus " + i, AgentFixtureCategory.Kind.travel, true, true);
+		}
+		tasks.put(MAKE_CLAIM, task(MAKE_CLAIM, "reads", null, """
+				<description>Finds a category through the claim's lookup.</description>
+				<inputs><input name="text" type="text" /></inputs>
+				<steps>
+					<new document="AgentFixture" />
+					<set binding="kind" expression="Travel" />
+					<find binding="category" search="{el:text}" variable="category" />
+				</steps>
+				"""));
+
+		Map<String, Object> none = map(assertRefused(run(MAKE_CLAIM, Map.of("text", "Ferry")), TASK_FAILED), CAUSE);
+		Map<String, Object> many = map(assertRefused(run(MAKE_CLAIM, Map.of("text", "Bus")), TASK_FAILED), CAUSE);
+
+		assertAll(() -> assertEquals(DefaultTaskRunner.NO_MATCH, none.get(CODE)),
+					() -> assertEquals(DefaultTaskRunner.TOO_MANY, many.get(CODE)));
+	}
+
+	/**
+	 * A content input is set through {@code attach}, and a content output answers the file as {@code get} reads it:
+	 * the file read back from the upload fixture, and the input given as an output, each by its name, content type and
+	 * size, never its bytes.
+	 */
+	@Test
+	void aContentInputIsAttached() {
+		Class<? extends AbstractContentManager> originalContentManager = AbstractContentManager.IMPLEMENTATION_CLASS;
+		boolean originalFileStorage = UtilImpl.CONTENT_FILE_STORAGE;
+		AbstractContentManager.IMPLEMENTATION_CLASS = FileSystemContentManager.class;
+		UtilImpl.CONTENT_FILE_STORAGE = true;
+		try {
+			tasks.put("Upload", task("Upload", "creates", null, """
+					<description>Attaches a file to an upload and reads it back.</description>
+					<inputs><input name="receipt" type="content" /></inputs>
+					<outputs>
+						<output name="attached" type="content" />
+						<output name="receipt" type="content" />
+					</outputs>
+					<steps>
+						<new document="UploadFixture" />
+						<set binding="contentLinkNone" expression="{el:receipt}" />
+						<get binding="contentLinkNone" variable="attached" />
+						<cancel />
+					</steps>
+					"""));
+			Map<String, Object> receipt = Map.of("fileName", "receipt.txt",
+													"contentType", "text/plain",
+													"base64", Base64.getEncoder().encodeToString("A receipt".getBytes()));
+
+			Map<String, Object> outputs = outputs(done(run("Upload", Map.of("receipt", receipt))));
+
+			Map<String, Object> file = Map.of("fileName", "receipt.txt", "contentType", "text/plain", "size", Long.valueOf(9));
+			assertAll(() -> assertEquals(file, outputs.get("attached"), "the stored file"),
+						() -> assertEquals(file, outputs.get("receipt"), "the input, without its bytes"));
+		}
+		finally {
+			AbstractContentManager.IMPLEMENTATION_CLASS = originalContentManager;
+			UtilImpl.CONTENT_FILE_STORAGE = originalFileStorage;
+		}
+	}
+
+	/**
+	 * The kitchen sink's Java task runs each of its steps through the task context: the tax of 22.00 is 2.00 and
+	 * nothing is saved; told to set a field that is not on the view, the guard refuses it and the run fails
+	 * {@code taskFailed} with {@code notOnView} at its Java body.
+	 */
+	@Test
+	void theJavaTaskRunsThroughTheGuard() throws Exception {
+		tasks.put(JAVA_CLAIM, file(JAVA_CLAIM));
+
+		Map<String, Object> done = done(run(JAVA_CLAIM, inputs("amount", new BigDecimal("22.00"))));
+		Map<String, Object> refused = assertRefused(run(JAVA_CLAIM, inputs("amount", new BigDecimal("22.00"), "probeHidden", Boolean.TRUE)), TASK_FAILED);
+
+		assertAll(() -> assertEquals(0, new BigDecimal("2.00").compareTo(new BigDecimal(String.valueOf(outputs(done).get("tax")))), done.toString()),
+					() -> assertTrue(list(done, AgentToolNames.SAVED_KEY).isEmpty()),
+					() -> assertEquals(NOT_ON_VIEW, map(refused, CAUSE).get(CODE), refused.toString()),
+					() -> assertEquals(TaskInterpreter.JAVA, refused.get(STEP)));
+	}
+
+	/**
+	 * A Java task may not call {@code runTask} (nor the other tools a task may not re-enter): its call is refused
+	 * {@code unsupported} and the run fails.
+	 */
+	@Test
+	void aJavaTaskCannotRunATask() {
+		tasks.put("Reentrant", task("Reentrant", "reads", null,
+									"<description>Runs a task.</description><java className=\"" + ReentrantTask.class.getName() + "\" />"));
+
+		Map<String, Object> cause = map(assertRefused(run("Reentrant", Map.of()), TASK_FAILED), CAUSE);
+
+		assertAll(() -> assertEquals(AgentRefusal.UNSUPPORTED, cause.get(CODE), cause.toString()),
+					() -> assertTrue(((String) cause.get(AgentToolNames.MESSAGE_KEY)).contains(AgentToolNames.RUN_TASK)));
+	}
+
+	/**
+	 * Each limit of the budget answers {@code taskLimit} naming the setting, with no {@code onFailure} run: steps,
+	 * iterations (the setting and a {@code forEach}'s own max), seconds, depth, open conversations and steps a minute.
+	 */
+	@Test
+	void eachLimitAnswersTaskLimit() {
+		tasks.put("Steps", task("Steps", "creates", null,
+								"<description>Takes three steps.</description><steps><new document=\"AgentFixture\" /><set binding=\"reference\" expression=\"a\" /><set binding=\"reference\" expression=\"b\" /></steps>" + RECORD_FAILURE));
+		tasks.put("Loop", task("Loop", "creates", null, """
+				<description>Loops over its rows.</description>
+				<inputs>
+					<input name="extra" document="AgentGridFixture" attribute="rows"><input name="name" attribute="name" /></input>
+				</inputs>
+				<steps>
+					<new document="AgentGridFixture" />
+					<forEach input="extra" var="item" max="2"><set binding="name" expression="x" /></forEach>
+				</steps>
+				"""));
+		for (int i = 1; i <= 3; i++) {
+			tasks.put("Deep" + i, task("Deep" + i, "reads", null, "<description>Calls the next.</description><steps><call task=\"Deep" + (i + 1) + "\" /></steps>"));
+		}
+		tasks.put("Deep4", task("Deep4", "reads", null, "<description>Calls nothing.</description><steps><new document=\"AgentFixture\" /></steps>"));
+		tasks.put("Two", task("Two", "creates", null,
+								"<description>Opens two records.</description><steps><new document=\"AgentFixture\" /><new document=\"AgentFixture\" /></steps>"));
+		List<Map<String, Object>> three = List.of(Map.of("name", "a"), Map.of("name", "b"), Map.of("name", "c"));
+
+		UtilImpl.AGENT_TASK_MAX_STEPS = 2;
+		Map<String, Object> steps = assertRefused(run("Steps", Map.of()), TASK_LIMIT);
+		UtilImpl.AGENT_TASK_MAX_STEPS = 500;
+		Map<String, Object> ownMax = assertRefused(run("Loop", Map.of("extra", three)), TASK_LIMIT);
+		UtilImpl.AGENT_TASK_MAX_ITERATIONS = 1;
+		Map<String, Object> iterations = assertRefused(run("Loop", Map.of("extra", List.of(Map.of("name", "a"), Map.of("name", "b")))), TASK_LIMIT);
+		UtilImpl.AGENT_TASK_MAX_ITERATIONS = 200;
+		UtilImpl.AGENT_TASK_MAX_DEPTH = 2;
+		Map<String, Object> depth = assertRefused(run("Deep1", Map.of()), TASK_LIMIT);
+		UtilImpl.AGENT_TASK_MAX_OPEN_CONVERSATIONS = 1;
+		Map<String, Object> open = assertRefused(run("Two", Map.of()), TASK_LIMIT);
+		UtilImpl.AGENT_TASK_MAX_OPEN_CONVERSATIONS = 10;
+		// a deadline already passed: no run can be made to take a second without a pause
+		UtilImpl.AGENT_TASK_MAX_SECONDS = -1;
+		Map<String, Object> seconds = assertRefused(run("Two", Map.of()), TASK_LIMIT);
+		UtilImpl.AGENT_TASK_MAX_SECONDS = 60;
+		UtilImpl.AGENT_TASK_STEPS_PER_MINUTE = 2;
+		Map<String, Object> perMinute = assertRefused(run("Steps", Map.of()), TASK_LIMIT);
+
+		assertAll(() -> assertEquals(TaskCaller.MAX_STEPS, steps.get(LIMIT), steps.toString()),
+					() -> assertEquals(Integer.valueOf(2), steps.get(AgentToolNames.VALUE_KEY)),
+					() -> assertEquals(TaskCaller.MAX_ITERATIONS, ownMax.get(LIMIT), ownMax.toString()),
+					() -> assertEquals(Integer.valueOf(2), ownMax.get(AgentToolNames.VALUE_KEY), "the forEach's own max"),
+					() -> assertEquals(TaskCaller.MAX_ITERATIONS, iterations.get(LIMIT), iterations.toString()),
+					() -> assertEquals(Integer.valueOf(1), iterations.get(AgentToolNames.VALUE_KEY)),
+					() -> assertEquals(TaskCaller.MAX_DEPTH, depth.get(LIMIT), depth.toString()),
+					() -> assertEquals(TaskCaller.MAX_OPEN_CONVERSATIONS, open.get(LIMIT), open.toString()),
+					() -> assertEquals(TaskCaller.MAX_SECONDS, seconds.get(LIMIT), seconds.toString()),
+					() -> assertEquals(TaskCaller.STEPS_PER_MINUTE, perMinute.get(LIMIT), perMinute.toString()),
+					() -> assertTrue(claims(TASK_LIMIT).isEmpty(), "no onFailure after a limit"));
+	}
+
+	/**
+	 * The inputs are checked before any step: an unknown input and a missing required one are {@code badRequest}, a
+	 * collection over its max is {@code badRequest}, a value of the wrong type and a content input that is not a file
+	 * are {@code typeMismatch}, a default that is not of its type is {@code taskInvalid}; and an unknown task is
+	 * {@code notFound}.
+	 */
+	@Test
+	void theInputsAreCheckedBeforeAnyStep() {
+		tasks.put("Typed", task("Typed", "creates", null, """
+				<description>Takes typed inputs.</description>
+				<inputs>
+					<input name="count" type="integer" />
+					<input name="file" type="content" required="false" />
+					<input name="rows" document="AgentGridFixture" attribute="rows" max="1" required="false"><input name="name" attribute="name" /></input>
+				</inputs>
+				<steps>
+					<new document="AgentFixture" />
+					<set binding="reference" expression="typed" />
+					<ok />
+				</steps>
+				"""));
+		tasks.put("Defaulted", task("Defaulted", "reads", null,
+									"<description>Has a bad default.</description><inputs><input name=\"count\" type=\"integer\" default=\"many\" /></inputs><steps><new document=\"AgentFixture\" /></steps>"));
+		Long one = Long.valueOf(1);
+
+		assertAll(() -> assertRefused(run("Typed", Map.of("count", one, "other", "x")), AgentRefusal.BAD_REQUEST),
+					() -> assertRefused(run("Typed", Map.of()), AgentRefusal.BAD_REQUEST),
+					() -> assertRefused(run("Typed", Map.of("count", one, "rows", List.of(Map.of("name", "a"), Map.of("name", "b")))), AgentRefusal.BAD_REQUEST),
+					() -> assertRefused(run("Typed", Map.of("count", "one")), AgentRefusal.TYPE_MISMATCH),
+					() -> assertRefused(run("Typed", Map.of("count", one, "file", "receipt.txt")), AgentRefusal.TYPE_MISMATCH),
+					() -> assertRefused(run("Typed", Map.of("count", one, "rows", List.of("a"))), AgentRefusal.TYPE_MISMATCH),
+					() -> assertRefused(run("Defaulted", Map.of()), DefaultTaskRunner.TASK_INVALID),
+					() -> assertRefused(run("Nothing", Map.of()), AgentRefusal.NOT_FOUND),
+					() -> assertTrue(claims("typed").isEmpty(), "no step ran"));
+	}
+
+	/**
+	 * An expression that cannot be evaluated (a variable no task defines) is {@code taskExpression}, and so is a
+	 * condition that is not true or false and a value that cannot be given for its field (a decimal with more places
+	 * than the field keeps); {@code onFailure} runs after one.
+	 */
+	@Test
+	void aFailedExpressionAnswersTaskExpression() {
+		tasks.put("Expression", task("Expression", "creates", null, """
+				<description>Evaluates an expression.</description>
+				<inputs><input name="text" type="text" /><input name="number" type="longInteger" /></inputs>
+				<steps>
+					<new document="AgentFixture" />
+					<if condition="{el:text}"><then><ok /></then></if>
+				</steps>
+				""" + RECORD_FAILURE));
+		tasks.put("Scaled", task("Scaled", "creates", null, """
+				<description>Sets an amount with too many places.</description>
+				<inputs><input name="number" type="decimal5" /></inputs>
+				<steps>
+					<new document="AgentFixture" />
+					<set binding="amount" expression="{el:number}" />
+				</steps>
+				"""));
+		tasks.put("Unevaluated", task("Unevaluated", "creates", null, """
+				<description>Evaluates what the expressions cannot.</description>
+				<steps>
+					<new document="AgentFixture" />
+					<set binding="reference" expression="{el:nothing}" />
+				</steps>
+				"""));
+
+		Map<String, Object> condition = assertRefused(run("Expression", Map.of("text", "yes", "number", Long.valueOf(1))), DefaultTaskRunner.TASK_EXPRESSION);
+
+		Map<String, Object> scaled = assertRefused(run("Scaled", Map.of("number", new BigDecimal("1.23456"))), DefaultTaskRunner.TASK_EXPRESSION);
+		Map<String, Object> unevaluated = assertRefused(run("Unevaluated", Map.of()), DefaultTaskRunner.TASK_EXPRESSION);
+
+		assertAll(() -> assertEquals("steps[1]", condition.get(STEP), condition.toString()),
+					() -> assertEquals("if", condition.get(DefaultTaskRunner.STATEMENT_KEY)),
+					() -> assertEquals(1, claims(DefaultTaskRunner.TASK_EXPRESSION).size(), "onFailure ran with failureCode taskExpression"),
+					() -> assertEquals("steps[1]", scaled.get(STEP), scaled.toString()),
+					() -> assertEquals("set", unevaluated.get(DefaultTaskRunner.STATEMENT_KEY), unevaluated.toString()));
+	}
+
+	/**
+	 * {@code onFailure} that fails itself answers {@code taskFailed} with the first failure and the second under
+	 * {@code cleanup}.
+	 */
+	@Test
+	void aFailureInOnFailureAnswersBoth() {
+		tasks.put("Cleanup", task("Cleanup", "creates", null, """
+				<description>Fails, then fails again.</description>
+				<steps><new document="AgentFixture" /><fail message="first" /></steps>
+				<onFailure><fail message="second" /></onFailure>
+				"""));
+
+		Map<String, Object> detail = assertRefused(run("Cleanup", Map.of()), TASK_FAILED);
+		Map<String, Object> cleanup = map(detail, DefaultTaskRunner.CLEANUP_KEY);
+
+		assertAll(() -> assertEquals("first", map(detail, CAUSE).get(AgentToolNames.MESSAGE_KEY)),
+					() -> assertEquals(TASK_FAILED, cleanup.get(CODE)),
+					() -> assertEquals("onFailure[0]", cleanup.get(STEP)),
+					() -> assertEquals("second", map(cleanup, CAUSE).get(AgentToolNames.MESSAGE_KEY)));
+	}
+
+	/**
+	 * A {@code call} of a task that does not exist, or one confirmed other than none, fails the call step.
+	 */
+	@Test
+	void aCallOfAnUnknownOrConfirmedTaskFails() {
+		tasks.put("CallsNothing", task("CallsNothing", "reads", null, "<description>Calls nothing.</description><steps><call task=\"Nothing\" /></steps>"));
+		tasks.put("Previewed", task("Previewed", "reads", "preview", "<description>Previewed.</description><steps><new document=\"AgentFixture\" /></steps>"));
+		tasks.put("CallsPreviewed", task("CallsPreviewed", "reads", null,
+										"<description>Calls a previewed task.</description><steps><call task=\"kitchensink.Previewed\" /></steps>"));
+
+		Map<String, Object> nothing = assertRefused(run("CallsNothing", Map.of()), TASK_FAILED);
+		Map<String, Object> previewed = assertRefused(run("CallsPreviewed", Map.of()), TASK_FAILED);
+
+		assertAll(() -> assertEquals(AgentRefusal.NOT_FOUND, map(nothing, CAUSE).get(CODE)),
+					() -> assertEquals(AgentRefusal.UNSUPPORTED, map(previewed, CAUSE).get(CODE)),
+					() -> assertEquals("steps[0]", previewed.get(STEP)),
+					() -> assertEquals("call", previewed.get(DefaultTaskRunner.STATEMENT_KEY)));
+	}
+
+	/**
+	 * A confirmation or an answer carried to {@code runTask} is refused {@code confirmationExpired}: nothing a run
+	 * answers in 3a can be confirmed or answered.
+	 */
+	@Test
+	void aReplyToRunTaskHasExpired() {
+		tasks.put(MAKE_CLAIM, task(MAKE_CLAIM, "reads", null, "<description>Opens a claim.</description><steps><new document=\"AgentFixture\" /></steps>"));
+		Map<String, Object> arguments = Map.of(AgentToolNames.TASK_KEY, KITCHEN_SINK + '.' + MAKE_CLAIM);
+
+		assertAll(() -> assertRefused(client.confirm("an id", AgentToolNames.RUN_TASK, arguments), AgentRefusal.CONFIRMATION_EXPIRED),
+					() -> assertRefused(client.personAnswers("an id", "ok", AgentToolNames.RUN_TASK, arguments), AgentRefusal.CONFIRMATION_EXPIRED),
+					() -> assertRefused(client.call(AgentToolNames.RUN_TASK, Map.of(AgentToolNames.TASK_KEY, MAKE_CLAIM, AgentToolNames.INPUTS_KEY, "x")),
+										AgentRefusal.BAD_REQUEST));
+	}
+
+	/**
+	 * A read token is refused {@code runTask} as a tool it does not have.
+	 */
+	@Test
+	void aReadTokenCannotRunATask() {
+		tasks.put(MAKE_CLAIM, task(MAKE_CLAIM, "reads", null, "<description>Opens a claim.</description><steps><new document=\"AgentFixture\" /></steps>"));
+		AgentPrincipal reader = AgentFixtures.principal(agentUser(AGENT_USER, DEV));
+
+		AgentAnswer answer = AgentFixtures.call(reader, AgentToolNames.RUN_TASK, Map.of(AgentToolNames.TASK_KEY, KITCHEN_SINK + '.' + MAKE_CLAIM));
+
+		assertRefused(answer, AgentRefusal.NOT_FOUND);
+	}
+
+	/**
+	 * A run's {@code taskRun} is its id, then the task's key, cut to 254 characters with the id kept whole.
+	 */
+	@Test
+	void aRunsTaskRunIsItsIdThenItsKey() {
+		String run = "0123456789abcdef0123456789abcdef0123";
+		String longKey = "kitchensink." + "A".repeat(300);
+
+		assertAll(() -> assertEquals(run + " kitchensink.MakeClaim", DefaultTaskRunner.taskRun(run, "kitchensink.MakeClaim")),
+					() -> assertEquals(DefaultTaskRunner.MAX_TASK_RUN, DefaultTaskRunner.taskRun(run, longKey).length()),
+					() -> assertTrue(DefaultTaskRunner.taskRun(run, longKey).startsWith(run + ' ')));
+	}
+
+	/**
+	 * A Java task that deletes a claim, confirmed, which the engine holds for the person.
+	 */
+	public static final class DeletingTask implements TaskImplementation {
+		@Override
+		public Map<String, Object> run(TaskContext context, Map<String, Object> inputs) {
+			Map<String, Object> open = new LinkedHashMap<>();
+			open.put(AgentToolNames.MODULE_KEY, KITCHEN_SINK);
+			open.put(AgentToolNames.DOCUMENT_KEY, AgentFixture.DOCUMENT_NAME);
+			open.put(Bean.DOCUMENT_ID, inputs.get("claim"));
+			Object c = context.call(AgentToolNames.OPEN, open).get(AgentToolNames.CONVERSATION_KEY);
+			Map<String, Object> delete = new LinkedHashMap<>();
+			delete.put(AgentToolNames.CONVERSATION_KEY, c);
+			delete.put(AgentToolNames.CONFIRMED_KEY, Boolean.TRUE);
+			context.call(AgentToolNames.DELETE, delete);
+			return Map.of();
+		}
+	}
+
+	/**
+	 * A Java task that tries to run a task.
+	 */
+	public static final class ReentrantTask implements TaskImplementation {
+		@Override
+		public Map<String, Object> run(TaskContext context, Map<String, Object> inputs) {
+			return context.call(AgentToolNames.RUN_TASK, Map.of(AgentToolNames.TASK_KEY, "kitchensink.Reentrant"));
+		}
+	}
+
+	/**
+	 * Runs a task of the kitchen sink through {@code runTask} as the client's agent.
+	 */
+	private AgentAnswer run(String name, Map<String, Object> inputs) {
+		Map<String, Object> arguments = new LinkedHashMap<>();
+		arguments.put(AgentToolNames.TASK_KEY, KITCHEN_SINK + '.' + name);
+		arguments.put(AgentToolNames.INPUTS_KEY, inputs);
+		return client.call(AgentToolNames.RUN_TASK, arguments);
+	}
+
+	/**
+	 * Asserts a run is done, checks its result against {@code runTask}'s output schema, and returns it.
+	 */
+	private static Map<String, Object> done(AgentAnswer answer) {
+		String code = answer.code();
+		assertNull(code, () -> code + ": " + answer.message() + ' ' + answer.detail());
+		Map<String, Object> result = Objects.requireNonNull(answer.result());
+		AgentSchemas.assertValid(result, Objects.requireNonNull(AgentTools.tool(AgentToolNames.RUN_TASK)).outputSchema(), AgentToolNames.RUN_TASK);
+		assertEquals(AgentToolNames.DONE_STATUS, result.get(AgentToolNames.STATUS_KEY));
+		return result;
+	}
+
+	/**
+	 * Returns a run's outputs.
+	 */
+	private static Map<String, Object> outputs(Map<String, Object> done) {
+		return map(done, AgentToolNames.OUTPUTS_KEY);
+	}
+
+	/**
+	 * Returns a map in a map.
+	 */
+	@SuppressWarnings("unchecked")
+	private static Map<String, Object> map(Map<String, Object> map, String key) {
+		return (Map<String, Object>) Objects.requireNonNull(map.get(key), () -> key + " in " + map);
+	}
+
+	/**
+	 * Returns a list of maps in a map.
+	 */
+	@SuppressWarnings("unchecked")
+	private static List<Map<String, Object>> list(Map<String, Object> map, String key) {
+		return (List<Map<String, Object>>) Objects.requireNonNull(map.get(key), () -> key + " in " + map);
+	}
+
+	/**
+	 * Builds inputs from names and values, in order.
+	 */
+	private static Map<String, Object> inputs(Object... namesAndValues) {
+		Map<String, Object> result = new LinkedHashMap<>();
+		for (int i = 0; i < namesAndValues.length; i += 2) {
+			result.put((String) namesAndValues[i], namesAndValues[i + 1]);
+		}
+		return result;
+	}
+
+	/**
+	 * Returns the claims in the database with a reference, as committed.
+	 */
+	private List<AgentFixture> claims(String reference) {
+		Persistence persistence = CORE.getPersistence();
+		persistence.evictAllCached();
+		DocumentQuery query = persistence.newDocumentQuery(AgentFixture.MODULE_NAME, AgentFixture.DOCUMENT_NAME);
+		query.getFilter().addEquals(AgentFixture.referencePropertyName, reference);
+		return query.beanResults();
+	}
+
+	/**
+	 * Returns a grid fixture from the database, as committed.
+	 */
+	private static AgentGridFixture gridFixture(String bizId) {
+		Persistence persistence = CORE.getPersistence();
+		persistence.evictAllCached();
+		return Objects.requireNonNull(persistence.retrieve(AgentGridFixture.MODULE_NAME, AgentGridFixture.DOCUMENT_NAME, bizId), bizId);
+	}
+}

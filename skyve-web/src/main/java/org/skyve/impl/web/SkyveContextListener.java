@@ -38,6 +38,7 @@ import org.skyve.domain.number.NumberGenerator;
 import org.skyve.impl.archive.support.ArchiveLuceneIndexerSingleton;
 import org.skyve.impl.content.AbstractContentManager;
 import org.skyve.impl.agent.AgentServiceStaticSingleton;
+import org.skyve.impl.agent.TaskRunnerStaticSingleton;
 import org.skyve.impl.cockpit.CockpitStaticSingleton;
 import org.skyve.impl.cockpit.MessageLimits;
 import org.skyve.impl.dialog.DialogsStaticSingleton;
@@ -66,6 +67,7 @@ import org.skyve.impl.util.VariableExpander;
 import org.skyve.impl.web.filter.DevLoginFilter;
 import org.skyve.impl.web.filter.ResponseHeaderFilter;
 import org.skyve.impl.web.service.agent.DefaultAgentService;
+import org.skyve.impl.web.service.agent.DefaultTaskRunner;
 import org.skyve.job.JobScheduler;
 import org.skyve.metadata.controller.Customisations;
 import org.skyve.metadata.repository.ProvidedRepository;
@@ -135,6 +137,8 @@ public class SkyveContextListener implements ServletContextListener {
 	private static final String SAIL_KEY = "sail";
 	/** The optional section of the agent service's settings. */
 	private static final String AGENT_KEY = "agent";
+	/** The optional section of the agent task runner's budget, in the {@value #AGENT_KEY} section. */
+	private static final String AGENT_TASK_KEY = "task";
 	private static final String BOOTSTRAP_KEY = "bootstrap";
 	private static final String API_KEY = "api";
 	private static final String DOES_NOT_EXIST = " does not exist.";
@@ -982,11 +986,12 @@ public class SkyveContextListener implements ServletContextListener {
 	 * Reads the optional {@code agent} section: {@code agent.requestsPerMinute} is how many requests one user's agents
 	 * may make in a minute through the agent endpoint, all of the user's agent tokens together, on each server; a
 	 * request over it is answered 429 with {@code Retry-After}. A missing section or setting leaves the default of 120.
+	 * The optional {@code agent.task} section is the agent task runner's budget ({@link #configureAgentTaskSettings}).
 	 *
-	 * <p>Side effects: sets {@link UtilImpl#AGENT_REQUESTS_PER_MINUTE}.
+	 * <p>Side effects: sets {@link UtilImpl#AGENT_REQUESTS_PER_MINUTE} and the task budget.
 	 *
 	 * @param properties	the configuration
-	 * @throws IllegalStateException	when the requests a minute are less than 1
+	 * @throws IllegalStateException	when the requests a minute, or a setting of the task budget, are less than 1
 	 */
 	private static void configureAgentSettings(@Nonnull Map<String, Object> properties) {
 		Map<String, Object> agent = getOptionalObject(AGENT_KEY, properties);
@@ -997,7 +1002,51 @@ public class SkyveContextListener implements ServletContextListener {
 				}
 				UtilImpl.AGENT_REQUESTS_PER_MINUTE = value;
 			});
+			configureAgentTaskSettings(agent);
 		}
+	}
+
+	/**
+	 * Reads the optional {@code agent.task} section, the agent task runner's budget, because one counted request to
+	 * run a task can make many engine calls: {@code maxSteps} (engine calls in a run), {@code maxIterations} (of one
+	 * forEach), {@code maxSeconds} (of a run), {@code maxDepth} (of nested calls), {@code maxOpenConversations} (of a
+	 * run at once) and {@code stepsPerMinute} (engine calls of one user's runs together, on each server). A missing
+	 * section or setting leaves its default ({@code UtilImpl.DEFAULT_AGENT_TASK_*}).
+	 *
+	 * <p>Side effects: sets {@link UtilImpl#AGENT_TASK_MAX_STEPS}, {@link UtilImpl#AGENT_TASK_MAX_ITERATIONS},
+	 * {@link UtilImpl#AGENT_TASK_MAX_SECONDS}, {@link UtilImpl#AGENT_TASK_MAX_DEPTH},
+	 * {@link UtilImpl#AGENT_TASK_MAX_OPEN_CONVERSATIONS} and {@link UtilImpl#AGENT_TASK_STEPS_PER_MINUTE}.
+	 *
+	 * @param agent	the {@code agent} section
+	 * @throws IllegalStateException	when a setting is less than 1, naming it
+	 */
+	private static void configureAgentTaskSettings(@Nonnull Map<String, Object> agent) {
+		Map<String, Object> task = getOptionalObject(AGENT_TASK_KEY, agent);
+		if (task != null) {
+			applyAgentTaskInt(task, "maxSteps", value -> UtilImpl.AGENT_TASK_MAX_STEPS = value);
+			applyAgentTaskInt(task, "maxIterations", value -> UtilImpl.AGENT_TASK_MAX_ITERATIONS = value);
+			applyAgentTaskInt(task, "maxSeconds", value -> UtilImpl.AGENT_TASK_MAX_SECONDS = value);
+			applyAgentTaskInt(task, "maxDepth", value -> UtilImpl.AGENT_TASK_MAX_DEPTH = value);
+			applyAgentTaskInt(task, "maxOpenConversations", value -> UtilImpl.AGENT_TASK_MAX_OPEN_CONVERSATIONS = value);
+			applyAgentTaskInt(task, "stepsPerMinute", value -> UtilImpl.AGENT_TASK_STEPS_PER_MINUTE = value);
+		}
+	}
+
+	/**
+	 * Applies one setting of the {@code agent.task} section, if present, failing startup when it is less than 1.
+	 *
+	 * @param task	the {@code agent.task} section
+	 * @param name	the setting's name
+	 * @param setter	sets the value
+	 * @throws IllegalStateException	when the value is less than 1, naming the setting
+	 */
+	private static void applyAgentTaskInt(@Nonnull Map<String, Object> task, @Nonnull String name, @Nonnull IntConsumer setter) {
+		applyOptionalInt(task, AGENT_KEY + '.' + AGENT_TASK_KEY, name, value -> {
+			if (value < 1) {
+				throw new IllegalStateException(AGENT_KEY + '.' + AGENT_TASK_KEY + '.' + name + " must be greater than 0");
+			}
+			setter.accept(value);
+		});
 	}
 
 	private static void configureApiSettings(@Nonnull Map<String, Object> properties) {
@@ -1246,7 +1295,8 @@ public class SkyveContextListener implements ServletContextListener {
 	}
 
 	/**
-	 * Installs the configured or default dialogs, GeoIP and SMS services, the cockpit service and the agent service.
+	 * Installs the configured or default dialogs, GeoIP and SMS services, the cockpit service, the agent service and its
+	 * task runner.
 	 *
 	 * @param factories	The {@code factories} configuration; never {@code null}.
 	 */
@@ -1286,6 +1336,7 @@ public class SkyveContextListener implements ServletContextListener {
 
 		CockpitStaticSingleton.setDefault();
 		AgentServiceStaticSingleton.set(new DefaultAgentService());
+		TaskRunnerStaticSingleton.set(new DefaultTaskRunner());
 	}
 
 	private static void configureBootstrapSettings(@Nonnull Map<String, Object> properties) {

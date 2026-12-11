@@ -4,6 +4,7 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.instanceOf;
 import static org.hamcrest.Matchers.is;
 import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -22,6 +23,7 @@ import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -29,6 +31,7 @@ import java.util.Optional;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.skyve.cache.AgentConversationCacheConfig;
 import org.skyve.cache.CacheConfig;
 import org.skyve.cache.EHCacheConfig;
@@ -782,6 +785,88 @@ class SkyveContextListenerTest {
 		finally {
 			UtilImpl.AGENT_REQUESTS_PER_MINUTE = originalRequestsPerMinute;
 		}
+	}
+
+	/**
+	 * The {@code agent.task} section sets each of a task run's limits; a section that names only some leaves the rest
+	 * as they were, and no section leaves them all.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void testConfigureAgentSettingsReadsTheTaskBudget() throws Exception {
+		int[] original = taskBudget();
+		try {
+			setTaskBudget(new int[] {500, 200, 60, 5, 10, 3000});
+			invokePrivateStatic("configureAgentSettings", new Class<?>[] {Map.class}, Map.of("agent", Map.of()));
+			int[] noSection = taskBudget();
+
+			Map<String, Object> task = new HashMap<>();
+			task.put("maxSteps", Integer.valueOf(7));
+			task.put("maxIterations", Integer.valueOf(8));
+			task.put("maxSeconds", Integer.valueOf(9));
+			task.put("maxDepth", Integer.valueOf(2));
+			task.put("maxOpenConversations", Integer.valueOf(3));
+			task.put("stepsPerMinute", Integer.valueOf(4));
+			invokePrivateStatic("configureAgentSettings", new Class<?>[] {Map.class}, Map.of("agent", Map.of("task", task)));
+			int[] all = taskBudget();
+
+			invokePrivateStatic("configureAgentSettings", new Class<?>[] {Map.class}, Map.of("agent", Map.of("task", Map.of("maxSteps", Integer.valueOf(11)))));
+			int[] some = taskBudget();
+
+			assertAll(() -> assertArrayEquals(new int[] {500, 200, 60, 5, 10, 3000}, noSection, "no task section"),
+						() -> assertArrayEquals(new int[] {7, 8, 9, 2, 3, 4}, all, "every setting"),
+						() -> assertArrayEquals(new int[] {11, 8, 9, 2, 3, 4}, some, "maxSteps only"));
+		}
+		finally {
+			setTaskBudget(original);
+		}
+	}
+
+	/**
+	 * A task limit of less than 1 fails startup, naming the setting.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void testConfigureAgentSettingsRejectsATaskLimitLessThanOne() {
+		int[] original = taskBudget();
+		try {
+			List<Executable> checks = new ArrayList<>();
+			for (String name : List.of("maxSteps", "maxIterations", "maxSeconds", "maxDepth", "maxOpenConversations", "stepsPerMinute")) {
+				InvocationTargetException refused = assertThrows(InvocationTargetException.class,
+						() -> invokePrivateStatic("configureAgentSettings", new Class<?>[] {Map.class}, Map.of("agent", Map.of("task", Map.of(name, Integer.valueOf(0))))));
+				Throwable cause = refused.getCause();
+				checks.add(() -> assertThat(cause, instanceOf(IllegalStateException.class)));
+				checks.add(() -> assertEquals("agent.task." + name + " must be greater than 0", cause.getMessage()));
+			}
+			assertAll(checks);
+		}
+		finally {
+			setTaskBudget(original);
+		}
+	}
+
+	/**
+	 * Returns the task budget's settings, in the order {@link #setTaskBudget(int[])} takes them.
+	 */
+	private static int[] taskBudget() {
+		return new int[] {UtilImpl.AGENT_TASK_MAX_STEPS,
+							UtilImpl.AGENT_TASK_MAX_ITERATIONS,
+							UtilImpl.AGENT_TASK_MAX_SECONDS,
+							UtilImpl.AGENT_TASK_MAX_DEPTH,
+							UtilImpl.AGENT_TASK_MAX_OPEN_CONVERSATIONS,
+							UtilImpl.AGENT_TASK_STEPS_PER_MINUTE};
+	}
+
+	/**
+	 * Sets the task budget's settings: steps, iterations, seconds, depth, open conversations and steps a minute.
+	 */
+	private static void setTaskBudget(int[] budget) {
+		UtilImpl.AGENT_TASK_MAX_STEPS = budget[0];
+		UtilImpl.AGENT_TASK_MAX_ITERATIONS = budget[1];
+		UtilImpl.AGENT_TASK_MAX_SECONDS = budget[2];
+		UtilImpl.AGENT_TASK_MAX_DEPTH = budget[3];
+		UtilImpl.AGENT_TASK_MAX_OPEN_CONVERSATIONS = budget[4];
+		UtilImpl.AGENT_TASK_STEPS_PER_MINUTE = budget[5];
 	}
 
 	@Test

@@ -518,7 +518,24 @@
 		// The requests one user's agents may make in a minute, all of the user's agent tokens together, on each server.
 		// A request over it is answered 429 (Too Many Requests) with Retry-After, the seconds until the minute is over.
 		// At least 1, or startup fails. Defaults to 120.
-		"requestsPerMinute": 120
+		"requestsPerMinute": 120,
+		// The task runner's budget. One request that runs a task (runTask) is counted once above, however many engine
+		// calls the task makes, so a run is bounded here; a run over any of these is refused taskLimit.
+		// Each is at least 1, or startup fails; the defaults are the values below.
+		"task": {
+			// The most engine calls (steps) one run makes, those of the tasks it calls included.
+			"maxSteps": 500,
+			// The most iterations of one forEach.
+			"maxIterations": 200,
+			// The most seconds one run takes, checked before each step (a step already running is not stopped).
+			"maxSeconds": 60,
+			// How deeply tasks may call tasks.
+			"maxDepth": 5,
+			// The most conversations one run has open at once (a token keeps at most 20 open, forgetting the oldest).
+			"maxOpenConversations": 10,
+			// The engine calls one user's runs may make in a minute, all of them together, on each server.
+			"stepsPerMinute": 3000
+		}
 	},
 	// bootstrap user settings - creates a user with all customer roles assigned, if the user does not already exist
 	// NOTE: the user will NOT be created for production environments (where the environment identifier above is null)

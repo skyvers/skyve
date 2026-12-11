@@ -17,6 +17,7 @@ import java.util.TreeMap;
 import java.util.UUID;
 
 import org.apache.commons.lang3.exception.ExceptionUtils;
+import org.skyve.EXT;
 import org.skyve.agent.AgentAnswer;
 import org.skyve.agent.AgentConfirmation;
 import org.skyve.agent.AgentQuestion;
@@ -325,13 +326,19 @@ public class DefaultAgentService implements AgentService {
 			if ((scope == null) || (! principal.scopes().contains(scope))) {
 				throw new AgentRefusal(AgentRefusal.NOT_FOUND, "There is no tool " + tool);
 			}
-			if ((reply != null) && (scope != AgentScope.write)) {
+			if ((reply != null) && ((scope != AgentScope.write) || AgentToolNames.RUN_TASK.equals(tool))) {
+				// nothing resumes a task run in 3a, so nothing a run answers can be confirmed or answered
 				throw expired(reply.question());
 			}
-			Map<String, Object> answer = (scope == AgentScope.write) ?
-											converse(principal, tool, arguments, reply) :
-											run(principal, tool, arguments);
-			result = new AgentAnswer(answer, null, null);
+			if (AgentToolNames.RUN_TASK.equals(tool)) {
+				result = runTask(principal, arguments);
+			}
+			else {
+				Map<String, Object> answer = (scope == AgentScope.write) ?
+												converse(principal, tool, arguments, reply) :
+												run(principal, tool, arguments);
+				result = new AgentAnswer(answer, null, null);
+			}
 		}
 		catch (RuntimeException e) {
 			result = refusal(e, replying(tool, reply));
@@ -340,6 +347,27 @@ public class DefaultAgentService implements AgentService {
 			log(principal, tool, arguments, result, System.currentTimeMillis() - started);
 		}
 		return result;
+	}
+
+	/**
+	 * Runs {@value AgentToolNames#RUN_TASK} through the task runner ({@link EXT#getTaskRunner()}): one counted request,
+	 * whose engine calls the runner's own budget bounds.
+	 *
+	 * @param principal the agent; never {@code null}
+	 * @param arguments {@code task} and an optional {@code inputs} object; never {@code null}
+	 * @return the runner's answer; never {@code null}
+	 * @throws AgentRefusal {@value AgentRefusal#BAD_REQUEST} for a missing task, inputs that are not an object, or other
+	 * 			arguments
+	 */
+	@SuppressWarnings("unchecked")
+	private static @Nonnull AgentAnswer runTask(@Nonnull AgentPrincipal principal, @Nonnull Map<String, Object> arguments) {
+		AgentTools.refuseOtherArguments(arguments, AgentToolNames.TASK_KEY, AgentToolNames.INPUTS_KEY);
+		String task = AgentTools.requiredString(arguments, AgentToolNames.TASK_KEY);
+		Object inputs = arguments.get(AgentToolNames.INPUTS_KEY);
+		if ((inputs != null) && (! (inputs instanceof Map<?, ?>))) {
+			throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "The inputs must be an object of the task's inputs by name");
+		}
+		return EXT.getTaskRunner().run(principal, task, (inputs == null) ? Map.of() : (Map<String, Object>) inputs);
 	}
 
 	/**
@@ -1483,6 +1511,8 @@ public class DefaultAgentService implements AgentService {
 				case AgentToolNames.DESCRIBE_SYSTEM -> discovery.describeSystem(arguments);
 				case AgentToolNames.DESCRIBE_DOCUMENT -> discovery.describeDocument(arguments);
 				case AgentToolNames.SEARCH_METADATA -> discovery.searchMetadata(arguments);
+				case AgentToolNames.SEARCH_TASKS -> AgentTasks.searchTasks(principal.user(), arguments);
+				case AgentToolNames.DESCRIBE_TASK -> AgentTasks.describeTask(principal.user(), arguments);
 				default -> new AgentQuery(discovery).query(arguments);
 			};
 		}

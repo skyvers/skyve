@@ -55,6 +55,12 @@ public final class AgentToolNames {
 	public static final String DOWNLOAD = "download";
 	/** The conversation tool that answers the question a call asked, and runs that call again. */
 	public static final String ANSWER = "answer";
+	/** The read tool that lists the agent tasks the user may run. */
+	public static final String SEARCH_TASKS = "searchTasks";
+	/** The read tool that describes an agent task: its contract, with its inputs' and outputs' JSON Schemas. */
+	public static final String DESCRIBE_TASK = "describeTask";
+	/** The tool that runs an agent task, as the user, through the views. */
+	public static final String RUN_TASK = "runTask";
 
 	// the names of arguments and of the fields of results, which the tools share
 	/** The argument or result field {@value}. */
@@ -270,10 +276,48 @@ public final class AgentToolNames {
 	public static final String BUTTONS_KEY = "buttons";
 	/** The result field {@value} of a pending question: the codes of its buttons that end the call with nothing run. */
 	public static final String ABORTS_KEY = "aborts";
+	/** The argument or result field {@value}: a task's key, such as {@code kitchensink.Claim}. */
+	public static final String TASK_KEY = "task";
+	/** The result field {@value}: tasks. */
+	public static final String TASKS_KEY = "tasks";
+	/** The argument or result field {@value}: a task's inputs (their values, or their JSON Schema). */
+	public static final String INPUTS_KEY = "inputs";
+	/** The result field {@value}: a task's outputs (their values, or their JSON Schema). */
+	public static final String OUTPUTS_KEY = "outputs";
+	/** The result field {@value}: examples of what a task is for. */
+	public static final String EXAMPLES_KEY = "examples";
+	/** The result field {@value}: where a task is kept ({@code file}, {@code saved} or {@code system}). */
+	public static final String STORE_KEY = "store";
+	/** The argument or result field {@value}: what a task can change ({@code reads} to {@code external}). */
+	public static final String EFFECT_KEY = "effect";
+	/** The result field {@value}: how a run of a task is confirmed ({@code none}, {@code preview} or {@code human}). */
+	public static final String CONFIRM_KEY = "confirm";
+	/** The result field {@value}: the views' confirm texts a task's steps meet. */
+	public static final String CONFIRMS_KEY = "confirms";
+	/** The result field {@value}: what a task's steps meet that holds for the person. */
+	public static final String HOLDS_KEY = "holds";
+	/** The result field {@value}: the problems of a task that does not validate. */
+	public static final String INVALID_KEY = "invalid";
+	/** The result field {@value}: a task run's id. */
+	public static final String RUN_KEY = "run";
+	/** The result field {@value}: how a task run ended. */
+	public static final String STATUS_KEY = "status";
+	/** The {@value #STATUS_KEY} {@value} of a task run that ran to its end. */
+	public static final String DONE_STATUS = "done";
+	/** The result field {@value}: how many tasks match, over all pages. */
+	public static final String TOTAL_TASKS_KEY = "totalTasks";
+	/** The JSON Schema extension keyword {@value}: an input's Skyve shape, for a form drawn from the contract. */
+	public static final String X_SKYVE_KEY = "x-skyve";
 
 	// the limits the input schemas publish
 	/** The most rows a page of {@value #QUERY} answers. */
 	public static final int MAX_QUERY_LIMIT = 100;
+	/** The most tasks a page of {@value #SEARCH_TASKS} answers. */
+	public static final int MAX_TASKS_LIMIT = 50;
+	/** The tasks a page of {@value #SEARCH_TASKS} answers when the call does not say. */
+	public static final int DEFAULT_TASKS_LIMIT = 20;
+	/** The most tasks {@value #DESCRIBE_SYSTEM} lists. */
+	public static final int MAX_SYSTEM_TASKS = 20;
 	/** The rows a page of {@value #QUERY} answers when the call does not say. */
 	public static final int DEFAULT_QUERY_LIMIT = 25;
 	/** The most values an {@code in} filter of {@value #QUERY} takes. */

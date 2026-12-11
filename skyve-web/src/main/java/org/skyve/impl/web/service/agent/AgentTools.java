@@ -13,6 +13,9 @@ import org.skyve.agent.AgentScope;
 import org.skyve.agent.AgentTool;
 import org.skyve.dialog.Question.Button;
 import org.skyve.domain.Bean;
+import org.skyve.impl.metadata.repository.task.TaskConfirm;
+import org.skyve.impl.metadata.repository.task.TaskHold;
+import org.skyve.impl.metadata.repository.task.TaskStore;
 import org.skyve.impl.metadata.view.ViewGuard.Display;
 import org.skyve.metadata.SortDirection;
 import org.skyve.metadata.controller.AgentPolicy;
@@ -21,9 +24,9 @@ import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 
 /**
- * The agent service's tool registry: the four read tools and the nineteen conversation tools with their JSON Schemas, the
- * instructions a transport gives an agent, and the reading of a call's arguments, which refuses anything a tool's
- * input schema does not allow.
+ * The agent service's tool registry: the six read tools, the nineteen conversation tools and
+ * {@value AgentToolNames#RUN_TASK}, with their JSON Schemas, the instructions a transport gives an agent, and the
+ * reading of a call's arguments, which refuses anything a tool's input schema does not allow.
  *
  * <p>Threading: thread-safe; the tools are built once, and their schemas are unmodifiable all the way down.
  */
@@ -115,15 +118,38 @@ final class AgentTools {
 										"runs again with the answer. " +
 										"Ask your user, and do not guess: then answer with the button they chose, " +
 										"which runs the call again. Until then only observe, get, find, rows, download, " +
-										"answer and cancel work on the conversation.";
+										"answer and cancel work on the conversation. Before you drive views for a " +
+										"job, look for a task that does it: describeSystem lists some, and " +
+										"searchTasks finds them by text, module or effect. Call describeTask for its " +
+										"inputs and outputs before runTask, which runs every step in one call as you " +
+										"would, with your permissions, and answers the outputs and the records saved. " +
+										"A run that fails answers taskFailed with the step and its refusal; what it " +
+										"saved before then stays saved, and the records it opened are closed.";
 
-	/** The tools, in the order they are listed. */
-	private static final List<AgentTool> TOOLS = conversationTools(List.of(describeSystem(), describeDocument(), searchMetadata(), query()));
+	/** The tools, in the order they are listed: the read tools, the conversation tools, then {@value AgentToolNames#RUN_TASK}. */
+	private static final List<AgentTool> TOOLS = tools();
 
 	/**
 	 * Prevents instances: the registry is static.
 	 */
 	private AgentTools() {
+	}
+
+	/**
+	 * Builds the tools, in the order they are listed: the six read tools, the nineteen conversation tools, then
+	 * {@value AgentToolNames#RUN_TASK}.
+	 *
+	 * @return the tools, unmodifiable; never {@code null}
+	 */
+	private static @Nonnull List<AgentTool> tools() {
+		List<AgentTool> result = new ArrayList<>(conversationTools(List.of(describeSystem(),
+																			describeDocument(),
+																			searchMetadata(),
+																			query(),
+																			searchTasks(),
+																			describeTask())));
+		result.add(runTask());
+		return List.copyOf(result);
 	}
 
 	/**
@@ -271,15 +297,19 @@ final class AgentTools {
 		Map<String, Object> module = object(map(AgentToolNames.NAME_KEY, string(), AgentToolNames.TITLE_KEY, string(),
 												AgentToolNames.LISTS_KEY, array(list), AgentToolNames.EDITS_KEY, array(edit), AgentToolNames.DOCUMENTS_KEY, array(document)),
 											AgentToolNames.NAME_KEY, AgentToolNames.TITLE_KEY, AgentToolNames.LISTS_KEY, AgentToolNames.EDITS_KEY, AgentToolNames.DOCUMENTS_KEY);
+		Map<String, Object> task = object(map(AgentToolNames.TASK_KEY, string(), AgentToolNames.SUMMARY_KEY, string()), AgentToolNames.TASK_KEY, AgentToolNames.SUMMARY_KEY);
+		Map<String, Object> tasks = array(task);
+		tasks.put(MAX_ITEMS, Integer.valueOf(AgentToolNames.MAX_SYSTEM_TASKS));
 		Map<String, Object> output = object(map(AgentToolNames.APPLICATION_KEY, string(), AgentToolNames.CUSTOMER_KEY, string(),
 												AgentToolNames.USER_KEY, object(map(AgentToolNames.NAME_KEY, string(), AgentToolNames.CONTACT_NAME_KEY, string()), AgentToolNames.NAME_KEY),
-												AgentToolNames.MODULES_KEY, array(module), AgentToolNames.INSTRUCTIONS_KEY, string()),
-											AgentToolNames.CUSTOMER_KEY, AgentToolNames.USER_KEY, AgentToolNames.MODULES_KEY, AgentToolNames.INSTRUCTIONS_KEY);
+												AgentToolNames.MODULES_KEY, array(module), AgentToolNames.TASKS_KEY, tasks, AgentToolNames.INSTRUCTIONS_KEY, string()),
+											AgentToolNames.CUSTOMER_KEY, AgentToolNames.USER_KEY, AgentToolNames.MODULES_KEY, AgentToolNames.TASKS_KEY, AgentToolNames.INSTRUCTIONS_KEY);
 		return new AgentTool(AgentToolNames.DESCRIBE_SYSTEM,
 								"Describe the system",
 								"Lists the modules you can reach, in menu order, each with the lists (queries, " +
 									"document lists and list models, which query reads) and the edit items (a document " +
-									"to open) its menu offers, and the documents you can read. Start here.",
+									"to open) its menu offers, and the documents you can read; and up to " + AgentToolNames.MAX_SYSTEM_TASKS +
+									" of the tasks you can run (searchTasks finds the rest). Start here.",
 								freeze(object(map())),
 								freeze(output),
 								AgentScope.read);
@@ -370,6 +400,101 @@ final class AgentTools {
 								freeze(input),
 								freeze(output),
 								AgentScope.read);
+	}
+
+	/**
+	 * Builds the {@value AgentToolNames#SEARCH_TASKS} tool.
+	 *
+	 * @return the tool; never {@code null}
+	 */
+	private static @Nonnull AgentTool searchTasks() {
+		Map<String, Object> text = string();
+		text.put(MIN_LENGTH, Integer.valueOf(AgentToolNames.MIN_SEARCH_TEXT));
+		text.put(MAX_LENGTH, Integer.valueOf(AgentToolNames.MAX_SEARCH_TEXT));
+		Map<String, Object> input = object(map(AgentToolNames.TEXT_KEY, text, AgentToolNames.MODULE_KEY, string(), AgentToolNames.EFFECT_KEY, enumeration(AgentTasks.effectNames()),
+												AgentToolNames.START_KEY, integer(0, Integer.MAX_VALUE), AgentToolNames.LIMIT_KEY, integer(1, AgentToolNames.MAX_TASKS_LIMIT)));
+		Map<String, Object> task = object(map(AgentToolNames.TASK_KEY, string(), AgentToolNames.TITLE_KEY, string(), AgentToolNames.SUMMARY_KEY, string(),
+												AgentToolNames.STORE_KEY, enumeration(names(TaskStore.values())), AgentToolNames.EFFECT_KEY, enumeration(AgentTasks.effectNames()),
+												AgentToolNames.CONFIRM_KEY, enumeration(names(TaskConfirm.values()))),
+											AgentToolNames.TASK_KEY, AgentToolNames.TITLE_KEY, AgentToolNames.SUMMARY_KEY, AgentToolNames.STORE_KEY, AgentToolNames.EFFECT_KEY, AgentToolNames.CONFIRM_KEY);
+		Map<String, Object> output = object(map(AgentToolNames.TASKS_KEY, array(task), AgentToolNames.START_KEY, integer(), AgentToolNames.LIMIT_KEY, integer(),
+												AgentToolNames.TOTAL_TASKS_KEY, integer(), AgentToolNames.MORE_KEY, bool()),
+											AgentToolNames.TASKS_KEY, AgentToolNames.START_KEY, AgentToolNames.LIMIT_KEY, AgentToolNames.TOTAL_TASKS_KEY, AgentToolNames.MORE_KEY);
+		return new AgentTool(AgentToolNames.SEARCH_TASKS,
+								"Search the tasks",
+								"Finds the tasks you can run, a page at a time: those whose title or description contains " +
+									"some text (ignoring case), of a module, or whose effect is at most one of reads, " +
+									"creates, updates, deletes and external, in that order. A task does a whole job " +
+									"through the views, as you would step by step.",
+								freeze(input),
+								freeze(output),
+								AgentScope.read);
+	}
+
+	/**
+	 * Builds the {@value AgentToolNames#DESCRIBE_TASK} tool.
+	 *
+	 * @return the tool; never {@code null}
+	 */
+	private static @Nonnull AgentTool describeTask() {
+		Map<String, Object> hold = object(map(AgentToolNames.KIND_KEY, enumeration(names(TaskHold.Kind.values())), AgentToolNames.NAME_KEY, string()),
+											AgentToolNames.KIND_KEY, AgentToolNames.NAME_KEY);
+		Map<String, Object> problem = object(map(AgentToolNames.PATH_KEY, string(), AgentToolNames.CODE_KEY, string(), AgentToolNames.MESSAGE_KEY, string()),
+												AgentToolNames.PATH_KEY, AgentToolNames.CODE_KEY, AgentToolNames.MESSAGE_KEY);
+		Map<String, Object> output = object(map(AgentToolNames.TASK_KEY, string(), AgentToolNames.TITLE_KEY, string(), AgentToolNames.DESCRIPTION_KEY, string(),
+												AgentToolNames.EXAMPLES_KEY, array(string()), AgentToolNames.STORE_KEY, enumeration(names(TaskStore.values())),
+												AgentToolNames.EFFECT_KEY, enumeration(AgentTasks.effectNames()), AgentToolNames.CONFIRM_KEY, enumeration(names(TaskConfirm.values())),
+												AgentToolNames.INPUTS_KEY, map(SCHEMA_TYPE, OBJECT_TYPE), AgentToolNames.OUTPUTS_KEY, map(SCHEMA_TYPE, OBJECT_TYPE),
+												AgentToolNames.CONFIRMS_KEY, array(string()), AgentToolNames.HOLDS_KEY, array(hold), AgentToolNames.INVALID_KEY, array(problem)),
+											AgentToolNames.TASK_KEY, AgentToolNames.TITLE_KEY, AgentToolNames.DESCRIPTION_KEY, AgentToolNames.EXAMPLES_KEY, AgentToolNames.STORE_KEY,
+											AgentToolNames.EFFECT_KEY, AgentToolNames.CONFIRM_KEY, AgentToolNames.INPUTS_KEY, AgentToolNames.OUTPUTS_KEY, AgentToolNames.CONFIRMS_KEY,
+											AgentToolNames.HOLDS_KEY);
+		return new AgentTool(AgentToolNames.DESCRIBE_TASK,
+								"Describe a task",
+								"Describes a task you can run: what it does, examples, its inputs and outputs as JSON " +
+									"Schema (each with an x-skyve object giving its Skyve type, domain and document), the " +
+									"confirm texts its steps meet and what they would hold for the person; a task that " +
+									"is not valid lists its problems under invalid, and cannot run.",
+								freeze(object(map(AgentToolNames.TASK_KEY, string()), AgentToolNames.TASK_KEY)),
+								freeze(output),
+								AgentScope.read);
+	}
+
+	/**
+	 * Builds the {@value AgentToolNames#RUN_TASK} tool.
+	 *
+	 * @return the tool; never {@code null}
+	 */
+	private static @Nonnull AgentTool runTask() {
+		Map<String, Object> saved = object(map(AgentToolNames.MODULE_KEY, string(), AgentToolNames.DOCUMENT_KEY, string(), Bean.DOCUMENT_ID, string()),
+											AgentToolNames.MODULE_KEY, AgentToolNames.DOCUMENT_KEY, Bean.DOCUMENT_ID);
+		Map<String, Object> output = object(map(AgentToolNames.RUN_KEY, string(), AgentToolNames.STATUS_KEY, enumeration(List.of(AgentToolNames.DONE_STATUS)),
+												AgentToolNames.OUTPUTS_KEY, map(SCHEMA_TYPE, OBJECT_TYPE), AgentToolNames.SAVED_KEY, array(saved)),
+											AgentToolNames.RUN_KEY, AgentToolNames.STATUS_KEY, AgentToolNames.OUTPUTS_KEY, AgentToolNames.SAVED_KEY);
+		return write(AgentToolNames.RUN_TASK,
+						"Run a task",
+						"Runs a task you can run with its inputs, as describeTask gives them, in one call: each step " +
+							"as you would make it through the views, with your permissions. Answers the run's id, its " +
+							"outputs and the records it saved. A step refused fails the run taskFailed, with the step " +
+							"and the refusal; records saved before it stay saved, and every record the run opened is " +
+							"closed. taskInvalid: the task is not valid; taskExpression: one of its expressions failed; " +
+							"taskLimit: it went over the run's limits. A task whose confirm is not none cannot run yet.",
+						object(map(AgentToolNames.TASK_KEY, string(), AgentToolNames.INPUTS_KEY, map(SCHEMA_TYPE, OBJECT_TYPE)), AgentToolNames.TASK_KEY),
+						output);
+	}
+
+	/**
+	 * Returns the names of an enum's constants, in order.
+	 *
+	 * @param values the constants; never {@code null}
+	 * @return the names; never {@code null}
+	 */
+	private static @Nonnull List<String> names(@Nonnull Enum<?>[] values) {
+		List<String> result = new ArrayList<>(values.length);
+		for (Enum<?> value : values) {
+			result.add(value.name());
+		}
+		return result;
 	}
 
 	/**

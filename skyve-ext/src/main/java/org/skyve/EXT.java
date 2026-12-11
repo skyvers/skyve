@@ -21,6 +21,7 @@ import org.apache.poi.ss.usermodel.WorkbookFactory;
 import org.jfree.chart.JFreeChart;
 import org.skyve.addin.AddInManager;
 import org.skyve.agent.AgentService;
+import org.skyve.agent.TaskRunner;
 import org.skyve.bizport.BizPortSheet;
 import org.skyve.bizport.BizPortWorkbook;
 import org.skyve.cache.Caching;
@@ -45,6 +46,7 @@ import org.skyve.impl.bizport.StandardGenerator;
 import org.skyve.impl.bizport.StandardLoader;
 import org.skyve.impl.cache.DefaultCaching;
 import org.skyve.impl.agent.AgentServiceStaticSingleton;
+import org.skyve.impl.agent.TaskRunnerStaticSingleton;
 import org.skyve.impl.cockpit.CockpitStaticSingleton;
 import org.skyve.impl.content.AbstractContentManager;
 import org.skyve.impl.dataaccess.sql.SQLDataAccessImpl;
@@ -227,6 +229,17 @@ public class EXT {
 	 */
 	public static @Nonnull AgentService getAgentService() {
 		return AgentServiceStaticSingleton.get();
+	}
+
+	/**
+	 * Get the task runner, which runs an agent's task on the conversation engine as its caller, through the view guard:
+	 * each statement is a call of the agent service, so that a run can do only what the caller could do step by step.
+	 *
+	 * @return The installed task runner; never {@code null}.
+	 * @throws IllegalStateException if no task runner has been installed at startup.
+	 */
+	public static @Nonnull TaskRunner getTaskRunner() {
+		return TaskRunnerStaticSingleton.get();
 	}
 
 	/**

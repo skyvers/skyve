@@ -1,0 +1,245 @@
+package org.skyve.impl.web.service.agent;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+import org.skyve.agent.TaskCatalogue;
+import org.skyve.agent.TaskEntry;
+import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
+import org.skyve.impl.metadata.repository.task.TaskEffect;
+import org.skyve.impl.metadata.repository.task.TaskMetaData;
+import org.skyve.impl.metadata.repository.task.TaskRole;
+import org.skyve.impl.metadata.repository.task.TaskStore;
+import org.skyve.impl.metadata.task.TaskForEachStatement;
+import org.skyve.impl.metadata.task.TaskIfStatement;
+import org.skyve.impl.metadata.task.TaskNewStatement;
+import org.skyve.impl.metadata.task.TaskOpenStatement;
+import org.skyve.impl.metadata.task.TaskStatement;
+import org.skyve.impl.metadata.task.TaskStatements;
+import org.skyve.metadata.customer.Customer;
+import org.skyve.metadata.model.document.Document;
+import org.skyve.metadata.module.Module;
+import org.skyve.metadata.repository.ProvidedRepository;
+import org.skyve.metadata.user.User;
+import org.skyve.util.Binder;
+
+import jakarta.annotation.Nonnull;
+import jakarta.annotation.Nullable;
+
+/**
+ * The agent task catalogue of file tasks: the tasks of the user's customer's modules, as the repository loads them
+ * (a customer's file overriding the module's), each keyed {@code <module>.<Name>}. 3b adds saved tasks and
+ * administrators' overrides behind {@link TaskCatalogue}; nothing that lists or runs a task assumes files only.
+ *
+ * <p>A task is the user's to see when the user holds one of its roles (when it names any; a role is the task's
+ * module's, or {@code <module>.<role>}) and can open, in the agent UX/UI, the document of its first {@code <new>} or
+ * {@code <open>} ({@link AgentDiscovery#canOpen}, the rule {@code open} applies). A task with neither (a Java task)
+ * is the user's to see when the user can reach the task's module. A first document that does not exist is one the
+ * user cannot open, so a task that names one is listed to no one; the validator refuses it at build time.
+ *
+ * <p>A task's title is its name with its camel case split ({@link Binder#toTitleCase}), as Skyve makes display names,
+ * since a task file has no title; its summary is the first sentence of its description.
+ *
+ * <p>Threading: thread-safe; it keeps no state and reads the repository on each call.
+ */
+final class FileTaskCatalogue implements TaskCatalogue {
+	/** The most characters of a task's summary, before {@code ...}. */
+	static final int MAX_SUMMARY = 200;
+
+	/**
+	 * {@inheritDoc}
+	 *
+	 * @implNote Complexity: O(t) time, where t is the number of tasks of the customer's modules (in {@code module}
+	 * 			only, when given), each read from the repository's cache.
+	 */
+	@Override
+	public @Nonnull List<TaskEntry> search(@Nonnull User user,
+											@Nullable String text,
+											@Nullable String module,
+											@Nullable TaskEffect effect) {
+		Customer customer = user.getCustomer();
+		ProvidedRepository repository = ProvidedRepositoryFactory.get();
+		String lowerText = (text == null) ? null : text.toLowerCase(Locale.ROOT);
+		List<TaskEntry> result = new ArrayList<>();
+		for (Module candidate : customer.getModules()) {
+			String moduleName = candidate.getName();
+			if ((module == null) || module.equals(moduleName)) {
+				for (String name : repository.getTaskNames(customer, candidate)) {
+					TaskMetaData task = repository.getTask(customer, candidate, name);
+					if ((task != null) && ((effect == null) || (task.getEffect().compareTo(effect) <= 0)) && isVisible(user, candidate, task)) {
+						TaskEntry entry = entry(moduleName, task);
+						if ((lowerText == null) || matches(entry, lowerText)) {
+							result.add(entry);
+						}
+					}
+				}
+			}
+		}
+		return result;
+	}
+
+	/**
+	 * Indicates whether a task's title or description contains some text, ignoring case.
+	 *
+	 * @param entry the task; never {@code null}
+	 * @param lowerText the text, in lower case; never {@code null}
+	 * @return {@code true} if it does
+	 */
+	private static boolean matches(@Nonnull TaskEntry entry, @Nonnull String lowerText) {
+		return entry.title().toLowerCase(Locale.ROOT).contains(lowerText) ||
+				entry.task().getDescription().toLowerCase(Locale.ROOT).contains(lowerText);
+	}
+
+	/**
+	 * {@inheritDoc}
+	 *
+	 * @implNote The key is the module's name, a dot and the task's name; anything else is no task.
+	 */
+	@Override
+	public @Nullable TaskEntry find(@Nonnull User user, @Nonnull String key) {
+		int dot = key.indexOf('.');
+		if ((dot <= 0) || (dot == key.length() - 1) || (key.indexOf('.', dot + 1) >= 0)) {
+			return null;
+		}
+		String moduleName = key.substring(0, dot);
+		Customer customer = user.getCustomer();
+		for (Module module : customer.getModules()) {
+			if (module.getName().equals(moduleName)) {
+				TaskMetaData task = ProvidedRepositoryFactory.get().getTask(customer, module, key.substring(dot + 1));
+				return ((task != null) && isVisible(user, module, task)) ? entry(moduleName, task) : null;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Makes the catalogue's entry of a file task.
+	 *
+	 * @param moduleName the task's module; never {@code null}
+	 * @param task the task; never {@code null}
+	 * @return the entry; never {@code null}
+	 */
+	static @Nonnull TaskEntry entry(@Nonnull String moduleName, @Nonnull TaskMetaData task) {
+		String name = task.getName();
+		return new TaskEntry(moduleName + '.' + name,
+								moduleName,
+								name,
+								Binder.toTitleCase(name),
+								summary(task.getDescription()),
+								TaskStore.file,
+								task.getEffect(),
+								task.getConfirm(),
+								task);
+	}
+
+	/**
+	 * Returns the summary of a description: its first sentence (up to the first full stop followed by white space, or
+	 * all of it), its white space collapsed, and at most {@value #MAX_SUMMARY} characters.
+	 *
+	 * @param description the task's description; never {@code null}
+	 * @return the summary; never {@code null}
+	 */
+	static @Nonnull String summary(@Nonnull String description) {
+		String text = description.strip().replaceAll("\\s+", " ");
+		int end = text.indexOf(". ");
+		String result = (end < 0) ? text : text.substring(0, end + 1);
+		return (result.length() > MAX_SUMMARY) ? result.substring(0, MAX_SUMMARY) + "..." : result;
+	}
+
+	/**
+	 * Indicates whether a task is the user's to see: the user holds one of its roles, when it names any, and can open
+	 * the document of its first {@code <new>} or {@code <open>}, or, with neither, can reach its module.
+	 *
+	 * @param user the user; never {@code null}
+	 * @param module the task's module; never {@code null}
+	 * @param task the task; never {@code null}
+	 * @return {@code true} if the task is the user's to see
+	 */
+	static boolean isVisible(@Nonnull User user, @Nonnull Module module, @Nonnull TaskMetaData task) {
+		String moduleName = module.getName();
+		List<TaskRole> roles = task.getRoles();
+		if ((! roles.isEmpty()) && roles.stream().noneMatch(role -> holds(user, moduleName, role.getName()))) {
+			return false;
+		}
+		TaskStatements steps = task.getSteps();
+		TaskStatement first = (steps == null) ? null : firstOpening(steps.getStatements());
+		if (first == null) {
+			return user.getAccessibleModuleNames().contains(moduleName);
+		}
+		String documentModuleName;
+		String documentName;
+		if (first instanceof TaskNewStatement newStatement) {
+			documentModuleName = newStatement.getModule();
+			documentName = newStatement.getDocument();
+		}
+		else {
+			TaskOpenStatement open = (TaskOpenStatement) first;
+			documentModuleName = open.getModule();
+			documentName = open.getDocument();
+		}
+		Document document = document(user.getCustomer(), (documentModuleName == null) ? moduleName : documentModuleName, documentName);
+		return (document != null) && AgentDiscovery.canOpen(user, document);
+	}
+
+	/**
+	 * Indicates whether a user holds a task's role.
+	 *
+	 * @param user the user; never {@code null}
+	 * @param moduleName the task's module; never {@code null}
+	 * @param role the role as the task names it: a role of the task's module, or {@code <module>.<role>}; never
+	 * 			{@code null}
+	 * @return {@code true} if the user holds it
+	 */
+	private static boolean holds(@Nonnull User user, @Nonnull String moduleName, @Nonnull String role) {
+		int dot = role.indexOf('.');
+		return (dot < 0) ? user.isInRole(moduleName, role) : user.isInRole(role.substring(0, dot), role.substring(dot + 1));
+	}
+
+	/**
+	 * Returns the first {@code <new>} or {@code <open>} of some statements, depth first: into an {@code <if>}'s
+	 * {@code then} and then its {@code else}, and into a {@code <forEach>}'s body.
+	 *
+	 * @param statements the statements; never {@code null}
+	 * @return the statement, or {@code null} if there is none
+	 */
+	static @Nullable TaskStatement firstOpening(@Nonnull List<TaskStatement> statements) {
+		for (TaskStatement statement : statements) {
+			TaskStatement result = null;
+			if ((statement instanceof TaskNewStatement) || (statement instanceof TaskOpenStatement)) {
+				result = statement;
+			}
+			else if (statement instanceof TaskIfStatement ifStatement) {
+				result = firstOpening(ifStatement.getThen().getStatements());
+				TaskStatements otherwise = ifStatement.getElse();
+				if ((result == null) && (otherwise != null)) {
+					result = firstOpening(otherwise.getStatements());
+				}
+			}
+			else if (statement instanceof TaskForEachStatement forEach) {
+				result = firstOpening(forEach.getStatements());
+			}
+			if (result != null) {
+				return result;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Returns a document of a module, as the module refers to it.
+	 *
+	 * @param customer the customer; never {@code null}
+	 * @param moduleName the module's name; never {@code null}
+	 * @param documentName the document's name; never {@code null}
+	 * @return the document, or {@code null} if the customer has no such module or the module no such document
+	 */
+	static @Nullable Document document(@Nonnull Customer customer, @Nonnull String moduleName, @Nonnull String documentName) {
+		for (Module module : customer.getModules()) {
+			if (module.getName().equals(moduleName)) {
+				return module.getDocumentRefs().containsKey(documentName) ? module.getDocument(customer, documentName) : null;
+			}
+		}
+		return null;
+	}
+}

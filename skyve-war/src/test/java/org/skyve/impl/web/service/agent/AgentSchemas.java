@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -18,14 +19,19 @@ import java.util.Set;
  * answers against it: {@code type} (object, array, string, integer, number, boolean or null, or a list of them for a
  * value of any of those types), {@code properties},
  * {@code required}, {@code additionalProperties}, {@code items}, {@code enum}, {@code minimum}, {@code maximum},
- * {@code minLength}, {@code maxLength}, {@code maxItems} and {@code description} (text). An empty schema allows anything. Any other keyword fails
+ * {@code minLength}, {@code maxLength}, {@code minItems}, {@code maxItems}, {@code title} and {@code description}
+ * (text), {@code default} (a value the schema allows), and the extension {@code x-skyve}: an object of an input's Skyve
+ * shape, whose members are checked ({@link #X_SKYVE_MEMBERS}). An empty schema allows anything. Any other keyword fails
  * the check, so that a schema cannot use more than this checks.
  */
 public final class AgentSchemas {
 	/** The keywords a tool's schema may use. */
 	private static final Set<String> KEYWORDS = Set.of("type", "properties", "required", "additionalProperties", "items",
 														"enum", "minimum", "maximum", "minLength", "maxLength",
-														"maxItems", "description");
+														"minItems", "maxItems", "title", "description", "default",
+														"x-skyve");
+	/** The members an {@code x-skyve} object may have, each text but {@code values}, a list of codes and descriptions. */
+	static final Set<String> X_SKYVE_MEMBERS = Set.of("type", "domain", "values", "document", "displayBinding", "group", "attribute");
 	/** The types a tool's schema may name. */
 	private static final Set<String> TYPES = Set.of("object", "array", "string", "integer", "number", "boolean", "null");
 
@@ -74,14 +80,48 @@ public final class AgentSchemas {
 		if (values != null) {
 			assertFalse(assertInstanceOf(List.class, values, path).isEmpty(), path + ": an empty enum");
 		}
-		Object description = schema.get("description");
-		if (description != null) {
-			assertInstanceOf(String.class, description, path + ".description");
+		for (String text : List.of("title", "description")) {
+			Object value = schema.get(text);
+			if (value != null) {
+				assertInstanceOf(String.class, value, path + '.' + text);
+			}
 		}
-		for (String bound : List.of("minimum", "maximum", "minLength", "maxLength", "maxItems")) {
+		Object skyve = schema.get("x-skyve");
+		if (skyve != null) {
+			assertSkyve(assertInstanceOf(Map.class, skyve, path + ".x-skyve"), path + ".x-skyve");
+		}
+		if (schema.containsKey("default")) {
+			Map<Object, Object> withoutDefault = new LinkedHashMap<>(schema);
+			withoutDefault.remove("default");
+			assertValid(schema.get("default"), withoutDefault, path + ".default");
+		}
+		for (String bound : List.of("minimum", "maximum", "minLength", "maxLength", "minItems", "maxItems")) {
 			Object value = schema.get(bound);
 			if (value != null) {
 				assertInstanceOf(Integer.class, value, path + '.' + bound);
+			}
+		}
+	}
+
+	/**
+	 * Asserts that an {@code x-skyve} object has only its members: {@code type} (an attribute type), and the text
+	 * members, and {@code values}, a list of objects of a {@code code} and a {@code description}.
+	 */
+	private static void assertSkyve(Map<?, ?> skyve, String path) {
+		assertInstanceOf(String.class, skyve.get("type"), path + ".type");
+		for (Map.Entry<?, ?> member : skyve.entrySet()) {
+			Object name = member.getKey();
+			assertTrue(X_SKYVE_MEMBERS.contains(name), path + ": unknown member " + name);
+			Object value = member.getValue();
+			if ("values".equals(name)) {
+				for (Object item : assertInstanceOf(List.class, value, path + ".values")) {
+					Map<?, ?> entry = assertInstanceOf(Map.class, item, path + ".values[]");
+					assertEquals(Set.of("code", "description"), entry.keySet(), path + ".values[]");
+					assertInstanceOf(String.class, entry.get("code"), path + ".values[].code");
+				}
+			}
+			else {
+				assertInstanceOf(String.class, value, path + '.' + name);
 			}
 		}
 	}
@@ -100,6 +140,10 @@ public final class AgentSchemas {
 			case "object" -> assertValidObject(assertInstanceOf(Map.class, value, path), schema, path);
 			case "array" -> {
 				List<?> list = assertInstanceOf(List.class, value, path);
+				Object minItems = schema.get("minItems");
+				if (minItems != null) {
+					assertTrue(list.size() >= ((Integer) minItems).intValue(), path + ": too few items");
+				}
 				Object maxItems = schema.get("maxItems");
 				if (maxItems != null) {
 					assertTrue(list.size() <= ((Integer) maxItems).intValue(), path + ": too many items");

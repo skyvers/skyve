@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<task name="MakeClaim"
+		effect="updates"
+		confirm="none"
+		xmlns="http://www.skyve.org/xml/task"
+		xsi:schemaLocation="http://www.skyve.org/xml/task ../../../schemas/task.xsd"
+		xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<documentation>
+		<![CDATA[
+			The claim task of phase 3a, over the agent fixture (an expense claim): a new claim of a kind, its category
+			found by name among those the claim's lookup offers, its amount including tax (whose tax the view works out
+			when the amount is set), saved, then approved (confirming the view's "Approve this claim?") and closed.
+			22.00 at the category's 10 percent gives 20.00 and 2.00, and the tax is the task's output.
+		]]>
+	</documentation>
+	<description>Makes an expense claim of an amount in a category, works out its tax, saves it and approves it.</description>
+	<examples>
+		<example>Claim 22.00 for travel in the Fares category.</example>
+	</examples>
+	<inputs>
+		<input name="kind" document="AgentFixture" attribute="kind" />
+		<input name="category" type="text" label="Category" help="The category's name, or a part of it that only one of the kind's categories has." />
+		<input name="amount" document="AgentFixture" attribute="amount" required="true" />
+	</inputs>
+	<outputs>
+		<output name="tax" document="AgentFixture" attribute="amountTax" />
+	</outputs>
+	<roles>
+		<role name="dev" />
+	</roles>
+	<steps>
+		<new document="AgentFixture" />
+		<set binding="kind" expression="{el:kind}" />
+		<find binding="category" search="{el:category}" variable="categoryId" />
+		<set binding="category" expression="{el:categoryId}" />
+		<set binding="amount" expression="{el:amount}" />
+		<get binding="amountTax" variable="tax" />
+		<save />
+		<action name="Approve" confirmed="true" />
+		<ok />
+	</steps>
+	<onFailure>
+		<cancel />
+	</onFailure>
+</task>
