@@ -234,7 +234,7 @@ class ConversationEngineTest {
 		User user = mock(User.class);
 		when(user.getCustomer()).thenReturn(customer);
 		AgentWebContext context = new AgentWebContext(UUID.randomUUID().toString(), "token:x");
-		ConversationEngine engine = new ConversationEngine(user, context, mock(AbstractPersistence.class), Map.of());
+		ConversationEngine engine = new ConversationEngine(user, context, mock(AbstractPersistence.class), Map.of(), null);
 		ListModel<Bean> model = mock(ListModel.class);
 		Filter filter = mock(Filter.class);
 		ConversationEngine.LookupList list = new ConversationEngine.LookupList(model, mock(Document.class), filter);

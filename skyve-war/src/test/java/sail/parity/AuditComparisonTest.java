@@ -155,7 +155,7 @@ class AuditComparisonTest {
 		Map<String, Map<String, Object>> detail = new TreeMap<>(browserWithout.detail());
 		detail.remove("dateRows[0]");
 		AuditRow browser = new AuditRow(browserWithout.bizId(), BROWSER_MILLIS, "I", "kitchensink", "ConvertersFixture",
-											browserWithout.auditBizId(), browserWithout.auditBizKey(), "admin", null, null, null, detail);
+											browserWithout.auditBizId(), browserWithout.auditBizKey(), "admin", null, null, null, null, detail);
 		Report report = AuditComparison.compare(AuditNormaliser.normalise(List.of(browser), BROWSER),
 												AuditNormaliser.normalise(List.of(engineRow("I", ENGINE_MILLIS)), ENGINE),
 												List.of());

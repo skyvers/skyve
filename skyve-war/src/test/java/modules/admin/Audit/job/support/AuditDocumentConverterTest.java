@@ -18,6 +18,8 @@ import modules.admin.domain.Audit.Operation;
 
 @SuppressWarnings("static-method")
 class AuditDocumentConverterTest {
+	/** An agent task run: the run's id, then its outermost task's key. */
+	private static final String TASK_RUN = "0193a3c5-0000-7000-8000-000000000002 kitchensink.FileClaim";
 
 	@Test
 	void handlesWithAuditModuleAndDocumentReturnsTrue() {
@@ -96,15 +98,16 @@ class AuditDocumentConverterTest {
 
 		assertThat(doc.get(Audit.auditBizKeyPropertyName), is((String) null));
 		assertThat(doc.getField(DocumentConverter.toSortBinding(Audit.auditBizKeyPropertyName)), is((org.apache.lucene.index.IndexableField) null));
-		// an audit of a user acting for themselves has no acted by, action or conversation
-		for (String binding : new String[] {Audit.actedByPropertyName, Audit.actionNamePropertyName, Audit.conversationIdPropertyName}) {
+		// an audit of a user acting for themselves has no acted by, action, conversation or task run
+		for (String binding : new String[] {Audit.actedByPropertyName, Audit.actionNamePropertyName, Audit.conversationIdPropertyName,
+												Audit.taskRunPropertyName}) {
 			assertThat(binding, doc.get(binding), is((String) null));
 			assertThat(binding, doc.getField(DocumentConverter.toSortBinding(binding)), is((org.apache.lucene.index.IndexableField) null));
 		}
 	}
 
 	@Test
-	void convertIndexesActedByActionAndConversationWhenSet() {
+	void convertIndexesActedByActionConversationAndTaskRunWhenSet() {
 		AuditDocumentConverter converter = new AuditDocumentConverter();
 		Audit audit = new Audit();
 		audit.setBizId("audit-3");
@@ -114,6 +117,7 @@ class AuditDocumentConverterTest {
 		audit.setActedBy("agent token Claude (3f9c1a2b)");
 		audit.setActionName("Approve");
 		audit.setConversationId("0193a3c4-0000-7000-8000-000000000001");
+		audit.setTaskRun(TASK_RUN);
 		audit.setOperation(Operation.update);
 		audit.setAuditModuleName("crm");
 		audit.setAuditDocumentName("Account");
@@ -124,8 +128,10 @@ class AuditDocumentConverterTest {
 		assertThat(doc.get(Audit.actedByPropertyName), is("agent token Claude (3f9c1a2b)"));
 		assertThat(doc.get(Audit.actionNamePropertyName), is("Approve"));
 		assertThat(doc.get(Audit.conversationIdPropertyName), is("0193a3c4-0000-7000-8000-000000000001"));
+		assertThat(doc.get(Audit.taskRunPropertyName), is(TASK_RUN));
 		assertThat(doc.getField(DocumentConverter.toSortBinding(Audit.actedByPropertyName)), notNullValue());
 		assertThat(doc.getField(DocumentConverter.toSortBinding(Audit.actionNamePropertyName)), notNullValue());
 		assertThat(doc.getField(DocumentConverter.toSortBinding(Audit.conversationIdPropertyName)), notNullValue());
+		assertThat(doc.getField(DocumentConverter.toSortBinding(Audit.taskRunPropertyName)), notNullValue());
 	}
 }

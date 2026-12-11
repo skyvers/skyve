@@ -33,6 +33,9 @@ import sail.parity.AuditNormaliser.Operation;
  */
 @SuppressWarnings("static-method") // tests are instance methods
 class AuditNormaliserTest {
+	/** A task run, as a task run records it: the run's id, then its outermost task's key. */
+	private static final String TASK_RUN = "0193a3c5-0000-7000-8000-000000000002 kitchensink.FileClaim";
+
 	/**
 	 * Returns the browser leg's rows: record a inserted, then saved again with OK, with a time stamped at each save.
 	 *
@@ -136,7 +139,7 @@ class AuditNormaliserTest {
 	private static @Nonnull List<AuditRow> sameMoment() {
 		AuditRow converters = browserRow("I", BROWSER_MILLIS);
 		AuditRow other = new AuditRow("01a25f55-2a2e-7000-8000-0000000000ff", BROWSER_MILLIS, "I", "kitchensink", "LookupDescription",
-										"01a25f55-2a2e-7000-8000-0000000000fe", "Other", "admin", null, null, null,
+										"01a25f55-2a2e-7000-8000-0000000000fe", "Other", "admin", null, null, null, null,
 										AuditReader.detail("{\"\":{\"bizId\":\"01a25f55-2a2e-7000-8000-0000000000fe\",\"description\":\"Other\"}}"));
 		return List.of(converters, other);
 	}
@@ -151,6 +154,37 @@ class AuditNormaliserTest {
 	private static void assertDifference(@Nonnull Normalisation left, @Nonnull Report report, @Nonnull String text) {
 		assertTrue(report.differences().stream().anyMatch(d -> d.text().contains(text)),
 					"without " + left + " a difference containing [" + text + "]:\n" + report.text());
+	}
+
+	/**
+	 * An engine leg a task runs, whose rows record the task run that a browser leg never has, matches the browser leg
+	 * once normalised; without the agent's columns dropped, the task run is a difference.
+	 */
+	@Test
+	void aTaskRunsRowsMatchTheBrowsersOnceNormalised() {
+		List<AuditRow> taskRows = engineRows().stream().map(AuditNormaliserTest::ofTheTaskRun).toList();
+		Report report = AuditComparison.compare(AuditNormaliser.normalise(browserRows(), BROWSER),
+												AuditNormaliser.normalise(taskRows, ENGINE),
+												List.of());
+		Set<Normalisation> withoutAgentColumns = EnumSet.complementOf(EnumSet.of(Normalisation.AGENT_COLUMNS));
+		Report without = AuditComparison.compare(AuditNormaliser.normalise(browserRows(), BROWSER, withoutAgentColumns),
+													AuditNormaliser.normalise(taskRows, ENGINE, withoutAgentColumns),
+													List.of());
+		assertAll(() -> assertEquals(List.of(), report.differences(), report.text()),
+					() -> assertEquals(2, report.matched(), report.text()),
+					() -> assertDifference(Normalisation.AGENT_COLUMNS, without, "column taskRun: browser null engine \""));
+	}
+
+	/**
+	 * Returns a copy of a row as a task run wrote it: with {@link #TASK_RUN}.
+	 *
+	 * @param row the row; never {@code null}
+	 * @return the copy; never {@code null}
+	 */
+	private static @Nonnull AuditRow ofTheTaskRun(@Nonnull AuditRow row) {
+		return new AuditRow(row.bizId(), row.millis(), row.operation(), row.moduleName(), row.documentName(), row.auditBizId(),
+							row.auditBizKey(), row.userName(), row.actedBy(), row.actionName(), row.conversationId(), TASK_RUN,
+							row.detail());
 	}
 
 	/**

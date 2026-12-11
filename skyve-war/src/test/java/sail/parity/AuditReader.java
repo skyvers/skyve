@@ -22,10 +22,11 @@ import modules.admin.RDBMSAuditInterceptor;
 /**
  * Reads the audit rows a parity leg wrote on the deployed server, straight from its database with JDBC: every row of
  * the customer's {@code ADM_Audit} written after a watermark, with all of its columns, the agent's {@code actedBy},
- * {@code actionName} and {@code conversationId} and the detail JSON included.
+ * {@code actionName}, {@code conversationId} and {@code taskRun} and the detail JSON included.
  *
  * <p>Why a direct read and not the agent service: {@code query} answers only a list's columns, and {@code qAudits}
- * has neither the detail nor {@code actionName} and {@code conversationId} (decision 74 keeps them in the edit views);
+ * has neither the detail nor {@code actionName}, {@code conversationId} and {@code taskRun} (decision 74 keeps them in
+ * the edit views);
  * the Audit edit view shows no detail either, and an agent may filter and sort only on a list's own columns
  * ({@code AgentQuery}), by design. So no tool can give the rows the comparison needs. The run-skyve server's H2 database
  * is opened with {@code AUTO_SERVER=TRUE}, which lets this JVM read it while the server runs; any other server's
@@ -42,7 +43,7 @@ public final class AuditReader {
 	private static final String WATERMARK = "select max(millis) from ADM_Audit where bizCustomer = ?";
 	/** Every audit row of a customer written after a time, without its order. */
 	private static final String SINCE = "select bizId, millis, operation, auditModuleName, auditDocumentName, auditBizId, auditBizKey, " +
-											"userName, actedBy, actionName, conversationId, auditDetail " +
+											"userName, actedBy, actionName, conversationId, taskRun, auditDetail " +
 											"from ADM_Audit where bizCustomer = ? and millis > ? order by millis, ";
 	/**
 	 * H2's order of the rows written in one millisecond: the order they were written. ADM_Audit's primary key is the
@@ -151,7 +152,8 @@ public final class AuditReader {
 											rows.getString(9),
 											rows.getString(10),
 											rows.getString(11),
-											detail(rows.getString(12))));
+											rows.getString(12),
+											detail(rows.getString(13))));
 				}
 			}
 		}

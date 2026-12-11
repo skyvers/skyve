@@ -193,6 +193,7 @@ final class AuditFixtures {
 							null,
 							null,
 							null,
+							null,
 							AuditReader.detail(DETAIL));
 	}
 
@@ -220,6 +221,7 @@ final class AuditFixtures {
 							"agent token parity (01a25f60)",
 							"Save",
 							"7d2c9a4e-3b1f-4e6a-9c8d-1a2b3c4d5e6f",
+							null,
 							AuditReader.detail(detail));
 	}
 
@@ -248,6 +250,7 @@ final class AuditFixtures {
 							row.actedBy(),
 							row.actionName(),
 							row.conversationId(),
+							row.taskRun(),
 							detail);
 	}
 }
