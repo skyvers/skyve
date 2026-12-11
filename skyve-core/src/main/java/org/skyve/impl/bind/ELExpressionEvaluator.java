@@ -176,8 +176,33 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 		 * @param validation	{@code true} when the processor's beans are typed placeholders
 		 */
 		private DataContext(@Nonnull ELContext context, @Nonnull String expression, boolean validation) {
+			this(context, new DataELResolver(context.getELResolver(), expression, validation));
+		}
+
+		/**
+		 * Creates the context of the task mode, whose resolver resolves the names itself and adds the task rules.
+		 *
+		 * @param context	the task processor's context
+		 * @param expression	the expression to be evaluated, for refusal messages
+		 * @param names	{@code bean} and the task's inputs and variables, as values, or typed placeholders to validate
+		 * @param customer	the customer whose metadata types {@code bean} when validating, or {@code null} at run time
+		 */
+		private DataContext(@Nonnull ELContext context,
+							@Nonnull String expression,
+							@Nonnull Map<String, Object> names,
+							@Nullable Customer customer) {
+			this(context, new DataELResolver(context.getELResolver(), expression, names, customer));
+		}
+
+		/**
+		 * Creates the context with its resolver.
+		 *
+		 * @param context	the processor's context
+		 * @param resolver	the resolver that restricts the processor's
+		 */
+		private DataContext(@Nonnull ELContext context, @Nonnull DataELResolver resolver) {
 			this.context = context;
-			resolver = new DataELResolver(context.getELResolver(), expression, validation);
+			this.resolver = resolver;
 			setLocale(context.getLocale());
 		}
 
@@ -204,6 +229,8 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 
 	/** The EL operator of a lambda expression. */
 	private static final String LAMBDA_OPERATOR = "->";
+	/** The EL operator that separates statements, refused in the task mode. */
+	private static final String SEMICOLON = ";";
 	/** The start of a nested deferred or immediate expression, and the brace that ends one. */
 	private static final String DOLLAR_BRACE = "${";
 	private static final String HASH_BRACE = "#{";
@@ -723,7 +750,7 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 	 * @param start the index of the opening quote
 	 * @return the index after the closing quote, or the expression length when the literal is not closed
 	 */
-	private static int endOfStringLiteral(@Nonnull CharSequence expression, int start) {
+	static int endOfStringLiteral(@Nonnull CharSequence expression, int start) {
 		char quote = expression.charAt(start);
 		int length = expression.length();
 		int i = start + 1;
@@ -1163,6 +1190,212 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 		refuseUnboundedText(expression);
 		ELContext context = new DataContext(processor.getELManager().getELContext(), expression, validation);
 		return ELManager.getExpressionFactory().createValueExpression(context, "${" + expression + '}', Object.class).getValue(context);
+	}
+
+	/**
+	 * Evaluates an expression of an agent's task in the task mode: the data mode with the task rules of
+	 * {@link DataELResolver}, and {@code ;} refused before parsing as {@code ->} is. A dotted binding after {@code bean}
+	 * reads the longest binding the view shows ({@link #bracketBeanBindings(String, Set)}).
+	 *
+	 * @param expression the EL expression without prefix or suffix
+	 * @param names {@code bean}, the current view's visible fields as a map by binding, and the task's inputs and
+	 * 			variables by name
+	 * @return the value, a Skyve decimal as a {@link BigDecimal}, or {@code null}
+	 * @throws RefusedExpressionException when the expression uses a form the task mode refuses
+	 */
+	static @Nullable Object evaluateTask(@Nonnull String expression, @Nonnull Map<String, Object> names) {
+		refuseTaskText(expression);
+		Object bean = names.get(BEAN_VARIABLE);
+		String text = (bean instanceof Map<?, ?> fields) ? bracketBeanBindings(expression, fields.keySet()) : expression;
+		ELContext context = new DataContext(newSkyveTaskProcessor(null).getELManager().getELContext(), expression, names, null);
+		Object result = ELManager.getExpressionFactory().createValueExpression(context, "${" + text + '}', Object.class).getValue(context);
+		return DataELResolver.bigDecimal(result);
+	}
+
+	/**
+	 * Evaluates an expression of an agent's task against typed placeholders, in the task mode, to type it.
+	 *
+	 * @param expression the EL expression without prefix or suffix
+	 * @param names {@code bean}, the current document if a record is open, and the task's inputs and variables as
+	 * 			typed placeholders by name
+	 * @param customer the customer whose metadata types {@code bean}
+	 * @return the placeholder the expression evaluates to: a value of its type, a {@code Class}, a document for an
+	 * 			association, a list for a collection, or {@code null}
+	 * @throws RefusedExpressionException when the expression uses a form the task mode refuses
+	 */
+	static @Nullable Object validateTask(@Nonnull String expression, @Nonnull Map<String, Object> names, @Nonnull Customer customer) {
+		refuseTaskText(expression);
+		ELContext context = new DataContext(newSkyveTaskProcessor(customer).getELManager().getELContext(), expression, names, customer);
+		Object result = ELManager.getExpressionFactory().createValueExpression(context, "${" + expression + '}', Object.class).getValue(context);
+		return DataELResolver.bigDecimal(result);
+	}
+
+	/**
+	 * Creates the processor of the task mode: the fixed functions and the {@code Decimal} imports, and no beans and no
+	 * binding resolver, as the task mode's resolver resolves the names; to validate, the validation resolver.
+	 *
+	 * @param customer the customer to validate for, or {@code null} to evaluate
+	 * @return a new processor, to be used only through the task mode's {@link DataContext}
+	 */
+	private static @Nonnull ELProcessor newSkyveTaskProcessor(@Nullable Customer customer) {
+		ELProcessor result = new ELProcessor();
+		ELManager manager = result.getELManager();
+		manager.setELContext(new FunctionContext(manager.getELContext()));
+		manager.importClass(Decimal2.class.getCanonicalName());
+		manager.importClass(Decimal5.class.getCanonicalName());
+		manager.importClass(Decimal10.class.getCanonicalName());
+		if (customer != null) {
+			manager.addELResolver(new ValidationELResolver(customer));
+		}
+		return result;
+	}
+
+	/**
+	 * Refuses, before parsing, the text that the task mode cannot bound: what the data mode refuses
+	 * ({@link #refuseUnboundedText(String)}), and a {@code ;} outside a string literal, as EL evaluates statements in
+	 * the syntax tree, where no resolver sees them.
+	 *
+	 * @param expression the EL expression without prefix or suffix
+	 * @throws RefusedExpressionException when the text is refused
+	 */
+	private static void refuseTaskText(@Nonnull String expression) {
+		refuseUnboundedText(expression);
+		if (findOutsideStringLiterals(expression, SEMICOLON) != null) {
+			throw new RefusedExpressionException(expression, "a ;");
+		}
+	}
+
+	/**
+	 * Rewrites each chain of dotted names after the {@code bean} variable as the bracketed binding the view shows, so
+	 * that a map keyed by binding gives {@code bean.contact.name} the key {@code "contact.name"}: the longest leading
+	 * part of the chain that is a binding of the map is bracketed, and what follows it reads that value; with none, the
+	 * whole chain is bracketed, so that reading it fails as a field the view does not show. A name followed by
+	 * {@code (} is a method, which ends the chain. String literals are left alone.
+	 *
+	 * <p>Complexity: O(n * d) time, where n is the length of the expression and d the number of dots in a chain.
+	 *
+	 * @param expression the EL expression without prefix or suffix
+	 * @param bindings the bindings of the map that {@code bean} is
+	 * @return the rewritten expression
+	 */
+	static @Nonnull String bracketBeanBindings(@Nonnull String expression, @Nonnull Set<?> bindings) {
+		StringBuilder result = new StringBuilder(expression);
+		int i = 0;
+		while (i < result.length()) {
+			char c = result.charAt(i);
+			if ((c == '\'') || (c == '"')) {
+				i = endOfStringLiteral(result, i);
+			}
+			else if (Character.isJavaIdentifierPart(c)) {
+				int start = i;
+				do {
+					i++;
+				}
+				while ((i < result.length()) && Character.isJavaIdentifierPart(result.charAt(i)));
+				if (isBeanReference(result, start, i)) {
+					i = bracketBeanBinding(result, i, bindings);
+				}
+			}
+			else {
+				i++;
+			}
+		}
+		return result.toString();
+	}
+
+	/**
+	 * Brackets the chain of dotted names that follows a reference to {@code bean} (see
+	 * {@link #bracketBeanBindings(String, Set)}).
+	 *
+	 * @param expression the expression being rewritten
+	 * @param end the index after the {@code bean} reference
+	 * @param bindings the bindings of the map that {@code bean} is
+	 * @return the index after the bracketed binding, or {@code end} when no dotted name follows
+	 */
+	private static int bracketBeanBinding(@Nonnull StringBuilder expression, int end, @Nonnull Set<?> bindings) {
+		StringBuilder chain = new StringBuilder();
+		String binding = null;
+		int bindingEnd = end;
+		int i = end;
+		int start = segmentStart(expression, i);
+		while (start >= 0) {
+			int stop = identifierEnd(expression, start);
+			if (! chain.isEmpty()) {
+				chain.append('.');
+			}
+			chain.append(expression, start, stop);
+			i = stop;
+			String candidate = chain.toString();
+			if (bindings.contains(candidate)) {
+				binding = candidate;
+				bindingEnd = stop;
+			}
+			start = segmentStart(expression, i);
+		}
+		if (chain.isEmpty()) {
+			return end;
+		}
+		if (binding == null) {
+			binding = chain.toString();
+			bindingEnd = i;
+		}
+		String bracketed = "['" + binding + "']";
+		expression.replace(end, bindingEnd, bracketed);
+		return end + bracketed.length();
+	}
+
+	/**
+	 * Finds the next name of a dotted chain: a <code>.</code> and a name, with any whitespace around the dot, where
+	 * the name is not a method (followed by <code>(</code>, which is refused as a call).
+	 *
+	 * @param expression the expression being scanned
+	 * @param from the index after the chain so far
+	 * @return the index of the name's first character, or -1 when no such name follows
+	 */
+	private static int segmentStart(@Nonnull CharSequence expression, int from) {
+		int length = expression.length();
+		int dot = skipWhitespace(expression, from);
+		if ((dot >= length) || (expression.charAt(dot) != '.')) {
+			return -1;
+		}
+		int start = skipWhitespace(expression, dot + 1);
+		if ((start >= length) || (! Character.isJavaIdentifierStart(expression.charAt(start)))) {
+			return -1;
+		}
+		int next = skipWhitespace(expression, identifierEnd(expression, start));
+		return ((next < length) && (expression.charAt(next) == '(')) ? -1 : start;
+	}
+
+	/**
+	 * Finds the end of a name.
+	 *
+	 * @param expression the expression being scanned
+	 * @param start the index of the name's first character
+	 * @return the index after the name's last character
+	 */
+	private static int identifierEnd(@Nonnull CharSequence expression, int start) {
+		int length = expression.length();
+		int result = start + 1;
+		while ((result < length) && Character.isJavaIdentifierPart(expression.charAt(result))) {
+			result++;
+		}
+		return result;
+	}
+
+	/**
+	 * Skips whitespace.
+	 *
+	 * @param expression the expression being scanned
+	 * @param start the index to start at
+	 * @return the index of the first character at or after {@code start} that is not whitespace, or the length
+	 */
+	private static int skipWhitespace(@Nonnull CharSequence expression, int start) {
+		int i = start;
+		int length = expression.length();
+		while ((i < length) && Character.isWhitespace(expression.charAt(i))) {
+			i++;
+		}
+		return i;
 	}
 
 	/**
