@@ -23,12 +23,12 @@ import jakarta.xml.bind.annotation.XmlType;
  * the current bean, each element the current bean of the statements, as a zoom in a view makes it:
  * {@code <set binding="amount" .../>} in the body sets the element's {@code amount}. {@code var} names the element in
  * the body's {@code {el:...}} expressions. A collection with more than {@code max} elements (default
- * {@value StatementHost#DEFAULT_FOR_EACH_MAX}) fails the statement before the body runs.
+ * {@value #DEFAULT_MAX}) fails the statement before the body runs.
  *
  * <p>Threading: not thread-safe. Instances are populated during JAXB unmarshalling and are read-only once placed in
  * the repository cache.
  *
- * @see StatementHost#runForEach(StatementHost, String, String, Integer, List, java.util.function.BiConsumer)
+ * @see StatementHost#runForEach(StatementHost, String, List, String, int, List, java.util.function.BiConsumer)
  * @since 12.0
  */
 @XmlRootElement(namespace = XMLMetaData.BEHAVIOUR_NAMESPACE, name = "forEach")
@@ -37,6 +37,11 @@ import jakarta.xml.bind.annotation.XmlType;
 			propOrder = {"binding", "var", "max", "statements"})
 public class ForEachStatement extends StatementMetaData {
 	private static final long serialVersionUID = -2861570372815186905L;
+
+	/**
+	 * The most elements a behaviour {@code forEach} runs its body for when it does not say.
+	 */
+	public static final int DEFAULT_MAX = 1000;
 
 	private String binding;
 	private String varName;
@@ -91,7 +96,7 @@ public class ForEachStatement extends StatementMetaData {
 	/**
 	 * Returns the most elements the body runs for, as the file says.
 	 *
-	 * @return	the most, or {@code null} for {@value StatementHost#DEFAULT_FOR_EACH_MAX}
+	 * @return	the most, or {@code null} for {@value #DEFAULT_MAX}
 	 */
 	public @Nullable Integer getMax() {
 		return max;
@@ -100,7 +105,7 @@ public class ForEachStatement extends StatementMetaData {
 	/**
 	 * Sets the most elements the body runs for.
 	 *
-	 * @param max	the most, at least 1, or {@code null} for {@value StatementHost#DEFAULT_FOR_EACH_MAX}
+	 * @param max	the most, at least 1, or {@code null} for {@value #DEFAULT_MAX}
 	 */
 	@XmlAttribute
 	public void setMax(@Nullable Integer max) {
@@ -127,13 +132,15 @@ public class ForEachStatement extends StatementMetaData {
 	}
 
 	/**
-	 * Runs the body for each element of the collection, each element the current bean of the host the body runs
+	 * Runs the body for each element of a snapshot of the collection, each element current for the host the body runs
 	 * against.
 	 *
 	 * @param host	the host whose current bean has the collection
 	 */
 	@Override
 	public void execute(@Nonnull StatementHost host) {
-		StatementHost.runForEach(host, binding, varName, max, statements, (h, s) -> s.execute(h));
+		int most = (max == null) ? DEFAULT_MAX : max.intValue();
+		StatementHost.runForEach(host, "binding " + binding, host.snapshot(binding), varName, most, statements,
+									(h, s) -> s.execute(h));
 	}
 }

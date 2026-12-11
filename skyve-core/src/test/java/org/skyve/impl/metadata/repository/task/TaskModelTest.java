@@ -15,11 +15,18 @@ import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.skyve.impl.metadata.task.TaskCallResult;
 import org.skyve.impl.metadata.task.TaskCallStatement;
 import org.skyve.impl.metadata.task.TaskCallWith;
@@ -45,6 +52,8 @@ import org.skyve.metadata.task.TaskStepException;
 import org.skyve.metadata.user.User;
 
 import jakarta.annotation.Nonnull;
+import jakarta.xml.bind.annotation.XmlElementRef;
+import jakarta.xml.bind.annotation.XmlElementRefs;
 
 /**
  * Tests the task file model: unmarshalling every element and attribute through {@code task.xsd}, marshalling back,
@@ -226,6 +235,36 @@ class TaskModelTest {
 		TaskStatements steps = task.getSteps();
 		assertNotNull(steps);
 		return steps.getStatements();
+	}
+
+	@Test
+	void bothTaskStatementListsHoldTheVisitorsStatementsInOneOrder() throws Exception {
+		List<Class<?>> steps = elementRefTypes(TaskStatements.class);
+		List<Class<?>> body = elementRefTypes(TaskForEachStatement.class);
+		Set<Class<?>> visited = visitedTypes();
+
+		assertAll(() -> assertEquals(steps, body, "a forEach body admits what steps admit, in the same order"),
+					() -> assertEquals(visited, new HashSet<>(steps), "the lists hold the visitor's statements"),
+					() -> assertEquals(visited.size(), steps.size(), "no statement is listed twice"));
+	}
+
+	@Test
+	void everyTaskStatementAcceptsThroughItsOwnVisitOverload() throws Exception {
+		List<Executable> checks = new ArrayList<>();
+		for (Class<?> type : visitedTypes()) {
+			TaskStatement statement = (TaskStatement) type.getDeclaredConstructor().newInstance();
+			List<Class<?>> visits = new ArrayList<>();
+			TaskStatementVisitor visitor = (TaskStatementVisitor) Proxy.newProxyInstance(TaskStatementVisitor.class.getClassLoader(),
+																							new Class<?>[] { TaskStatementVisitor.class },
+																							(proxy, method, args) -> {
+																								visits.add(method.getParameterTypes()[0]);
+																								return null;
+																							});
+			statement.accept(visitor);
+			checks.add(() -> assertEquals(List.of(type), visits, type.getSimpleName()));
+		}
+
+		assertAll(checks);
 	}
 
 	@Test
@@ -427,6 +466,37 @@ class TaskModelTest {
 		public void accept(@Nonnull TaskStatementVisitor visitor) {
 			// never visited
 		}
+	}
+
+	/**
+	 * Returns the statement types a statement list admits, in its {@code @XmlElementRefs} order.
+	 *
+	 * @param owner	the class whose {@code statements} field holds the list
+	 * @return	the types
+	 */
+	private static List<Class<?>> elementRefTypes(Class<?> owner) throws NoSuchFieldException {
+		XmlElementRefs refs = owner.getDeclaredField("statements").getAnnotation(XmlElementRefs.class);
+		assertNotNull(refs, owner.getSimpleName());
+		List<Class<?>> result = new ArrayList<>();
+		for (XmlElementRef ref : refs.value()) {
+			result.add(ref.type());
+		}
+		return result;
+	}
+
+	/**
+	 * Returns the statement types {@link TaskStatementVisitor} has a {@code visit} overload for.
+	 *
+	 * @return	the types
+	 */
+	private static Set<Class<?>> visitedTypes() {
+		Set<Class<?>> result = new LinkedHashSet<>();
+		for (Method method : TaskStatementVisitor.class.getMethods()) {
+			if ("visit".equals(method.getName()) && (method.getParameterCount() == 1)) {
+				result.add(method.getParameterTypes()[0]);
+			}
+		}
+		return result;
 	}
 
 	@SuppressWarnings("unchecked")
