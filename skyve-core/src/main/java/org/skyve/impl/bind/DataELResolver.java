@@ -96,6 +96,10 @@ final class DataELResolver extends ELResolver {
 	private static final Set<String> USER_PROPERTIES = Set.of("id", "name", "contactId", "contactName", "customerName",
 																"dataGroupId", "homeModuleName", "languageTag", "attributes");
 	private static final String CONSTRUCTOR = "<init>";
+	/** The start of the refusal of a property, a static method and a method, followed by its name. */
+	private static final String THE_PROPERTY = "the property ";
+	private static final String THE_STATIC_METHOD = "the static method ";
+	private static final String THE_METHOD = "the method ";
 	/** The most digits a {@code Decimal} constructed in the task mode may have before the point, and after it. */
 	static final int MAX_DECIMAL_DIGITS = 64;
 	/** The start of the names of the fixed functions that make a Skyve decimal, refused in the task mode. */
@@ -161,7 +165,7 @@ final class DataELResolver extends ELResolver {
 		if (base != null) {
 			String name = String.valueOf(property);
 			if (REFUSED_PROPERTIES.contains(name)) {
-				throw refused("the property " + name);
+				throw refused(THE_PROPERTY + name);
 			}
 			if (base instanceof ELClass elClass) {
 				Class<?> type = elClass.getKlass();
@@ -191,10 +195,10 @@ final class DataELResolver extends ELResolver {
 	private void refuseInstanceProperty(@Nonnull Object base, @Nonnull String name) {
 		Class<?> type = typeOf(base);
 		if (isReflective(type)) {
-			throw refused("the property " + name + " of " + type.getName());
+			throw refused(THE_PROPERTY + name + " of " + type.getName());
 		}
 		if (User.class.isAssignableFrom(type) && (! USER_PROPERTIES.contains(name))) {
-			throw refused("the property " + name + " of the user");
+			throw refused(THE_PROPERTY + name + " of the user");
 		}
 	}
 
@@ -218,9 +222,9 @@ final class DataELResolver extends ELResolver {
 			String typeName = type.getName();
 			throw refused(CONSTRUCTOR.equals(name) ?
 								"a constructor of " + typeName :
-								"the static method " + name + " of " + typeName);
+								THE_STATIC_METHOD + name + " of " + typeName);
 		}
-		throw refused("the method " + name + " on " + receiver(base));
+		throw refused(THE_METHOD + name + " on " + receiver(base));
 	}
 
 	/**
@@ -346,7 +350,7 @@ final class DataELResolver extends ELResolver {
 			return invokeTask(context, base, name, params);
 		}
 		if (REFUSED_METHODS.contains(name) || name.startsWith(SETTER_PREFIX)) {
-			throw refused("the method " + name);
+			throw refused(THE_METHOD + name);
 		}
 		if (base instanceof ELClass elClass) {
 			Class<?> type = elClass.getKlass();
@@ -355,11 +359,11 @@ final class DataELResolver extends ELResolver {
 				throw new RefusedExpressionException(expression,
 														constructor ?
 															"a constructor of " + type.getName() :
-															"the static method " + name + " of " + type.getName());
+															THE_STATIC_METHOD + name + " of " + type.getName());
 			}
 		}
 		else if ((base == null) || (! isAllowedCall(base, name))) {
-			throw refused("the method " + name + " on " + receiver(base));
+			throw refused(THE_METHOD + name + " on " + receiver(base));
 		}
 		else {
 			refuseStaticCall(base, name, params);
@@ -378,7 +382,7 @@ final class DataELResolver extends ELResolver {
 	private void refuseStaticCall(@Nonnull Object base, @Nonnull String name, @Nullable Object[] params) {
 		Class<?> type = typeOf(base);
 		if (isStaticMethod(type, name, (params == null) ? 0 : params.length)) {
-			throw refused("the static method " + name + " of " + type.getName());
+			throw refused(THE_STATIC_METHOD + name + " of " + type.getName());
 		}
 	}
 
@@ -402,7 +406,7 @@ final class DataELResolver extends ELResolver {
 			return getTaskName(context, names, name);
 		}
 		if (REFUSED_PROPERTIES.contains(name)) {
-			throw refused("the property " + name);
+			throw refused(THE_PROPERTY + name);
 		}
 		if (base instanceof ELClass elClass) {
 			Class<?> type = elClass.getKlass();
@@ -421,7 +425,7 @@ final class DataELResolver extends ELResolver {
 			throw new DomainException("Expression " + expression + " reads bean." + name + ", which the view does not show", false);
 		}
 		if (! ((base instanceof Map<?, ?>) || (base instanceof List<?>) || isUnknown(base))) {
-			throw refused("the property " + name + " of " + typeOf(base).getName());
+			throw refused(THE_PROPERTY + name + " of " + typeOf(base).getName());
 		}
 		return resolver.getValue(context, base, property);
 	}
