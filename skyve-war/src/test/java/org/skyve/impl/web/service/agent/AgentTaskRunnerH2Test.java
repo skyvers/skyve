@@ -6,6 +6,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.spy;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.AGENT_USER;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.assertRefused;
 import static org.skyve.impl.web.service.agent.AgentFixtures.DEV;
@@ -15,13 +18,16 @@ import static org.skyve.impl.web.service.agent.AgentFixtures.claim;
 import static org.skyve.impl.web.service.agent.TaskFixtures.file;
 import static org.skyve.impl.web.service.agent.TaskFixtures.task;
 
+import java.lang.reflect.Field;
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -29,8 +35,11 @@ import org.junit.jupiter.api.Test;
 import org.skyve.CORE;
 import org.skyve.agent.AgentAnswer;
 import org.skyve.agent.AgentPrincipal;
+import org.skyve.agent.AgentService;
+import org.skyve.EXT;
 import org.skyve.domain.Bean;
 import org.skyve.domain.types.Decimal2;
+import org.skyve.impl.agent.AgentServiceStaticSingleton;
 import org.skyve.impl.agent.TaskRunnerStaticSingleton;
 import org.skyve.impl.content.AbstractContentManager;
 import org.skyve.impl.content.FileSystemContentManager;
@@ -43,6 +52,7 @@ import org.skyve.impl.web.WebContainer;
 import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.metadata.task.TaskContext;
 import org.skyve.metadata.task.TaskImplementation;
+import org.skyve.metadata.user.DocumentPermission;
 import org.skyve.persistence.DocumentQuery;
 import org.skyve.persistence.Persistence;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -229,9 +239,41 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 	}
 
 	/**
+	 * A record the caller may open but not create (a user whose only permission on the claim is to read it in the
+	 * customer) is refused {@code security} when the run saves it, at its {@code ok}: nothing is saved and the claim is
+	 * closed.
+	 */
+	@Test
+	void aRecordTheCallerCannotCreateFailsTheRunAtItsSave() {
+		AgentConversationClient reader = new AgentConversationClient(u, agentUser(AGENT_USER));
+		AgentFixtures.permit(reader.principal().user(), AgentFixture.DOCUMENT_NAME, DocumentPermission._R__C);
+		tasks.put("Unsaved", task("Unsaved", "creates", null, """
+				<description>Saves a claim the caller cannot create.</description>
+				<steps>
+					<new document="AgentFixture" />
+					<set binding="reference" expression="Unsaved" />
+					<ok />
+				</steps>
+				"""));
+		Map<String, Object> arguments = new LinkedHashMap<>();
+		arguments.put(AgentToolNames.TASK_KEY, KITCHEN_SINK + ".Unsaved");
+		arguments.put(AgentToolNames.INPUTS_KEY, Map.of());
+
+		Map<String, Object> detail = assertRefused(reader.call(AgentToolNames.RUN_TASK, arguments), TASK_FAILED);
+		Map<String, Object> cause = map(detail, CAUSE);
+		int open = openConversations(reader.principal().key());
+
+		assertAll(() -> assertEquals(AgentRefusal.SECURITY, cause.get(CODE), detail.toString()),
+					() -> assertEquals("steps[2]", detail.get(STEP), detail.toString()),
+					() -> assertEquals("ok", detail.get(DefaultTaskRunner.STATEMENT_KEY), detail.toString()),
+					() -> assertTrue(claims("Unsaved").isEmpty(), "nothing is saved"),
+					() -> assertEquals(0, open, "the claim is closed"));
+	}
+
+	/**
 	 * Runs a task that opens a new claim, takes a step that is refused, then would save a claim with the reference
 	 * {@value #LATER}, and records its failure in {@code onFailure}; asserts the run failed at that step with the inner
-	 * code, no later step ran, and {@code onFailure} ran with the code.
+	 * code, no later step ran, {@code onFailure} ran with the code, and no conversation of the run is left open.
 	 */
 	private void assertStepRefused(String refusedSteps, Map<String, Object> inputs, String innerCode) {
 		StringBuilder declared = new StringBuilder("<description>Takes a step that is refused.</description>");
@@ -247,8 +289,10 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 
 		Map<String, Object> detail = assertRefused(run("Refused", inputs), TASK_FAILED);
 		Map<String, Object> cause = map(detail, CAUSE);
+		int open = openConversations(client.principal().key());
 
 		assertAll(() -> assertEquals(innerCode, cause.get(CODE), detail.toString()),
+					() -> assertEquals(0, open, "no conversation of the run is left open"),
 					() -> assertTrue(((String) detail.get(STEP)).startsWith("steps["), detail.toString()),
 					() -> assertNotNull(detail.get(AgentToolNames.RUN_KEY), "the detail names the run"),
 					() -> assertTrue(claims(LATER).isEmpty(), "no step after the refused one ran"),
@@ -256,8 +300,9 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 	}
 
 	/**
-	 * A hold a Java task meets (a delete, which needs the person) fails the run {@code taskFailed} with the hold inside
-	 * and no confirmation attached, so no transport asks a person; the claim is not deleted.
+	 * A hold met inside a run (a delete, which needs the person), by a task's {@code delete} statement or by a Java
+	 * task, fails the run {@code taskFailed} with the hold inside and no confirmation attached, so no transport asks a
+	 * person; the claim is not deleted.
 	 */
 	@Test
 	void aHoldInsideARunFailsWithNothingAttached() {
@@ -265,13 +310,27 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 		tasks.put("Deleting", task("Deleting", "reads", null,
 									"<description>Deletes a claim.</description><inputs><input name=\"claim\" type=\"text\" /></inputs>" +
 										"<java className=\"" + DeletingTask.class.getName() + "\" />"));
+		tasks.put("DeleteStep", task("DeleteStep", "deletes", null, """
+				<description>Deletes a claim by its statement.</description>
+				<inputs><input name="claim" type="text" /></inputs>
+				<steps>
+					<open document="AgentFixture" bizId="{el:claim}" />
+					<delete confirmed="true" />
+				</steps>
+				"""));
 
 		AgentAnswer answer = run("Deleting", Map.of("claim", bizId));
 		Map<String, Object> cause = map(assertRefused(answer, TASK_FAILED), CAUSE);
+		AgentAnswer stepAnswer = run("DeleteStep", Map.of("claim", bizId));
+		Map<String, Object> stepDetail = assertRefused(stepAnswer, TASK_FAILED);
+		Map<String, Object> stepCause = map(stepDetail, CAUSE);
 
 		assertAll(() -> assertEquals(AgentAnswer.HUMAN_CONFIRMATION_REQUIRED, cause.get(CODE), cause.toString()),
 					() -> assertNull(answer.confirmation(), "no confirmation attached"),
 					() -> assertNull(answer.question()),
+					() -> assertEquals(AgentAnswer.HUMAN_CONFIRMATION_REQUIRED, stepCause.get(CODE), stepDetail.toString()),
+					() -> assertEquals("delete", stepDetail.get(DefaultTaskRunner.STATEMENT_KEY), stepDetail.toString()),
+					() -> assertNull(stepAnswer.confirmation(), "no confirmation attached to the statement's hold"),
 					() -> assertNotNull(AgentFixtures.retrieve(u, bizId), "the claim is not deleted"));
 	}
 
@@ -601,35 +660,41 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 		List<Map<String, Object>> three = List.of(Map.of("name", "a"), Map.of("name", "b"), Map.of("name", "c"));
 
 		UtilImpl.AGENT_TASK_MAX_STEPS = 2;
-		Map<String, Object> steps = assertRefused(run("Steps", Map.of()), TASK_LIMIT);
+		AgentAnswer steps = run("Steps", Map.of());
 		UtilImpl.AGENT_TASK_MAX_STEPS = 500;
-		Map<String, Object> ownMax = assertRefused(run("Loop", Map.of("extra", three)), TASK_LIMIT);
+		AgentAnswer ownMax = run("Loop", Map.of("extra", three));
 		UtilImpl.AGENT_TASK_MAX_ITERATIONS = 1;
-		Map<String, Object> iterations = assertRefused(run("Loop", Map.of("extra", List.of(Map.of("name", "a"), Map.of("name", "b")))), TASK_LIMIT);
+		AgentAnswer iterations = run("Loop", Map.of("extra", List.of(Map.of("name", "a"), Map.of("name", "b"))));
 		UtilImpl.AGENT_TASK_MAX_ITERATIONS = 200;
 		UtilImpl.AGENT_TASK_MAX_DEPTH = 2;
-		Map<String, Object> depth = assertRefused(run("Deep1", Map.of()), TASK_LIMIT);
+		AgentAnswer depth = run("Deep1", Map.of());
 		UtilImpl.AGENT_TASK_MAX_OPEN_CONVERSATIONS = 1;
-		Map<String, Object> open = assertRefused(run("Two", Map.of()), TASK_LIMIT);
+		AgentAnswer open = run("Two", Map.of());
 		UtilImpl.AGENT_TASK_MAX_OPEN_CONVERSATIONS = 10;
 		// a deadline already passed: no run can be made to take a second without a pause
 		UtilImpl.AGENT_TASK_MAX_SECONDS = -1;
-		Map<String, Object> seconds = assertRefused(run("Two", Map.of()), TASK_LIMIT);
+		AgentAnswer seconds = run("Two", Map.of());
 		UtilImpl.AGENT_TASK_MAX_SECONDS = 60;
 		UtilImpl.AGENT_TASK_STEPS_PER_MINUTE = 2;
-		Map<String, Object> perMinute = assertRefused(run("Steps", Map.of()), TASK_LIMIT);
+		AgentAnswer perMinute = run("Steps", Map.of());
 
-		assertAll(() -> assertEquals(TaskCaller.MAX_STEPS, steps.get(LIMIT), steps.toString()),
-					() -> assertEquals(Integer.valueOf(2), steps.get(AgentToolNames.VALUE_KEY)),
-					() -> assertEquals(TaskCaller.MAX_ITERATIONS, ownMax.get(LIMIT), ownMax.toString()),
-					() -> assertEquals(Integer.valueOf(2), ownMax.get(AgentToolNames.VALUE_KEY), "the forEach's own max"),
-					() -> assertEquals(TaskCaller.MAX_ITERATIONS, iterations.get(LIMIT), iterations.toString()),
-					() -> assertEquals(Integer.valueOf(1), iterations.get(AgentToolNames.VALUE_KEY)),
-					() -> assertEquals(TaskCaller.MAX_DEPTH, depth.get(LIMIT), depth.toString()),
-					() -> assertEquals(TaskCaller.MAX_OPEN_CONVERSATIONS, open.get(LIMIT), open.toString()),
-					() -> assertEquals(TaskCaller.MAX_SECONDS, seconds.get(LIMIT), seconds.toString()),
-					() -> assertEquals(TaskCaller.STEPS_PER_MINUTE, perMinute.get(LIMIT), perMinute.toString()),
+		assertAll(() -> assertLimit(steps, TaskCaller.MAX_STEPS, 2),
+					() -> assertLimit(ownMax, TaskCaller.MAX_ITERATIONS, 2),
+					() -> assertLimit(iterations, TaskCaller.MAX_ITERATIONS, 1),
+					() -> assertLimit(depth, TaskCaller.MAX_DEPTH, 2),
+					() -> assertLimit(open, TaskCaller.MAX_OPEN_CONVERSATIONS, 1),
+					() -> assertLimit(seconds, TaskCaller.MAX_SECONDS, -1),
+					() -> assertLimit(perMinute, TaskCaller.STEPS_PER_MINUTE, 2),
 					() -> assertTrue(claims(TASK_LIMIT).isEmpty(), "no onFailure after a limit"));
+	}
+
+	/**
+	 * Asserts a run was refused {@code taskLimit} for a setting at a value.
+	 */
+	private static void assertLimit(AgentAnswer answer, String limit, int value) {
+		Map<String, Object> detail = assertRefused(answer, TASK_LIMIT);
+		assertEquals(limit, detail.get(LIMIT), detail.toString());
+		assertEquals(Integer.valueOf(value), detail.get(AgentToolNames.VALUE_KEY), detail.toString());
 	}
 
 	/**
@@ -793,6 +858,38 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 	}
 
 	/**
+	 * Every engine call of a run is made as the caller with the run's {@code taskRun} (its id, then the task's key);
+	 * the {@code runTask} call itself carries none.
+	 */
+	@Test
+	void eachCallOfARunCarriesItsTaskRun() {
+		tasks.put("Two", task("Two", "reads", null,
+								"<description>Opens a claim and cancels it.</description><steps><new document=\"AgentFixture\" /><cancel /></steps>"));
+		AgentService original = EXT.getAgentService();
+		AgentService spied = spy(original);
+		List<String> runs = new ArrayList<>();
+		List<String> tools = new ArrayList<>();
+		doAnswer(invocation -> {
+			AgentPrincipal principal = invocation.getArgument(0);
+			runs.add(principal.taskRun());
+			tools.add(invocation.getArgument(1));
+			return invocation.callRealMethod();
+		}).when(spied).call(any(), any(), any());
+		AgentServiceStaticSingleton.set(spied);
+		Map<String, Object> done;
+		try {
+			done = done(run("Two", Map.of()));
+		}
+		finally {
+			AgentServiceStaticSingleton.set(original);
+		}
+		String taskRun = done.get(AgentToolNames.RUN_KEY) + " " + KITCHEN_SINK + ".Two";
+
+		assertAll(() -> assertEquals(List.of(AgentToolNames.RUN_TASK, AgentToolNames.OPEN, AgentToolNames.CANCEL), tools),
+					() -> assertEquals(Arrays.asList(null, taskRun, taskRun), runs));
+	}
+
+	/**
 	 * A Java task that deletes a claim, confirmed, which the engine holds for the person.
 	 */
 	public static final class DeletingTask implements TaskImplementation {
@@ -829,6 +926,26 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 		arguments.put(AgentToolNames.TASK_KEY, KITCHEN_SINK + '.' + name);
 		arguments.put(AgentToolNames.INPUTS_KEY, inputs);
 		return client.call(AgentToolNames.RUN_TASK, arguments);
+	}
+
+	/**
+	 * Returns how many conversations a principal key has open, from the conversation store's index (which nothing but
+	 * the store reads).
+	 */
+	@SuppressWarnings({"unchecked", "java:S3011"}) // the store keeps its index private; the test reads it to see what a run left open
+	private static int openConversations(String principalKey) {
+		try {
+			Field field = AgentConversations.class.getDeclaredField("INDEX");
+			field.setAccessible(true);
+			Map<String, Set<String>> index = (Map<String, Set<String>>) field.get(null);
+			synchronized (index) {
+				Set<String> keys = index.get(principalKey);
+				return (keys == null) ? 0 : keys.size();
+			}
+		}
+		catch (ReflectiveOperationException e) {
+			throw new IllegalStateException(e);
+		}
 	}
 
 	/**
