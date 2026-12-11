@@ -9,7 +9,8 @@ import jakarta.annotation.Nonnull;
 
 /**
  * Signals that an expression whose text comes from data uses a form that the data mode refuses,
- * such as a method call on a bean, a static member or an assignment.
+ * such as a method call on a bean, a static member or an assignment, or that an expression of an agent's task uses a
+ * form that the task mode refuses ({@link #inTask(String, String)}).
  *
  * <p>The message names the expression and the refused member or form, and is not looked up as an
  * i18n key, as it quotes text that a user of the application wrote. That text is escaped in the message,
@@ -34,6 +35,17 @@ public final class RefusedExpressionException extends DomainException {
 	 */
 	RefusedExpressionException(@Nonnull String expression, @Nonnull String refused) {
 		this(message(expression, refused));
+	}
+
+	/**
+	 * Creates the exception for an expression of an agent's task that the task mode refuses.
+	 *
+	 * @param expression	the expression as written, without its prefix or braces
+	 * @param refused	what was refused, such as {@code "the method getClass on java.lang.String"}
+	 * @return	the exception, whose message says the expression is refused in a task expression
+	 */
+	static @Nonnull RefusedExpressionException inTask(@Nonnull String expression, @Nonnull String refused) {
+		return new RefusedExpressionException("Expression " + expression + " is refused in a task expression: it uses " + refused);
 	}
 
 	/**

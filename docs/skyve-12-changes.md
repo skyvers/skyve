@@ -1454,7 +1454,8 @@ An agent task's expressions (`TaskExpressionEvaluator.evaluate`, and `typeOf` wh
 task mode that is stricter than the data mode above:
 
 - `bean` is a map of the fields the current view shows, by binding (`bean.contact.name` reads the `contact.name`
-  field). A hidden or `secret` field is not in it, and reading one fails. Decimals are `BigDecimal`, dates are Skyve's
+  field). A hidden or `secret` field is not in it, and reading one fails, as does `bean.contact.name` when the view
+  shows the contact but not its name. Decimals are `BigDecimal`, dates are Skyve's
   date types, an enumeration is its code, an association its bizId, and a data grid a list of rows.
 - `user` and `stash` are not defined, and no input or variable may be called `bean`, `user`, `stash` or the name of
   a Skyve function (`newDateOnly`, say).
@@ -1471,9 +1472,24 @@ task mode that is stricter than the data mode above:
 - Before the expression is parsed, these are refused outside a quoted string: `;`, `->`, a nested `${` or `#{`, an
   unbalanced `}`, a decimal literal (`1.5`, `.5`, `1e3`), more than 4096 characters, and more than 64 levels of `(`,
   `[` and `{`. `'a;b'` and `'1.5'` are fine.
-- A value that is a binary fraction is refused: EL divides whole numbers and takes a remainder (`/`, `div`, `mod`,
-  `%`) as a `double`, so `count / 2` is `1.5` and `amount mod 3` is a `double` even for a decimal `amount`. Make one
-  operand a decimal (`Decimal2(count) / 2` is `1.50`). A comparison of one (`count / 2 > 1`) is a boolean and works.
+- A binary fraction is refused as an expression's value and as the argument of a `Decimal` constructor. EL computes
+  three things as a binary `double`: a division of whole numbers (`count / 2` is `1.5`), a remainder of a decimal
+  (`amount mod 3`), and arithmetic on text (`'0.1' + 0`). With a decimal, it then multiplies, adds or subtracts that
+  double's exact binary expansion, so `count / 10 * amount` is `2.2000000000000001221...` when `count` is 1 and
+  `amount` is `22.00`. A task's decimals have at most 10 places, so a decimal with more is refused as such an
+  expansion. Make an operand of a division a decimal:
+  `Decimal2(count) / 3` is `1.00` when `count` is 3, and `Decimal2(count / 3)` is refused. A remainder of whole
+  numbers (`count mod 2`) is a whole number and works. The check is of the value only, so it has three gaps:
+  - A comparison over a binary fraction (`count / 2 > 1`, or `amount * (1 / 10) gt Decimal2('2.2')`, which is true)
+    gives a boolean, and the check does not protect it.
+  - The expansion of a large quotient can have 10 places or fewer, so it is not caught.
+  - An exact product of more than 10 places is refused too (`Decimal10(rate) * amount`). Round an operand first:
+    `Decimal5(rate) * amount`.
+- Dividing a decimal rounds half up to the scale of the dividend: `amount / 7` is `3.14` when `amount` is `22.00`,
+  and `Decimal2('0.05') / 2` is `0.03`. Give the dividend the places you want: `Decimal5(amount) / 7` is `3.14286`.
+- Whole numbers are `long`s, and EL's arithmetic on them wraps past `Long.MAX_VALUE` silently: `big * big` is
+  `-2446744073709551616` when `big` is 4,000,000,000. A decimal does not wrap: `Decimal2(big) * big` is
+  `16000000000000000000.00`.
 - Prefixes: `{el:...}`, `{binding}` and `{bean:binding}` (read from the same map), `{USER}`, `{USERID}`,
   `{USERNAME}`, `{CONTACTID}`, `{DATAGROUPID}`, `{CUSTOMER}`, `{DATE}`, `{TIME}`, `{DATETIME}`, `{TIMESTAMP}`,
   `{i18n:key}` and `{role:module.role}`, with no format suffix. Any other prefix, including `{rtel:}`, `{stash:}`,
@@ -1482,7 +1498,8 @@ task mode that is stricter than the data mode above:
   string of the text and each part's display text; a part's value is never read as an expression again. `\{` and `\}`
   are literal braces.
 
-A refused form throws `RefusedExpressionException`, as does an expression that still overflows the stack; anything
+A refused form throws `RefusedExpressionException`, whose message says the expression is refused in a task expression,
+as does an expression that still overflows the stack; anything
 else that fails (a field the view does not show, a name that is not an attribute, no record open, a constructor of
 text that is not a number) throws a `DomainException` that names the expression. Validation types the expression from
 metadata (the document's attribute types and the declared types of the inputs and variables), so it needs no

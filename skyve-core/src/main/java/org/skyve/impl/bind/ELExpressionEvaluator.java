@@ -1194,7 +1194,7 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 	 * Evaluates an expression of an agent's task in the task mode: the data mode with the task rules of
 	 * {@link DataELResolver}, and the text the task mode cannot bound refused before parsing
 	 * ({@link TaskExpressionText#refuse(String)}). A dotted binding after {@code bean} reads the longest binding the view
-	 * shows ({@link TaskExpressionText#bracketBeanBindings(String, Set)}).
+	 * shows ({@link TaskExpressionText#bracketBeanBindings(String, Map)}).
 	 *
 	 * @param expression the EL expression without prefix or suffix
 	 * @param names {@code bean}, the current view's visible fields as a map by binding, and the task's inputs and
@@ -1206,7 +1206,7 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 	static @Nullable Object evaluateTask(@Nonnull String expression, @Nonnull Map<String, Object> names) {
 		TaskExpressionText.refuse(expression);
 		Object bean = names.get(BEAN_VARIABLE);
-		String text = (bean instanceof Map<?, ?> fields) ? TaskExpressionText.bracketBeanBindings(expression, fields.keySet()) : expression;
+		String text = (bean instanceof Map<?, ?> fields) ? TaskExpressionText.bracketBeanBindings(expression, fields) : expression;
 		ELContext context = new DataContext(newSkyveTaskProcessor(null).getELManager().getELContext(), expression, names, null);
 		return taskResult(expression, ELManager.getExpressionFactory().createValueExpression(context, "${" + text + '}', Object.class).getValue(context));
 	}
@@ -1241,11 +1241,11 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 	 * @param result the value, or when typing its placeholder
 	 * @return the value, a Skyve decimal as a {@link BigDecimal}
 	 * @throws RefusedExpressionException when the value is a binary fraction, which no task value is
+	 * 			({@link TaskExpressionText#isBinaryFraction(Object)})
 	 */
 	private static @Nullable Object taskResult(@Nonnull String expression, @Nullable Object result) {
 		if (TaskExpressionText.isBinaryFraction(result)) {
-			throw new RefusedExpressionException(expression, "a division or remainder of whole numbers, which EL computes as a binary double: " +
-																"make one operand a decimal, such as Decimal2(count) / 2");
+			throw RefusedExpressionException.inTask(expression, TaskExpressionText.BINARY_FRACTION);
 		}
 		return DataELResolver.bigDecimal(result);
 	}
