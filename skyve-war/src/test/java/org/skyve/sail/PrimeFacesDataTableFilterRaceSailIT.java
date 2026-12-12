@@ -13,11 +13,11 @@ import util.AbstractInterpretedSailScenario;
  * A typed filter step selects the filter's text with Ctrl+A (Cmd+A on a Mac), then types the value. PrimeFaces counts
  * the chord's key up as a filter key, so on a machine slow enough that the table's filter delay passes before the value
  * is typed, a request carrying the old text goes out, and is answered, before the one carrying the value. A step that
- * waited for any request to be answered then ended with the table still showing the old text's rows (3a's phase gate:
- * {@code pf-converters-numbers} step 179). Here a script step forces that order: the chord's key up filters at once,
- * as when the filter delay has passed, so the request carrying the old text goes out, and every key up after it waits
- * 5 seconds to filter, so the request carrying the value goes out well after the one carrying the old text has been
- * answered. The script records what each filter request carried, in order, and the interaction checks that the stale
+ * waited for any request to be answered then ended with the table still showing the old text's rows, so the next
+ * step read the wrong rows (as {@code pf-converters-numbers} once did on a busy machine). Here a script step forces
+ * that order: the chord's key up filters at once, as when the filter delay has passed, so the request carrying the old
+ * text goes out, and every key up after it waits 5 seconds to filter, so the request carrying the value goes out well
+ * after the one carrying the old text has been answered. The script records what each filter request carried, in order, and the interaction checks that the stale
  * request really went first, so a pass cannot come from a race that did not happen.
  * <p>
  * Two filter steps meet the race: typing {@code 0} into an empty filter, and deleting it again. The script runs under
