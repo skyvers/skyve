@@ -185,9 +185,9 @@ public final class ExpressionGuide {
 		StringBuilder result = new StringBuilder(4096);
 		result.append("Skyve checks an expression before it runs it: an agent task's expressions, and the {el:...} ")
 				.append("parts of templates that users store (communications, report templates, export columns, tag ")
-				.append("conditions). It accepts a strict subset of EL, typed from the metadata. A refusal gives each ")
-				.append("problem's rule in brackets, then where (line and column), what it found, what it expected, and ")
-				.append("how to write it instead.\n\n")
+				.append("conditions). It accepts a strict subset of EL, typed from the metadata. A refusal by the gate gives ")
+				.append("each problem's rule in brackets, then where (line and column), what it found, what it expected, ")
+				.append("and how to write it instead; one when the expression runs says what it uses.\n\n")
 				.append("- Literals: 'text' or \"text\", whole numbers, true, false, null. No decimal literals: write ")
 				.append(DECIMAL_FROM_TEXT).append("('0.1') (or newDecimal5FromString, newDecimal10FromString). ")
 				.append("Decimal2('0.1') works only in an expression that calls no function, as EL cannot find the ")
