@@ -32,8 +32,9 @@ class FunctionsTest {
 
 	/**
 	 * {@code format} takes a temporal value or a number, and a pattern literal of at most 100 characters that it checks
-	 * by formatting a sample of the value's type: a date pattern needs a field the value has and none it lacks, a number
-	 * pattern a digit and no date or time field.
+	 * by formatting samples of the value's type: a date pattern needs a field the value has and none it lacks, and must
+	 * format the years 1 and 10000 too (a pad too narrow for a five-digit year fails); a number pattern needs a digit,
+	 * and its other letters are printed as they are.
 	 */
 	@Test
 	void format() {
@@ -55,7 +56,16 @@ class FunctionsTest {
 					refused("format(bean.due, '0.00')", data, GateRules.FUNCTION_LITERAL,
 							"At line 1, column 18: '0.00' is not a pattern for date: it has no date or time field."),
 					refused("format(bean.amount, 'yyyy')", data, GateRules.FUNCTION_LITERAL,
-							"At line 1, column 21: 'yyyy' is not a pattern for decimal2: it has a date or time field, and a number has none."),
+							"At line 1, column 21: 'yyyy' is not a pattern for decimal2: it has no digit."),
+					refused("format(bean.quantity, 'dd/MM/yyyy')", data, GateRules.FUNCTION_LITERAL,
+							"At line 1, column 23: 'dd/MM/yyyy' is not a pattern for integer: it has no digit."),
+					accepted("format(bean.amount, '#,##0.00 kg')", data, GateType.STRING),
+					accepted("format(bean.amount, 'Total: 0.00')", data, GateType.STRING),
+					accepted("format(bean.amount, '0.00 h')", data, GateType.STRING),
+					refused("format(bean.due, 'ppppyyyy')", data, GateRules.FUNCTION_LITERAL,
+							"At line 1, column 18: 'ppppyyyy' is not a pattern for date: Cannot print as output of 6 characters exceeds pad width of 4."),
+					accepted("format(bean.due, 'ppppppyyyy')", data, GateType.STRING),
+					accepted("format(bean.at, 'yy-MM-dd HH:mm')", data, GateType.STRING),
 					refused("format(bean.quantity, '%')", data, GateRules.FUNCTION_LITERAL,
 							"At line 1, column 23: '%' is not a pattern for integer: it has no digit."),
 					accepted("format(bean.due.toLocalDate(), 'd MMM')", data, GateType.STRING),
@@ -161,7 +171,7 @@ class FunctionsTest {
 					refused("count(bean.lines, 'bean.empty')", reserved.data(null), GateRules.RESERVED_WORD,
 							"At line 1, column 19: in the count argument, at its column 5: `empty` is a reserved word in EL, so it cannot follow a dot; brackets read the property. Write `count(bean.lines, 'bean[\\'empty\\']')`."),
 					refused("count(bean.lines, 'bean.amount > 0')", data, GateRules.DECIMAL_OPERATOR,
-							"At line 1, column 19: in the count argument, at its column 13: `>` with a `decimal2` side truncates in EL, and the method throws for a null value where EL would take 0: guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`. Write `count(bean.lines, 'bean.amount.greaterThan(0)')`."),
+							"At line 1, column 19: in the count argument, at its column 13: `>` with a `decimal2` side truncates in EL, and the method throws for a null argument: guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`. Write `count(bean.lines, 'bean.amount.greaterThan(0)')`."),
 					refused("count(bean.lines, 'bean.qty > 5')", data, GateRules.UNKNOWN_ATTRIBUTE,
 							"At line 1, column 19: in the count argument, at its column 6: test.Line has no attribute `qty`."),
 					refused("count(bean.lines, 'bean.quantity')", data, GateRules.RESULT_TYPE,
@@ -171,9 +181,9 @@ class FunctionsTest {
 					refused("count(bean.lines, 'bean.quantity >')", data, GateRules.SYNTAX,
 							"At line 1, column 19: in the count argument, at its column 16: the expression ends where a value was expected."),
 					refused("count(bean.lines, 'bean.description == \\'x\\' and bean.amount > 0')", data, GateRules.DECIMAL_OPERATOR,
-							"At line 1, column 19: in the count argument, at its column 41: `>` with a `decimal2` side truncates in EL, and the method throws for a null value where EL would take 0: guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`. Write `count(bean.lines, 'bean.description == \\'x\\' and bean.amount.greaterThan(0)')`."),
+							"At line 1, column 19: in the count argument, at its column 41: `>` with a `decimal2` side truncates in EL, and the method throws for a null argument: guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`. Write `count(bean.lines, 'bean.description == \\'x\\' and bean.amount.greaterThan(0)')`."),
 					refused("count(rows, 'bean.amount > 0')", task, GateRules.DECIMAL_OPERATOR,
-							"At line 1, column 13: in the count argument, at its column 13: `>` with a `decimal2` side truncates in EL, and the method throws for a null value where EL would take 0: guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`. Write `count(rows, 'bean.amount.greaterThan(0)')`."),
+							"At line 1, column 13: in the count argument, at its column 13: `>` with a `decimal2` side truncates in EL, and the method throws for a null argument: guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`. Write `count(rows, 'bean.amount.greaterThan(0)')`."),
 					refused("count(rows, 'bean.nme == null')", task, GateRules.UNKNOWN_ATTRIBUTE,
 							"At line 1, column 13: in the count argument, at its column 6: test.Order has no attribute `nme`; did you mean `name`? Write `count(rows, 'bean.name == null')`."));
 	}

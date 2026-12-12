@@ -151,10 +151,14 @@ public final class ExpressionTyper {
 	static final String INT_VALUES = " write one within it";
 	private static final String GUARD = " guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`";
 	/**
-	 * Ends a decimal operator's message whose fix is a method: the method fails loudly for a null value, where EL's
-	 * operator takes it as 0.
+	 * Ends a decimal arithmetic operator's message whose fix is a method: called on a null decimal the method gives
+	 * null, and given a null argument it throws, where EL's operator takes null as 0.
 	 */
-	static final String NULL_GUARD = ", and the method throws for a null value where EL would take 0:" + GUARD;
+	static final String NULL_GUARD = ", and the method gives null for a null decimal and throws for a null argument, where EL takes null as 0:" + GUARD;
+	/** Ends the message of {@code -} with a decimal side, whose fix, {@code negate()}, gives null for a null decimal. */
+	private static final String NEGATE_NULL_GUARD = ", and the method gives null for a null decimal, where EL takes null as 0:" + GUARD;
+	/** Ends a decimal comparison's message whose fix is a method, which throws for a null argument. */
+	static final String COMPARISON_NULL_GUARD = ", and the method throws for a null argument:" + GUARD;
 
 	/** Logical operators. */
 	private static final Set<String> LOGIC = Set.of("&&", "||", "and", "or");
@@ -1445,7 +1449,7 @@ public final class ExpressionTyper {
 	 */
 	private @Nonnull Typed constructed(@Nonnull Node.FunctionCall call, int scale, @Nonnull String value, @Nonnull GateType type) {
 		String fix = decimalText(scale, value);
-		besideFunction(call, fix);
+		besideFunction(call, fix, "");
 		return new Typed(type, fix, false);
 	}
 
@@ -1455,11 +1459,12 @@ public final class ExpressionTyper {
 	 *
 	 * @param call the constructor
 	 * @param fix its replacement, a {@code newDecimal} function, or {@code null} when there is none
+	 * @param why what the message adds about the replacement, or an empty string
 	 */
-	private void besideFunction(@Nonnull Node.FunctionCall call, @Nullable String fix) {
+	private void besideFunction(@Nonnull Node.FunctionCall call, @Nullable String fix, @Nonnull String why) {
 		String name = call.name();
 		String what = "`" + name + "(...)` throws when it runs in an expression that also calls a function, as EL looks it up " +
-						"among the functions";
+						"among the functions" + why;
 		int start = call.start();
 		constructors.add(new Pending(start, call.end(), call.offset(), GateRules.CONSTRUCTOR_WITH_FUNCTION, "the constructor " + name,
 										"a " + NEW_DECIMAL + " function", fix, what));
@@ -1473,14 +1478,15 @@ public final class ExpressionTyper {
 	 *
 	 * @param call the constructor
 	 * @param fix its replacement, or {@code null} when there is none
+	 * @param why what the message adds about the replacement, such as why it widens the decimal, or an empty string
 	 * @param fixedType the replacement's type
 	 * @param refused the constructor's other refusal
 	 * @return the type, with the text the whole corrected expression takes
 	 */
-	private @Nonnull Typed metadataBesideFunction(@Nonnull Node.FunctionCall call, @Nullable String fix, @Nonnull GateType fixedType,
-													@Nonnull Typed refused) {
+	private @Nonnull Typed metadataBesideFunction(@Nonnull Node.FunctionCall call, @Nullable String fix, @Nonnull String why,
+													@Nonnull GateType fixedType, @Nonnull Typed refused) {
 		if (mode == GateContext.Mode.METADATA) {
-			besideFunction(call, fix);
+			besideFunction(call, fix, why);
 			if (fixConstructors && (fix != null)) {
 				return new Typed(fixedType, fix, false);
 			}
@@ -1538,7 +1544,7 @@ public final class ExpressionTyper {
 		int count = arguments.size();
 		int offset = call.offset();
 		if (count != 1) {
-			return metadataBesideFunction(call, null, type,
+			return metadataBesideFunction(call, null, "", type,
 											refuse(call, offset, GateRules.ARGUMENT_TYPE, count + " arguments", "one string literal",
 													"`" + name + "` takes one string literal, such as " + name + "('1.50')", null, false, type, type, spliced));
 		}
@@ -1549,14 +1555,14 @@ public final class ExpressionTyper {
 			String value = literal.value();
 			int literalOffset = literal.offset();
 			if (! PLAIN_DECIMAL.matcher(value).matches()) {
-				return metadataBesideFunction(call, null, type,
+				return metadataBesideFunction(call, null, "", type,
 												refuse(call, literalOffset, GateRules.FUNCTION_LITERAL, "'" + value + '\'', "a decimal in plain notation",
 														"`" + name + "` needs a decimal in plain notation, such as '1.50'", null, false, type, type, spliced));
 			}
 			BigDecimal decimal = new BigDecimal(value);
 			int places = decimal.scale();
 			if ((decimal.precision() - places > MAX_DECIMAL_DIGITS) || (places > MAX_DECIMAL_DIGITS)) {
-				return metadataBesideFunction(call, null, type,
+				return metadataBesideFunction(call, null, "", type,
 												refuse(call, literalOffset, GateRules.FUNCTION_LITERAL, "'" + value + '\'', "at most " + MAX_DECIMAL_DIGITS + " digits before and after the point",
 														"`" + name + "` takes at most " + MAX_DECIMAL_DIGITS + " digits before and after the point", null, false, type, type, spliced));
 			}
@@ -1568,7 +1574,9 @@ public final class ExpressionTyper {
 					what += ", and no decimal keeps " + places;
 				}
 				GateType widerType = decimalType(wider);
-				return metadataBesideFunction(call, fix, widerType,
+				String why = (fix == null) ? "" : ", and '" + value + "' has " + places + " places, more than `" + name +
+													"` keeps, so it is written as a decimal" + wider + ", which keeps them";
+				return metadataBesideFunction(call, fix, why, widerType,
 												refuse(call, offset, GateRules.LITERAL_SCALE, "'" + value + "' with " + places + PLACES, "at most " + scale + PLACES,
 														what, fix, false, widerType, type, spliced));
 			}
@@ -1578,7 +1586,7 @@ public final class ExpressionTyper {
 		Kind kind = GateTypes.kind(given);
 		String written = text(argument, argumentType);
 		String fix = (argument instanceof Node.WholeLiteral whole) ? decimalText(scale, whole.text()) : toDecimal(scale, kind, written);
-		return metadataBesideFunction(call, fix, type,
+		return metadataBesideFunction(call, fix, "", type,
 										refuse(call, argument.offset(), GateRules.FUNCTION_LITERAL, GateTypes.describe(given), "a string literal",
 												"`" + name + "` takes a string literal, such as " + name + "('1.50')", fix, false, type, type, spliced));
 	}
@@ -1625,7 +1633,7 @@ public final class ExpressionTyper {
 		if (kind == Kind.DECIMAL) {
 			String fix = receiver(operandNode, operand) + ".negate()";
 			return refuse(unary, unary.offset(), GateRules.DECIMAL_OPERATOR, "- with a " + GateTypes.describe(type) + " side",
-							"the negate method", "`-` with a `" + GateTypes.describe(type) + "` side gives a wrong answer in EL" + NULL_GUARD,
+							"the negate method", "`-` with a `" + GateTypes.describe(type) + "` side gives a wrong answer in EL" + NEGATE_NULL_GUARD,
 							fix, false, type, GateType.LONG, spliced);
 		}
 		return operandRefusal(unary, operator, kind, type, null, spliced, GateType.UNKNOWN);

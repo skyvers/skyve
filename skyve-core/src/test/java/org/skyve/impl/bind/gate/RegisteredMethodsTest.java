@@ -32,7 +32,7 @@ class RegisteredMethodsTest {
 	 */
 	@BeforeAll
 	static void register() {
-		for (String name : List.of("grandTotal", "mainContact", "openLines", "someLines", "caption", "pair", "sized", "tally",
+		for (String name : List.of("grandTotal", "mainContact", "openLines", "someLines", "caption", "pair", "sized", "counted", "tally",
 									"touch", "scaled", "level", "whole", "boxed", "anyBean", "decimalOf", "labelled", "captioned")) {
 			AllowedMethods.allow(OrderBean.class, name);
 		}
@@ -57,7 +57,7 @@ class RegisteredMethodsTest {
 	@Test
 	void decimalRules() {
 		assertAll(refused("bean.grandTotal() + 1", data, GateRules.DECIMAL_OPERATOR,
-							"At line 1, column 19: `+` with a `decimal2` side gives a wrong answer in EL, and the method throws for a null value where EL would take 0: guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`. Write `bean.grandTotal().add(newDecimal2(1))`."),
+							"At line 1, column 19: `+` with a `decimal2` side gives a wrong answer in EL, and the method gives null for a null decimal and throws for a null argument, where EL takes null as 0: guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`. Write `bean.grandTotal().add(newDecimal2(1))`."),
 					refused("bean.scaled(bean.rate)", data, GateRules.NARROWING_SCALE,
 							"At line 1, column 18: `scaled` takes decimal2: narrow the decimal5 explicitly. Write `bean.scaled(newDecimal2FromDecimal(bean.rate))`."),
 					refused("bean.scaled(1)", data, GateRules.ARGUMENT_TYPE,
@@ -75,6 +75,9 @@ class RegisteredMethodsTest {
 		assertAll(accepted("bean.caption('x')", data, GateType.STRING),
 					accepted("bean.caption(bean.quantity)", data, GateType.STRING),
 					accepted("bean.sized(3)", data, GateType.STRING),
+					accepted("bean.counted(3)", data, GateType.STRING),
+					refused("bean.counted(3000000000)", data, GateRules.LOSSY_ARGUMENT,
+							"At line 1, column 14: `counted` takes an Integer, and EL wraps a literal beyond its range silently: write one within it."),
 					accepted("bean.level('high')", data, GateType.STRING),
 					accepted("bean.caption(null)", data, GateType.STRING),
 					refused("bean.pair('a', 'b')", data, GateRules.ARGUMENT_TYPE,
@@ -100,7 +103,7 @@ class RegisteredMethodsTest {
 					accepted("bean.notAllowed()", metadata, GateType.UNKNOWN),
 					accepted("bean.grandTotal()", metadata, GateFixture.value(AttributeType.decimal2)),
 					refused("bean.grandTotal() + 1", metadata, GateRules.DECIMAL_OPERATOR,
-							"At line 1, column 19: `+` with a `decimal2` side gives a wrong answer in EL, and the method throws for a null value where EL would take 0: guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`. Write `bean.grandTotal().add(newDecimal2(1))`."));
+							"At line 1, column 19: `+` with a `decimal2` side gives a wrong answer in EL, and the method gives null for a null decimal and throws for a null argument, where EL takes null as 0: guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`. Write `bean.grandTotal().add(newDecimal2(1))`."));
 	}
 
 	/** The task mode has no registered methods, on a bean or on a Java receiver. */

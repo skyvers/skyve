@@ -307,7 +307,7 @@ final class RegisteredMethods {
 		else if ((kind == Kind.WHOLE) && WHOLE_NUMBERS.contains(wrap(parameter))) {
 			String narrow = parameter.isPrimitive() ? parameter.getName() : parameter.getSimpleName();
 			rule = GateRules.LOSSY_ARGUMENT;
-			what = "`" + name + "` takes " + ("int".equals(narrow) ? "an " : "a ") + narrow + ", and EL wraps a literal beyond its range silently:" + ExpressionTyper.INT_VALUES;
+			what = "`" + name + "` takes " + ("aeiouAEIOU".indexOf(narrow.charAt(0)) >= 0 ? "an " : "a ") + narrow + ", and EL wraps a literal beyond its range silently:" + ExpressionTyper.INT_VALUES;
 		}
 		GateType fixedType = (fix == null) ? GateType.UNKNOWN : ExpressionTyper.decimalType(scale);
 		return typer.refuse(node, node.offset(), rule, found, expected, what, fix, false, fixedType, GateType.UNKNOWN, null);

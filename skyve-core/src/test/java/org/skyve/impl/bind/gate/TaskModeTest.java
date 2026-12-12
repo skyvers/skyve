@@ -68,9 +68,9 @@ class TaskModeTest {
 								GateRules.UNKNOWN_NAME,
 								"At line 1, column 1: `rat` names nothing the expression has (class names are refused); did you mean `rate`? Write `rate.add(newDecimal5(1))`.",
 								GateRules.DECIMAL_OPERATOR,
-								"At line 1, column 5: `+` with a `decimal5` side gives a wrong answer in EL, and the method throws for a null value where EL would take 0: guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`. Write `rate.add(newDecimal5(1))`."),
+								"At line 1, column 5: `+` with a `decimal5` side gives a wrong answer in EL, and the method gives null for a null decimal and throws for a null argument, where EL takes null as 0: guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`. Write `rate.add(newDecimal5(1))`."),
 					refused("rate * 2", task, GateRules.DECIMAL_OPERATOR,
-							"At line 1, column 6: `*` with a `decimal5` side gives a wrong answer in EL, and the method throws for a null value where EL would take 0: guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`. Write `rate.multiply(newDecimal5(2))`."),
+							"At line 1, column 6: `*` with a `decimal5` side gives a wrong answer in EL, and the method gives null for a null decimal and throws for a null argument, where EL takes null as 0: guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`. Write `rate.multiply(newDecimal5(2))`."),
 					refused("bean.contact.foo()", task, GateRules.UNKNOWN_METHOD,
 							"At line 1, column 14: `foo` is not on the list of methods of text."));
 	}
