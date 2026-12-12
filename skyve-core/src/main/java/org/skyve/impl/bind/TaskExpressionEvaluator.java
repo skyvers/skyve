@@ -1,20 +1,31 @@
 package org.skyve.impl.bind;
 
-import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
 
-import org.skyve.CORE;
+import org.locationtech.jts.geom.Geometry;
 import org.skyve.domain.messages.DomainException;
 import org.skyve.domain.types.DateOnly;
 import org.skyve.domain.types.DateTime;
+import org.skyve.domain.types.Decimal10;
+import org.skyve.domain.types.Decimal2;
+import org.skyve.domain.types.Decimal5;
 import org.skyve.domain.types.TimeOnly;
 import org.skyve.domain.types.Timestamp;
+import org.skyve.impl.bind.gate.ExpressionGate;
+import org.skyve.impl.bind.gate.ExpressionParser;
+import org.skyve.impl.bind.gate.ExpressionTyper;
+import org.skyve.impl.bind.gate.GateContext;
+import org.skyve.impl.bind.gate.GateType;
+import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.metadata.customer.Customer;
+import org.skyve.metadata.model.Attribute.AttributeType;
 import org.skyve.metadata.model.document.Document;
 import org.skyve.util.ExpressionEvaluator;
 
@@ -30,19 +41,14 @@ import jakarta.annotation.Nullable;
  * escapes a brace); one part alone is its value; text with parts is a string, each part's value written as display
  * text, and a value is never scanned for expressions, so text an expression produced is never evaluated. A part is:
  * <ul>
- * <li><code>{el:...}</code>: EL in the task mode. Its names are the task's inputs and variables, {@code bean} (the
- * 		current view's visible fields, by binding, a dotted binding read as one) and the fixed Skyve functions but the
- * 		{@code newDecimal} ones. Method calls, class names, static members, constructors (but the {@code Decimal}
- * 		types' constructors and fields), assignment, {@code ;}, lambdas, decimal literals, {@code user} and
- * 		{@code stash} are refused, as are more than {@value TaskExpressionText#MAX_LENGTH} characters, more than
- * 		{@value TaskExpressionText#MAX_DEPTH} levels of nesting, and a binary fraction as a value or a {@code Decimal}
- * 		argument: a {@code Double}, which a division of whole numbers, a remainder of a decimal or arithmetic on text
- * 		gives, or a decimal of more than {@value TaskExpressionText#MAX_SCALE} places, which a double's expansion in
- * 		decimal arithmetic gives (see {@link DataELResolver} and {@link TaskExpressionText}). A decimal is a
- * 		{@link BigDecimal}, so that EL keeps its scale; dividing one rounds half up to the scale of the dividend
- * 		({@code 22.00 / 7} is {@code 3.14}). Whole numbers are {@code long}s, whose arithmetic wraps past
- * 		{@link Long#MAX_VALUE}. No call is written, but {@code +=} joins values as text through their
- * 		{@code toString()}, so {@code bean += ''} is the visible fields as text.</li>
+ * <li><code>{el:...}</code>: EL in the task mode. The EL gate checks it first, in its task mode, with the inputs and
+ * 		variables typed by their declarations when the task is validated and by their values when it runs, and
+ * 		{@code bean} (the current view's visible fields, by binding, a dotted binding read as one) typed by the
+ * 		document's attributes and by the view's values: it refuses what it does not accept with each problem's
+ * 		position and a fix (decimal operators among them, whose fix is a method such as {@code amount.multiply(2)}).
+ * 		Then {@link DataELResolver}'s task rules evaluate it, as a second layer. A decimal is a Skyve
+ * 		{@code Decimal2}, {@code Decimal5} or {@code Decimal10}; whole numbers are {@code long}s, whose arithmetic
+ * 		wraps past {@link Long#MAX_VALUE}.</li>
  * <li><code>{binding}</code> and <code>{bean:binding}</code>: the field the view shows with that binding.</li>
  * <li><code>{USER}</code>, <code>{USERID}</code>, <code>{USERNAME}</code>, <code>{CONTACTID}</code>,
  * 		<code>{DATAGROUPID}</code>, <code>{CUSTOMER}</code>, <code>{DATE}</code>, <code>{TIME}</code>,
@@ -53,11 +59,10 @@ import jakarta.annotation.Nullable;
  * refused. The names {@code bean}, {@code user} and {@code stash}, and the fixed functions' names, cannot be inputs or
  * variables.
  *
- * <p>Typing evaluates against typed placeholders inside the same task mode: each input and variable is a value of its
- * type, and {@code bean} is the current document, whose attributes (inherited ones too, and implicit ones as text) are
- * typed from metadata, not the generated class, so that a task added with a new document types on its first generate;
- * an association is typed as its bizId, a {@link String}, a collection as a {@link List} of rows, each a {@link Map}.
- * A fixed function or a {@code Decimal} constructor gives a value of its type, and is not run.
+ * <p>Typing is the gate's: an {@code el} part's type is the type the gate gives it ({@link #classOf(GateType)}), with
+ * {@code bean} typed from the current document's attributes (inherited ones too, and implicit ones as text), from
+ * metadata, not the generated class, so that a task added with a new document types on its first generate; nothing is
+ * evaluated.
  *
  * <p>Threading: thread-safe; it keeps no state.
  */
@@ -80,14 +85,33 @@ public final class TaskExpressionEvaluator {
 	public static final Set<String> RESERVED_NAMES = Set.of(ELExpressionEvaluator.BEAN_VARIABLE,
 															ELExpressionEvaluator.USER_VARIABLE,
 															ELExpressionEvaluator.STASH_VARIABLE);
-	/** The names of the task mode's fixed functions, such as {@code newDateOnly}, which no input or variable may hide. */
-	public static final Set<String> FUNCTION_NAMES = Set.copyOf(ELExpressionEvaluator.fixedFunctionNames());
+	/**
+	 * The functions an input or variable of a task coexists with, as EL resolves a call and a name apart (seam rule 9):
+	 * the functions the EL gate added, which 3a's placeholder typing had reserved.
+	 */
+	private static final Set<String> UNRESERVED_FUNCTIONS = Set.of("today", "now", "format", "daysBetween", "weeksBetween",
+																	"monthsBetween", "yearsBetween", "hoursBetween",
+																	"minutesBetween", "size", "sum", "min", "max", "count");
+	/**
+	 * The names of the task mode's fixed functions that no input or variable may have, such as {@code newDateOnly}: the
+	 * names reserved since agent phase 3, kept so that no task changes meaning; the gate's functions
+	 * ({@code count}, {@code today} and the rest) are not reserved.
+	 */
+	private static final Set<String> FUNCTION_NAMES = reservedFunctionNames();
 	/** A binding the view can show: names separated by dots. */
 	private static final Pattern BINDING = Pattern.compile("[A-Za-z_$][\\w$]*+(?:\\.[A-Za-z_$][\\w$]*+)*+");
 	/** The start of an {@code el} part's text. */
 	private static final Pattern EL_START = Pattern.compile("\\s*" + ELExpressionEvaluator.EL_PREFIX + "\\s*:");
 	/** The start of the message of an expression's error. */
 	private static final String EXPRESSION = "Expression ";
+	/** The Skyve attribute types of the Java types a task's value has, which the gate types as that attribute type. */
+	private static final Map<Class<?>, AttributeType> ATTRIBUTE_TYPES = Map.of(Decimal2.class, AttributeType.decimal2,
+																				Decimal5.class, AttributeType.decimal5,
+																				Decimal10.class, AttributeType.decimal10,
+																				DateOnly.class, AttributeType.date,
+																				TimeOnly.class, AttributeType.time,
+																				DateTime.class, AttributeType.dateTime,
+																				Timestamp.class, AttributeType.timestamp);
 
 	/**
 	 * One part of an expression: literal text, or the text between the braces of a <code>{...}</code> part.
@@ -105,42 +129,64 @@ public final class TaskExpressionEvaluator {
 	}
 
 	/**
-	 * Evaluates a task expression at run time.
+	 * Evaluates a task expression at run time. Each {@code el} part is checked by the EL gate first, with the inputs,
+	 * variables and {@code bean} typed by their values ({@link #valueType(Object)}), then evaluated in the task mode.
 	 *
-	 * @param expression the expression, such as {@code {el:amount * 2}} or a literal; never {@code null}
-	 * @param variables the task's inputs and variables by name, already typed for expressions (a Skyve {@code Decimal}
-	 * 			as {@link java.math.BigDecimal}); never {@code null}
+	 * @param expression the expression, such as {@code {el:amount.multiply(2)}} or a literal; never {@code null}
+	 * @param variables the task's inputs and variables by name, as their declared types give them (a decimal as a
+	 * 			{@code Decimal2}, {@code Decimal5} or {@code Decimal10}); never {@code null}
 	 * @param bean the current view's visible fields as a flat map keyed by binding as the observation lists them
 	 * 			({@code "contact.name"}), so that {@code bean.contact.name} and {@code {contact.name}} both read that
 	 * 			key; never {@code null}
 	 * @return the value, which may be {@code null}; a string when the expression is literal text, or text with parts
-	 * @throws RefusedExpressionException if the expression uses a form the task mode refuses
+	 * @throws RefusedExpressionException if the gate refuses an {@code el} part, or it uses a form the task mode refuses
 	 * @throws org.skyve.domain.messages.DomainException if the expression cannot be evaluated for any other reason,
 	 * 			such as a field the view does not show
 	 */
 	public static @Nullable Object evaluate(@Nonnull String expression,
 												@Nonnull Map<String, Object> variables,
 												@Nonnull Map<String, Object> bean) {
+		return evaluate(ELExpressionEvaluator.GATE, expression, variables, bean);
+	}
+
+	/**
+	 * Evaluates a task expression at run time through a gate (see {@link #evaluate(String, Map, Map)}).
+	 *
+	 * @param gate the gate to check each {@code el} part with first
+	 * @param expression the expression; never {@code null}
+	 * @param variables the task's inputs and variables by name; never {@code null}
+	 * @param bean the current view's visible fields by binding; never {@code null}
+	 * @return the value, which may be {@code null}
+	 */
+	static @Nullable Object evaluate(@Nonnull ExpressionGate gate,
+										@Nonnull String expression,
+										@Nonnull Map<String, Object> variables,
+										@Nonnull Map<String, Object> bean) {
 		try {
 			List<Part> parts = parts(expression);
 			Map<String, Object> names = new HashMap<>();
+			Map<String, GateType> types = new LinkedHashMap<>();
 			for (Map.Entry<String, Object> variable : variables.entrySet()) {
-				names.put(name(variable.getKey()), DataELResolver.bigDecimal(variable.getValue()));
+				String name = name(variable.getKey());
+				Object value = variable.getValue();
+				names.put(name, value);
+				types.put(name, valueType(value));
 			}
 			names.put(ELExpressionEvaluator.BEAN_VARIABLE, bean);
-			Part only = (parts.size() == 1) ? parts.get(0) : null;
-			if ((only != null) && only.braced()) {
-				return evaluatePart(only.text(), names, bean);
-			}
+			types.put(ELExpressionEvaluator.BEAN_VARIABLE, valueType(bean));
+			Evaluation evaluation = null; // only parts need it
 			StringBuilder result = new StringBuilder();
-			Customer customer = null; // only text with parts needs it
 			for (Part part : parts) {
 				String text = part.text();
 				if (part.braced()) {
-					if (customer == null) {
-						customer = CORE.getCustomer();
+					if (evaluation == null) {
+						Customer customer = userCustomer();
+						evaluation = new Evaluation(gate, GateContext.task(customer, types, null), customer, names, bean);
 					}
-					result.append(BindUtil.toDisplay(customer, evaluatePart(text, names, bean)));
+					if (parts.size() == 1) {
+						return evaluatePart(text, evaluation);
+					}
+					result.append(BindUtil.toDisplay(evaluation.customer(), evaluatePart(text, evaluation)));
 				}
 				else {
 					result.append(text);
@@ -157,43 +203,93 @@ public final class TaskExpressionEvaluator {
 	}
 
 	/**
-	 * Types a task expression for validation, against typed placeholders inside the task mode, with {@code bean}
-	 * typed from the current document's attributes.
+	 * Returns the customer of the user a task runs as, against whose metadata the gate types its expressions.
+	 *
+	 * @return	the customer; never {@code null}
+	 * @throws IllegalStateException	when there is no user: a task always runs as one
+	 */
+	private static @Nonnull Customer userCustomer() {
+		// a persistence has no user until one is set, whatever getUser() declares
+		return Optional.ofNullable(AbstractPersistence.get().getUser())
+						.orElseThrow(() -> new IllegalStateException("a task expression is typed against its user's customer, and there is no user"))
+						.getCustomer();
+	}
+
+	/**
+	 * What the parts of one expression are evaluated with at run time.
+	 *
+	 * @param gate the gate each {@code el} part is checked with
+	 * @param context the gate's context: the task mode, the customer, and the names typed by their values
+	 * @param customer the current user's customer
+	 * @param names {@code bean} and the inputs and variables, as values
+	 * @param bean the current view's visible fields by binding
+	 */
+	private record Evaluation(@Nonnull ExpressionGate gate,
+								@Nonnull GateContext context,
+								@Nonnull Customer customer,
+								@Nonnull Map<String, Object> names,
+								@Nonnull Map<String, Object> bean) {
+		// a record
+	}
+
+	/**
+	 * Types a task expression for validation: each {@code el} part is checked by the EL gate with the inputs and
+	 * variables typed by their declarations and {@code bean} as the current document's fields, and its type is the
+	 * gate's ({@link #classOf(GateType)}); nothing is evaluated.
 	 *
 	 * @param expression the expression; never {@code null}
 	 * @param variables the types of the task's inputs and variables by name; one named like {@link #RESERVED_NAMES}
-	 * 			or {@link #FUNCTION_NAMES}, which the validator reports at its declaration, is left out, so that it hides
-	 * 			nothing; never {@code null}
+	 * 			or a fixed function ({@link #isFunctionName(String)}), which the validator reports at its declaration, is
+	 * 			left out, so that it hides nothing; never {@code null}
 	 * @param customer the customer whose metadata types {@code bean}; never {@code null}
 	 * @param document the current document, whose attributes type {@code bean}, or {@code null} when no record is open
-	 * @return the expression's type: {@link String} for literal text or text with parts, {@link BigDecimal} for a
-	 * 			decimal, {@link String} for an association (its bizId) or an enumeration (its code), {@link List} for a
-	 * 			collection, {@link Object} for {@code null}; never {@code null}
-	 * @throws RefusedExpressionException if the expression uses a form the task mode refuses
+	 * @return the expression's type: {@link String} for literal text or text with parts, and for an {@code el} part the
+	 * 			class of the gate's type ({@link #classOf(GateType)}); never {@code null}
+	 * @throws RefusedExpressionException if the gate refuses an {@code el} part, such as one that names what the
+	 * 			document does not have
 	 * @throws org.skyve.domain.messages.DomainException if the expression cannot be typed for any other reason, such as a
-	 * 			name that is not an attribute of the document
+	 * 			part that is not closed
 	 */
 	public static @Nonnull Class<?> typeOf(@Nonnull String expression,
 											@Nonnull Map<String, Class<?>> variables,
 											@Nonnull Customer customer,
 											@Nullable Document document) {
+		return typeOf(ELExpressionEvaluator.GATE, expression, variables, customer, document);
+	}
+
+	/**
+	 * Types a task expression for validation through a gate (see {@link #typeOf(String, Map, Customer, Document)}).
+	 *
+	 * @param gate the gate to check each {@code el} part with first
+	 * @param expression the expression; never {@code null}
+	 * @param variables the types of the task's inputs and variables by name; never {@code null}
+	 * @param customer the customer whose metadata types {@code bean}; never {@code null}
+	 * @param document the current document, or {@code null} when no record is open
+	 * @return the expression's type; never {@code null}
+	 */
+	static @Nonnull Class<?> typeOf(@Nonnull ExpressionGate gate,
+										@Nonnull String expression,
+										@Nonnull Map<String, Class<?>> variables,
+										@Nonnull Customer customer,
+										@Nullable Document document) {
 		try {
 			List<Part> parts = parts(expression);
-			Map<String, Object> names = new HashMap<>();
+			Map<String, GateType> types = new LinkedHashMap<>();
 			for (Map.Entry<String, Class<?>> variable : variables.entrySet()) {
 				String name = variable.getKey();
 				// the validator reports an input or variable named so once, at its declaration; it hides nothing here
 				if ((! RESERVED_NAMES.contains(name)) && (! FUNCTION_NAMES.contains(name))) {
-					names.put(name, DataELResolver.placeholder(variable.getValue()));
+					types.put(name, declaredType(variable.getValue()));
 				}
 			}
 			if (document != null) {
-				names.put(ELExpressionEvaluator.BEAN_VARIABLE, document);
+				types.put(ELExpressionEvaluator.BEAN_VARIABLE, new GateType.Fields(Map.of(), document, false));
 			}
+			Typing typing = new Typing(gate, GateContext.task(customer, types, null));
 			Class<?> result = String.class;
 			for (Part part : parts) {
 				if (part.braced()) {
-					result = typePart(part.text(), names, customer);
+					result = typePart(part.text(), typing);
 				}
 			}
 			return ((parts.size() == 1) && parts.get(0).braced()) ? result : String.class;
@@ -207,14 +303,92 @@ public final class TaskExpressionEvaluator {
 	}
 
 	/**
+	 * What the parts of one expression are typed with.
+	 *
+	 * @param gate the gate each {@code el} part and binding is checked with
+	 * @param context the gate's context: the task mode, the customer, and the names typed by their declarations
+	 */
+	private record Typing(@Nonnull ExpressionGate gate, @Nonnull GateContext context) {
+		// a record
+	}
+
+	/**
+	 * Returns the type the gate gives a value of a declared type of a task's input, output or variable, as the task
+	 * validator types them: a Skyve decimal or temporal type as its attribute type, a geometry as {@code geometry}, and
+	 * {@link Object} (not known) as {@link GateType#UNKNOWN}; any other class as {@link GateType#of(Class)}, so that a
+	 * {@link String} is {@link GateType#STRING} and a {@link Boolean} {@link GateType#BOOLEAN}.
+	 *
+	 * @param type the declared type; never {@code null}
+	 * @return the gate's type; never {@code null}
+	 */
+	static @Nonnull GateType declaredType(@Nonnull Class<?> type) {
+		AttributeType attributeType = Geometry.class.isAssignableFrom(type) ? AttributeType.geometry : ATTRIBUTE_TYPES.get(type);
+		if (attributeType != null) {
+			return new GateType.Value(attributeType, null);
+		}
+		return Object.class.equals(type) ? GateType.UNKNOWN : GateType.of(type);
+	}
+
+	/**
+	 * Returns the type the gate gives a value of a task at run time: {@code null} is {@link GateType#UNKNOWN}, which the
+	 * gate refuses nothing about; a map, such as the view's fields or a grid's row, is {@link GateType.Fields} of its
+	 * keys' values; a list of maps, such as a grid's rows, is {@link GateType.Fields} of every row's keys, many; an
+	 * empty list, or one of other values, is {@link GateType#UNKNOWN}; anything else is typed by its class
+	 * ({@link #declaredType(Class)}). A field typed {@link GateType#UNKNOWN} in one row takes its type from a later row.
+	 * The view decodes each value by its widget's attribute type, so a value has its field's type: only a field with no
+	 * value, or a grid with no rows, is not typed, and the expression was typed against the document's attributes when
+	 * the task was validated.
+	 *
+	 * @param value the value, or {@code null}
+	 * @return the gate's type; never {@code null}
+	 */
+	static @Nonnull GateType valueType(@Nullable Object value) {
+		if (value == null) {
+			return GateType.UNKNOWN;
+		}
+		if (value instanceof Map<?, ?> fields) {
+			Map<String, GateType> result = new LinkedHashMap<>();
+			addFieldTypes(fields, result);
+			return new GateType.Fields(result, null, false);
+		}
+		if (value instanceof List<?> rows) {
+			Map<String, GateType> result = new LinkedHashMap<>();
+			for (Object row : rows) {
+				if (! (row instanceof Map<?, ?> fields)) {
+					return GateType.UNKNOWN;
+				}
+				addFieldTypes(fields, result);
+			}
+			return result.isEmpty() ? GateType.UNKNOWN : new GateType.Fields(result, null, true);
+		}
+		return declaredType(value.getClass());
+	}
+
+	/**
+	 * Adds the types of a map's values by key, keeping a type already added unless it is {@link GateType#UNKNOWN}.
+	 *
+	 * @param fields the map
+	 * @param types the types by key, to add to
+	 */
+	private static void addFieldTypes(@Nonnull Map<?, ?> fields, @Nonnull Map<String, GateType> types) {
+		for (Map.Entry<?, ?> field : fields.entrySet()) {
+			String key = String.valueOf(field.getKey());
+			GateType known = types.get(key);
+			if ((known == null) || (known == GateType.UNKNOWN)) {
+				types.put(key, valueType(field.getValue()));
+			}
+		}
+	}
+
+	/**
 	 * Evaluates one <code>{...}</code> part at run time.
 	 *
 	 * @param text the text between the braces
-	 * @param names {@code bean} and the inputs and variables
-	 * @param bean the current view's visible fields by binding
+	 * @param evaluation the gate, its context, the names and {@code bean}
 	 * @return the value
 	 */
-	private static @Nullable Object evaluatePart(@Nonnull String text, @Nonnull Map<String, Object> names, @Nonnull Map<String, Object> bean) {
+	private static @Nullable Object evaluatePart(@Nonnull String text, @Nonnull Evaluation evaluation) {
+		Map<String, Object> bean = evaluation.bean();
 		String content = text.trim();
 		int colonIndex = content.indexOf(':');
 		if (colonIndex < 0) {
@@ -225,7 +399,11 @@ public final class TaskExpressionEvaluator {
 		String prefix = content.substring(0, colonIndex).trim();
 		String body = content.substring(colonIndex + 1).trim();
 		return switch (prefix) {
-			case ELExpressionEvaluator.EL_PREFIX -> ELExpressionEvaluator.evaluateTask(body, names);
+			case ELExpressionEvaluator.EL_PREFIX -> {
+				GateContext context = evaluation.context();
+				ELExpressionEvaluator.check(evaluation.gate(), body, context, true);
+				yield ELExpressionEvaluator.evaluateTask(bracketBeanBindings(body, context), body, evaluation.names());
+			}
 			case BindingExpressionEvaluator.PREFIX -> field(bean, binding(body));
 			case I18NExpressionEvaluator.PREFIX -> {
 				checkKey(body);
@@ -243,22 +421,21 @@ public final class TaskExpressionEvaluator {
 	 * Types one <code>{...}</code> part.
 	 *
 	 * @param text the text between the braces
-	 * @param names {@code bean}, the current document, and the inputs and variables as typed placeholders
-	 * @param customer the customer whose metadata types {@code bean}
+	 * @param typing the gate, its context, the customer and the names
 	 * @return the part's type
 	 */
-	private static @Nonnull Class<?> typePart(@Nonnull String text, @Nonnull Map<String, Object> names, @Nonnull Customer customer) {
+	private static @Nonnull Class<?> typePart(@Nonnull String text, @Nonnull Typing typing) {
 		String content = text.trim();
 		int colonIndex = content.indexOf(':');
 		if (colonIndex < 0) {
 			Class<?> result = BUILT_INS.get(content);
-			return (result == null) ? typeOfBinding(binding(content), names, customer) : result;
+			return (result == null) ? typeOfBinding(binding(content), typing) : result;
 		}
 		String prefix = content.substring(0, colonIndex).trim();
 		String body = content.substring(colonIndex + 1).trim();
 		return switch (prefix) {
-			case ELExpressionEvaluator.EL_PREFIX -> type(ELExpressionEvaluator.validateTask(body, names, customer), names);
-			case BindingExpressionEvaluator.PREFIX -> typeOfBinding(binding(body), names, customer);
+			case ELExpressionEvaluator.EL_PREFIX -> typeOfEL(body, typing);
+			case BindingExpressionEvaluator.PREFIX -> typeOfBinding(binding(body), typing);
 			case I18NExpressionEvaluator.PREFIX -> {
 				checkKey(body);
 				yield String.class;
@@ -275,41 +452,151 @@ public final class TaskExpressionEvaluator {
 	 * Types a binding the view shows, as {@code bean} reads it.
 	 *
 	 * @param binding the binding
-	 * @param names {@code bean}, the current document, and the inputs and variables as typed placeholders
-	 * @param customer the customer whose metadata types {@code bean}
+	 * @param typing the gate, its context, the customer and the names
 	 * @return the binding's type
 	 */
-	private static @Nonnull Class<?> typeOfBinding(@Nonnull String binding, @Nonnull Map<String, Object> names, @Nonnull Customer customer) {
-		return type(ELExpressionEvaluator.validateTask(ELExpressionEvaluator.BEAN_VARIABLE + '.' + binding, names, customer), names);
+	private static @Nonnull Class<?> typeOfBinding(@Nonnull String binding, @Nonnull Typing typing) {
+		return typeOfEL(ELExpressionEvaluator.BEAN_VARIABLE + '.' + binding, typing);
 	}
 
 	/**
-	 * Returns the type a validation placeholder stands for.
+	 * Types an EL expression: the gate's type of it.
 	 *
-	 * @param placeholder what an expression evaluated to against typed placeholders
-	 * @param names the names it was evaluated with, whose {@code bean} is the current document
-	 * @return {@link Map} for {@code bean} itself and for a row of a collection, {@link String} for another document (an
-	 * 			association, read as its bizId), {@link List} for a list (a collection), the class itself for a class,
-	 * 			{@link Object} for
-	 * 			{@code null}, and otherwise the placeholder's class
+	 * @param expression the EL expression without prefix or suffix
+	 * @param typing the gate and its context
+	 * @return the expression's type
+	 * @throws RefusedExpressionException if the gate refuses the expression
 	 */
-	private static @Nonnull Class<?> type(@Nullable Object placeholder, @Nonnull Map<String, Object> names) {
-		if (placeholder == null) {
-			return Object.class;
+	private static @Nonnull Class<?> typeOfEL(@Nonnull String expression, @Nonnull Typing typing) {
+		return classOf(ELExpressionEvaluator.check(typing.gate(), expression, typing.context(), true).type());
+	}
+
+	/**
+	 * Returns the class of the values of a gate type in a task, which the task validator checks a target against
+	 * ({@code TaskTypes.compatible}): a Skyve decimal, temporal or geometry attribute as its Java type, a whole number as
+	 * {@link Integer} or {@link Long}, a boolean as {@link Boolean}, text, an enumeration (its code) and an association
+	 * (its bizId) as {@link String}, the view's fields or a row as {@link Map}, many fields, rows or beans as
+	 * {@link List}, a Java type as itself, and a type that is not known, untyped, {@code null} or a class name as
+	 * {@link Object}.
+	 *
+	 * @param type the gate's type; never {@code null}
+	 * @return the class; never {@code null}
+	 */
+	static @Nonnull Class<?> classOf(@Nonnull GateType type) {
+		if (type instanceof GateType.Value value) {
+			return switch (value.type()) {
+				case decimal2 -> Decimal2.class;
+				case decimal5 -> Decimal5.class;
+				case decimal10 -> Decimal10.class;
+				case integer -> Integer.class;
+				case longInteger -> Long.class;
+				case bool -> Boolean.class;
+				case date -> DateOnly.class;
+				case dateTime -> DateTime.class;
+				case time -> TimeOnly.class;
+				case timestamp -> Timestamp.class;
+				case geometry -> Geometry.class;
+				case collection, inverseMany -> List.class;
+				case inverseOne -> Map.class;
+				default -> String.class; // text, an enumeration's code, an association's bizId, content's id
+			};
 		}
-		if (placeholder == names.get(ELExpressionEvaluator.BEAN_VARIABLE)) {
-			return Map.class;
+		if (type instanceof GateType.Java java) {
+			return java.type();
 		}
-		if (placeholder instanceof Document) {
-			return String.class;
+		if (type instanceof GateType.Fields fields) {
+			return fields.many() ? List.class : Map.class;
 		}
-		if (placeholder instanceof DataELResolver.TaskRow) {
-			return Map.class;
+		if (type instanceof GateType.Beans beans) {
+			return beans.many() ? List.class : Map.class;
 		}
-		if (placeholder instanceof List<?>) {
-			return List.class;
+		return Object.class; // Statics, Untyped, Unknown and Null
+	}
+
+	/**
+	 * Writes each chain of names after {@code bean} (or a row) that reads one binding of the view's fields as one key,
+	 * <code>bean['contact.name']</code>, so that EL reads the binding as the map's key (seam rule 14): the chains are
+	 * the gate's ({@link ExpressionTyper#beanBindings}), and a binding's {@code '} and {@code \} are escaped.
+	 *
+	 * @param text the EL expression, which the gate accepted in the context
+	 * @param context the task context it was checked in
+	 * @return the text to evaluate; the expression itself when it has no such chain
+	 */
+	static @Nonnull String bracketBeanBindings(@Nonnull String text, @Nonnull GateContext context) {
+		List<ExpressionTyper.BeanBinding> bindings = ExpressionTyper.beanBindings(text, ExpressionParser.parse(text), context);
+		if (bindings.isEmpty()) {
+			return text;
 		}
-		return (placeholder instanceof Class<?> type) ? type : placeholder.getClass();
+		StringBuilder result = new StringBuilder(text.length() + (bindings.size() * 4));
+		int at = 0;
+		for (ExpressionTyper.BeanBinding binding : bindings) {
+			result.append(text, at, binding.start()).append(bracketed(binding.binding()));
+			at = binding.end();
+		}
+		return result.append(text, at, text.length()).toString();
+	}
+
+	/**
+	 * Writes a key as EL's bracket form, <code>['key']</code>, with its {@code '} and {@code \} escaped as EL reads a
+	 * string literal; the gate's bindings are names, which have neither, but the rewrite does not rely on it.
+	 *
+	 * @param key the key
+	 * @return the bracket form
+	 */
+	static @Nonnull String bracketed(@Nonnull String key) {
+		StringBuilder result = new StringBuilder(key.length() + 4).append("['");
+		for (int i = 0, l = key.length(); i < l; i++) {
+			char c = key.charAt(i);
+			if ((c == '\'') || (c == '\\')) {
+				result.append('\\');
+			}
+			result.append(c);
+		}
+		return result.append("']").toString();
+	}
+
+	/**
+	 * Evaluates an EL expression of a task with its names as values, outside a task expression's parts: a
+	 * {@code count} condition over a task's rows, with {@code bean} as the row. The gate checks it with the names typed
+	 * by their values against the current user's customer, then it is evaluated in the task mode.
+	 *
+	 * @param gate the gate
+	 * @param expression the EL expression without prefix or suffix
+	 * @param names the names' values, {@code bean} among them
+	 * @return the value, or {@code null}
+	 * @throws RefusedExpressionException if the gate refuses the expression, or the task rules refuse what it does
+	 * @throws DomainException if it fails for any other reason
+	 */
+	static @Nullable Object evaluateEL(@Nonnull ExpressionGate gate, @Nonnull String expression, @Nonnull Map<String, Object> names) {
+		Map<String, GateType> types = new LinkedHashMap<>();
+		for (Map.Entry<String, Object> name : names.entrySet()) {
+			types.put(name.getKey(), valueType(name.getValue()));
+		}
+		GateContext context = GateContext.task(userCustomer(), types, null);
+		ELExpressionEvaluator.check(gate, expression, context, true);
+		return ELExpressionEvaluator.evaluateTask(bracketBeanBindings(expression, context), expression, names);
+	}
+
+	/**
+	 * Lists the fixed functions' names that no input or variable may have: all but {@link #UNRESERVED_FUNCTIONS}.
+	 *
+	 * @return the names
+	 */
+	private static @Nonnull Set<String> reservedFunctionNames() {
+		Set<String> result = ELExpressionEvaluator.fixedFunctionNames();
+		result.removeAll(UNRESERVED_FUNCTIONS);
+		return Set.copyOf(result);
+	}
+
+	/**
+	 * Determines whether a name is a fixed function's that no input or variable may have, such as {@code newDateOnly};
+	 * the gate's functions ({@code count}, {@code today} and the rest) are not.
+	 *
+	 * @param name the name
+	 * @return {@code true} when no input or variable may have it
+	 */
+	public static boolean isFunctionName(@Nonnull String name) {
+		return FUNCTION_NAMES.contains(name);
 	}
 
 	/**
@@ -317,8 +604,8 @@ public final class TaskExpressionEvaluator {
 	 *
 	 * @param name the name
 	 * @return the name
-	 * @throws DomainException if the name is one of {@link #RESERVED_NAMES} or {@link #FUNCTION_NAMES}, which it would
-	 * 			hide
+	 * @throws DomainException if the name is one of {@link #RESERVED_NAMES} or a fixed function's
+	 * 			({@link #isFunctionName(String)}), which it would hide
 	 */
 	private static @Nonnull String name(@Nonnull String name) {
 		if (RESERVED_NAMES.contains(name) || FUNCTION_NAMES.contains(name)) {
@@ -343,14 +630,14 @@ public final class TaskExpressionEvaluator {
 	 *
 	 * @param bean the current view's visible fields by binding
 	 * @param binding the binding
-	 * @return the value, a Skyve decimal as a {@link BigDecimal}
+	 * @return the value
 	 * @throws DomainException if the view does not show the binding
 	 */
 	private static @Nullable Object field(@Nonnull Map<String, Object> bean, @Nonnull String binding) {
 		if (! bean.containsKey(binding)) {
 			throw new DomainException(EXPRESSION + '{' + binding + "} reads " + binding + ", which the view does not show", false);
 		}
-		return DataELResolver.bigDecimal(bean.get(binding));
+		return bean.get(binding);
 	}
 
 	/**
@@ -514,6 +801,6 @@ public final class TaskExpressionEvaluator {
 		if (e instanceof DomainException domain) {
 			return domain;
 		}
-		return new DomainException(EXPRESSION + expression + " cannot be evaluated: " + e.getMessage(), e, false);
+		return new DomainException(EXPRESSION + expression + " cannot be evaluated: " + ELExpressionEvaluator.describe(e), e, false);
 	}
 }

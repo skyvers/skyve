@@ -1055,7 +1055,8 @@ public final class ExpressionTyper {
 			result = new GateType.Beans(((GateType.Beans) type).document(), false);
 		}
 		else if (kind == Kind.ROWS) {
-			result = new GateType.Fields(Map.of(), ((GateType.Fields) type).document(), false);
+			GateType.Fields rows = (GateType.Fields) type;
+			result = new GateType.Fields(rows.fields(), rows.document(), false); // a row has the rows' fields
 		}
 		else if ((kind == Kind.UNKNOWN) || (kind == Kind.UNTYPED)) {
 			result = type;

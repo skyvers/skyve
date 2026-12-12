@@ -866,11 +866,11 @@ class ExpressionEvaluatorTest {
 		withThreadLocalUserAndCustomer(user, () -> assertAll(
 			() -> assertThat(ExpressionEvaluator.evaluate("{el:bean.getBizKey()}", bean), is("Record 1")),
 			() -> assertThat(assertThrows(DomainException.class, () -> ExpressionEvaluator.evaluateData("{el:bean.getBizKey()}", bean)).getMessage(),
-								containsString("Expression bean.getBizKey() is refused in text from data: it uses the method getBizKey on")),
+								containsString("Expression bean.getBizKey() is refused in text from data: At line 1, column 6: `getBizKey` is on no type")),
 			() -> assertThat(assertThrows(DomainException.class, () -> ExpressionEvaluator.formatData("{rtel:bean.getBizKey()}", bean)).getMessage(),
-								containsString("it uses the method getBizKey on")),
+								containsString("`getBizKey` is on no type")),
 			() -> assertThat(assertThrows(DomainException.class, () -> ExpressionEvaluator.evaluateData("{el:bean.getBizKey()|nonExistentFmt}", bean)).getMessage(),
-								containsString("it uses the method getBizKey on")),
+								containsString("`getBizKey` is on no type")),
 			() -> assertThat(assertThrows(DomainException.class, () -> ExpressionEvaluator.evaluateData("{class}", bean)).getMessage(),
 								is("Expression class is refused in text from data: it uses the binding segment class")),
 			() -> assertThat(assertThrows(DomainException.class, () -> ExpressionEvaluator.formatData("{bean:class.name}", bean)).getMessage(),
@@ -881,7 +881,7 @@ class ExpressionEvaluatorTest {
 								containsString("it uses the binding segment class")),
 			() -> assertThat(ExpressionEvaluator.formatData("{bizKey}", bean), is("Record 1")),
 			() -> assertThat(ExpressionEvaluator.evaluateData("{bizKey|nonExistentFmt}", bean), is("Record 1")),
-			() -> assertThat(ExpressionEvaluator.formatData("{el:'Record'.concat(' 1').toUpperCase()}", bean), is("RECORD 1"))));
+			() -> assertThat(ExpressionEvaluator.formatData("{el:('Record' += ' 1').toUpperCase()}", bean), is("RECORD 1"))));
 	}
 
 	@Test
@@ -889,14 +889,15 @@ class ExpressionEvaluatorTest {
 		Customer customer = mock(Customer.class);
 		assertAll(
 			() -> assertThat(ExpressionEvaluator.validateData("{el:bean.getClass()}", null, customer, null, null),
-								is("Expression bean.getClass() is refused in text from data: it uses the method getClass")),
+								is("Expression bean.getClass() is refused in text from data: At line 1, column 6: `getClass` is on no type's list of methods.")),
 			() -> assertThat(ExpressionEvaluator.validateData("{rtel:Runtime.getRuntime()}", null, customer, null, null),
-								containsString("it uses the static method getRuntime of")),
+								containsString("`getRuntime` is on no type's list of methods")),
 			() -> assertThat(ExpressionEvaluator.validateData("{class}", null, customer, null, null),
 								is("Expression class is refused in text from data: it uses the binding segment class")),
 			() -> assertThat(ExpressionEvaluator.validateData("{bean:items[0].class}", null, customer, null, null),
 								containsString("it uses the binding segment class")),
-			() -> assertThat(ExpressionEvaluator.validateData("{el:bean.}", null, customer, null, null), containsString("is malformed")),
+			() -> assertThat(ExpressionEvaluator.validateData("{el:bean.}", null, customer, null, null),
+								containsString("the expression ends where a property or method name after `.` was expected")),
 			() -> assertThat(ExpressionEvaluator.validateData("{unknown:abc}", null, customer, null, null),
 								is("Cannot find an expression evaluator for prefix unknown")),
 			() -> assertThat(ExpressionEvaluator.validateData("{el:'a'|noSuchFormatter}", null, customer, null, null),

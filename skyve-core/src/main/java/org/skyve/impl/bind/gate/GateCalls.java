@@ -300,7 +300,8 @@ final class GateCalls {
 			return new GateType.Beans(((GateType.Beans) type).document(), false);
 		}
 		if (kind == Kind.ROWS) {
-			return new GateType.Fields(Map.of(), ((GateType.Fields) type).document(), false);
+			GateType.Fields rows = (GateType.Fields) type;
+			return new GateType.Fields(rows.fields(), rows.document(), false); // a row has the rows' fields
 		}
 		int offset = node.offset();
 		if (kind == Kind.UNTYPED) {

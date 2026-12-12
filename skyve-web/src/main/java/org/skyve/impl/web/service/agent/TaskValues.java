@@ -10,12 +10,13 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.locationtech.jts.geom.Geometry;
 import org.skyve.domain.Bean;
 import org.skyve.domain.types.DateOnly;
 import org.skyve.domain.types.DateTime;
-import org.skyve.domain.types.Decimal;
 import org.skyve.domain.types.TimeOnly;
 import org.skyve.domain.types.Timestamp;
+import org.skyve.impl.metadata.repository.task.TaskLiterals;
 import org.skyve.metadata.model.Attribute.AttributeType;
 
 import jakarta.annotation.Nonnull;
@@ -41,12 +42,13 @@ final class TaskValues {
 	 * there: a hidden field, a field bound to a {@code secret} attribute and a value the observation leaves out (such as
 	 * a file the user may not access) are absent.
 	 *
-	 * <p>A field's value is typed as {@link AgentValues#decode} types a value on the wire, a decimal as a
-	 * {@link BigDecimal} (so that EL keeps its scale), an integer as an {@link Integer}, a long integer as a {@link Long},
-	 * a date, date-time, timestamp or time as Skyve's type; an enumeration stays its code, an association its bizId, a
-	 * geometry its Well-Known Text and an implicit attribute its text. A membership field is the list of its members'
-	 * bizIds, and a data grid, under its binding, the list of the rows the observation shows, each a map of its bizId
-	 * and its columns' values by binding, typed the same way.
+	 * <p>A field's value is typed as {@link AgentValues#decode} types a value on the wire, a decimal as its Skyve type at
+	 * its scale ({@code Decimal2}, {@code Decimal5} or {@code Decimal10}), an integer as an {@link Integer}, a long
+	 * integer as a {@link Long}, a date, date-time, timestamp or time as Skyve's type; an enumeration stays its code, an
+	 * association its bizId and an implicit attribute its text; a geometry, which the observation gives as its
+	 * Well-Known Text, is a JTS {@link Geometry}, so that an expression can measure it. A membership field is the list of
+	 * its members' bizIds, and a data grid, under its binding, the list of the rows the observation shows, each a map
+	 * of its bizId and its columns' values by binding, typed the same way.
 	 *
 	 * @param observation a conversation call's result ({@link org.skyve.agent.AgentAnswer#result()}); never
 	 * 			{@code null}
@@ -59,7 +61,7 @@ final class TaskValues {
 			String binding = (String) field.get(AgentToolNames.BINDING_KEY);
 			Object members = field.get(AgentToolNames.MEMBERS_KEY);
 			if (members != null) {
-				result.put(binding, forExpression(members));
+				result.put(binding, members);
 			}
 			else if (field.containsKey(AgentToolNames.VALUE_KEY)) {
 				result.put(binding, decode((String) field.get(AgentToolNames.TYPE_KEY), field.get(AgentToolNames.VALUE_KEY)));
@@ -73,34 +75,6 @@ final class TaskValues {
 			}
 		}
 		return result;
-	}
-
-	/**
-	 * Returns a value as a task expression sees it: a Skyve {@code Decimal} as a {@link java.math.BigDecimal}, so that
-	 * EL keeps its precision and scale, in a list or map too.
-	 *
-	 * @param value the value, as the engine or the caller's inputs give it, or {@code null}
-	 * @return the value for an expression, or {@code null}; a new list or map for a list or map
-	 */
-	static @Nullable Object forExpression(@Nullable Object value) {
-		if (value instanceof Decimal decimal) {
-			return decimal.bigDecimalValue();
-		}
-		if (value instanceof List<?> values) {
-			List<Object> result = new ArrayList<>(values.size());
-			for (Object element : values) {
-				result.add(forExpression(element));
-			}
-			return result;
-		}
-		if (value instanceof Map<?, ?> values) {
-			Map<Object, Object> result = new LinkedHashMap<>();
-			for (Map.Entry<?, ?> entry : values.entrySet()) {
-				result.put(entry.getKey(), forExpression(entry.getValue()));
-			}
-			return result;
-		}
-		return value;
 	}
 
 	/**
@@ -141,18 +115,38 @@ final class TaskValues {
 	 */
 	private static @Nullable Object decode(@Nullable String type, @Nullable Object value) {
 		if ((value == null) || (type == null) || ConversationEngine.IMPLICIT.equals(type)) {
-			return forExpression(value);
+			return value;
 		}
-		return switch (AttributeType.valueOf(type)) {
-			case decimal2, decimal5, decimal10 -> (value instanceof Decimal decimal) ? decimal.bigDecimalValue() : new BigDecimal(value.toString());
+		AttributeType attributeType = AttributeType.valueOf(type);
+		return switch (attributeType) {
+			case decimal2, decimal5, decimal10 -> AgentValues.atScale(attributeType, (value instanceof Number number) ? number : new BigDecimal(value.toString()));
 			case integer -> Integer.valueOf(((Number) value).intValue());
 			case longInteger -> Long.valueOf(((Number) value).longValue());
 			case date -> new DateOnly(LocalDate.parse((String) value));
 			case dateTime -> new DateTime(LocalDateTime.parse((String) value));
 			case timestamp -> new Timestamp(LocalDateTime.parse((String) value));
 			case time -> new TimeOnly(LocalTime.parse((String) value));
-			default -> forExpression(value);
+			case geometry -> geometry(value);
+			default -> value;
 		};
+	}
+
+	/**
+	 * Reads a geometry from its Well-Known Text, as {@link TaskLiterals} reads a geometry literal.
+	 *
+	 * @param value the geometry, or its text; never {@code null}
+	 * @return the geometry; never {@code null}
+	 * @throws IllegalStateException if the text is not a geometry's
+	 */
+	private static @Nonnull Geometry geometry(@Nonnull Object value) {
+		if (value instanceof Geometry geometry) {
+			return geometry;
+		}
+		Object result = TaskLiterals.decode(AttributeType.geometry, value.toString());
+		if (result instanceof Geometry geometry) {
+			return geometry;
+		}
+		throw new IllegalStateException("A geometry value is not Well-Known Text: " + value);
 	}
 
 	/**

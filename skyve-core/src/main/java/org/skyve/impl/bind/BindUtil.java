@@ -569,7 +569,7 @@ public final class BindUtil {
 	 * {@link #evaluateConditionData(Bean, String)} evaluates it against a bean of the document, so that saving refuses
 	 * what evaluating refuses. {@code true} and {@code false} are valid; an inline condition expression, plain or
 	 * negated, is validated with {@link ExpressionEvaluator#validateData(String, Class, Customer, Module, Document)}
-	 * against the document; a condition that the document declares with an expression is valid, as its expression is
+	 * against the document, as a {@link Boolean}, so that the EL gate checks it is a condition; a condition that the document declares with an expression is valid, as its expression is
 	 * metadata; and any other name, which evaluation reads as a binding from data, is validated as one without types.
 	 *
 	 * @param condition	The condition to validate.
@@ -586,10 +586,10 @@ public final class BindUtil {
 			return null;
 		}
 		if (isSkyveExpression(condition)) {
-			return ExpressionEvaluator.validateData(condition, null, customer, module, document);
+			return ExpressionEvaluator.validateData(condition, Boolean.class, customer, module, document);
 		}
 		if (isNegatedSkyveExpression(condition)) {
-			return ExpressionEvaluator.validateData(condition.substring(3), null, customer, module, document);
+			return ExpressionEvaluator.validateData(condition.substring(3), Boolean.class, customer, module, document);
 		}
 		if ((document != null) && (declaredConditionExpression(document, condition) != null)) {
 			return null;

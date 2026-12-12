@@ -7,7 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-import java.math.BigDecimal;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -50,6 +49,24 @@ import jakarta.annotation.Nonnull;
  * {@code Decimal.compareTo(Number)} (decision 141).
  */
 class GateRightAnswerTest {
+	/** A gate that accepts every text, so that what Expressly does with it shows. */
+	private static final org.skyve.impl.bind.gate.ExpressionGate ACCEPTING = new org.skyve.impl.bind.gate.ExpressionGate() {
+		@Override
+		public GateResult check(String text, GateContext context) {
+			return GateResult.accept(GateType.UNKNOWN);
+		}
+
+		@Override
+		public List<String> members(GateType receiver, GateContext context) {
+			return List.of();
+		}
+
+		@Override
+		public java.util.Set<String> functions() {
+			return java.util.Set.of();
+		}
+	};
+
 	private Customer customer;
 	private DocumentImpl document;
 
@@ -263,26 +280,32 @@ class GateRightAnswerTest {
 	 * A {@code Decimal} constructor beside a function, which throws a {@code NullPointerException} in Expressly: it
 	 * captures the functions an expression calls when it parses it, and looks the constructor up among them. The gate's
 	 * own fixes use {@code newDecimal2FromString} and run; text written by hand is refused, in the data mode with that
-	 * fix and in the task mode with none, and a constructor with no function beside it still runs.
+	 * fix and in the task mode with none, so the evaluators, which the gate now guards, refuse it before it runs (and
+	 * behind a gate that accepts everything, the failure names the expression); a constructor with no function beside
+	 * it still runs, a Skyve decimal in the task mode too (D33).
 	 */
 	@Test
 	void constructorsBesideFunctions() {
 		DynamicBean bean = amounts();
 		ELExpressionEvaluator evaluator = new ELExpressionEvaluator(true);
 		String task = "size(rows) == 1 ? Decimal2('1.5') : Decimal2('0')";
+		Map<String, Object> rows = Map.of("rows", List.of("x"));
 		assertAll(pins("bean.count * 0.5", "newDecimal2(bean.count).multiply(newDecimal2FromString('0.5'))", new Decimal2("3.50")),
 					pins("1.5 + 1", "newDecimal2FromString('1.5').add(newDecimal2(1))", new Decimal2("2.50")),
 					throwsAndPins("newDecimal2(bean.count).add(Decimal2('0.1'))", "newDecimal2(bean.count).add(newDecimal2FromString('0.1'))", new Decimal2("7.10")),
 					throwsAndPins("newDecimal2(1).compareTo(Decimal2('1')) == 0", "newDecimal2(1).compareTo(newDecimal2FromString('1')) == 0", Boolean.TRUE),
-					() -> assertThrows(NullPointerException.class,
+					() -> assertThrows(RefusedExpressionException.class,
 										() -> evaluator.evaluateDataWithoutPrefixOrSuffix("newDecimal2(bean.count).add(Decimal2('0.1'))", bean)),
+					() -> assertEquals("Expression newDecimal2(bean.count).add(Decimal2('0.1')) cannot be evaluated: a value it uses is null",
+										assertThrows(org.skyve.domain.messages.DomainException.class,
+														() -> ELExpressionEvaluator.evaluateData(ACCEPTING, "newDecimal2(bean.count).add(Decimal2('0.1'))", bean)).getMessage()),
 					() -> assertEquals(new Decimal2("7.10"),
 										evaluator.evaluateDataWithoutPrefixOrSuffix("newDecimal2(bean.count).add(newDecimal2FromString('0.1'))", bean)),
-					() -> assertThrows(NullPointerException.class, () -> ELExpressionEvaluator.evaluateTask(task, Map.of("rows", List.of("x")))),
+					() -> assertThrows(RefusedExpressionException.class, () -> ELExpressionEvaluator.evaluateTask(task, rows)),
 					() -> assertEquals(List.of(GateRules.CONSTRUCTOR_WITH_FUNCTION, GateRules.CONSTRUCTOR_WITH_FUNCTION),
 										problems(task, GateContext.task(customer, Map.of("rows", new GateType.Fields(Map.of(), null, true)), null)).stream().map(GateProblem::rule).toList()),
 					() -> assertEquals(new Decimal2("0.60"), eval("Decimal2('0.5').add(Decimal5('0.1'))")),
-					() -> assertEquals(new BigDecimal("1.50"), ELExpressionEvaluator.evaluateTask("true ? Decimal2('1.5') : Decimal2('0')", Map.of())));
+					() -> assertEquals(new Decimal2("1.50"), ELExpressionEvaluator.evaluateTask("true ? Decimal2('1.5') : Decimal2('0')", Map.of())));
 	}
 
 	/**

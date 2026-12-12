@@ -160,7 +160,10 @@ class WebUtilH2Test extends AbstractH2Test {
 		}
 	}
 
-	/** The reset subject is data, so a method call in it fails the request with the reason and sends nothing. */
+	/**
+	 * The reset subject is data, so a method call in it fails the request with the reason and sends nothing (safe-el
+	 * row 9; the body is formatted by the same call, and a second request in one test does not see a second update).
+	 */
 	@SuppressWarnings("null") // a null here fails the test
 	@Test
 	void requestPasswordResetRefusesAMethodCallInTheSubject() throws Exception {
@@ -179,7 +182,7 @@ class WebUtilH2Test extends AbstractH2Test {
 
 		DomainException e = assertThrows(DomainException.class, () -> WebUtil.requestPasswordReset(CUSTOMER, email));
 
-		assertEquals("Expression bean.getClass().getName() is refused in text from data: it uses the method getClass", e.getMessage());
+		assertEquals("Expression bean.getClass().getName() is refused in text from data: At line 1, column 6: an expression calls no method on a admin.User: read its attributes. At line 1, column 17: `getName` is on no type&#39;s list of methods; did you mean `getTime`?", e.getMessage());
 		assertEquals(0, capture.getSent().size());
 	}
 

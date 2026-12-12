@@ -156,7 +156,7 @@ class TaskValidationTreeH2Test extends AbstractH2Test {
 					expect(problems, "Task kitchensink.UndeclaredInput", "steps[1].forEach@input [input]"),
 					expect(problems, "Task kitchensink.UndeclaredVariable", "steps[1].forEach@variable [variable]"),
 					expect(problems, "Task kitchensink.RefusedExpression", "steps[1].set@expression [expressionRefused]"),
-					expect(problems, "Task kitchensink.UndeclaredName", "steps[1].set@expression [expression]"),
+					expect(problems, "Task kitchensink.UndeclaredName", "steps[1].set@expression [expressionRefused]"),
 					expect(problems, "Task kitchensink.UnderstatedEffect", "task@effect [effect]"),
 					expect(problems, "Task kitchensink.BothStepsAndJava", "task [implementation]"),
 					expect(problems, "Task kitchensink.NeitherStepsNorJava", "task [implementation]"),

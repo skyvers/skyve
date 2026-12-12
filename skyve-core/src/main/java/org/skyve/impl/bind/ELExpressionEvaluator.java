@@ -1,6 +1,5 @@
 package org.skyve.impl.bind;
 
-import java.beans.PropertyDescriptor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -16,9 +15,9 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 
-import org.apache.commons.beanutils.PropertyUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.skyve.CORE;
 import org.skyve.domain.Bean;
@@ -28,6 +27,10 @@ import org.skyve.domain.types.Decimal;
 import org.skyve.domain.types.Decimal10;
 import org.skyve.domain.types.Decimal2;
 import org.skyve.domain.types.Decimal5;
+import org.skyve.impl.bind.gate.ExpressionGate;
+import org.skyve.impl.bind.gate.GateContext;
+import org.skyve.impl.bind.gate.GateResult;
+import org.skyve.impl.bind.gate.GateType;
 import org.skyve.impl.metadata.model.document.DocumentImpl;
 import org.skyve.impl.metadata.model.document.field.Enumeration;
 import org.skyve.impl.metadata.user.UserImpl;
@@ -42,7 +45,6 @@ import org.skyve.metadata.model.document.Relation;
 import org.skyve.metadata.module.Module;
 import org.skyve.metadata.user.User;
 import org.skyve.util.ExpressionEvaluator;
-import org.skyve.util.Util;
 import org.skyve.util.logging.SkyveLoggerFactory;
 import org.slf4j.Logger;
 
@@ -86,6 +88,8 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 
 	private static final Map<String, Method> FIXED_FUNCTIONS = fixedFunctions();
 	private static final BindingELResolver BINDING_RESOLVER = new BindingELResolver();
+	/** The EL gate in front of the data and task modes, through its cache. */
+	static final ExpressionGate GATE = new CachedExpressionGate(ExpressionGate.get());
 
 	/**
 	 * The bean class's own enumerations, which an expression evaluated against it can name, keyed by
@@ -161,13 +165,24 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 
 	/**
 	 * Evaluates an expression whose text comes from data within a processor's context, with every resolution
-	 * restricted by a {@link DataELResolver}. The functions, variables and imports are the processor's.
+	 * restricted by a {@link DataELResolver}. The variables and imports are the processor's, and so are the functions,
+	 * but for the decimal functions from text or a big decimal, which are bounded ({@link DataDecimalFunctions}).
 	 *
 	 * <p>Threading: not thread-safe; one instance belongs to one evaluation of one expression.
 	 */
 	private static final class DataContext extends ELContext {
 		private final ELContext context;
 		private final ELResolver resolver;
+		/** The processor's functions, with the decimal functions from text or a big decimal bounded. */
+		private final FunctionMapper functions = new FunctionMapper() {
+			@Override
+			public @Nullable Method resolveFunction(@SuppressWarnings("null") @Nonnull String prefix,
+													@SuppressWarnings("null") @Nonnull String localName) {
+				Method result = DataDecimalFunctions.resolve(prefix, localName);
+				return (result == null) ? context.getFunctionMapper().resolveFunction(prefix, localName) : result;
+			}
+			// no mapFunction: nothing defines a function on a context of one evaluation, so FunctionMapper's no-op stands
+		};
 
 		/**
 		 * Creates the context.
@@ -175,9 +190,10 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 		 * @param context	the processor's context
 		 * @param expression	the expression to be evaluated, for refusal messages
 		 * @param validation	{@code true} when the processor's beans are typed placeholders
+		 * @param customer	the customer whose bean classes the validation processor's documents stand for, or {@code null}
 		 */
-		private DataContext(@Nonnull ELContext context, @Nonnull String expression, boolean validation) {
-			this(context, new DataELResolver(context.getELResolver(), expression, validation));
+		private DataContext(@Nonnull ELContext context, @Nonnull String expression, boolean validation, @Nullable Customer customer) {
+			this(context, new DataELResolver(context.getELResolver(), expression, validation, customer));
 		}
 
 		/**
@@ -185,14 +201,10 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 		 *
 		 * @param context	the task processor's context
 		 * @param expression	the expression to be evaluated, for refusal messages
-		 * @param names	{@code bean} and the task's inputs and variables, as values, or typed placeholders to validate
-		 * @param customer	the customer whose metadata types {@code bean} when validating, or {@code null} at run time
+		 * @param names	{@code bean} and the task's inputs and variables, as values
 		 */
-		private DataContext(@Nonnull ELContext context,
-							@Nonnull String expression,
-							@Nonnull Map<String, Object> names,
-							@Nullable Customer customer) {
-			this(context, new DataELResolver(context.getELResolver(), expression, names, customer));
+		private DataContext(@Nonnull ELContext context, @Nonnull String expression, @Nonnull Map<String, Object> names) {
+			this(context, new DataELResolver(context.getELResolver(), expression, names));
 		}
 
 		/**
@@ -214,7 +226,7 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 
 		@Override
 		public @Nonnull FunctionMapper getFunctionMapper() {
-			return context.getFunctionMapper();
+			return functions;
 		}
 
 		@Override
@@ -234,52 +246,6 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 	private static final String DOLLAR_BRACE = "${";
 	private static final String HASH_BRACE = "#{";
 	private static final String CLOSING_BRACE = "}";
-
-	// Regex expressions to find the start of an EL expression
-	private static final String[] COMMENCING_REGEX_TOKENS = new String[] {BEAN_VARIABLE + "\\s*\\.",
-																		"user\\s*\\.",
-																		"stash\\s*\\[",
-																		"stash\\s*\\.",
-																		"newDateOnly\\s*\\(\\s*\\)",
-																		"newDateOnlyFromMillis\\s*\\(",
-																		"newDateOnlyFromDate\\s*\\(",
-																		"newDateOnlyFromSerializedForm\\s*\\(",
-																		"newDateOnlyFromLocalDate\\s*\\(",
-																		"newDateOnlyFromLocalDateTime\\s*\\(",
-																		"newDateTime\\s*\\(\\s*\\)",
-																		"newDateTimeFromMillis\\s*\\(",
-																		"newDateTimeFromDate\\s*\\(",
-																		"newDateTimeFromSerializedForm\\s*\\(",
-																		"newDateTimeFromLocalDate\\s*\\(",
-																		"newDateTimeFromLocalDateTime\\s*\\(",
-																		"newTimeOnly\\s*\\(\\s*\\)",
-																		"newTimeOnlyFromMillis\\s*\\(",
-																		"newTimeOnlyFromDate\\s*\\(",
-																		"newTimeOnlyFromComponents\\s*\\(",
-																		"newTimeOnlyFromSerializedForm\\s*\\(",
-																		"newTimeOnlyFromLocalTime\\s*\\(",
-																		"newTimeOnlyFromLocalDateTime\\s*\\(",
-																		"newTimestamp\\s*\\(\\s*\\)",
-																		"newTimestampFromMillis\\s*\\(",
-																		"newTimestampFromDate\\s*\\(",
-																		"newTimestampFromSerializedForm\\s*\\(",
-																		"newTimestampFromLocalDate\\s*\\(",
-																		"newTimestampFromLocalDateTime\\s*\\(",
-																		"newDecimal2\\s*\\(",
-																		"newDecimal2FromBigDecimal\\s*\\(",
-																		"newDecimal2FromDecimal\\s*\\(",
-																		"newDecimal2FromString\\s*\\(",
-																		"newDecimal5\\s*\\(",
-																		"newDecimal5FromBigDecimal\\s*\\(",
-																		"newDecimal5FromDecimal\\s*\\(",
-																		"newDecimal5FromString\\s*\\(",
-																		"newDecimal10\\s*\\(",
-																		"newDecimal10FromBigDecimal\\s*\\(",
-																		"newDecimal10FromDecimal\\s*\\(",
-																		"newDecimal10FromString\\s*\\(",
-																		"newOptimisticLock\\s*\\(",
-																		"newOptimisticLockFromString\\s*\\(",
-																		"newGeometry\\s*\\("};
 
 	// Completes used when we know we are not continuing an expression (with '.' or '[')
 	private static final String[] COMMENCING_COMPLETES = new String[] {"empty",
@@ -384,16 +350,99 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 	}
 
 	/**
-	 * Evaluates an expression whose text comes from data, refusing the forms that {@link DataELResolver} refuses.
+	 * Evaluates an expression whose text comes from data, refusing what the EL gate refuses, against the bean's document
+	 * for the current user's customer, and then the forms that {@link DataELResolver} refuses.
 	 *
 	 * @param expression the EL expression without prefix or suffix
 	 * @param bean the bean used as the EL {@code bean} variable; may be {@code null}
 	 * @return the evaluated value, or {@code null} when the expression resolves to null
-	 * @throws RefusedExpressionException when the expression uses a refused form
+	 * @throws RefusedExpressionException when the gate refuses the expression, or it uses a refused form
 	 */
 	@Override
 	public @Nullable Object evaluateDataWithoutPrefixOrSuffix(@Nonnull String expression, @Nullable Bean bean) {
-		return evaluateData(newSkyveEvaluationProcessor(bean), expression, false);
+		return evaluateData(GATE, expression, bean);
+	}
+
+	/**
+	 * Evaluates an expression whose text comes from data through a gate (see
+	 * {@link #evaluateDataWithoutPrefixOrSuffix(String, Bean)}).
+	 *
+	 * @param gate the gate to check the expression with first
+	 * @param expression the EL expression without prefix or suffix
+	 * @param bean the bean used as the EL {@code bean} variable; may be {@code null}
+	 * @return the evaluated value, or {@code null} when the expression resolves to null
+	 * @throws RefusedExpressionException when the gate refuses the expression, or it uses a refused form
+	 */
+	static @Nullable Object evaluateData(@Nonnull ExpressionGate gate, @Nonnull String expression, @Nullable Bean bean) {
+		Customer customer = currentCustomer();
+		check(gate, expression, GateContext.data(customer, documentOf(customer, bean), null), false);
+		return evaluateData(newSkyveEvaluationProcessor(bean), expression, false, null);
+	}
+
+	/**
+	 * Returns the current user's customer, without failing when there is no user.
+	 *
+	 * @return the customer, or {@code null} when the persistence has no user
+	 */
+	private static @Nullable Customer currentCustomer() {
+		User user = AbstractPersistence.get().getUser();
+		@SuppressWarnings({"null", "java:S2583"}) // a persistence has no user until one is set, whatever getUser() declares
+		Customer result = (user == null) ? null : user.getCustomer();
+		return result;
+	}
+
+	/**
+	 * Returns the document of a bean, which types an expression evaluated against it.
+	 *
+	 * @param customer the customer whose metadata has the document, or {@code null}
+	 * @param bean the bean, or {@code null}
+	 * @return the document, or {@code null} without a customer or a bean, or when the bean names no module or document
+	 */
+	private static @Nullable Document documentOf(@Nullable Customer customer, @Nullable Bean bean) {
+		if ((customer == null) || (bean == null)) {
+			return null;
+		}
+		String moduleName = bean.getBizModule();
+		String documentName = bean.getBizDocument();
+		// EL can evaluate any bean, including ones that name no module or document, whatever their getters declare
+		return (StringUtils.isEmpty(moduleName) || StringUtils.isEmpty(documentName)) ?
+					null :
+					customer.getModule(moduleName).getDocument(customer, documentName);
+	}
+
+	/**
+	 * Checks an expression from data or a task with the gate, and refuses it when the gate does. When the EL
+	 * implementation failed its self-test at startup ({@link ExpressionSelfTest}), every such expression is refused
+	 * before the gate reads it, as the gate's reading of the text cannot be trusted; metadata EL does not come here.
+	 *
+	 * @param gate the gate
+	 * @param expression the EL expression without prefix or suffix
+	 * @param context what to check it against
+	 * @param task {@code true} for an expression of an agent's task, worded so in the refusal
+	 * @return the gate's result, accepted
+	 * @throws RefusedExpressionException with every problem's message when the gate refuses the expression, or when the
+	 * 			EL implementation failed its self-test and the expression is from data or a task
+	 */
+	static @Nonnull GateResult check(@Nonnull ExpressionGate gate, @Nonnull String expression, @Nonnull GateContext context, boolean task) {
+		if (ExpressionSelfTest.failure() != null) {
+			String what = "an EL implementation that failed Skyve's expression self-test at startup (see the server log)";
+			throw task ? RefusedExpressionException.inTask(expression, what) : new RefusedExpressionException(expression, what);
+		}
+		GateResult result = gate.check(expression, context);
+		if (! result.accepted()) {
+			throw RefusedExpressionException.byGate(expression, result.problems(), task);
+		}
+		return result;
+	}
+
+	/**
+	 * Returns the gate's target for a required result type.
+	 *
+	 * @param returnType the type, or {@code null} for any
+	 * @return {@code null} for any type ({@code null} or {@code Object}), otherwise the type's {@link GateType#of(Class)}
+	 */
+	private static @Nullable GateType target(@Nullable Class<?> returnType) {
+		return ((returnType == null) || Object.class.equals(returnType)) ? null : GateType.of(returnType);
 	}
 
 	/**
@@ -412,7 +461,9 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 	/**
 	 * Validates an expression whose text comes from data, a refused form being an error.
 	 *
-	 * <p>With a document, an {@code el} expression is validated against it as {@link #validateWithoutPrefixOrSuffix}
+	 * <p>The EL gate checks it first, against the document when there is one and a customer (an {@code rtel} expression
+	 * is typed as an {@code el} one), and otherwise its syntax and allowed forms only; the gate's refusal is the error.
+	 * With a document, an {@code el} expression is validated against it as {@link #validateWithoutPrefixOrSuffix}
 	 * does. Without one, and always for {@code rtel}, which is not typed, the expression is evaluated against
 	 * placeholders of unknown type, so only a syntax error or a refused form is an error. A call on the bean itself is
 	 * refused, but a call on one of its properties, of unknown type, or a name that only a document could resolve, is
@@ -431,13 +482,38 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 																@Nullable Customer customer,
 																@Nullable Module module,
 																@Nullable Document document) {
+		return validateData(GATE, expression, returnType, customer, document);
+	}
+
+	/**
+	 * Validates an expression whose text comes from data through a gate (see
+	 * {@link #validateDataWithoutPrefixOrSuffix(String, Class, Customer, Module, Document)}).
+	 *
+	 * @param gate the gate to check the expression with first
+	 * @param expression the EL expression without prefix or suffix
+	 * @param returnType the required result type, or {@code null} when unconstrained
+	 * @param customer the customer metadata context
+	 * @param document the document metadata context, or {@code null} to check without types
+	 * @return the error, or {@code null} when the expression is valid
+	 */
+	@Nullable String validateData(@Nonnull ExpressionGate gate,
+									@Nonnull String expression,
+									@Nullable Class<?> returnType,
+									@Nullable Customer customer,
+									@Nullable Document document) {
+		try {
+			check(gate, expression, GateContext.data(customer, (customer == null) ? null : document, target(returnType)), false);
+		}
+		catch (RefusedExpressionException e) {
+			return e.getReason();
+		}
 		if (typesafe && (document != null)) {
 			return validateTypesafe(expression, returnType, customer, document, true);
 		}
 
 		ELProcessor processor = newSkyveValidationProcessor(customer, null);
 		processor.defineBean(BEAN_VARIABLE, Bean.class); // a bean of unknown document
-		ELContext context = new DataContext(processor.getELManager().getELContext(), expression, true);
+		ELContext context = new DataContext(processor.getELManager().getELContext(), expression, true, customer);
 		ValueExpression value;
 		try {
 			refuseUnboundedText(expression);
@@ -485,7 +561,7 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 			try {
 				// type-safe (el) starts with the document, if no document, no bean defined in the context
 				ELProcessor elp = newSkyveValidationProcessor(customer, document);
-				Object evaluation = data ? evaluateData(elp, expression, true) : elp.eval(expression);
+				Object evaluation = data ? evaluateData(elp, expression, true, customer) : elp.eval(expression);
 				if (returnType != null) {
 					Class<?> type = null;
 					if (evaluation instanceof DocumentImpl evaluationDocument) {
@@ -524,168 +600,198 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 	}
 	
 	/**
-	 * Completes the expression fragment using the current EL context.
+	 * Completes an expression fragment typed by a user, from the EL gate's types: nothing is evaluated.
+	 *
+	 * <p>After a dot, the text before it back to the start of its chain (names, dots, and calls and indexes with their
+	 * brackets) is typed by the gate in the data mode against the document, and the members the gate allows on that
+	 * type ({@link ExpressionGate#members}: attributes, conditions, enumeration constants, and methods as
+	 * <code>name(</code> or <code>name()</code>) that start with the text after the dot complete it. After an opening
+	 * square bracket, a list (a collection's beans) completes with the indexes 0 to 9, and a map or an untyped value with
+	 * <code>['</code>. Otherwise, or when the text before the dot cannot be typed, a new expression is commenced: the
+	 * variables, the fixed functions and the gate's functions.
+	 *
+	 * <p>Complexity: linear in the fragment's length and the number of candidates.
 	 *
 	 * @param fragment the partial expression being authored
-	 * @param customer the customer metadata context; may be {@code null} when no document is resolved
+	 * @param customer the customer metadata context, or {@code null} to complete without types
 	 * @param module the module metadata context
-	 * @param document the document metadata context
-	 * @return matching completion candidates in the order they were discovered
+	 * @param document the document metadata context, or {@code null} to complete without types
+	 * @return matching completion candidates, each the whole fragment completed
 	 */
 	@Override
-	@SuppressWarnings({"java:S3776", "java:S6541"}) // complexity OK
 	public @Nonnull List<String> completeWithoutPrefixOrSuffix(@Nullable String fragment,
 																@Nonnull Customer customer,
 																@Nonnull Module module,
 																@Nonnull Document document) {
-		List<String> result = new ArrayList<>();
-		
-		String input = (fragment == null) ? "" : fragment;
+		return complete(GATE, fragment, customer, document);
+	}
 
-		// Used to determine if we are continuing an expression or commencing one
+	/**
+	 * Completes an expression fragment through a gate (see
+	 * {@link #completeWithoutPrefixOrSuffix(String, Customer, Module, Document)}).
+	 *
+	 * @param gate the gate that types the text before the last delimiter and lists its members
+	 * @param fragment the partial expression being authored, or {@code null}
+	 * @param customer the customer metadata context, or {@code null} to complete without types
+	 * @param document the document metadata context, or {@code null} to complete without types
+	 * @return matching completion candidates
+	 */
+	static @Nonnull List<String> complete(@Nonnull ExpressionGate gate,
+											@Nullable String fragment,
+											@Nullable Customer customer,
+											@Nullable Document document) {
+		List<String> result = new ArrayList<>();
+		String input = (fragment == null) ? "" : fragment;
 		int lastDotIndex = input.lastIndexOf('.');
 		int lastOpeningSquareBraceIndex = input.lastIndexOf('[');
-		int lastClosingSquareBraceIndex = input.lastIndexOf(']');
-		int lastDelimiterIndex = Math.max(lastDotIndex, Math.max(lastOpeningSquareBraceIndex, lastClosingSquareBraceIndex));
-		
-		if (lastDelimiterIndex > 0) { // potentially continuing an expression
-			// Determine the closest commencing token to the last delimiter
-			int lastCommencingTokenIndex = -1;
-			for (String commencingToken : COMMENCING_REGEX_TOKENS) {
-				int index = Util.lastIndexOfRegEx(input, commencingToken);
-				if (index > lastCommencingTokenIndex) {
-					lastCommencingTokenIndex = index;
-				}
-			}
-
-			// If we have an expression currently being authored
-			if ((lastCommencingTokenIndex >= 0) && (lastCommencingTokenIndex < lastDelimiterIndex)) {
-				String lastExpression = input.substring(lastCommencingTokenIndex,
-															(lastDelimiterIndex == lastClosingSquareBraceIndex) ?
-																lastDelimiterIndex + 1 :
-																lastDelimiterIndex);
-				try {
-					// Evaluate the penultimate expression, as data: the fragment is typed by a user
-					ELProcessor elp = newSkyveValidationProcessor(customer, document);
-					Object lastEvaluation = evaluateData(elp, lastExpression, true);
-					if (lastEvaluation != null) { // valid penultimate expression
-						String baseExpression = null;
-						// We are continuing the expression with a dot operator
-						if (lastDelimiterIndex == lastDotIndex) {
-							baseExpression = input.substring(0, lastDotIndex) + '.';
-							// The bit after the dot - there may be nothing
-							String simpleBindingFragment = (lastDelimiterIndex == (input.length() - 1)) ? 
-																null : 
-																input.substring(lastDelimiterIndex + 1);
-							// There is either nothing after the last dot or alphanumeric (a property name)
-							if ((simpleBindingFragment == null) || StringUtils.isAlphanumeric(simpleBindingFragment)) {
-								// Set below to determine methods and bean properties
-								Class<?> lastEvaluationClass = null;
-								// Add document attributes and conditions if applicable
-								if (lastEvaluation instanceof DocumentImpl lastEvaluationDocument) {
-									MetaDataExpressionEvaluator.addAttributesAndConditions(baseExpression,
-																							simpleBindingFragment,
-																							customer,
-																							document,
-																							result);
-									lastEvaluationClass = lastEvaluationDocument.getBeanClass(customer);
-								}
-								else if (lastEvaluation instanceof Class<?> lastEvaluationType) {
-									lastEvaluationClass = lastEvaluationType;
-								}
-								else {
-									lastEvaluationClass = lastEvaluation.getClass();
-								}
-								
-								// If we have a class from the penultimate expression evaluation
-								// Add any missing bean properties not covered by document attributes and conditions 
-								for (PropertyDescriptor d : PropertyUtils.getPropertyDescriptors(lastEvaluationClass)) {
-									String e = baseExpression + d.getName();
-									if (e.startsWith(input) && (! result.contains(e))) {
-										result.add(e);
-									}
-								}
-
-								// Add any methods found - close the round function braces if no arguments are required
-								for (Method m : lastEvaluationClass.getMethods()) {
-									String e = baseExpression + m.getName() + '(';
-									if (m.getParameterTypes().length == 0) {
-										e += ')';
-										if (e.startsWith(input)) {
-											result.add(e);
-										}
-									}
-									else {
-										// If we have a completed function with opening brace, complete with commencing EL,
-										if (e.equals(input)) {
-											for (String commencingComplete : COMMENCING_COMPLETES) {
-												result.add(e + commencingComplete);
-											}
-										}
-										// otherwise complete the function expression
-										else if (e.startsWith(input)) {
-											result.add(e);
-										}
-									}
-								}
-							}
-							else { // not an alphanumeric property name after the dot - commence a new expression
-								newExpression(input, result);
-							}
-						}
-						// If we have open square brace (array or map notation)
-						else if (lastDelimiterIndex == lastOpeningSquareBraceIndex) {
-							baseExpression = input.substring(0, lastOpeningSquareBraceIndex);
-							// if a list, complete with generic array notation
-							if (lastEvaluation instanceof List<?>) {
-								result.add(baseExpression + "[0]");
-								result.add(baseExpression + "[1]");
-								result.add(baseExpression + "[2]");
-								result.add(baseExpression + "[3]");
-								result.add(baseExpression + "[4]");
-								result.add(baseExpression + "[5]");
-								result.add(baseExpression + "[6]");
-								result.add(baseExpression + "[7]");
-								result.add(baseExpression + "[8]");
-								result.add(baseExpression + "[9]");
-							}
-							// if a map, start EL map key notation
-							else if ((lastEvaluation instanceof Class<?> lastEvaluationType) &&
-										Map.class.isAssignableFrom(lastEvaluationType)) {
-								result.add(baseExpression + "['");
-							}
-						}
-						// not continuing an expression - commence a new expression
-						else {
-							newExpression(input, result);
-						}
-					}
-				}
-				catch (@SuppressWarnings("unused") RefusedExpressionException e) {
-					// a refused penultimate expression has no completions
-				}
-				catch (Exception e) {
-				    LOGGER.warn("{} is malformed and caused exception {} :- {}", input, e.getClass(), e.getMessage());
-				}
-			}
-			else { // ending an expression chain
-				newExpression(input, result);
-			}
+		int lastDelimiterIndex = Math.max(lastDotIndex, Math.max(lastOpeningSquareBraceIndex, input.lastIndexOf(']')));
+		GateContext context = GateContext.data(customer, (customer == null) ? null : document, null);
+		GateType receiver = (lastDelimiterIndex > 0) ? receiverType(gate, input, lastDelimiterIndex, context) : null;
+		if (receiver == null) {
+			newExpression(gate, input, result);
 		}
-		else { // no last delimiter
-			newExpression(input, result);
+		else if (lastDelimiterIndex == lastDotIndex) {
+			completeMember(gate, input, lastDotIndex, receiver, context, result);
 		}
-
+		else if (lastDelimiterIndex == lastOpeningSquareBraceIndex) {
+			completeIndex(input.substring(0, lastOpeningSquareBraceIndex), receiver, result);
+		}
 		return result;
 	}
-	
+
 	/**
-	 * Commence a new expression, if the expression has not just been closed ']' or ')'.
-	 * Count backwards along the input chars for alphanumeric commencing expression to search on.
-	 * @param input
-	 * @param completions
+	 * Completes the name after a dot with the receiver's members that start with it; text that is not a name, such as
+	 * the argument of a method, commences a new expression.
+	 *
+	 * @param gate the gate that lists the members
+	 * @param input the fragment
+	 * @param lastDotIndex the index of the last dot
+	 * @param receiver the type of the chain before the dot
+	 * @param context the data mode's context
+	 * @param result the completions, to add to
 	 */
-	private static void newExpression(@Nonnull String input, @Nonnull List<String> completions) {
+	private static void completeMember(@Nonnull ExpressionGate gate,
+										@Nonnull String input,
+										int lastDotIndex,
+										@Nonnull GateType receiver,
+										@Nonnull GateContext context,
+										@Nonnull List<String> result) {
+		String member = input.substring(lastDotIndex + 1);
+		if (member.isEmpty() || StringUtils.isAlphanumeric(member)) {
+			String base = input.substring(0, lastDotIndex + 1);
+			for (String candidate : gate.members(receiver, context)) {
+				if (candidate.startsWith(member)) {
+					result.add(base + candidate);
+				}
+			}
+		}
+		else {
+			newExpression(gate, input, result);
+		}
+	}
+
+	/**
+	 * Completes an opening square bracket: the first ten indexes of a list of beans or rows, or the start of a key of a
+	 * map or an untyped value.
+	 *
+	 * @param base the fragment before the bracket
+	 * @param receiver the type of the chain before the bracket
+	 * @param result the completions, to add to
+	 */
+	private static void completeIndex(@Nonnull String base, @Nonnull GateType receiver, @Nonnull List<String> result) {
+		if (((receiver instanceof GateType.Beans beans) && beans.many()) || ((receiver instanceof GateType.Fields fields) && fields.many())) {
+			for (int i = 0; i < 10; i++) {
+				result.add(base + '[' + i + ']');
+			}
+		}
+		else if ((receiver instanceof GateType.Untyped) || ((receiver instanceof GateType.Java java) && Map.class.isAssignableFrom(java.type()))) {
+			result.add(base + "['");
+		}
+	}
+
+	/**
+	 * Types the chain of names, dots, calls and indexes that ends before a delimiter, with the gate. Nothing is
+	 * evaluated.
+	 *
+	 * @param gate the gate
+	 * @param input the fragment
+	 * @param delimiterIndex the index of the delimiter: a dot, or an opening or closing square bracket
+	 * @param context the data mode's context
+	 * @return the type the gate gives the chain, or {@code null} when there is no chain or the gate cannot type it
+	 */
+	private static @Nullable GateType receiverType(@Nonnull ExpressionGate gate,
+													@Nonnull String input,
+													int delimiterIndex,
+													@Nonnull GateContext context) {
+		int end = (input.charAt(delimiterIndex) == ']') ? delimiterIndex + 1 : delimiterIndex;
+		int start = chainStart(input, end);
+		if (start >= end) {
+			return null;
+		}
+		return gate.check(input.substring(start, end), context).type();
+	}
+
+	/**
+	 * Finds where the chain that ends at an index starts: back over names and dots, and over each closing bracket to the
+	 * one that opens it.
+	 *
+	 * @param input the fragment
+	 * @param end the index just after the chain
+	 * @return the index of the chain's first character; {@code end} when there is no chain
+	 */
+	private static int chainStart(@Nonnull String input, int end) {
+		int i = end;
+		while (i > 0) {
+			char c = input.charAt(i - 1);
+			if (Character.isJavaIdentifierPart(c) || (c == '.')) {
+				i--;
+			}
+			else if ((c == ')') || (c == ']')) {
+				i = openingBracket(input, i);
+				if (i < 0) {
+					return end; // brackets that do not balance: no chain
+				}
+			}
+			else {
+				break;
+			}
+		}
+		return i;
+	}
+
+	/**
+	 * Finds the bracket that opens the closing bracket just before an index.
+	 *
+	 * @param input the fragment
+	 * @param after the index just after the closing bracket
+	 * @return the index of the opening bracket, or -1 when the brackets do not balance
+	 */
+	private static int openingBracket(@Nonnull String input, int after) {
+		int i = after;
+		int depth = 0;
+		do {
+			char d = input.charAt(--i);
+			if ((d == ')') || (d == ']')) {
+				depth++;
+			}
+			else if ((d == '(') || (d == '[')) {
+				depth--;
+			}
+		}
+		while ((depth > 0) && (i > 0));
+		return (depth > 0) ? -1 : i;
+	}
+
+	/**
+	 * Commences a new expression, if the expression has not just been closed with <code>]</code> or <code>)</code>:
+	 * the word being typed at the end of the input is completed with the variables, the fixed functions and the gate's
+	 * functions it starts.
+	 *
+	 * @param gate the gate whose functions are offered
+	 * @param input the fragment
+	 * @param completions the completions, to add to
+	 */
+	private static void newExpression(@Nonnull ExpressionGate gate, @Nonnull String input, @Nonnull List<String> completions) {
 		int i = input.length();
 		char lastChar = input.isEmpty() ? '\0' : input.charAt(i - 1);
 		if (lastChar != ']' && lastChar != ')') {
@@ -693,16 +799,35 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 				i--;
 			}
 			String match = input.substring(i);
-			boolean matchEmpty = match.isEmpty();
 			String prefix = input.substring(0, i);
-			for (String commencingComplete : COMMENCING_COMPLETES) {
-				if (matchEmpty || commencingComplete.startsWith(match)) {
+			List<String> commencing = new ArrayList<>(List.of(COMMENCING_COMPLETES));
+			for (String function : new TreeSet<>(gate.functions())) {
+				addFunction(commencing, function + '(');
+			}
+			for (String commencingComplete : commencing) {
+				if (commencingComplete.startsWith(match)) {
 					completions.add(prefix + commencingComplete);
 				}
 			}
 		}
 	}
 	
+	/**
+	 * Adds a function's call to the commencing completions, unless one of them already starts with it, as
+	 * <code>newDateOnly()</code> does <code>newDateOnly(</code>.
+	 *
+	 * @param commencing the commencing completions, to add to
+	 * @param call the function's name and opening parenthesis
+	 */
+	private static void addFunction(@Nonnull List<String> commencing, @Nonnull String call) {
+		for (String complete : commencing) {
+			if (complete.startsWith(call)) {
+				return;
+			}
+		}
+		commencing.add(call);
+	}
+
 	/**
 	 * Prefixes every reference to the {@code bean} variable in the expression with the supplied binding path.
 	 *
@@ -1177,88 +1302,112 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 
 	/**
 	 * Evaluates an expression whose text comes from data with a processor's beans, functions and imports,
-	 * through a {@link DataContext}, so that the forms {@link DataELResolver} refuses throw.
+	 * through a {@link DataContext}, so that the forms {@link DataELResolver} refuses throw, and a decimal function
+	 * given a number beyond the bound ({@link DataDecimalFunctions}) is refused.
 	 *
 	 * @param processor the evaluation or validation processor
 	 * @param expression the EL expression without prefix or suffix
 	 * @param validation {@code true} when the processor is a validation processor, whose beans are typed placeholders
+	 * @param customer the customer whose bean classes the validation processor's documents stand for, or {@code null}
 	 * @return the evaluated value, or {@code null} when the expression resolves to null
-	 * @throws RefusedExpressionException when the expression uses a refused form
+	 * @throws RefusedExpressionException when the expression uses a refused form, or makes a decimal beyond the bound
 	 */
-	private static @Nullable Object evaluateData(@Nonnull ELProcessor processor, @Nonnull String expression, boolean validation) {
+	private static @Nullable Object evaluateData(@Nonnull ELProcessor processor,
+													@Nonnull String expression,
+													boolean validation,
+													@Nullable Customer customer) {
 		refuseUnboundedText(expression);
-		ELContext context = new DataContext(processor.getELManager().getELContext(), expression, validation);
-		return ELManager.getExpressionFactory().createValueExpression(context, "${" + expression + '}', Object.class).getValue(context);
+		ELContext context = new DataContext(processor.getELManager().getELContext(), expression, validation, customer);
+		return evaluate(context, expression, expression, false);
 	}
 
 	/**
-	 * Evaluates an expression of an agent's task in the task mode: the data mode with the task rules of
-	 * {@link DataELResolver}, and the text the task mode cannot bound refused before parsing
-	 * ({@link TaskExpressionText#refuse(String)}). A dotted binding after {@code bean} reads the longest binding the view
-	 * shows ({@link TaskExpressionText#bracketBeanBindings(String, Map)}).
+	 * Evaluates text in a data or task mode context. A bounded decimal function's refusal is turned into a refusal
+	 * naming the expression ({@link DataDecimalFunctions}); a refusal and any other {@link DomainException} pass as they
+	 * are; and any other failure at run time, such as joining a {@code null} with {@code +=}, which EL leaves as a
+	 * {@link NullPointerException}, is a {@link DomainException} naming the expression and what went wrong, never a raw
+	 * exception.
+	 *
+	 * @param context the data or task mode context
+	 * @param text the text to evaluate
+	 * @param expression the expression as written, for messages
+	 * @param task {@code true} in the task mode, whose refusals say so
+	 * @return the value, or {@code null}
+	 * @throws RefusedExpressionException when the expression uses a refused form, or makes a decimal beyond the bound
+	 * @throws DomainException when the expression fails for any other reason
+	 */
+	private static @Nullable Object evaluate(@Nonnull ELContext context, @Nonnull String text, @Nonnull String expression, boolean task) {
+		try {
+			return ELManager.getExpressionFactory().createValueExpression(context, "${" + text + '}', Object.class).getValue(context);
+		}
+		catch (DomainException e) {
+			throw e;
+		}
+		catch (RuntimeException e) {
+			for (Throwable cause = e.getCause(); cause != null; cause = cause.getCause()) {
+				if (cause instanceof DataDecimalFunctions.BeyondDecimalDigitsException beyond) {
+					String what = String.valueOf(beyond.getMessage());
+					throw task ? RefusedExpressionException.inTask(expression, what) : new RefusedExpressionException(expression, what);
+				}
+				if (cause instanceof DomainException domain) {
+					throw domain;
+				}
+			}
+			throw new DomainException("Expression " + expression + " cannot be evaluated: " + describe(e), e, false);
+		}
+	}
+
+	/**
+	 * Describes a failure for a message: a {@link NullPointerException} anywhere in its causes, which EL throws when
+	 * it meets a {@code null} it does not take (such as a side of {@code +=}), as a value that is {@code null}, whatever
+	 * Java's own message names inside EL; otherwise the first message in its causes, or the kind of the last.
+	 *
+	 * @param e the failure
+	 * @return the description
+	 */
+	static @Nonnull String describe(@Nonnull Throwable e) {
+		for (Throwable cause = e; cause != null; cause = cause.getCause()) {
+			if (cause instanceof NullPointerException) {
+				return "a value it uses is null";
+			}
+		}
+		Throwable cause = e;
+		while ((cause.getCause() != null) && (cause.getMessage() == null)) {
+			cause = cause.getCause();
+		}
+		String message = cause.getMessage();
+		return (message == null) ? "a " + cause.getClass().getSimpleName() : message;
+	}
+
+	/**
+	 * Evaluates a condition of {@code count} over a task's rows in the task mode, with {@code bean} as the row: the gate
+	 * checks it with the row's fields typed by their values, then it is evaluated as
+	 * {@link #evaluateTask(String, String, Map)} evaluates.
 	 *
 	 * @param expression the EL expression without prefix or suffix
-	 * @param names {@code bean}, the current view's visible fields as a map by binding, and the task's inputs and
-	 * 			variables by name
-	 * @return the value, a Skyve decimal as a {@link BigDecimal}, or {@code null}
-	 * @throws RefusedExpressionException when the expression uses a form the task mode refuses, or its value is a
-	 * 			binary fraction ({@link TaskExpressionText#isBinaryFraction(Object)})
+	 * @param names {@code bean} (the row, a map by binding) and any other names, by name
+	 * @return the value, or {@code null}
+	 * @throws RefusedExpressionException when the gate refuses the expression, or it uses a form the task mode refuses
 	 */
 	static @Nullable Object evaluateTask(@Nonnull String expression, @Nonnull Map<String, Object> names) {
-		TaskExpressionText.refuse(expression);
-		Object bean = names.get(BEAN_VARIABLE);
-		String text = (bean instanceof Map<?, ?> fields) ? TaskExpressionText.bracketBeanBindings(expression, fields) : expression;
-		ELContext context = new DataContext(newSkyveTaskProcessor(null).getELManager().getELContext(), expression, names, null);
-		return taskResult(expression, ELManager.getExpressionFactory().createValueExpression(context, "${" + text + '}', Object.class).getValue(context));
+		return TaskExpressionEvaluator.evaluateEL(GATE, expression, names);
 	}
 
 	/**
-	 * Evaluates an expression of an agent's task against typed placeholders, in the task mode, to type it. A fixed
-	 * function and a {@code Decimal} constructor give a placeholder of their type, and are not run.
+	 * Evaluates an expression of an agent's task that the gate accepted, in the task mode: the data mode with the task
+	 * rules of {@link DataELResolver}.
 	 *
-	 * @param expression the EL expression without prefix or suffix
-	 * @param names {@code bean}, the current document if a record is open, and the task's inputs and variables as
-	 * 			typed placeholders by name
-	 * @param customer the customer whose metadata types {@code bean}
-	 * @return the placeholder the expression evaluates to: a value of its type, a {@code Class}, a document for an
-	 * 			association, a list for a collection, or {@code null}
-	 * @throws RefusedExpressionException when the expression uses a form the task mode refuses, or its type is a
-	 * 			binary fraction
+	 * @param text the EL expression to evaluate: the expression with each dotted binding after {@code bean} written as
+	 * 			one key (<code>bean['contact.name']</code>)
+	 * @param expression the EL expression as written, for messages
+	 * @param names {@code bean}, the current view's visible fields as a map by binding, and the task's inputs and
+	 * 			variables by name
+	 * @return the value, or {@code null}
+	 * @throws RefusedExpressionException when the expression uses a form the task mode refuses
 	 */
-	static @Nullable Object validateTask(@Nonnull String expression, @Nonnull Map<String, Object> names, @Nonnull Customer customer) {
-		TaskExpressionText.refuse(expression);
-		ELContext context = new DataContext(newSkyveTaskProcessor(customer).getELManager().getELContext(), expression, names, customer);
-		Object result = ELManager.getExpressionFactory().createValueExpression(context, "${" + expression + '}', Object.class).getValue(context);
-		if (result instanceof DataELResolver.TypedFunction) {
-			throw new DomainException("Expression " + expression + " names a function without calling it", false);
-		}
-		return taskResult(expression, result);
-	}
-
-	/**
-	 * Returns the value of an expression of an agent's task as a task value.
-	 *
-	 * @param expression the EL expression without prefix or suffix
-	 * @param result the value, or when typing its placeholder
-	 * @return the value, a Skyve decimal as a {@link BigDecimal}
-	 * @throws RefusedExpressionException when the value is a binary fraction, which no task value is
-	 * 			({@link TaskExpressionText#isBinaryFraction(Object)})
-	 */
-	private static @Nullable Object taskResult(@Nonnull String expression, @Nullable Object result) {
-		if (TaskExpressionText.isBinaryFraction(result)) {
-			throw RefusedExpressionException.inTask(expression, TaskExpressionText.BINARY_FRACTION);
-		}
-		return DataELResolver.bigDecimal(result);
-	}
-
-	/**
-	 * Returns the fixed function of a name, which a task's input or variable may not shadow.
-	 *
-	 * @param name the name
-	 * @return the function, or {@code null} if there is none
-	 */
-	static @Nullable Method fixedFunction(@Nonnull String name) {
-		return FIXED_FUNCTIONS.get(':' + name);
+	static @Nullable Object evaluateTask(@Nonnull String text, @Nonnull String expression, @Nonnull Map<String, Object> names) {
+		ELContext context = new DataContext(newSkyveTaskProcessor().getELManager().getELContext(), expression, names);
+		return evaluate(context, text, expression, true);
 	}
 
 	/**
@@ -1276,21 +1425,17 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 
 	/**
 	 * Creates the processor of the task mode: the fixed functions and the {@code Decimal} imports, and no beans and no
-	 * binding resolver, as the task mode's resolver resolves the names; to validate, the validation resolver.
+	 * binding resolver, as the task mode's resolver resolves the names.
 	 *
-	 * @param customer the customer to validate for, or {@code null} to evaluate
 	 * @return a new processor, to be used only through the task mode's {@link DataContext}
 	 */
-	private static @Nonnull ELProcessor newSkyveTaskProcessor(@Nullable Customer customer) {
+	private static @Nonnull ELProcessor newSkyveTaskProcessor() {
 		ELProcessor result = new ELProcessor();
 		ELManager manager = result.getELManager();
 		manager.setELContext(new FunctionContext(manager.getELContext()));
 		manager.importClass(Decimal2.class.getCanonicalName());
 		manager.importClass(Decimal5.class.getCanonicalName());
 		manager.importClass(Decimal10.class.getCanonicalName());
-		if (customer != null) {
-			manager.addELResolver(new ValidationELResolver(customer));
-		}
 		return result;
 	}
 

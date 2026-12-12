@@ -33,8 +33,8 @@ import jakarta.annotation.Nullable;
  * attribute types in metadata (never the generated classes, so that a task added with a new document validates on the
  * first generate). A value is typed as the wire carries it ({@code AgentValues.decode}): an association or an
  * enumeration as its {@link String} bizId or code, a decimal as its {@code Decimal} type ({@link Decimal2},
- * {@link Decimal5} or {@link Decimal10}, a {@link BigDecimal} at that scale on the wire, so that an expression is typed
- * at the scale it will have at run), a collection as a {@link List}, and a content input as a {@link Map} (its file's
+ * {@link Decimal5} or {@link Decimal10}, the type an expression computes with, at its scale), a collection as a
+ * {@link List}, and a content input as a {@link Map} (its file's
  * name, type and bytes). {@link Object} means "not known", which every
  * check accepts.
  *
@@ -108,8 +108,9 @@ final class TaskTypes {
 	}
 
 	/**
-	 * Returns the types of a task's outputs, by name. A decimal output is a {@link BigDecimal}, of no known scale: an
-	 * output is the callee's variable as it is, which an expression may have set at another scale than the type's.
+	 * Returns the types of a task's outputs, by name. A decimal output is its {@code Decimal} type, at its scale: an
+	 * output is the callee's variable as it is, and a task's variable keeps the Skyve type of the value it was set to (an
+	 * input decoded at its type, or a field read at its attribute's type), which no expression can change.
 	 *
 	 * @param customer the customer; never {@code null}
 	 * @param module the task's module; never {@code null}
@@ -130,7 +131,7 @@ final class TaskTypes {
 					outputType = variableType(attribute.getAttributeType());
 				}
 			}
-			result.put(output.getName(), Decimal.class.isAssignableFrom(outputType) ? BigDecimal.class : outputType);
+			result.put(output.getName(), outputType);
 		}
 		return result;
 	}
