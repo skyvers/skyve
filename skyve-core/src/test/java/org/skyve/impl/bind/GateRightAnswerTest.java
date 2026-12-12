@@ -282,7 +282,7 @@ class GateRightAnswerTest {
 	 * own fixes use {@code newDecimal2FromString} and run; text written by hand is refused, in the data mode with that
 	 * fix and in the task mode with none, so the evaluators, which the gate now guards, refuse it before it runs (and
 	 * behind a gate that accepts everything, the failure names the expression); a constructor with no function beside
-	 * it still runs, a Skyve decimal in the task mode too (D33).
+	 * it still runs, a Skyve decimal in the task mode too.
 	 */
 	@Test
 	void constructorsBesideFunctions() {

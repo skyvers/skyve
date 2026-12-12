@@ -1,5 +1,8 @@
 package org.skyve.impl.metadata.task;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.util.XMLMetaData;
 import org.skyve.metadata.SerializableMetaData;
@@ -7,10 +10,14 @@ import org.skyve.metadata.SerializableMetaData;
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 import jakarta.xml.bind.annotation.XmlAttribute;
+import jakarta.xml.bind.annotation.XmlElement;
 import jakarta.xml.bind.annotation.XmlType;
 
 /**
- * A {@code <where>} filter of a {@code <find>}'s list form: a column, an operator and a value.
+ * A {@code <where>} filter of a {@code <find>}'s list form: a column, an operator and its values. The one value of an
+ * operator other than {@code in} is given by the {@code expression} attribute or by one {@code <value>}; the values of
+ * an {@code in} by {@code <value>} children (or by the attribute, for one value). {@code null} and {@code notNull} take
+ * none.
  *
  * <p>Threading: not thread-safe; see {@link TaskStatement}.
  */
@@ -24,8 +31,13 @@ public class TaskWhere implements SerializableMetaData {
 	/** The {@code op} attribute: the operator. */
 	private TaskWhereOperator op;
 
-	/** The {@code expression} attribute: an expression giving the value, or {@code null} for an operator with none. */
+	/** The {@code expression} attribute: an expression giving the one value, or {@code null} for values given by
+	 * {@code <value>} children or for an operator with none. */
 	private String expression;
+
+	/** The {@code <value>} children: the values, each given by an expression or as plain text. */
+	@XmlElement(namespace = XMLMetaData.TASK_NAMESPACE, name = "value")
+	private List<TaskWhereValue> values = new ArrayList<>();
 
 	/**
 	 * Returns the {@code column} attribute.
@@ -83,5 +95,15 @@ public class TaskWhere implements SerializableMetaData {
 	@XmlAttribute
 	public void setExpression(@Nullable String expression) {
 		this.expression = UtilImpl.processStringValue(expression);
+	}
+
+	/**
+	 * Returns the {@code <value>} children.
+	 *
+	 * @return the values, in order; never {@code null}, and empty when the value is the {@code expression} attribute
+	 * 			or the operator takes none
+	 */
+	public @Nonnull List<TaskWhereValue> getValues() {
+		return values;
 	}
 }

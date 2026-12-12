@@ -164,6 +164,57 @@ class AgentTaskPathsH2Test extends AbstractSkyveTest {
 	}
 
 	/**
+	 * A variable a {@code get} reads from a date, time, date-time, timestamp or geometry field holds a value of that
+	 * type, as the validator types it, not its text on the wire: the task validates and runs a method of each type on
+	 * it.
+	 */
+	@Test
+	void aValueReadByAGetHasItsFieldsType() {
+		tasks.put("ReadTypes", task("ReadTypes", "reads", null, """
+				<description>Reads a value of each type and a part of each.</description>
+				<outputs>
+					<output name="month" type="integer" />
+					<output name="timeHour" type="integer" />
+					<output name="dateTimeHour" type="integer" />
+					<output name="timestampMinute" type="integer" />
+					<output name="points" type="integer" />
+				</outputs>
+				<steps>
+					<new document="KitchenSink" />
+					<set binding="date" expression="2026-01-31" />
+					<set binding="time" expression="13:45:00" />
+					<set binding="dateTime" expression="2026-01-31T23:15:00" />
+					<set binding="timestamp" expression="2026-01-31T08:20:00" />
+					<set binding="geometry" expression="LINESTRING (0 0, 1 1, 2 2)" />
+					<get binding="date" variable="day" />
+					<get binding="time" variable="clock" />
+					<get binding="dateTime" variable="moment" />
+					<get binding="timestamp" variable="stamp" />
+					<get binding="geometry" variable="shape" />
+					<set binding="normalInteger" expression="{el:day.toLocalDate().plusDays(1).getMonthValue()}" />
+					<get binding="normalInteger" variable="month" />
+					<set binding="normalInteger" expression="{el:clock.toLocalTime().getHour()}" />
+					<get binding="normalInteger" variable="timeHour" />
+					<set binding="normalInteger" expression="{el:moment.toLocalDateTime().plusHours(1).getHour()}" />
+					<get binding="normalInteger" variable="dateTimeHour" />
+					<set binding="normalInteger" expression="{el:stamp.toLocalDateTime().getMinute()}" />
+					<get binding="normalInteger" variable="timestampMinute" />
+					<set binding="normalInteger" expression="{el:shape.getNumPoints()}" />
+					<get binding="normalInteger" variable="points" />
+					<cancel />
+				</steps>
+				"""));
+
+		Map<String, Object> outputs = outputs(done(run("ReadTypes", Map.of())));
+
+		assertAll(() -> assertEquals(Long.valueOf(2), outputs.get("month"), outputs.toString()),
+					() -> assertEquals(Long.valueOf(13), outputs.get("timeHour"), outputs.toString()),
+					() -> assertEquals(Long.valueOf(0), outputs.get("dateTimeHour"), outputs.toString()),
+					() -> assertEquals(Long.valueOf(20), outputs.get("timestampMinute"), outputs.toString()),
+					() -> assertEquals(Long.valueOf(3), outputs.get("points"), outputs.toString()));
+	}
+
+	/**
 	 * A category opened from the grid fixture's list grid opens in a conversation of its own, which the run carries
 	 * on in; once it is cancelled the run carries on in the grid fixture below, read again. With at most one
 	 * conversation open, the list grid's record is the run's limit.
@@ -499,6 +550,50 @@ class AgentTaskPathsH2Test extends AbstractSkyveTest {
 		assertAll(() -> assertEquals("steps[0].find.where[0]@expression", problem.get(AgentToolNames.PATH_KEY), problem.toString()),
 					() -> assertEquals("expressionRefused", problem.get(CODE), problem.toString()),
 					() -> assertTrue(String.valueOf(problem.get(AgentToolNames.MESSAGE_KEY)).contains("starts a list literal"), problem.toString()));
+	}
+
+	/**
+	 * A {@code where} with several values ({@code in}) finds the row any of them matches: a plain value that matches
+	 * nothing, then an expression evaluated in the task mode; the values go to the query as a list. A value the
+	 * column cannot take is refused at its position when the task is validated, so the task does not run.
+	 */
+	@Test
+	void findWithSeveralValues() {
+		String name = "Several " + System.nanoTime();
+		String bizId = category(name, AgentFixtureCategory.Kind.travel, true, true).getBizId();
+		tasks.put("InValues", task("InValues", "reads", null, """
+				<description>Finds a category by one of two names.</description>
+				<inputs><input name="name" type="text" /></inputs>
+				<outputs><output name="category" type="text" /></outputs>
+				<steps>
+					<find query="qAgentFixtureCategories" variable="category">
+						<where column="name" op="in">
+							<value>No such category</value>
+							<value expression="{el:name}" />
+						</where>
+					</find>
+				</steps>
+				"""));
+		tasks.put("InMistyped", task("InMistyped", "reads", null, """
+				<description>Finds a category by a name or a number.</description>
+				<inputs><input name="name" type="text" /></inputs>
+				<outputs><output name="category" type="text" /></outputs>
+				<steps>
+					<find query="qAgentFixtureCategories" variable="category">
+						<where column="name" op="in">
+							<value expression="{el:name}" />
+							<value expression="{el:42}" />
+						</where>
+					</find>
+				</steps>
+				"""));
+
+		Map<String, Object> outputs = outputs(done(run("InValues", Map.of(NAME, name))));
+		Map<String, Object> problem = problem(assertRefused(run("InMistyped", Map.of(NAME, name)), DefaultTaskRunner.TASK_INVALID));
+
+		assertAll(() -> assertEquals(bizId, outputs.get("category"), outputs.toString()),
+					() -> assertEquals("steps[0].find.where[0].value[1]@expression", problem.get(AgentToolNames.PATH_KEY), problem.toString()),
+					() -> assertEquals("type", problem.get(CODE), problem.toString()));
 	}
 
 	/**

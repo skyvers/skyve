@@ -4,6 +4,7 @@ import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.skyve.util.logging.SkyveLoggerFactory;
 import org.slf4j.Logger;
@@ -17,10 +18,10 @@ import jakarta.el.StandardELContext;
 import jakarta.el.VariableMapper;
 
 /**
- * The EL implementation's behavioural self-test (FOR-MIKE 5, option a). The EL gate was built to read text as Eclipse
- * Expressly 6 parses and evaluates it, so at startup a fixed set of probes runs once through the server's own
- * {@link ExpressionFactory}, by its public API only: texts Expressly parses or refuses, covering every point of the gate's
- * step 0 where a parser may disagree with it (the ternary's middle call, keywords after a dot, identifier characters,
+ * The EL implementation's behavioural self-test. The EL gate was built to read text as Eclipse Expressly 6 parses and
+ * evaluates it, so at startup a fixed set of probes runs once through the server's own {@link ExpressionFactory}, by its
+ * public API only: texts Expressly parses or refuses, covering every point of the gate's reading where a parser may
+ * disagree with it (the ternary's middle call, keywords after a dot, identifier characters,
  * string escapes, numbers, whitespace, {@code +=}, prefix operators, names, function forms, calls on anything, what may
  * follow a dot, a <code>}</code> that ends the wrapper, nesting, statements and assignments inside brackets, and chained
  * comparisons), and texts whose value shows the tree's shape (precedence, associativity, prefix chains, nested
@@ -144,6 +145,9 @@ public final class ExpressionSelfTest {
 
 	private static volatile @Nullable String failure;
 
+	/** How many errors the self-test has logged, one per failing run. */
+	private static final AtomicInteger ERRORS_LOGGED = new AtomicInteger();
+
 	/**
 	 * Prevents construction: the self-test is static.
 	 */
@@ -184,7 +188,17 @@ public final class ExpressionSelfTest {
 						String.join("; ", disagreements.subList(0, Math.min(NAMED, disagreements.size())));
 		failure = error;
 		LOGGER.error(error);
+		ERRORS_LOGGED.incrementAndGet();
 		return error;
+	}
+
+	/**
+	 * Returns how many errors the self-test has logged in this JVM: one for each run that failed.
+	 *
+	 * @return the count
+	 */
+	static int errorsLogged() {
+		return ERRORS_LOGGED.get();
 	}
 
 	/**

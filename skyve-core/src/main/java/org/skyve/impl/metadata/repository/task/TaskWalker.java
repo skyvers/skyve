@@ -42,6 +42,7 @@ import org.skyve.impl.metadata.task.TaskStatementVisitor;
 import org.skyve.impl.metadata.task.TaskStatements;
 import org.skyve.impl.metadata.task.TaskWhere;
 import org.skyve.impl.metadata.task.TaskWhereOperator;
+import org.skyve.impl.metadata.task.TaskWhereValue;
 import org.skyve.impl.metadata.task.TaskZoomInStatement;
 import org.skyve.impl.metadata.task.TaskZoomOutStatement;
 import org.skyve.impl.metadata.view.widget.bound.tabular.ListGrid;
@@ -633,13 +634,35 @@ final class TaskWalker implements TaskStatementVisitor {
 	 * @param attributeType the field's type; never {@code null}
 	 */
 	private void setType(@Nonnull String at, @Nonnull String binding, @Nonnull String expression, @Nullable Class<?> type, @Nonnull AttributeType attributeType) {
-		if ((type == String.class) && (expression.indexOf('{') < 0) && TaskLiterals.converts(attributeType)) {
-			if (TaskLiterals.decode(attributeType, expression) == null) {
-				problem(at + AT_EXPRESSION, TaskProblem.TYPE, expression + " is not a literal " + attributeType + " (" + TaskLiterals.FORMATS + ')');
+		boolean plain = (type == String.class) && (expression.indexOf('{') < 0);
+		valueType(at + AT_EXPRESSION, binding, expression, type, plain, attributeType);
+	}
+
+	/**
+	 * Checks that a value is of a type a field takes: a plain literal for a decimal, temporal or geometry field must
+	 * read as the engine reads it when it converts the literal by the field's type ({@link TaskLiterals}), and any other
+	 * value's type must be one the field takes.
+	 *
+	 * @param at the value's path; never {@code null}
+	 * @param binding the field's binding, or a list's column; never {@code null}
+	 * @param value the expression, or the plain literal; never {@code null}
+	 * @param type the value's type, or {@code null} when it is not known (reported), which is not checked
+	 * @param plain whether the value is a plain literal, which is text
+	 * @param attributeType the field's type; never {@code null}
+	 */
+	private void valueType(@Nonnull String at,
+							@Nonnull String binding,
+							@Nonnull String value,
+							@Nullable Class<?> type,
+							boolean plain,
+							@Nonnull AttributeType attributeType) {
+		if (plain && TaskLiterals.converts(attributeType)) {
+			if (TaskLiterals.decode(attributeType, value) == null) {
+				problem(at, TaskProblem.TYPE, value + " is not a literal " + attributeType + " (" + TaskLiterals.FORMATS + ')');
 			}
 		}
 		else if ((type != null) && (! TaskTypes.accepts(attributeType, type))) {
-			problem(at + AT_EXPRESSION, TaskProblem.TYPE, expression + IS_A + type.getSimpleName() + ", which " + binding + " (" + attributeType + ") cannot take");
+			problem(at, TaskProblem.TYPE, value + IS_A + type.getSimpleName() + ", which " + binding + " (" + attributeType + ") cannot take");
 		}
 	}
 
@@ -1147,7 +1170,9 @@ final class TaskWalker implements TaskStatementVisitor {
 	}
 
 	/**
-	 * Checks one {@code where} of a list {@code find}: its operator's expression, and its column.
+	 * Checks one {@code where} of a list {@code find}: its column, the count of its values for its operator, and each
+	 * value, typed against the column. {@code null} and {@code notNull} take no value, {@code in} takes one or more,
+	 * and the other operators take one; a value is the {@code expression} attribute or a {@code <value>}, not both.
 	 *
 	 * @param path the filter's path; never {@code null}
 	 * @param filter the filter; never {@code null}
@@ -1164,21 +1189,120 @@ final class TaskWalker implements TaskStatementVisitor {
 			return;
 		}
 		String expression = filter.getExpression();
-		boolean unary = (op == TaskWhereOperator.NULL) || (op == TaskWhereOperator.NOT_NULL);
-		if (unary && (expression != null)) {
-			problem(path + AT_EXPRESSION, TaskProblem.FIND, op.code() + " takes no expression");
-		}
-		else if ((! unary) && (expression == null)) {
-			problem(path + AT_EXPRESSION, TaskProblem.FIND, op.code() + " needs an expression");
-		}
+		List<TaskWhereValue> values = filter.getValues();
+		filterCount(path, op, expression, values.size());
+		AttributeType type = columnType(path + "@column", column, document, query);
 		if (expression != null) {
-			typeOrReport(path + AT_EXPRESSION, expression, currentDocument());
+			whereValue(path + AT_EXPRESSION, column, expression, false, type);
 		}
+		int i = 0;
+		for (TaskWhereValue value : values) {
+			String at = path + ".value[" + i++ + ']';
+			String valueExpression = value.getExpression();
+			String text = value.getText();
+			if ((valueExpression != null) && (text == null)) {
+				whereValue(at + AT_EXPRESSION, column, valueExpression, false, type);
+			}
+			else if ((text != null) && (valueExpression == null)) {
+				whereValue(at, column, text, true, type);
+			}
+			else {
+				problem(at, TaskProblem.FIND, "A value is an expression attribute or plain text, not both or neither");
+			}
+		}
+	}
+
+	/**
+	 * Checks the count of a {@code where}'s values for its operator: none for {@code null} and {@code notNull}, one or
+	 * more for {@code in}, and one for the others, given by the {@code expression} attribute or by {@code <value>}
+	 * children, not both.
+	 *
+	 * @param path the filter's path; never {@code null}
+	 * @param op the operator; never {@code null}
+	 * @param expression the {@code expression} attribute, or {@code null}
+	 * @param count the count of {@code <value>} children
+	 */
+	private void filterCount(@Nonnull String path, @Nonnull TaskWhereOperator op, @Nullable String expression, int count) {
+		String code = op.code();
+		if ((op == TaskWhereOperator.NULL) || (op == TaskWhereOperator.NOT_NULL)) {
+			if (expression != null) {
+				problem(path + AT_EXPRESSION, TaskProblem.FIND, code + " takes no expression");
+			}
+			if (count > 0) {
+				problem(path + ".value[0]", TaskProblem.FIND, code + " takes no value");
+			}
+		}
+		else if ((expression != null) && (count > 0)) {
+			problem(path + AT_EXPRESSION, TaskProblem.FIND, "Give " + code + "'s value by the expression attribute or by values, not both");
+		}
+		else if ((expression == null) && (count == 0)) {
+			problem(path + AT_EXPRESSION,
+						TaskProblem.FIND,
+						(op == TaskWhereOperator.IN) ?
+							"in needs at least one value: an expression attribute, or value children" :
+							code + " needs an expression");
+		}
+		else if ((op != TaskWhereOperator.IN) && (count > 1)) {
+			problem(path + ".value[1]", TaskProblem.FIND, code + " takes one value; only in takes several");
+		}
+	}
+
+	/**
+	 * Types one value of a {@code where} in the task mode, and checks the column takes it.
+	 *
+	 * @param at the value's path; never {@code null}
+	 * @param column the column's binding; never {@code null}
+	 * @param value the expression, or the plain text; never {@code null}
+	 * @param plain whether the value is plain text, which is a literal and is never evaluated
+	 * @param type the column's type, or {@code null} when it is not known, which is not checked
+	 */
+	private void whereValue(@Nonnull String at, @Nonnull String column, @Nonnull String value, boolean plain, @Nullable AttributeType type) {
+		Class<?> valueType = String.class;
+		if (plain) {
+			if (isStored() && UUID.matcher(value).find()) {
+				storedBizId(at, "A stored task may not hold a bizId, or anything shaped like one");
+			}
+		}
+		else {
+			valueType = typeOrReport(at, value, currentDocument());
+		}
+		if (type != null) {
+			valueType(at, column, value, valueType, plain || ((valueType == String.class) && (value.indexOf('{') < 0)), type);
+		}
+	}
+
+	/**
+	 * Returns the type of a list {@code find}'s column, reporting a column the document or query does not have.
+	 *
+	 * @param at the column's path; never {@code null}
+	 * @param column the column's binding; never {@code null}
+	 * @param document the listed document, or {@code null} for a query or one that did not resolve
+	 * @param query the listed query, or {@code null} for a document or one that did not resolve
+	 * @return the column's type, or {@code null} when it is not known: an implicit attribute, a column without a
+	 * 			binding, or a document or query that did not resolve
+	 */
+	private @Nullable AttributeType columnType(@Nonnull String at,
+												@Nonnull String column,
+												@Nullable Document document,
+												@Nullable MetaDataQueryDefinition query) {
 		if (document != null) {
-			resolveOrReport(path + "@column", document, column);
+			TaskBindings.Target target = resolveOrReport(at, document, column);
+			return (target == null) ? null : target.type();
 		}
-		else if ((query != null) && (! hasColumn(query, column))) {
-			problem(path + "@column", TaskProblem.FIND, "Query " + query.getName() + " has no column " + column);
+		if (query == null) {
+			return null;
+		}
+		if (! hasColumn(query, column)) {
+			problem(at, TaskProblem.FIND, "Query " + query.getName() + " has no column " + column);
+			return null;
+		}
+		try {
+			Document queried = query.getDocumentModule(customer).getDocument(customer, query.getDocumentName());
+			return TaskBindings.resolve(customer, queried, column, false).type();
+		}
+		catch (@SuppressWarnings("unused") MetaDataException e) {
+			// a column by name, without a binding, is not an attribute: its type is not known
+			return null;
 		}
 	}
 

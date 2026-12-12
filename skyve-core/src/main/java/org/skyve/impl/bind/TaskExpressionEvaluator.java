@@ -2,6 +2,7 @@ package org.skyve.impl.bind;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -122,6 +123,52 @@ public final class TaskExpressionEvaluator {
 	private record Part(@Nonnull String text, boolean braced) {}
 
 	/**
+	 * A run's gate types of its list and map values, by identity, so that a list variable is typed once when it is
+	 * first evaluated against, not again on each evaluation (a {@code forEach} over its rows would otherwise type every
+	 * row on every iteration). A value is typed as it is when first seen: a run assigns a new value rather than change
+	 * one it holds. At most {@value #MAX_ENTRIES} values are kept; beyond that the types start again.
+	 *
+	 * <p>Threading: not thread-safe; one per run, on the run's thread.
+	 */
+	public static final class ValueTypes {
+		/** The most values whose types are kept. */
+		static final int MAX_ENTRIES = 64;
+
+		/** The types of list and map values, by identity. */
+		private final Map<Object, GateType> types = new IdentityHashMap<>();
+
+		/**
+		 * Returns a value's gate type: a list's or a map's as typed when first seen, anything else's as it is now.
+		 *
+		 * @param value the value, or {@code null}
+		 * @return the type; never {@code null}
+		 */
+		@Nonnull GateType typeOf(@Nullable Object value) {
+			if (! ((value instanceof List<?>) || (value instanceof Map<?, ?>))) {
+				return valueType(value);
+			}
+			GateType result = types.get(value);
+			if (result == null) {
+				if (types.size() >= MAX_ENTRIES) {
+					types.clear();
+				}
+				result = valueType(value);
+				types.put(value, result);
+			}
+			return result;
+		}
+
+		/**
+		 * Returns how many values' types are kept.
+		 *
+		 * @return the count
+		 */
+		int size() {
+			return types.size();
+		}
+	}
+
+	/**
 	 * Prevents construction: the evaluator is static.
 	 */
 	private TaskExpressionEvaluator() {
@@ -146,7 +193,24 @@ public final class TaskExpressionEvaluator {
 	public static @Nullable Object evaluate(@Nonnull String expression,
 												@Nonnull Map<String, Object> variables,
 												@Nonnull Map<String, Object> bean) {
-		return evaluate(ELExpressionEvaluator.GATE, expression, variables, bean);
+		return evaluate(ELExpressionEvaluator.GATE, expression, variables, bean, new ValueTypes());
+	}
+
+	/**
+	 * Evaluates a task expression at run time (see {@link #evaluate(String, Map, Map)}), typing each list or map
+	 * variable once for a run: a value the run's types have typed before is not typed again.
+	 *
+	 * @param expression the expression; never {@code null}
+	 * @param variables the task's inputs and variables by name; never {@code null}
+	 * @param bean the current view's visible fields by binding; never {@code null}
+	 * @param types the run's types of its values, kept between its evaluations; never {@code null}
+	 * @return the value, which may be {@code null}
+	 */
+	public static @Nullable Object evaluate(@Nonnull String expression,
+												@Nonnull Map<String, Object> variables,
+												@Nonnull Map<String, Object> bean,
+												@Nonnull ValueTypes types) {
+		return evaluate(ELExpressionEvaluator.GATE, expression, variables, bean, types);
 	}
 
 	/**
@@ -162,6 +226,25 @@ public final class TaskExpressionEvaluator {
 										@Nonnull String expression,
 										@Nonnull Map<String, Object> variables,
 										@Nonnull Map<String, Object> bean) {
+		return evaluate(gate, expression, variables, bean, new ValueTypes());
+	}
+
+	/**
+	 * Evaluates a task expression at run time through a gate, typing each list or map variable once for a run (see
+	 * {@link #evaluate(String, Map, Map, ValueTypes)}).
+	 *
+	 * @param gate the gate to check each {@code el} part with first
+	 * @param expression the expression; never {@code null}
+	 * @param variables the task's inputs and variables by name; never {@code null}
+	 * @param bean the current view's visible fields by binding; never {@code null}
+	 * @param valueTypes the run's types of its values; never {@code null}
+	 * @return the value, which may be {@code null}
+	 */
+	static @Nullable Object evaluate(@Nonnull ExpressionGate gate,
+										@Nonnull String expression,
+										@Nonnull Map<String, Object> variables,
+										@Nonnull Map<String, Object> bean,
+										@Nonnull ValueTypes valueTypes) {
 		try {
 			List<Part> parts = parts(expression);
 			Map<String, Object> names = new HashMap<>();
@@ -170,7 +253,7 @@ public final class TaskExpressionEvaluator {
 				String name = name(variable.getKey());
 				Object value = variable.getValue();
 				names.put(name, value);
-				types.put(name, valueType(value));
+				types.put(name, valueTypes.typeOf(value));
 			}
 			names.put(ELExpressionEvaluator.BEAN_VARIABLE, bean);
 			types.put(ELExpressionEvaluator.BEAN_VARIABLE, valueType(bean));
@@ -195,7 +278,7 @@ public final class TaskExpressionEvaluator {
 			return result.toString();
 		}
 		catch (RuntimeException e) {
-			throw failure(expression, e);
+			throw failure(expression, e, false);
 		}
 		catch (@SuppressWarnings("unused") StackOverflowError e) {
 			throw tooDeep(expression);
@@ -295,7 +378,7 @@ public final class TaskExpressionEvaluator {
 			return ((parts.size() == 1) && parts.get(0).braced()) ? result : String.class;
 		}
 		catch (RuntimeException e) {
-			throw failure(expression, e);
+			throw failure(expression, e, true);
 		}
 		catch (@SuppressWarnings("unused") StackOverflowError e) {
 			throw tooDeep(expression);
@@ -791,16 +874,17 @@ public final class TaskExpressionEvaluator {
 	/**
 	 * Returns the exception for an expression that failed: the exception itself if it is a {@link DomainException}
 	 * (a refusal among them, which EL passes on from the resolver unwrapped), and otherwise a {@link DomainException}
-	 * naming the expression and the cause.
+	 * naming the expression, what failed and the cause.
 	 *
 	 * @param expression the expression
 	 * @param e what it threw
+	 * @param typing {@code true} when the expression was being typed, {@code false} when it was being evaluated
 	 * @return the exception to throw
 	 */
-	private static @Nonnull DomainException failure(@Nonnull String expression, @Nonnull RuntimeException e) {
+	private static @Nonnull DomainException failure(@Nonnull String expression, @Nonnull RuntimeException e, boolean typing) {
 		if (e instanceof DomainException domain) {
 			return domain;
 		}
-		return new DomainException(EXPRESSION + expression + " cannot be evaluated: " + ELExpressionEvaluator.describe(e), e, false);
+		return new DomainException(EXPRESSION + expression + (typing ? " cannot be typed: " : " cannot be evaluated: ") + ELExpressionEvaluator.describe(e), e, false);
 	}
 }

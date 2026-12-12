@@ -425,8 +425,9 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 	 */
 	static @Nonnull GateResult check(@Nonnull ExpressionGate gate, @Nonnull String expression, @Nonnull GateContext context, boolean task) {
 		if (ExpressionSelfTest.failure() != null) {
-			String what = "an EL implementation that failed Skyve's expression self-test at startup (see the server log)";
-			throw task ? RefusedExpressionException.inTask(expression, what) : new RefusedExpressionException(expression, what);
+			throw RefusedExpressionException.because(expression,
+															"the server's EL implementation failed Skyve's expression self-test at startup (see the server log)",
+															task);
 		}
 		GateResult result = gate.check(expression, context);
 		if (! result.accepted()) {
@@ -785,7 +786,8 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 	/**
 	 * Commences a new expression, if the expression has not just been closed with <code>]</code> or <code>)</code>:
 	 * the word being typed at the end of the input is completed with the variables, the fixed functions and the gate's
-	 * functions it starts.
+	 * functions it starts. A word after a dot is a member of what is before the dot, which could not be typed, so
+	 * nothing can follow it and nothing is offered.
 	 *
 	 * @param gate the gate whose functions are offered
 	 * @param input the fragment
@@ -797,6 +799,9 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 		if (lastChar != ']' && lastChar != ')') {
 			while ((i > 0) && Character.isLetterOrDigit(input.charAt(i - 1))) {
 				i--;
+			}
+			if ((i > 0) && (input.charAt(i - 1) == '.')) {
+				return;
 			}
 			String match = input.substring(i);
 			String prefix = input.substring(0, i);
@@ -1358,25 +1363,55 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 	}
 
 	/**
-	 * Describes a failure for a message: a {@link NullPointerException} anywhere in its causes, which EL throws when
-	 * it meets a {@code null} it does not take (such as a side of {@code +=}), as a value that is {@code null}, whatever
-	 * Java's own message names inside EL; otherwise the first message in its causes, or the kind of the last.
+	 * Describes a failure for a message: a {@link NullPointerException} met by EL or by a value's own method (such as a
+	 * decimal's {@code add}, a date's {@code isAfter} or text's {@code contains} given a {@code null}) as a value that is
+	 * {@code null}, whatever Java's own message names inside them ({@link #isNullValue(Throwable)}); otherwise the first
+	 * message in its causes, or the kind of the last, so that a {@code NullPointerException} from a project's method is
+	 * described as itself.
 	 *
 	 * @param e the failure
 	 * @return the description
 	 */
 	static @Nonnull String describe(@Nonnull Throwable e) {
+		String message = null;
+		Throwable last = e;
 		for (Throwable cause = e; cause != null; cause = cause.getCause()) {
-			if (cause instanceof NullPointerException) {
+			if ((cause instanceof NullPointerException) && isNullValue(cause)) {
 				return "a value it uses is null";
 			}
+			if (message == null) {
+				message = cause.getMessage();
+			}
+			last = cause;
 		}
-		Throwable cause = e;
-		while ((cause.getCause() != null) && (cause.getMessage() == null)) {
-			cause = cause.getCause();
+		if (message != null) {
+			return message;
 		}
-		String message = cause.getMessage();
-		return (message == null) ? "a " + cause.getClass().getSimpleName() : message;
+		String kind = last.getClass().getSimpleName();
+		return ("AEIOU".indexOf(kind.charAt(0)) >= 0) ? "an " + kind : "a " + kind;
+	}
+
+	/**
+	 * Determines whether a {@link NullPointerException} is a {@code null} value that an expression used: the first frame
+	 * of its stack outside the JDK ({@code java.}, {@code javax.}, {@code jdk.}, {@code sun.}) is in EL
+	 * ({@code jakarta.el.}, {@code org.glassfish.expressly.}), in Skyve's value types ({@code org.skyve.domain.types.})
+	 * or in JTS ({@code org.locationtech.jts.}), whose methods an expression calls on its values. A first frame in any
+	 * other class, such as a project's method, or none, is not.
+	 *
+	 * @param failure the failure
+	 * @return {@code true} if it is
+	 */
+	private static boolean isNullValue(@Nonnull Throwable failure) {
+		for (StackTraceElement frame : failure.getStackTrace()) {
+			String type = frame.getClassName();
+			if (! (type.startsWith("java.") || type.startsWith("javax.") || type.startsWith("jdk.") || type.startsWith("sun."))) {
+				return type.startsWith("jakarta.el.") ||
+						type.startsWith("org.glassfish.expressly.") ||
+						type.startsWith("org.skyve.domain.types.") ||
+						type.startsWith("org.locationtech.jts.");
+			}
+		}
+		return false;
 	}
 
 	/**

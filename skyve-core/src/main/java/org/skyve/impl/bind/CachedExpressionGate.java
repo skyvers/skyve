@@ -24,10 +24,10 @@ import jakarta.annotation.Nullable;
  * <p>A result is kept by the expression's text and its context: the mode, the customer's name, the document by
  * identity, the names with their types, and the target; and by the version of the methods the application allows
  * ({@link AllowedMethods#version()}), so that a method allowed later is seen. The most recently used
- * {@value #MAX_ENTRIES} results are kept, and the least recently used is dropped when another is added. A metadata change cannot give a stale result: outside
- * dev mode metadata does not change once loaded, and a document that is loaded again is a new object, so a new key;
- * the results of the old one are dropped as they become the least recently used. In dev mode, where metadata reloads,
- * nothing is kept.
+ * {@value #MAX_ENTRIES} results are kept, and the least recently used is dropped when another is added. A metadata
+ * change cannot give a stale result: outside dev mode metadata does not change once loaded, and a document that is
+ * loaded again is a new object, so a new key; the results of the old one are dropped as they become the least recently
+ * used. In dev mode, where metadata reloads, nothing is kept.
  *
  * <p>Threading: thread-safe; lookups and additions synchronise on the results. Two threads that miss together both
  * check the expression, and the second result replaces the first, which is equal.

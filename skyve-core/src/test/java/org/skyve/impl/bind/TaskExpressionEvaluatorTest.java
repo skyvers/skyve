@@ -252,7 +252,7 @@ class TaskExpressionEvaluatorTest {
 
 	/**
 	 * Each allowed form evaluates to its value and types as the class of the gate's type, from metadata: a decimal is a
-	 * Skyve decimal of its type's scale (D33), computed by its methods; a method the gate allows on a value runs in the
+	 * Skyve decimal of its type's scale, computed by its methods; a method the gate allows on a value runs in the
 	 * task mode as it does in the data mode.
 	 */
 	@Test
@@ -357,6 +357,61 @@ class TaskExpressionEvaluatorTest {
 	}
 
 	/**
+	 * A run types a list or map variable once, by identity, and anything else each time; it keeps at most
+	 * {@value TaskExpressionEvaluator.ValueTypes#MAX_ENTRIES} values, and starts again beyond that.
+	 */
+	@Test
+	void aRunTypesEachListOrMapValueOnce() {
+		TaskExpressionEvaluator.ValueTypes types = new TaskExpressionEvaluator.ValueTypes();
+		Map<String, Object> variables = Map.of(ITEMS, List.of(Map.of(NAME, FRED)), "count", Long.valueOf(2));
+		Map<String, Object> bean = bean();
+		Object first = TaskExpressionEvaluator.evaluate("{el:items[0].name}", variables, bean, types);
+		Object again = TaskExpressionEvaluator.evaluate("{el:items[0].name}", variables, bean, types);
+		int kept = types.size();
+		for (int i = 1; i < TaskExpressionEvaluator.ValueTypes.MAX_ENTRIES; i++) {
+			types.typeOf(new ArrayList<>());
+		}
+		int full = types.size();
+		types.typeOf(new ArrayList<>());
+		assertAll(() -> assertEquals(FRED, first),
+					() -> assertEquals(FRED, again),
+					() -> assertEquals(1, kept, "the list typed once; the number not kept"),
+					() -> assertEquals(TaskExpressionEvaluator.ValueTypes.MAX_ENTRIES, full),
+					() -> assertEquals(1, types.size(), "started again beyond the most kept"));
+	}
+
+	/**
+	 * A failure that is not a refusal says what failed: typing for validation, or evaluation at run time.
+	 */
+	@Test
+	void aFailureSaysWhetherTypingOrEvaluationFailed() {
+		ExpressionGate gate = ExpressionGate.get();
+		ExpressionGate broken = new ExpressionGate() {
+			@Override
+			public GateResult check(String text, GateContext context) {
+				throw new IllegalStateException("the gate broke");
+			}
+
+			@Override
+			public List<String> members(GateType receiver, GateContext context) {
+				return gate.members(receiver, context);
+			}
+
+			@Override
+			public java.util.Set<String> functions() {
+				return gate.functions();
+			}
+		};
+		Map<String, Class<?>> types = types();
+		Map<String, Object> variables = variables();
+		Map<String, Object> bean = bean();
+		assertAll(() -> assertEquals("Expression {el:1} cannot be typed: the gate broke",
+										assertThrows(DomainException.class, () -> TaskExpressionEvaluator.typeOf(broken, "{el:1}", types, customer, document)).getMessage()),
+					() -> assertEquals("Expression {el:1} cannot be evaluated: the gate broke",
+										assertThrows(DomainException.class, () -> TaskExpressionEvaluator.evaluate(broken, "{el:1}", variables, bean)).getMessage()));
+	}
+
+	/**
 	 * With no record open, {@code bean} is not a name the gate knows, so a part that reads it is refused when typed.
 	 */
 	@Test
@@ -404,7 +459,7 @@ class TaskExpressionEvaluatorTest {
 	}
 
 	/**
-	 * Checklist 3 in the task mode: a Skyve decimal given as a variable stays one (D33), so the gate refuses EL's
+	 * Checklist 3 in the task mode: a Skyve decimal given as a variable stays one, so the gate refuses EL's
 	 * operators on it, which would coerce it to a whole number, and names the method that replaces each; the method
 	 * gives the right answer. Replaces 3a's decimalVariablesAreBigDecimals, where a decimal was a BigDecimal so that EL's
 	 * operators kept its scale.
@@ -605,7 +660,7 @@ class TaskExpressionEvaluatorTest {
 
 	/**
 	 * A decimal is made from a Skyve decimal of another scale and from text, each to its own type's scale. Replaces 3a's
-	 * aDecimalTakesEveryExactNumberType, whose BigInteger and BigDecimal values a task no longer gives (D33).
+	 * aDecimalTakesEveryExactNumberType, whose BigInteger and BigDecimal values a task no longer gives.
 	 */
 	@Test
 	void aDecimalTakesOtherDecimalsAndText() {
@@ -639,7 +694,7 @@ class TaskExpressionEvaluatorTest {
 
 	/**
 	 * An argument of an {@code int} parameter, or an index, whose value is beyond the {@code int} range is refused at
-	 * run time, before EL coerces it to a wrong one (G2's D34): {@code substring(4294967296 + 2)} would run as
+	 * run time, before EL coerces it to a wrong one: {@code substring(4294967296 + 2)} would run as
 	 * {@code substring(2)}.
 	 */
 	@Test
@@ -707,7 +762,7 @@ class TaskExpressionEvaluatorTest {
 
 	/**
 	 * A run-time failure of a gated expression is a {@link DomainException} naming the expression, never a raw
-	 * exception: {@code +=} with a {@code null} side throws a NullPointerException in Expressly (G2's review).
+	 * exception: {@code +=} with a {@code null} side throws a NullPointerException in Expressly.
 	 */
 	@Test
 	void aFailureNamesTheExpression() {
@@ -903,7 +958,7 @@ class TaskExpressionEvaluatorTest {
 	}
 
 	/**
-	 * The task's inputs and variables, as the runner gives them: a decimal as its declared Skyve type (D33).
+	 * The task's inputs and variables, as the runner gives them: a decimal as its declared Skyve type.
 	 */
 	private static Map<String, Object> variables() {
 		Map<String, Object> result = new HashMap<>();

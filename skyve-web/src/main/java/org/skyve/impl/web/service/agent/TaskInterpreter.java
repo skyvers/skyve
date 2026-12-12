@@ -16,6 +16,7 @@ import java.util.function.Consumer;
 
 import org.skyve.agent.TaskEntry;
 import org.skyve.domain.Bean;
+import org.skyve.impl.bind.TaskExpressionEvaluator;
 import org.skyve.impl.metadata.behaviour.StatementHost;
 import org.skyve.impl.metadata.repository.task.TaskConfirm;
 import org.skyve.impl.metadata.repository.task.TaskMetaData;
@@ -44,6 +45,7 @@ import org.skyve.impl.metadata.task.TaskStatementVisitor;
 import org.skyve.impl.metadata.task.TaskStatements;
 import org.skyve.impl.metadata.task.TaskWhere;
 import org.skyve.impl.metadata.task.TaskWhereOperator;
+import org.skyve.impl.metadata.task.TaskWhereValue;
 import org.skyve.impl.metadata.task.TaskZoomInStatement;
 import org.skyve.impl.metadata.task.TaskZoomOutStatement;
 import org.skyve.impl.web.service.agent.TaskFailures.CallRefusedException;
@@ -238,7 +240,7 @@ final class TaskInterpreter implements TaskStatementVisitor {
 				view = observation();
 			}
 			try {
-				return TaskExpressions.evaluate(expression, scope(), view);
+				return TaskExpressions.evaluate(expression, scope(), view, valueTypes);
 			}
 			catch (RuntimeException e) {
 				throw new ExpressionFailedException("The expression " + expression + " failed: " + e.getMessage(), null, null);
@@ -318,6 +320,8 @@ final class TaskInterpreter implements TaskStatementVisitor {
 	private final Deque<String> conversations = new ArrayDeque<>();
 	/** The problems of each task called so far, by key: a callee is checked once a run, as it cannot change in one. */
 	private final Map<String, List<TaskProblem>> calleeProblems = new HashMap<>();
+	/** The run's types of its list and map values, so that an expression types each once. */
+	private final TaskExpressionEvaluator.ValueTypes valueTypes = new TaskExpressionEvaluator.ValueTypes();
 	/** The host the running statement runs against, which knows its task level. */
 	private @Nullable Host host;
 	/** The path of the step running. */
@@ -873,6 +877,19 @@ final class TaskInterpreter implements TaskStatementVisitor {
 	 * @return the attribute, or {@code null} for one the metadata does not name (which the engine refuses)
 	 */
 	private @Nullable Attribute target(@Nonnull Map<String, Object> observation, @Nonnull String binding) {
+		TargetMetaData metaData = metaData(observation, binding);
+		return (metaData == null) ? null : metaData.getAttribute();
+	}
+
+	/**
+	 * Returns what a binding of the current view names.
+	 *
+	 * @param observation the current view's observation; never {@code null}
+	 * @param binding the binding from the view's document; never {@code null}
+	 * @return the binding's metadata, whose attribute is {@code null} for an implicit attribute; or {@code null} when
+	 * 			the observation names no document the customer has, or the binding is not one of it
+	 */
+	private @Nullable TargetMetaData metaData(@Nonnull Map<String, Object> observation, @Nonnull String binding) {
 		Object moduleName = observation.get(AgentToolNames.MODULE_KEY);
 		Object documentName = observation.get(AgentToolNames.DOCUMENT_KEY);
 		if ((! (moduleName instanceof String module)) || (! (documentName instanceof String document))) {
@@ -883,8 +900,7 @@ final class TaskInterpreter implements TaskStatementVisitor {
 			return null;
 		}
 		try {
-			TargetMetaData metaData = Binder.getMetaDataForBinding(customer, customer.getModule(target.getOwningModuleName()), target, binding);
-			return metaData.getAttribute();
+			return Binder.getMetaDataForBinding(customer, customer.getModule(target.getOwningModuleName()), target, binding);
 		}
 		catch (@SuppressWarnings("unused") MetaDataException e) {
 			// not a binding of the document: the engine refuses it
@@ -892,12 +908,27 @@ final class TaskInterpreter implements TaskStatementVisitor {
 		}
 	}
 
+	/**
+	 * Reads a binding of the current view into a variable, of its attribute's type: a date, time, date-time, timestamp
+	 * or geometry on the wire is decoded to its Skyve type, as the validator types the variable; an implicit attribute's
+	 * value is text, as it is.
+	 *
+	 * @throws IllegalStateException if the binding the engine answered cannot be resolved on the view's document, so
+	 * 			its value cannot be typed
+	 */
 	@Override
 	public void visit(@Nonnull TaskGetStatement step) {
+		String binding = step.getBinding();
 		Map<String, Object> arguments = onCurrent();
-		arguments.put(AgentToolNames.BINDING_KEY, step.getBinding());
+		arguments.put(AgentToolNames.BINDING_KEY, binding);
 		Map<String, Object> result = converse(AgentToolNames.GET, arguments);
-		host().assign(step.getVariable(), result.get(AgentToolNames.VALUE_KEY));
+		Object value = result.get(AgentToolNames.VALUE_KEY);
+		TargetMetaData metaData = metaData(result, binding);
+		if (metaData == null) {
+			throw new IllegalStateException("The engine answered get " + binding + ", which does not resolve on the view's document, so its value cannot be typed");
+		}
+		Attribute attribute = metaData.getAttribute();
+		host().assign(step.getVariable(), (attribute == null) ? value : TaskValues.decode(attribute.getAttributeType(), value));
 	}
 
 	@Override
@@ -937,7 +968,9 @@ final class TaskInterpreter implements TaskStatementVisitor {
 	}
 
 	/**
-	 * Returns a filter term of the {@value AgentToolNames#QUERY} tool for a {@code where}.
+	 * Returns a filter term of the {@value AgentToolNames#QUERY} tool for a {@code where}. Each value, the
+	 * {@code expression} attribute or a {@code <value>}, is evaluated (bounded, in the task mode) or taken as its plain
+	 * text, and put on the wire; {@code in} sends them as a list, and the other operators send their one value.
 	 *
 	 * @param where the term; never {@code null}
 	 * @return the term: its binding, operator and wire value (none for {@code null} and {@code notNull}); never
@@ -947,20 +980,29 @@ final class TaskInterpreter implements TaskStatementVisitor {
 		Map<String, Object> result = new LinkedHashMap<>(4);
 		result.put(AgentToolNames.BINDING_KEY, where.getColumn());
 		TaskWhereOperator op = where.getOp();
-		result.put(AgentToolNames.OP_KEY, op.code());
+		String code = op.code();
+		result.put(AgentToolNames.OP_KEY, code);
+		if ((op == TaskWhereOperator.NULL) || (op == TaskWhereOperator.NOT_NULL)) {
+			return result;
+		}
+		List<Object> wire = new ArrayList<>();
 		String expression = where.getExpression();
-		if ((op != TaskWhereOperator.NULL) && (op != TaskWhereOperator.NOT_NULL) && (expression != null)) {
-			Object value = evaluate(expression);
-			if (value instanceof List<?> values) {
-				List<Object> wire = new ArrayList<>(values.size());
-				for (Object item : values) {
-					wire.add(DefaultTaskRunner.wire(item));
-				}
-				result.put(AgentToolNames.VALUE_KEY, wire);
-			}
-			else {
-				result.put(AgentToolNames.VALUE_KEY, DefaultTaskRunner.wire(value));
-			}
+		if (expression != null) {
+			wire.add(DefaultTaskRunner.wire(evaluate(expression)));
+		}
+		for (TaskWhereValue value : where.getValues()) {
+			String valueExpression = value.getExpression();
+			wire.add((valueExpression == null) ? value.getText() : DefaultTaskRunner.wire(evaluate(valueExpression)));
+		}
+		if (op == TaskWhereOperator.IN) {
+			result.put(AgentToolNames.VALUE_KEY, wire);
+		}
+		else if (wire.size() == 1) {
+			result.put(AgentToolNames.VALUE_KEY, wire.get(0));
+		}
+		else {
+			// the validator refuses this, so a task that reaches here was not validated
+			throw new IllegalStateException(code + " takes one value, not " + wire.size());
 		}
 		return result;
 	}
