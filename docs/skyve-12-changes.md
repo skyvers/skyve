@@ -1669,10 +1669,10 @@ document, as the evaluator reads such a bean, and is checked untyped.
 - It covers a communication's sender, recipients, CC, subject, body and calendar title and description (typed against
   the document the communication names), the password reset email's subject and body (typed against `admin.User`), each
   `<@format expression="...">` of a stored report template (untyped, as a template's beans are known only when it runs,
-  and read as FreeMarker's parser reads the template, so not in a comment or `#noparse`) and the template's Java member
-  accesses (see below), an export column's expression (typed against its import's document), and a tag's condition
-  (typed as a condition against the tag action's document). A text with an opening brace and no closing one, and a row
-  that names a document the customer does not have, are listed too.
+  and read as FreeMarker's parser reads the template, so not in a comment or `#noparse`, but in the literal text a
+  `?interpret` runs) and the template's Java member accesses (see below), an export column's expression (typed against
+  its import's document), and a tag's condition (typed as a condition against the tag action's document). A text with
+  an opening brace and no closing one, and a row that names a document the customer does not have, are listed too.
 - It reads every row of the customer, whoever runs it.
 - It runs once at startup after an upgrade: each run's display name ends with `(Skyve <version>)`, and at startup
   every customer with no complete run of the running version in its job history is scanned, as a super user named
@@ -1717,14 +1717,19 @@ AllowedMethods.allow() in Customisations.registerAllowedMethods().
 ```
 
 **Checking stored templates.** The expression scan job lists every stored report template that does not parse, or
-calls a method that cannot be allowed (`x.name(...)` that is not a getter or an allowed name, or a method called
-through `x[key](...)`), or uses `?new` or `?api`, with the template, line and column. Calling a function of a library
-the template imports (`<#import "lib.ftlh" as f>${f.money(1)}`) is fine and not reported. It does not render the templates,
-so it cannot tell the type of a value: a getter-named call on an object that is not a bean, a property read on such an
-object, a method taken as a value without a call, a method called through parentheses (`(row.summary)()`), a
-getter-named method called with arguments, and text run with `?interpret` or `?eval` are found only when the report
-runs, with the message above. Run the job after upgrading, then run each stored report once. Allow a method a template
-needs as [Allowing an application's methods](#allowing-an-applications-methods) says.
+calls a method that cannot be allowed (`x.name(...)` or `(x.name)(...)` that is not a getter or an allowed name, or a
+method called through `x[key](...)`), or reads a row's key holding `.`, `[` or `(` written as plain text
+(`row['a.b']`, `row.get('a.b')`, `(row.get)('a.b')`, or `g('a.b')` after `<#assign g = row.get>`), or uses `?new` or
+`?api`, with the template, line and column. It checks the text `?interpret` runs in the same way, and lists its
+`<@format>` expressions, when that text is a string literal without interpolations; a problem there names the template
+and says where the `?interpret` is (`<name> (the text ?interpret runs at line L, column C) at line ...`), and a text
+that does not parse is listed too. Calling a function of a library the template imports
+(`<#import "lib.ftlh" as f>${f.money(1)}`, or `${f.get('a.b')}`) is fine and not reported. It does not render the
+templates, so it cannot tell the type of a value: a getter-named call on an object that is not a bean, a property read
+on such an object, a method taken as a value without a call, a getter-named method called with arguments, a key made
+by an expression (`row.get("${a.b}")`), and text made when the report runs for `?interpret`, or run with `?eval`, are
+found only when the report runs, with the message above. Run the job after upgrading, then run each stored report
+once. Allow a method a template needs as [Allowing an application's methods](#allowing-an-applications-methods) says.
 
 #### Allowing an application's methods
 

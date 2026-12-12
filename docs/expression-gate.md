@@ -127,7 +127,9 @@ with the rows scanned of each document and the number refused. Nothing is change
   `<@format>` expressions are checked untyped, as a template's beans are known only when it runs, and each stored
   template's Java member accesses are checked without rendering it (`FreemarkerReportUtil.refusedMembers`). Both are
   read from the tree FreeMarker's parser builds (`FreemarkerReportUtil.formatExpressions`), so a directive in a comment
-  or in `#noparse`, or in square brackets, which the stored configuration reads as text, is not checked.
+  or in `#noparse`, or in square brackets, which the stored configuration reads as text, is not checked. The text a
+  `?interpret` runs is checked the same way when it is a string literal without interpolations; other `?interpret`
+  text, `?eval` and a key made by an expression (`row.get("${a.b}")`) are checked when the report runs.
 
 ## The guide for agents
 
