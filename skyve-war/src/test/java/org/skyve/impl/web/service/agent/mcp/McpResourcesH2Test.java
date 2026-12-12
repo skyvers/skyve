@@ -3,6 +3,7 @@ package org.skyve.impl.web.service.agent.mcp;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.skyve.impl.web.service.agent.mcp.McpClient.AGENT_USER;
@@ -106,6 +107,30 @@ class McpResourcesH2Test extends AbstractH2TestTruncate {
 					() -> assertTrue(expected.contains("## Refused forms"), expected),
 					() -> assertEquals(list(modern, "contents"), list(legacy, "contents"), "a legacy request needs no Mcp-Name"),
 					() -> assertEquals(list(modern, "contents"), list(base64, "contents"), "an Mcp-Name in base64"));
+	}
+
+	/**
+	 * A {@code resources/read} result carries MCP's caching hints, a number of milliseconds and a scope, as the
+	 * protocol's result schema requires them of a modern result, and as {@code resources/list} gives them to every
+	 * client, legacy included.
+	 *
+	 * @throws Exception if the request fails
+	 */
+	@Test
+	void aReadOfTheGuideCarriesTheCachingHints() throws Exception {
+		client.token(issue(user("aliceAgent", AGENT_USER, BASIC_USER)));
+
+		Map<String, Object> modern = result(client.post(read(ExpressionGuide.URI, ExpressionGuide.URI)));
+		Map<String, Object> legacy = result(client.post(client.legacy(RESOURCES_READ, Map.of(URI, ExpressionGuide.URI))));
+		Map<String, Object> legacyList = result(client.post(client.legacy(RESOURCES_LIST, Map.of())));
+
+		assertAll(() -> assertEquals(Long.valueOf(McpServlet.CACHE_MILLIS), modern.get("ttlMs"), "a number of milliseconds"),
+					() -> assertEquals("private", modern.get("cacheScope"), "the guide follows the token's customer"),
+					() -> assertEquals("complete", modern.get("resultType")),
+					() -> assertEquals(Long.valueOf(McpServlet.CACHE_MILLIS), legacyList.get("ttlMs"), "resources/list gives a legacy client the hints"),
+					() -> assertEquals(legacyList.get("ttlMs"), legacy.get("ttlMs"), "as resources/list answers a legacy client"),
+					() -> assertEquals(legacyList.get("cacheScope"), legacy.get("cacheScope"), "as resources/list answers a legacy client"),
+					() -> assertFalse(legacy.containsKey("resultType"), "a legacy result is not marked complete"));
 	}
 
 	@Test
