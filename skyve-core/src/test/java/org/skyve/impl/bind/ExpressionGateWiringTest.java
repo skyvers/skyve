@@ -67,6 +67,9 @@ class ExpressionGateWiringTest {
 																"a Decimal method", "bean.total.multiply(2)",
 																"At column 6: * with a decimal2 side gives a wrong answer in EL. Write bean.total.multiply(2).");
 
+	/** The problem as a refusal shows it: its rule, then its message. */
+	private static final String SHOWN = "[decimalOperator] " + PROBLEM.message();
+
 	/**
 	 * A gate that records the contexts it is asked to check, answers with a given result, and lists given members and
 	 * functions.
@@ -150,13 +153,13 @@ class ExpressionGateWiringTest {
 	}
 
 	@Test
-	void aRefusalNamesTheExpressionAndGivesEveryProblemsMessage() {
+	void aRefusalNamesTheExpressionAndGivesEveryProblemsRuleAndMessage() {
 		GateProblem second = new GateProblem(0, 4, 1, 1, "unknownName", "bean", "a name", null, "At column 1: no such name.");
-		assertAll(() -> assertEquals("Expression bean.x * 2 is refused in text from data: " + PROBLEM.message() + ' ' + second.message(),
+		assertAll(() -> assertEquals("Expression bean.x * 2 is refused in text from data: " + SHOWN + " [unknownName] " + second.message(),
 										RefusedExpressionException.byGate("bean.x * 2", List.of(PROBLEM, second), false).getReason()),
-					() -> assertEquals("Expression a < b is refused in a task expression: " + PROBLEM.message(),
+					() -> assertEquals("Expression a < b is refused in a task expression: " + SHOWN,
 										RefusedExpressionException.byGate("a < b", List.of(PROBLEM), true).getReason()),
-					() -> assertEquals("Expression a &lt; b is refused in a task expression: " + PROBLEM.message(),
+					() -> assertEquals("Expression a &lt; b is refused in a task expression: " + SHOWN,
 										RefusedExpressionException.byGate("a < b", List.of(PROBLEM), true).getMessage(), "escaped as markup"));
 	}
 
@@ -179,7 +182,7 @@ class ExpressionGateWiringTest {
 		// side effect is proven absent by the stash staying empty and by the gate's message, not the resolver's
 		RefusedExpressionException e = assertThrows(RefusedExpressionException.class,
 														() -> ELExpressionEvaluator.evaluateData(refusing, "stash.put('k', 'v')", bean));
-		assertAll(() -> assertEquals("Expression stash.put('k', 'v') is refused in text from data: " + PROBLEM.message(), e.getReason()),
+		assertAll(() -> assertEquals("Expression stash.put('k', 'v') is refused in text from data: " + SHOWN, e.getReason()),
 					() -> assertTrue(stash.isEmpty(), "nothing evaluated"));
 	}
 
@@ -204,9 +207,9 @@ class ExpressionGateWiringTest {
 		RecordingGate refusing = new RecordingGate(GateResult.refuse(List.of(PROBLEM)));
 		ELExpressionEvaluator el = new ELExpressionEvaluator(true);
 		ELExpressionEvaluator rtel = new ELExpressionEvaluator(false);
-		assertAll(() -> assertEquals("Expression bean.x is refused in text from data: " + PROBLEM.message(),
+		assertAll(() -> assertEquals("Expression bean.x is refused in text from data: " + SHOWN,
 										el.validateData(refusing, "bean.x", Boolean.class, customer, document)),
-					() -> assertEquals("Expression bean.x is refused in text from data: " + PROBLEM.message(),
+					() -> assertEquals("Expression bean.x is refused in text from data: " + SHOWN,
 										rtel.validateData(refusing, "bean.x", null, customer, document)));
 		RecordingGate accepting = new RecordingGate(GateResult.accept(GateType.UNKNOWN));
 		assertAll(() -> assertNull(el.validateData(accepting, "bean.text", String.class, customer, document)),
@@ -265,7 +268,7 @@ class ExpressionGateWiringTest {
 		Map<String, Object> view = new HashMap<>();
 		RefusedExpressionException e = assertThrows(RefusedExpressionException.class,
 														() -> TaskExpressionEvaluator.evaluate(refusing, "Total {el:bean.contact.name}", variables, view));
-		assertEquals("Expression bean.contact.name is refused in a task expression: " + PROBLEM.message(), e.getReason());
+		assertEquals("Expression bean.contact.name is refused in a task expression: " + SHOWN, e.getReason());
 	}
 
 	@Test
@@ -288,7 +291,7 @@ class ExpressionGateWiringTest {
 					() -> assertEquals(expected, accepting.contexts.get(2).names(), "no bean without a record"));
 
 		RecordingGate refusing = new RecordingGate(GateResult.refuse(List.of(PROBLEM)));
-		assertEquals("Expression amount is refused in a task expression: " + PROBLEM.message(),
+		assertEquals("Expression amount is refused in a task expression: " + SHOWN,
 						assertThrows(RefusedExpressionException.class,
 										() -> TaskExpressionEvaluator.typeOf(refusing, "{el:amount}", variables, customer, document)).getReason());
 	}

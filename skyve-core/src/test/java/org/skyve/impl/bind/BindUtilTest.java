@@ -401,7 +401,7 @@ class BindUtilTest {
 				// the refusal, not the generic failure to evaluate against any bean, reaches the caller
 				() -> assertThat(assertThrows(DomainException.class,
 												() -> BindUtil.formatMessageData("Hello {el:bean.getBizKey()}", firstBean, secondBean)).getMessage(),
-									startsWith("Expression bean.getBizKey() is refused in text from data: At line 1, column 6: `getBizKey` is on no type"))));
+									startsWith("Expression bean.getBizKey() is refused in text from data: [unknownMethod] At line 1, column 6: `getBizKey` is on no type"))));
 		}
 
 		@Test
@@ -414,7 +414,7 @@ class BindUtilTest {
 			doReturn(module).when(customer).getModule("admin");
 
 			assertAll(() -> assertThat(BindUtil.validateMessageExpressionsData("Hello {el:bean.getClass()}", customer),
-											is("Expression bean.getClass() is refused in text from data: At line 1, column 6: `getClass` is on no type's list of methods.")),
+											is("Expression bean.getClass() is refused in text from data: [unknownMethod] At line 1, column 6: `getClass` is on no type's list of methods.")),
 						() -> assertNull(BindUtil.validateMessageExpressionsData("Hello {bizKey} {el:bean.bizKey}", customer)),
 						() -> assertEquals(RefusedExpressionException.message("class", "the binding segment class"),
 											BindUtil.validateMessageExpressionsData("Hello {class}", customer, document)),
@@ -2129,7 +2129,7 @@ class BindUtilTest {
 		Condition declared = mock(Condition.class);
 		doReturn("{el:bean.getClass() != null}").when(declared).getExpression();
 		doReturn(declared).when(document).getCondition("declared");
-		String getClass = "Expression bean.getClass() is refused in text from data: At line 1, column 6: `getClass`";
+		String getClass = "Expression bean.getClass() is refused in text from data: [unknownMethod] At line 1, column 6: `getClass`";
 
 		withThreadLocalUser(user, () -> assertAll(
 			() -> assertNull(BindUtil.validateConditionData("true", customer, null, document)),

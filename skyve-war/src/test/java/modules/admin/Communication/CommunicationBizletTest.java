@@ -92,7 +92,7 @@ class CommunicationBizletTest extends AbstractH2Test {
 											Communication.calendarDescriptionExpressionPropertyName);
 		List<Message> messages = e.getMessages();
 		assertEquals(properties, messages.stream().map(m -> m.getBindings().iterator().next()).toList());
-		assertAll(messages.stream().map(m -> (Executable) () -> assertEquals("Expression bean.getClass().getName() is refused in text from data: At line 1, column 6: `getClass` is on no type&#39;s list of methods. At line 1, column 17: `getName` is on no type&#39;s list of methods; did you mean `getTime`?",
+		assertAll(messages.stream().map(m -> (Executable) () -> assertEquals("Expression bean.getClass().getName() is refused in text from data: [unknownMethod] At line 1, column 6: `getClass` is on no type&#39;s list of methods. [unknownMethod] At line 1, column 17: `getName` is on no type&#39;s list of methods; did you mean `getTime`?",
 																	m.getText())));
 	}
 
@@ -108,7 +108,7 @@ class CommunicationBizletTest extends AbstractH2Test {
 		saved.setBody("Dear {el:bean.getClass().getName()}");
 		ValidationException e = assertThrows(ValidationException.class, () -> persistence.save(saved));
 
-		assertEquals("Expression bean.getClass().getName() is refused in text from data: At line 1, column 6: `getClass` is on no type&#39;s list of methods. At line 1, column 17: `getName` is on no type&#39;s list of methods; did you mean `getTime`?",
+		assertEquals("Expression bean.getClass().getName() is refused in text from data: [unknownMethod] At line 1, column 6: `getClass` is on no type&#39;s list of methods. [unknownMethod] At line 1, column 17: `getName` is on no type&#39;s list of methods; did you mean `getTime`?",
 						e.getMessages().get(0).getText());
 	}
 }
