@@ -359,7 +359,8 @@ class EdgeCasesTest {
 	 * exponent (one beyond an int too), and so is one by a decimal literal too small for a double, which EL reads as 0.
 	 * {@code mod} by 0 throws on whole numbers and Skyve decimals, and gives NaN when EL takes a side as a double, as it
 	 * does for a quotient or a sum with a decimal literal, however deep, or a negated double; a {@code null} branch
-	 * throws; where that cannot be told, as with branches that differ, the message says both. A division by anything else, a decimal with an exponent included, is typed as before.
+	 * throws, as a comparison does; where that cannot be told, as with branches that differ or text, the message says
+	 * both. A division by anything else, a decimal with an exponent included, is typed as before.
 	 */
 	@Test
 	void divisionByZero() {
@@ -469,6 +470,10 @@ class EdgeCasesTest {
 								"At line 1, column 1: `-` on double: a geometry's measure is a binary double, allowed only in comparisons: convert it with `newDecimal2(...)`.",
 								GateRules.OPERAND_TYPE, "At line 1, column 8: `mod` by 0 has no answer: EL takes the sides as doubles and gives NaN."),
 					refused("-bean.quantity mod 0", data, GateRules.OPERAND_TYPE, "At line 1, column 16: `mod` by 0 has no answer: it throws when it runs."),
+					refused("(bean.quantity > 1) mod 0", data, GateRules.OPERAND_TYPE,
+							"At line 1, column 21: `mod` by 0 has no answer: it throws when it runs."),
+					refused("(bean.name += '1') mod 0", data, GateRules.OPERAND_TYPE,
+							"At line 1, column 20: `mod` by 0 has no answer: it throws when it runs on whole numbers, and gives NaN when EL takes a side as a double."),
 					refused("stash['x'] mod 0", data, GateRules.OPERAND_TYPE,
 							"At line 1, column 12: `mod` by 0 has no answer: it throws when it runs on whole numbers, and gives NaN when EL takes a side as a double."),
 					refused("1.5e-2147483647", data, GateRules.DECIMAL_LITERAL,
