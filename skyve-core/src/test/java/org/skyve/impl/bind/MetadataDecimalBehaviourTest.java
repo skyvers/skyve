@@ -34,7 +34,7 @@ import jakarta.el.MethodNotFoundException;
  * Pins what metadata EL gives today with real Skyve decimals read through {@link BindingELResolver}: every row of the
  * EL gate plan's operator table and decimal-methods table ("What EL does today", step 0 fact 1). Metadata keeps full EL
  * and its results (decisions 140 and 141 as revised), so these results must not change, apart from the one row that
- * decision 141's {@code Decimal.compareTo} fix changes on purpose ({@link #aComparisonMethodRefusesAWholeNumberToday()}).
+ * decision 141's {@code Decimal.compareTo} fix changes on purpose ({@link #aComparisonMethodTakesAWholeNumberOrADouble()}).
  * The gate's own tests pin the right answers the methods give.
  */
 @SuppressWarnings("static-method")
@@ -159,14 +159,21 @@ class MetadataDecimalBehaviourTest {
 	}
 
 	/**
-	 * {@code Decimal.compareTo} takes only a {@code Decimal} or a {@code BigDecimal} today, so its comparison methods
-	 * refuse a whole number. Decision 141's fix makes {@code h.greaterThan(0)} true: this is the one row of these
-	 * tables that the EL gate run changes on purpose, and the stream that changes {@code Decimal} updates it.
+	 * Decision 141's {@code Decimal.compareTo} fix (and 152's): the comparison methods take a whole number exactly and a
+	 * double as its shortest decimal, where they threw before, so {@code h.greaterThan(0)} is true. This is the one row
+	 * of these tables that the EL gate run changes on purpose. NaN still throws.
 	 */
 	@Test
-	void aComparisonMethodRefusesAWholeNumberToday() {
-		ELException e = assertThrows(ELException.class, () -> eval("bean.h.greaterThan(0)"));
-		assertInstanceOf(IllegalArgumentException.class, rootCause(e), "Decimal.compareTo refuses a Long");
+	void aComparisonMethodTakesAWholeNumberOrADouble() {
+		assertAll(() -> assertEquals(Boolean.TRUE, eval("bean.h.greaterThan(0)"), "h.greaterThan(0)"),
+					() -> assertEquals(Boolean.TRUE, eval("bean.h.lessThan(1)"), "h.lessThan(1)"),
+					() -> assertEquals(Boolean.FALSE, eval("bean.h2.lessThanOrEqual(bean.count / 7)"), "1.50 <= 7 / 7"),
+					() -> assertEquals(Boolean.TRUE, eval("bean.one.greaterThanOrEqual(bean.count / 7)"), "1.00 >= 7 / 7"),
+					() -> assertEquals(Integer.valueOf(0), eval("bean.h.compareTo(0.5)"), "h.compareTo(0.5)"),
+					() -> assertEquals(Boolean.TRUE, eval("bean.h.greaterThan(bean.count - 7)"), "h.greaterThan(count - 7)"),
+					() -> assertInstanceOf(IllegalArgumentException.class,
+											rootCause(assertThrows(ELException.class, () -> eval("bean.h.greaterThan(0 / 0)"))),
+											"h.greaterThan(0 / 0), NaN"));
 	}
 
 	/**

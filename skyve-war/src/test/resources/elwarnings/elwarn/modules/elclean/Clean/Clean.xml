@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!-- Every place a document holds a metadata expression, each written as the EL gate steers: no warning -->
+<document name="Clean"
+			xmlns="http://www.skyve.org/xml/document"
+			xsi:schemaLocation="http://www.skyve.org/xml/document ../../../../../schemas/document.xsd"
+			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<persistent name="ELC_Clean" />
+	<singularAlias>Clean</singularAlias>
+	<pluralAlias>Cleans</pluralAlias>
+	<bizKey expression="Clean {el:bean.total.add(bean.total)}" />
+	<attributes>
+		<text name="name">
+			<displayName>Name</displayName>
+			<defaultValue>Count {el:bean.count + 1}</defaultValue>
+			<length>100</length>
+		</text>
+		<decimal2 name="total">
+			<displayName>Total</displayName>
+		</decimal2>
+		<decimal2 name="doubled">
+			<displayName>Doubled</displayName>
+			<defaultValue>{el:Decimal2.ZERO}</defaultValue>
+		</decimal2>
+		<integer name="count">
+			<displayName>Count</displayName>
+		</integer>
+		<enum name="status">
+			<displayName>Status</displayName>
+			<values>
+				<value code="Open" />
+				<value code="Closed" />
+			</values>
+		</enum>
+	</attributes>
+	<conditions>
+		<condition name="positive">
+			<expression>
+				<![CDATA[
+					{el:bean.total.greaterThan(0)}
+				]]>
+			</expression>
+		</condition>
+		<condition name="even">
+			<expression>
+				<![CDATA[
+					{el:bean.count mod 2 == 0}
+				]]>
+			</expression>
+		</condition>
+		<condition name="statusOpen">
+			<expression>
+				<![CDATA[
+					{el:bean.status == 'open'}
+				]]>
+			</expression>
+		</condition>
+	</conditions>
+	<uniqueConstraints>
+		<constraint name="UniqueName" scope="customer">
+			<message>A clean record is already named {el:bean.name}.</message>
+			<fieldReferences>
+				<ref>name</ref>
+			</fieldReferences>
+		</constraint>
+	</uniqueConstraints>
+</document>
