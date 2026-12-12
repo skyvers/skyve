@@ -12,6 +12,9 @@ import static org.mockito.Mockito.when;
 import java.lang.reflect.Field;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -89,6 +92,46 @@ class ExpressionSelfTestTest {
 				throw new ELException("Encountered nothing it parses");
 			}
 			return expressly.createValueExpression(context, "${x.noSuchMethod()}", expectedType);
+		}
+
+		@Override
+		public ValueExpression createValueExpression(Object instance, Class<?> expectedType) {
+			return expressly.createValueExpression(instance, expectedType);
+		}
+
+		@Override
+		public MethodExpression createMethodExpression(ELContext context, String expression, Class<?> expectedReturnType, Class<?>[] expectedParamTypes) {
+			return expressly.createMethodExpression(context, expression, expectedReturnType, expectedParamTypes);
+		}
+
+		@Override
+		public <T> T coerceToType(Object obj, Class<T> targetType) {
+			return expressly.coerceToType(obj, targetType);
+		}
+	}
+
+	/**
+	 * An EL implementation that parses nothing, and that holds its first parse until it is released, so that a test can
+	 * read the self-test's state while a run is under way.
+	 */
+	private static final class HeldFactory extends ExpressionFactory {
+		private final ExpressionFactory expressly = ELManager.getExpressionFactory();
+		private final CountDownLatch entered = new CountDownLatch(1);
+		private final CountDownLatch release = new CountDownLatch(1);
+
+		@Override
+		public ValueExpression createValueExpression(ELContext context, String expression, Class<?> expectedType) {
+			entered.countDown();
+			try {
+				if (! release.await(10, TimeUnit.SECONDS)) {
+					throw new IllegalStateException("The held run was never released");
+				}
+			}
+			catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+				throw new IllegalStateException("The held run was interrupted", e);
+			}
+			throw new ELException("Encountered nothing it parses");
 		}
 
 		@Override
@@ -190,6 +233,49 @@ class ExpressionSelfTestTest {
 					() -> assertEquals(Long.valueOf(2), evaluator.evaluateDataWithoutPrefixOrSuffix("1 + 1", null), "the self-test ran on first use and passed"),
 					() -> assertTrue(ran.getBoolean(null), "it ran"),
 					() -> assertNull(ExpressionSelfTest.failure()));
+	}
+
+	/**
+	 * A thread that reads the failure while the first run is under way waits for that run and reads its error; it does
+	 * not run the self-test again, nor read the run as passed before its failure is published. The test forgets a passing
+	 * run, starts a failing run that is held at its first probe, reads the failure from another thread, and releases the
+	 * run once that thread waits or has finished.
+	 *
+	 * @throws Exception	never: reflection on the self-test's state, and the two threads' results
+	 */
+	@Test
+	@SuppressWarnings("static-method") // JUnit runs instance methods
+	void aReadDuringTheFirstRunWaitsForItsFailure() throws Exception {
+		Field ran = ExpressionSelfTest.class.getDeclaredField("ran");
+		ran.setAccessible(true);
+		ran.setBoolean(null, false);
+		HeldFactory held = new HeldFactory();
+		FutureTask<String> run = new FutureTask<>(() -> ExpressionSelfTest.run(held));
+		FutureTask<String> read = new FutureTask<>(ExpressionSelfTest::failure);
+		Thread runner = new Thread(run, "self-test run");
+		Thread reader = new Thread(read, "self-test read");
+		try {
+			runner.start();
+			// the read must start while the run is under way, so wait until the run reaches its first probe
+			assertTrue(held.entered.await(10, TimeUnit.SECONDS), "the run reached its first probe");
+			reader.start();
+			// release the run only once the read is waiting for it, or has finished without waiting, as it did when the
+			// read ran its own self-test; releasing sooner would let the read arrive after the run and prove nothing
+			long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+			Thread.State state = reader.getState();
+			while ((state != Thread.State.BLOCKED) && (state != Thread.State.TERMINATED)) {
+				assertTrue(System.nanoTime() < deadline, "the read waited or finished, not " + state);
+				Thread.onSpinWait();
+				state = reader.getState();
+			}
+		}
+		finally {
+			held.release.countDown();
+		}
+		String error = run.get(10, TimeUnit.SECONDS);
+		String failure = read.get(10, TimeUnit.SECONDS);
+		assertAll(() -> assertTrue((error != null) && error.contains(" refused where Expressly 6 "), error),
+					() -> assertSame(error, failure, "the read waited for the run and read its error"));
 	}
 
 	/**
