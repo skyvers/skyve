@@ -327,30 +327,36 @@ class StoredTemplateMemberAccessTest {
 	}
 
 	/**
-	 * A row refuses a key holding '.', '[' or '(', which its generic get would follow through getters the policy
-	 * refuses; a key of one name reads as before, and the check reports a literal compound key.
+	 * A row refuses a key holding '.', '[' or '(', read with brackets or passed to get, which its generic get would
+	 * follow through getters the policy refuses; a key of one name reads as before, and the check reports a literal
+	 * compound key in either form.
 	 */
 	@Test
 	void aRowRefusesACompoundKey() {
 		DynamicBean row = new DynamicBean("ftl", "Access", new HashMap<>(Map.of(DynamicBean.BEAN_PROPERTY_KEY, ledger)));
 		Map<String, Object> model = Map.of("row", row);
-		store("stored-row-key.ftlh", "${row.text}|${row['text']}");
+		store("stored-row-key.ftlh", "${row.text}|${row['text']}|${row.get('text')}");
 		List<String> keys = List.of("text.bytes", "date.time", "lines.empty", "lines[0]", "text.toString()");
-		for (int i = 0; i < keys.size(); i++) {
-			store("stored-row-key-" + i + ".ftlh", "${row['" + keys.get(i) + "']?c}");
+		List<String> templates = keys.stream()
+										.flatMap(key -> Stream.of("${row['" + key + "']?c}", "${row.get('" + key + "')?c}"))
+										.toList();
+		for (int i = 0; i < templates.size(); i++) {
+			store("stored-row-key-" + i + ".ftlh", templates.get(i));
 		}
 
-		assertAll(Stream.concat(Stream.of((Executable) () -> assertEquals("Ada|Ada", FreemarkerReportUtil.createReport("stored-row-key.ftlh", model)),
-											() -> assertEquals(List.of(), FreemarkerReportUtil.refusedMembers("key.ftlh", "${row['text']}"))),
-								keys.stream().map(key -> (Executable) () -> {
-									String name = "stored-row-key-" + keys.indexOf(key) + ".ftlh";
-									Exception e = assertThrows(Exception.class, () -> FreemarkerReportUtil.createReport(name, model), key);
+		assertAll(Stream.concat(Stream.of((Executable) () -> assertEquals("Ada|Ada|Ada", FreemarkerReportUtil.createReport("stored-row-key.ftlh", model)),
+											() -> assertEquals(List.of(), FreemarkerReportUtil.refusedMembers("key.ftlh", "${row['text']} ${row.get('text')} ${row.get()}"))),
+								templates.stream().map(template -> (Executable) () -> {
+									String key = keys.get(templates.indexOf(template) / 2);
+									String name = "stored-row-key-" + templates.indexOf(template) + ".ftlh";
+									Exception e = assertThrows(Exception.class, () -> FreemarkerReportUtil.createReport(name, model), template);
 									assertTrue(Stream.iterate((Throwable) e, Objects::nonNull, Throwable::getCause)
 														.anyMatch(t -> String.valueOf(t.getMessage()).contains("may not read the key \"" + key + "\" of a row")),
 												e::toString);
 									assertEquals(List.of("key.ftlh at line 1, column 3: reads the key \"" + key + "\", which a stored report template may " +
 																"not read from a row: a key holding '.', '[' or '(' is refused. Read one property at a time, as in row.a.b"),
-													FreemarkerReportUtil.refusedMembers("key.ftlh", "${row['" + key + "']}"));
+													FreemarkerReportUtil.refusedMembers("key.ftlh", template),
+													template);
 								})));
 	}
 
