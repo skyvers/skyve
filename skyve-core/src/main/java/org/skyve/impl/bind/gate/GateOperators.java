@@ -170,8 +170,8 @@ final class GateOperators {
 	 * Tells whether EL takes a dividend as a double for {@code mod}, following what EL computes: a decimal literal is a
 	 * double; {@code /} and {@code div} always give a double (or a {@code BigDecimal}, which {@code mod} takes as one);
 	 * {@code +}, {@code -}, {@code *}, {@code %} and {@code mod} give one when either side is one; a negation and
-	 * parentheses pass through; a conditional is one when both branches are, and cannot be told when they differ; a
-	 * whole literal is not one; and a value read, or a conditional whose branch is, is one when it is a
+	 * parentheses pass through; a conditional is one when both branches are, and cannot be told when they differ or
+	 * either cannot be told; a whole literal and {@code null} are not one; and a value read is one when it is a
 	 * {@code Double}, {@code Float}, {@code BigDecimal} or a geometry's measure. A Skyve decimal and a whole number are
 	 * taken as whole numbers.
 	 *
@@ -193,18 +193,12 @@ final class GateOperators {
 			Node whenTrueNode = conditional.whenTrue();
 			Node whenFalseNode = conditional.whenFalse();
 			Boolean whenTrue = doubled(whenTrueNode, typer.operandType(whenTrueNode));
-			Boolean whenFalse = doubled(whenFalseNode, typer.operandType(whenFalseNode));
-			if ((whenTrue != null) && (whenFalse != null)) {
-				// branches that differ leave it to the condition when it runs
-				return whenTrue.equals(whenFalse) ? whenTrue : null;
-			}
+			// branches that differ leave it to the condition when it runs
+			return ((whenTrue != null) && whenTrue.equals(doubled(whenFalseNode, typer.operandType(whenFalseNode)))) ? whenTrue : null;
 		}
 		if ((node instanceof Node.Unary unary) && "-".equals(unary.operator())) {
 			Node operand = unary.operand();
-			Boolean negated = doubled(operand, typer.operandType(operand));
-			if (negated != null) {
-				return negated;
-			}
+			return doubled(operand, typer.operandType(operand));
 		}
 		return doubledValue(type);
 	}
