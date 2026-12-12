@@ -706,6 +706,63 @@ class TaskValidatorH2Test extends AbstractH2Test {
 						heads(validate(task)));
 	}
 
+	/**
+	 * A {@code where}'s values are counted for its operator: {@code in} needs one or more, another operator takes one,
+	 * {@code notNull} takes none, the expression attribute and value children do not mix, and a value is an expression
+	 * or plain text.
+	 */
+	@Test
+	void whereValuesAreCountedForTheOperator() {
+		TaskMetaData task = steps("reads",
+									NEW_GRID +
+									"<find document=\"AgentFixtureCategory\" variable=\"counts\">" +
+										"<where column=\"name\" op=\"in\" />" +
+										"<where column=\"name\" op=\"equals\"><value>a</value><value>b</value></where>" +
+										"<where column=\"name\" op=\"equals\" expression=\"a\"><value>b</value></where>" +
+										"<where column=\"name\" op=\"notNull\"><value>a</value></where>" +
+										"<where column=\"name\" op=\"in\"><value expression=\"a\">b</value><value /></where>" +
+										"<where column=\"name\" op=\"in\"><value>a</value><value>b</value><value expression=\"{el:'c'}\" /></where>" +
+										"<where column=\"name\" op=\"equals\"><value>a</value></where>" +
+									"</find>" +
+									"<cancel />");
+		assertEquals(List.of("steps[1].find.where[0]@expression [find]",
+								"steps[1].find.where[1].value[1] [find]",
+								"steps[1].find.where[2]@expression [find]",
+								"steps[1].find.where[3].value[0] [find]",
+								"steps[1].find.where[4].value[0] [find]",
+								"steps[1].find.where[4].value[1] [find]"),
+						heads(validate(task)));
+	}
+
+	/**
+	 * Each value of a {@code where} is typed in the task mode and checked against the column's type, of a document or
+	 * of a query, and a value the column cannot take is reported at its position.
+	 */
+	@Test
+	void whereValuesAreTypedAgainstTheColumn() {
+		TaskMetaData task = steps("reads",
+									NEW_GRID +
+									"<find document=\"AgentFixtureCategory\" variable=\"types\">" +
+										"<where column=\"name\" op=\"in\"><value>Plain</value><value expression=\"{el:'Typed'}\" /><value expression=\"{el:1}\" /></where>" +
+										"<where column=\"taxable\" op=\"in\"><value expression=\"{el:true}\" /><value>true</value></where>" +
+										"<where column=\"taxRate\" op=\"in\"><value>1.5</value><value>abc</value></where>" +
+										"<where column=\"taxable\" op=\"equals\" expression=\"{el:'yes'}\" />" +
+										"<where column=\"name\" op=\"in\"><value expression=\"{el:[1, 2]}\" /></where>" +
+									"</find>" +
+									"<find query=\"qAgentFixtureCategories\" variable=\"queried\">" +
+										"<where column=\"kind\" op=\"in\"><value>a</value><value expression=\"{el:2}\" /></where>" +
+										"<where column=\"taxRate\" op=\"in\" expression=\"1.25\" />" +
+									"</find>" +
+									"<cancel />");
+		assertEquals(List.of("steps[1].find.where[0].value[2]@expression [type]",
+								"steps[1].find.where[1].value[1] [type]",
+								"steps[1].find.where[2].value[1] [type]",
+								"steps[1].find.where[3]@expression [type]",
+								"steps[1].find.where[4].value[0]@expression [expressionRefused]",
+								"steps[2].find.where[0].value[1]@expression [type]"),
+						heads(validate(task)));
+	}
+
 	@Test
 	void anActionExistsOnTheDocumentAndAnAgentMayRunIt() {
 		TaskMetaData task = steps("external",

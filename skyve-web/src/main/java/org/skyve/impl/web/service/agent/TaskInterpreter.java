@@ -44,6 +44,7 @@ import org.skyve.impl.metadata.task.TaskStatementVisitor;
 import org.skyve.impl.metadata.task.TaskStatements;
 import org.skyve.impl.metadata.task.TaskWhere;
 import org.skyve.impl.metadata.task.TaskWhereOperator;
+import org.skyve.impl.metadata.task.TaskWhereValue;
 import org.skyve.impl.metadata.task.TaskZoomInStatement;
 import org.skyve.impl.metadata.task.TaskZoomOutStatement;
 import org.skyve.impl.web.service.agent.TaskFailures.CallRefusedException;
@@ -937,7 +938,9 @@ final class TaskInterpreter implements TaskStatementVisitor {
 	}
 
 	/**
-	 * Returns a filter term of the {@value AgentToolNames#QUERY} tool for a {@code where}.
+	 * Returns a filter term of the {@value AgentToolNames#QUERY} tool for a {@code where}. Each value, the
+	 * {@code expression} attribute or a {@code <value>}, is evaluated (bounded, in the task mode) or taken as its plain
+	 * text, and put on the wire; {@code in} sends them as a list, and the other operators send their one value.
 	 *
 	 * @param where the term; never {@code null}
 	 * @return the term: its binding, operator and wire value (none for {@code null} and {@code notNull}); never
@@ -948,19 +951,27 @@ final class TaskInterpreter implements TaskStatementVisitor {
 		result.put(AgentToolNames.BINDING_KEY, where.getColumn());
 		TaskWhereOperator op = where.getOp();
 		result.put(AgentToolNames.OP_KEY, op.code());
+		if ((op == TaskWhereOperator.NULL) || (op == TaskWhereOperator.NOT_NULL)) {
+			return result;
+		}
+		List<Object> wire = new ArrayList<>();
 		String expression = where.getExpression();
-		if ((op != TaskWhereOperator.NULL) && (op != TaskWhereOperator.NOT_NULL) && (expression != null)) {
-			Object value = evaluate(expression);
-			if (value instanceof List<?> values) {
-				List<Object> wire = new ArrayList<>(values.size());
-				for (Object item : values) {
-					wire.add(DefaultTaskRunner.wire(item));
-				}
-				result.put(AgentToolNames.VALUE_KEY, wire);
-			}
-			else {
-				result.put(AgentToolNames.VALUE_KEY, DefaultTaskRunner.wire(value));
-			}
+		if (expression != null) {
+			wire.add(DefaultTaskRunner.wire(evaluate(expression)));
+		}
+		for (TaskWhereValue value : where.getValues()) {
+			String valueExpression = value.getExpression();
+			wire.add((valueExpression == null) ? value.getText() : DefaultTaskRunner.wire(evaluate(valueExpression)));
+		}
+		if (op == TaskWhereOperator.IN) {
+			result.put(AgentToolNames.VALUE_KEY, wire);
+		}
+		else if (wire.size() == 1) {
+			result.put(AgentToolNames.VALUE_KEY, wire.get(0));
+		}
+		else {
+			// the validator refuses this, so a task that reaches here was not validated
+			throw new IllegalStateException(op.code() + " takes one value, not " + wire.size());
 		}
 		return result;
 	}

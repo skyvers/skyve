@@ -502,6 +502,50 @@ class AgentTaskPathsH2Test extends AbstractSkyveTest {
 	}
 
 	/**
+	 * A {@code where} with several values ({@code in}) finds the row any of them matches: a plain value that matches
+	 * nothing, then an expression evaluated in the task mode; the values go to the query as a list. A value the
+	 * column cannot take is refused at its position when the task is validated, so the task does not run.
+	 */
+	@Test
+	void findWithSeveralValues() {
+		String name = "Several " + System.nanoTime();
+		String bizId = category(name, AgentFixtureCategory.Kind.travel, true, true).getBizId();
+		tasks.put("InValues", task("InValues", "reads", null, """
+				<description>Finds a category by one of two names.</description>
+				<inputs><input name="name" type="text" /></inputs>
+				<outputs><output name="category" type="text" /></outputs>
+				<steps>
+					<find query="qAgentFixtureCategories" variable="category">
+						<where column="name" op="in">
+							<value>No such category</value>
+							<value expression="{el:name}" />
+						</where>
+					</find>
+				</steps>
+				"""));
+		tasks.put("InMistyped", task("InMistyped", "reads", null, """
+				<description>Finds a category by a name or a number.</description>
+				<inputs><input name="name" type="text" /></inputs>
+				<outputs><output name="category" type="text" /></outputs>
+				<steps>
+					<find query="qAgentFixtureCategories" variable="category">
+						<where column="name" op="in">
+							<value expression="{el:name}" />
+							<value expression="{el:42}" />
+						</where>
+					</find>
+				</steps>
+				"""));
+
+		Map<String, Object> outputs = outputs(done(run("InValues", Map.of(NAME, name))));
+		Map<String, Object> problem = problem(assertRefused(run("InMistyped", Map.of(NAME, name)), DefaultTaskRunner.TASK_INVALID));
+
+		assertAll(() -> assertEquals(bizId, outputs.get("category"), outputs.toString()),
+					() -> assertEquals("steps[0].find.where[0].value[1]@expression", problem.get(AgentToolNames.PATH_KEY), problem.toString()),
+					() -> assertEquals("type", problem.get(CODE), problem.toString()));
+	}
+
+	/**
 	 * An {@code add} with a variable on a lookup, whose view shows no grid, opens a new record of the lookup's document
 	 * in a conversation of its own and keeps its bizId.
 	 */

@@ -39,6 +39,7 @@ import org.skyve.impl.metadata.task.TaskStatementVisitor;
 import org.skyve.impl.metadata.task.TaskStatements;
 import org.skyve.impl.metadata.task.TaskWhere;
 import org.skyve.impl.metadata.task.TaskWhereOperator;
+import org.skyve.impl.metadata.task.TaskWhereValue;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.XMLMetaData;
 import org.skyve.metadata.MetaDataException;
@@ -97,6 +98,7 @@ class TaskModelTest {
 					<find module="kitchensink" document="AgentFixtureCategory" query="qAgentFixtureCategories" variable="found">
 						<where column="name" op="equals" expression="x"/>
 						<where column="taxRate" op="notNull"/>
+						<where column="kind" op="in"><value>travel</value><value expression="{el:kind}"/></where>
 					</find>
 					<action name="Approve" confirmed="true"/>
 					<if condition="{el:not empty amount}">
@@ -182,6 +184,9 @@ class TaskModelTest {
 		List<TaskWhere> where = list.getWhere();
 		TaskWhere name = where.get(0);
 		TaskWhere notNull = where.get(1);
+		List<TaskWhereValue> values = where.get(2).getValues();
+		TaskWhereValue plain = values.get(0);
+		TaskWhereValue evaluated = values.get(1);
 		assertAll(() -> assertEquals("rows", cell.getGrid()),
 					() -> assertEquals("{el:row}", cell.getRow()),
 					() -> assertEquals("kitchensink", list.getModule()),
@@ -194,7 +199,13 @@ class TaskModelTest {
 					() -> assertEquals(TaskWhereOperator.EQUALS, name.getOp()),
 					() -> assertEquals("x", name.getExpression()),
 					() -> assertEquals(TaskWhereOperator.NOT_NULL, notNull.getOp()),
-					() -> assertNull(notNull.getExpression()));
+					() -> assertNull(notNull.getExpression()),
+					() -> assertTrue(name.getValues().isEmpty()),
+					() -> assertEquals(2, values.size()),
+					() -> assertEquals("travel", plain.getText()),
+					() -> assertNull(plain.getExpression()),
+					() -> assertEquals("{el:kind}", evaluated.getExpression()),
+					() -> assertNull(evaluated.getText()));
 	}
 
 	@Test
