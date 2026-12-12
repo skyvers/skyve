@@ -28,6 +28,7 @@
 					- validateViewForGenerateDomain()
                     - These cross metadata validations use the runtime equivalents to validate against.
 		- There is also ValidateMetaDataJob that can validate all customers asynchronously. This is fired one shot when skyve starts up.
+		- Both also run the EL gate over metadata expressions and warn about those that give a wrong answer, with a count per rule: generateDomain prints the warnings, and at startup they go to the server log. Startup also schedules the expression scan job (ExpressionScanJob) once per Skyve release, which lists the stored rows the gate refuses.
 - Regularly pen tested
 - Declarative Role-based Security
     - more than page based

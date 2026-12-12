@@ -39,7 +39,7 @@ final class GateCalls {
 	private static final String A_STRING_LITERAL = "a string literal";
 	private static final String NEW_DECIMAL = "newDecimal";
 	/** The most characters a pattern of {@code format} has. */
-	private static final int MAX_PATTERN = 100;
+	static final int MAX_PATTERN = 100;
 	/**
 	 * The date-times {@code format}'s patterns are checked by formatting, every field set: year 2000, and the first and
 	 * a five-digit year, which a fixed width or a pad too narrow for the year fails on.

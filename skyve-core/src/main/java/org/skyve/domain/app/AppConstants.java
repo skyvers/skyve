@@ -23,6 +23,8 @@ public final class AppConstants {
 	public static final String GENERIC_DOCUMENT_NAME = "Generic";
 	public static final String GROUP_DOCUMENT_NAME = "Group";
 	public static final String GROUP_ROLE_DOCUMENT_NAME = "GroupRole";
+	/** The admin document of one column of an import or export. */
+	public static final String IMPORT_EXPORT_COLUMN_DOCUMENT_NAME = "ImportExportColumn";
 	public static final String JOB_DOCUMENT_NAME = "Job";
 	public static final String JOB_SCHEDULE_DOCUMENT_NAME = "JobSchedule";
 	public static final String MAIL_LOG_DOCUMENT_NAME = "MailLog";
@@ -53,6 +55,10 @@ public final class AppConstants {
 	public static final String USER_ROLE_DOCUMENT_NAME = "UserRole";
 
 	// Attributes
+	/** A tag's attribute naming the document its action applies to. */
+	public static final String ACTION_DOCUMENT_NAME_ATTRIBUTE_NAME = "actionDocumentName";
+	/** A tag's attribute naming the module of the document its action applies to. */
+	public static final String ACTION_MODULE_NAME_ATTRIBUTE_NAME = "actionModuleName";
 	public static final String ATTRIBUTE_NAME_ATTRIBUTE_NAME = "attributeName";
 	public static final String BEAN_BIZID_ATTRIBUTE_NAME = "beanBizId";
 	public static final String BEAN_DOCUMENT_NAME_ATTRIBUTE_NAME = "beanDocumentName";

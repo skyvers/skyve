@@ -12,12 +12,13 @@ import org.skyve.domain.Bean;
 import org.skyve.domain.ChildBean;
 import org.skyve.domain.app.AppConstants;
 import org.skyve.impl.bind.BindUtil;
-import org.skyve.impl.bind.ELExpressionEvaluator;
+import org.skyve.impl.bind.ElPart;
 import org.skyve.impl.bind.ExpressionSelfTest;
 import org.skyve.impl.bind.gate.ExpressionGate;
 import org.skyve.impl.bind.gate.GateContext;
 import org.skyve.impl.bind.gate.GateProblem;
 import org.skyve.impl.bind.gate.GateResult;
+import org.skyve.impl.bind.gate.GateSyntaxException;
 import org.skyve.impl.bind.gate.GateType;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.user.SuperUser;
@@ -47,7 +48,7 @@ import jakarta.annotation.Nullable;
  * row with nothing refused writes nothing; the log ends with the number of rows scanned of each document and the number
  * refused.
  *
- * <p>It scans the texts that users and administrators save as data, the rows of safe-el's inventory:
+ * <p>It scans the texts that users and administrators save as data:
  * <ul>
  * <li>a communication's sender, recipients, CC, subject, body, and calendar title and description
  * ({@code admin.Communication}), typed against the communication's document when it names one;</li>
@@ -117,10 +118,6 @@ public class ExpressionScanJob extends Job {
 	private static final String MODULE_ALIAS = "scanModuleName";
 	/** The projected alias of a document's name read through another document. */
 	private static final String DOCUMENT_ALIAS = "scanDocumentName";
-	/** The name of the FreeMarker directive whose {@code expression} parameter is a message, after its {@code <@} or {@code [@}. */
-	private static final String FORMAT_DIRECTIVE = "@format";
-	/** The name of the {@code <@format>} directive's parameter that holds a message. */
-	private static final String EXPRESSION_PARAMETER = "expression";
 	/** What marks the start or end of an excerpt cut from a longer text. */
 	private static final char ELLIPSIS = '\u2026';
 
@@ -234,8 +231,9 @@ public class ExpressionScanJob extends Job {
 	}
 
 	/**
-	 * Scans the stored report templates: the expression of each {@code <@format>} directive, untyped, and the
-	 * template's FreeMarker member accesses ({@link FreemarkerReportUtil#refusedMembers}).
+	 * Scans the stored report templates: the expression of each {@code <@format>} directive, untyped, as FreeMarker's
+	 * parser reads the template ({@link FreemarkerReportUtil#formatExpressions}), and the template's FreeMarker member
+	 * accesses ({@link FreemarkerReportUtil#refusedMembers}).
 	 *
 	 * @param scan the scan
 	 * @param persistence the persistence
@@ -250,171 +248,16 @@ public class ExpressionScanJob extends Job {
 			Row scanned = scan.row(AppConstants.REPORT_TEMPLATE_DOCUMENT_NAME, row);
 			String template = scanned.text(TEMPLATE);
 			if (template != null) {
-				for (String expression : formatExpressions(template)) {
+				String text = scanned.text(AppConstants.TEMPLATE_NAME_ATTRIBUTE_NAME);
+				String templateName = (text == null) ? "" : text;
+				for (String expression : FreemarkerReportUtil.formatExpressions(templateName, template)) {
 					scanned.message(TEMPLATE, expression, null);
 				}
-				String templateName = scanned.text(AppConstants.TEMPLATE_NAME_ATTRIBUTE_NAME);
-				for (String member : FreemarkerReportUtil.refusedMembers((templateName == null) ? "" : templateName, template)) {
+				for (String member : FreemarkerReportUtil.refusedMembers(templateName, template)) {
 					scanned.refuse(TEMPLATE, member);
 				}
 			}
 		});
-	}
-
-	/**
-	 * Returns the {@code expression} parameter of each {@code <@format>} directive of a FreeMarker template, in angle or
-	 * square bracket syntax, given as a quoted string, as the template has it (a FreeMarker escape in it is not
-	 * undone). A directive's parameters end at its {@code >} or {@code ]} outside a quoted string.
-	 *
-	 * <p>Complexity: O(n) in the template's length; each character is read at most twice, as the search for the next
-	 * directive goes on from where the last one's parameters end.
-	 *
-	 * @param template the template
-	 * @return the parameters' texts, in order; never {@code null}
-	 */
-	static @Nonnull List<String> formatExpressions(@Nonnull String template) {
-		List<String> result = new ArrayList<>();
-		int length = template.length();
-		int at = nextFormatDirective(template, 0);
-		while (at >= 0) {
-			int end = directiveEnd(template, at, result);
-			at = (end < length) ? nextFormatDirective(template, end) : -1;
-		}
-		return result;
-	}
-
-	/**
-	 * Reads a {@code <@format>} directive's parameters, adding its {@code expression} parameter's text to a list.
-	 *
-	 * @param template the template
-	 * @param from the position after the directive's name
-	 * @param result the list to add the parameter's text to
-	 * @return the position after the {@code >} or {@code ]} that ends the parameters, or past the template's end when
-	 * 			nothing ends them
-	 */
-	private static int directiveEnd(@Nonnull String template, int from, @Nonnull List<String> result) {
-		int length = template.length();
-		int i = from;
-		boolean ended = false;
-		while ((i < length) && (! ended)) {
-			char c = template.charAt(i);
-			if ((c == '>') || (c == ']')) {
-				ended = true;
-			}
-			else if ((c == '"') || (c == '\'')) {
-				int close = closingQuote(template, i);
-				i = (close < 0) ? length : close;
-			}
-			else if (startsWord(template, i, EXPRESSION_PARAMETER)) {
-				i = expressionParameter(template, i + EXPRESSION_PARAMETER.length(), result);
-			}
-			i++;
-		}
-		return i;
-	}
-
-	/**
-	 * Returns the position after the name of the next {@code <@format} or {@code [@format} directive.
-	 *
-	 * @param template the template
-	 * @param from the position to look from
-	 * @return the position after its name, or -1 when there is none
-	 */
-	private static int nextFormatDirective(@Nonnull String template, int from) {
-		int length = template.length();
-		int result = template.indexOf(FORMAT_DIRECTIVE, from);
-		while (result >= 0) {
-			int end = result + FORMAT_DIRECTIVE.length();
-			char before = (result > 0) ? template.charAt(result - 1) : ' ';
-			if (((before == '<') || (before == '[')) &&
-					((end == length) || (! Character.isJavaIdentifierPart(template.charAt(end))))) {
-				return end;
-			}
-			result = template.indexOf(FORMAT_DIRECTIVE, end);
-		}
-		return result;
-	}
-
-	/**
-	 * Returns the position of the quote that closes the FreeMarker string opened at a position, stepping over a
-	 * backslash and the character it escapes.
-	 *
-	 * @param template the template
-	 * @param open the position of the opening quote
-	 * @return the position of the closing quote, or -1 when the string is not closed
-	 */
-	private static int closingQuote(@Nonnull String template, int open) {
-		char quote = template.charAt(open);
-		int length = template.length();
-		int i = open + 1;
-		while (i < length) {
-			char c = template.charAt(i);
-			if (c == quote) {
-				return i;
-			}
-			i += (c == '\\') ? 2 : 1;
-		}
-		return -1;
-	}
-
-	/**
-	 * Tells whether a word starts at a position: the text there, not preceded or followed by a name character.
-	 *
-	 * @param template the template
-	 * @param at the position
-	 * @param word the word
-	 * @return {@code true} if it does
-	 */
-	private static boolean startsWord(@Nonnull String template, int at, @Nonnull String word) {
-		int end = at + word.length();
-		return template.startsWith(word, at) &&
-				((at == 0) || (! Character.isJavaIdentifierPart(template.charAt(at - 1)))) &&
-				((end == template.length()) || (! Character.isJavaIdentifierPart(template.charAt(end))));
-	}
-
-	/**
-	 * Reads {@code = "..."} after the {@code expression} parameter's name, adding the quoted text to the result.
-	 *
-	 * @param template the template
-	 * @param from the position after the parameter's name
-	 * @param result the texts found so far
-	 * @return the position of the last character read: the closing quote, the one before what is not
-	 * 			{@code = "..."}, or the template's last position when the quoted text is not closed
-	 */
-	private static int expressionParameter(@Nonnull String template, int from, @Nonnull List<String> result) {
-		int length = template.length();
-		int i = skipWhitespace(template, from);
-		if ((i < length) && (template.charAt(i) == '=')) {
-			i = skipWhitespace(template, i + 1);
-			if (i < length) {
-				char c = template.charAt(i);
-				if ((c == '"') || (c == '\'')) {
-					int close = closingQuote(template, i);
-					if (close < 0) {
-						return length - 1;
-					}
-					result.add(template.substring(i + 1, close));
-					return close;
-				}
-			}
-		}
-		return i - 1;
-	}
-
-	/**
-	 * Returns the position of the first character that is not whitespace.
-	 *
-	 * @param template the template
-	 * @param from the position to look from
-	 * @return the position, or the template's length when there is none
-	 */
-	private static int skipWhitespace(@Nonnull String template, int from) {
-		int length = template.length();
-		int i = from;
-		while ((i < length) && Character.isWhitespace(template.charAt(i))) {
-			i++;
-		}
-		return i;
 	}
 
 	/**
@@ -425,11 +268,11 @@ public class ExpressionScanJob extends Job {
 	 * @return the number of rows scanned
 	 */
 	private static int scanImportExportColumns(@Nonnull Scan scan, @Nonnull Persistence persistence) {
-		DocumentQuery query = query(persistence, "ImportExportColumn", List.of(BINDING_EXPRESSION));
+		DocumentQuery query = query(persistence, AppConstants.IMPORT_EXPORT_COLUMN_DOCUMENT_NAME, List.of(BINDING_EXPRESSION));
 		query.addBoundProjection(BindUtil.createCompoundBinding(ChildBean.PARENT_NAME, AppConstants.MODULE_NAME_ATTRIBUTE_NAME), MODULE_ALIAS);
 		query.addBoundProjection(BindUtil.createCompoundBinding(ChildBean.PARENT_NAME, AppConstants.DOCUMENT_NAME_ATTRIBUTE_NAME), DOCUMENT_ALIAS);
 		return forEachRow(query, row -> {
-			Row scanned = scan.row("ImportExportColumn", row);
+			Row scanned = scan.row(AppConstants.IMPORT_EXPORT_COLUMN_DOCUMENT_NAME, row);
 			scanned.message(BINDING_EXPRESSION, scanned.document(MODULE_ALIAS, DOCUMENT_ALIAS));
 		});
 	}
@@ -443,8 +286,8 @@ public class ExpressionScanJob extends Job {
 	 */
 	private static int scanTags(@Nonnull Scan scan, @Nonnull Persistence persistence) {
 		DocumentQuery query = query(persistence, AppConstants.TAG_DOCUMENT_NAME, List.of(DOCUMENT_CONDITION));
-		query.addBoundProjection("actionModuleName", MODULE_ALIAS);
-		query.addBoundProjection("actionDocumentName", DOCUMENT_ALIAS);
+		query.addBoundProjection(AppConstants.ACTION_MODULE_NAME_ATTRIBUTE_NAME, MODULE_ALIAS);
+		query.addBoundProjection(AppConstants.ACTION_DOCUMENT_NAME_ATTRIBUTE_NAME, DOCUMENT_ALIAS);
 		return forEachRow(query, row -> {
 			Row scanned = scan.row(AppConstants.TAG_DOCUMENT_NAME, row);
 			String condition = scanned.text(DOCUMENT_CONDITION);
@@ -514,9 +357,9 @@ public class ExpressionScanJob extends Job {
 	 */
 	static @Nonnull String shown(@Nonnull String text, int limit) {
 		if (text.length() <= limit) {
-			return escaped(text);
+			return GateSyntaxException.escaped(text);
 		}
-		return escaped(text.substring(0, pairEnd(text, limit))) + ELLIPSIS;
+		return GateSyntaxException.escaped(text.substring(0, pairEnd(text, limit))) + ELLIPSIS;
 	}
 
 	/**
@@ -531,7 +374,7 @@ public class ExpressionScanJob extends Job {
 	static @Nonnull String excerpt(@Nonnull String part, int at) {
 		int length = part.length();
 		if (length <= EXCERPT_LENGTH) {
-			return escaped(part);
+			return GateSyntaxException.escaped(part);
 		}
 		int end = Math.min(length, Math.max(0, at - (EXCERPT_LENGTH / 2)) + EXCERPT_LENGTH);
 		int start = pairStart(part, end - EXCERPT_LENGTH);
@@ -540,7 +383,7 @@ public class ExpressionScanJob extends Job {
 		if (start > 0) {
 			result.append(ELLIPSIS);
 		}
-		result.append(escaped(part.substring(start, end)));
+		result.append(GateSyntaxException.escaped(part.substring(start, end)));
 		if (end < length) {
 			result.append(ELLIPSIS);
 		}
@@ -567,51 +410,6 @@ public class ExpressionScanJob extends Job {
 	 */
 	private static int pairStart(@Nonnull String text, int start) {
 		return ((start > 0) && Character.isLowSurrogate(text.charAt(start))) ? start + 1 : start;
-	}
-
-	/**
-	 * Returns text with each control, format, line or paragraph separator character, and each lone surrogate, written
-	 * as {@code <U+XXXX>}.
-	 *
-	 * @param text the text
-	 * @return the text with those characters written out; never {@code null}
-	 */
-	private static @Nonnull String escaped(@Nonnull String text) {
-		StringBuilder result = null;
-		int length = text.length();
-		int i = 0;
-		while (i < length) {
-			int codePoint = text.codePointAt(i);
-			int count = Character.charCount(codePoint);
-			if (hidden(codePoint)) {
-				if (result == null) {
-					result = new StringBuilder(length + 16).append(text, 0, i);
-				}
-				result.append(String.format("<U+%04X>", Integer.valueOf(codePoint)));
-			}
-			else if (result != null) {
-				result.append(text, i, i + count);
-			}
-			i += count;
-		}
-		return (result == null) ? text : result.toString();
-	}
-
-	/**
-	 * Tells whether a character is one {@link #escaped(String)} writes out.
-	 *
-	 * @param codePoint the character
-	 * @return {@code true} for a control, format, line or paragraph separator, or lone surrogate character
-	 */
-	private static boolean hidden(int codePoint) {
-		if (Character.isISOControl(codePoint)) {
-			return true;
-		}
-		int type = Character.getType(codePoint);
-		return (type == Character.FORMAT) ||
-				(type == Character.LINE_SEPARATOR) ||
-				(type == Character.PARAGRAPH_SEPARATOR) ||
-				(type == Character.SURROGATE);
 	}
 
 	/**
@@ -806,24 +604,9 @@ public class ExpressionScanJob extends Job {
 		 * @param target the type the expression must have, or {@code null} for any
 		 */
 		private void part(@Nonnull String field, @Nonnull String part, @Nullable Document document, @Nullable GateType target) {
-			String withoutSuffix = part.substring(1, part.length() - 1);
-			int pipe = withoutSuffix.lastIndexOf('|');
-			if (pipe >= 0) {
-				withoutSuffix = withoutSuffix.substring(0, pipe);
-			}
-			int colon = withoutSuffix.indexOf(':');
-			if (colon < 0) {
-				return;
-			}
-			String prefix = withoutSuffix.substring(0, colon).trim();
-			if (ELExpressionEvaluator.EL_PREFIX.equals(prefix) || ELExpressionEvaluator.RTEL_PREFIX.equals(prefix)) {
-				// the expression is what follows the colon, trimmed; the part has the opening brace before it
-				int length = withoutSuffix.length();
-				int start = colon + 1;
-				while ((start < length) && (withoutSuffix.charAt(start) <= ' ')) {
-					start++;
-				}
-				check(field, part, withoutSuffix.substring(start).trim(), 1 + start, document, target);
+			ElPart el = ElPart.of(part);
+			if (el != null) {
+				check(field, part, el.body(), el.offset(), document, target);
 			}
 		}
 
@@ -872,9 +655,7 @@ public class ExpressionScanJob extends Job {
 			result.append(shown(problem.rule(), EXCERPT_LENGTH)).append("): ").append(shown(problem.message(), MAX_MESSAGE_LENGTH));
 			String replacement = problem.replacement();
 			if (replacement != null) {
-				int start = Math.min(problem.offset(), expression.length());
-				int end = Math.min(start + problem.length(), expression.length());
-				result.append(" Replace \"").append(shown(expression.substring(start, end), EXCERPT_LENGTH))
+				result.append(" Replace \"").append(shown(ElPart.span(expression, problem), EXCERPT_LENGTH))
 						.append("\" with \"").append(shown(replacement, EXCERPT_LENGTH)).append("\".");
 			}
 			return result.toString();

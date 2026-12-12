@@ -36,6 +36,7 @@ import org.skyve.impl.bind.ELFunctions;
 import org.skyve.impl.bind.TaskExpressionEvaluator;
 import org.skyve.impl.bind.gate.ExpressionGate;
 import org.skyve.impl.bind.gate.GateContext;
+import org.skyve.impl.bind.gate.GateLimits;
 import org.skyve.impl.bind.gate.GateProblem;
 import org.skyve.impl.bind.gate.GateResult;
 import org.skyve.impl.bind.gate.GateRules;
@@ -118,8 +119,11 @@ class ExpressionGuideH2Test extends AbstractH2TestTruncate {
 	}
 
 	@Test
-	void everyRuleMetadataReportsHasAnExample() {
-		assertEquals(new TreeSet<>(GateRules.METADATA_WARNINGS), new TreeSet<>(ExpressionGuide.EXAMPLES.keySet()));
+	void everyRuleMetadataReportsAndTheCommonRefusalsHaveAnExample() {
+		Set<String> rules = ExpressionGuide.EXAMPLES.keySet();
+
+		assertAll(() -> assertTrue(rules.containsAll(GateRules.METADATA_WARNINGS), rules.toString()),
+					() -> assertTrue(rules.containsAll(Set.of(GateRules.COLLECTION_LITERAL, GateRules.UNKNOWN_METHOD, GateRules.UNTYPED_VALUE)), rules.toString()));
 	}
 
 	@Test
@@ -158,19 +162,29 @@ class ExpressionGuideH2Test extends AbstractH2TestTruncate {
 	void theCoresLiteralsLimitsAndFormatsAreWhatTheGateDoes() {
 		ExpressionGate gate = ExpressionGate.get();
 		GateContext task = task();
-		String withinTheHeight = "bean.quantity" + " + 1".repeat(118);
-		String pastTheHeight = "bean.quantity" + " + 1".repeat(130);
+		String withinTheHeight = "bean.quantity" + " + 1".repeat(GateLimits.MAX_HEIGHT - 10);
+		String pastTheHeight = "bean.quantity" + " + 1".repeat(GateLimits.MAX_HEIGHT + 2);
+		String deepest = "(".repeat(GateLimits.MAX_DEPTH - 1) + "bean.quantity" + ")".repeat(GateLimits.MAX_DEPTH - 1);
+		String tooDeep = "(".repeat(GateLimits.MAX_DEPTH + 1) + "bean.quantity" + ")".repeat(GateLimits.MAX_DEPTH + 1);
+		String longest = "bean.name += '" + "x".repeat(GateLimits.MAX_LENGTH - 15) + "'";
+		String tooLong = "bean.name += '" + "x".repeat(GateLimits.MAX_LENGTH - 14) + "'";
 
 		assertAll(() -> assertTrue(gate.check(ExpressionGuide.DECIMAL_FROM_TEXT + "('0.1')", task).accepted(), "the literal form the core teaches"),
 					() -> assertTrue(gate.check("Decimal2('0.5').add(bean.total)", task).accepted(), "a constructor with no function call"),
 					() -> assertFalse(gate.check("Decimal2('0.5').add(newDecimal2(bean.quantity))", task).accepted(), "a constructor beside a function call"),
-					() -> assertTrue(gate.check(withinTheHeight, task).accepted(), "a chain of about 120 operators"),
+					() -> assertTrue(gate.check(withinTheHeight, task).accepted(), "a chain of about the tree's height in operators"),
 					() -> assertFalse(gate.check(pastTheHeight, task).accepted(), "a chain past the tree's height"),
+					() -> assertTrue(gate.check(deepest, task).accepted(), "nesting within the depth"),
+					() -> assertFalse(gate.check(tooDeep, task).accepted(), "nesting past the depth"),
+					() -> assertEquals(GateLimits.MAX_LENGTH, longest.length()),
+					() -> assertTrue(gate.check(longest, task).accepted(), "an expression of the most characters"),
+					() -> assertFalse(gate.check(tooLong, task).accepted(), "an expression of one more"),
 					() -> assertTrue(gate.check("format(bean.total, '#,##0.00')", task).accepted()),
 					() -> assertTrue(gate.check("format(bean.total, '#,##0.00 kg')", task).accepted(), "a number pattern with text"),
 					() -> assertFalse(gate.check("bean.notes", task).accepted(), "a field the view does not show"),
 					() -> assertFalse(gate.check("format(bean.total, 'dd/MM/yyyy')", task).accepted(), "a date pattern for a number"),
-					() -> assertFalse(gate.check("format(bean.total, '" + "0".repeat(101) + "')", task).accepted(), "a pattern over 100 characters"));
+					() -> assertTrue(gate.check("format(bean.total, '" + "0".repeat(GateLimits.MAX_FORMAT_PATTERN) + "')", task).accepted(), "a pattern of the most characters"),
+					() -> assertFalse(gate.check("format(bean.total, '" + "0".repeat(GateLimits.MAX_FORMAT_PATTERN + 1) + "')", task).accepted(), "a pattern of one more"));
 	}
 
 	/**
@@ -211,7 +225,7 @@ class ExpressionGuideH2Test extends AbstractH2TestTruncate {
 				functions.add(method.getName());
 			}
 		}
-		String core = ExpressionGuide.core(new FakeGate(Map.of()), CORE.getCustomer());
+		String core = ExpressionGuide.core(new FakeGate(everyExample()), CORE.getCustomer());
 		List<String> named = new ArrayList<>(ExpressionGuide.DECIMAL_METHODS);
 		named.addAll(ExpressionGuide.DECIMAL_COMPARISONS);
 
@@ -234,9 +248,23 @@ class ExpressionGuideH2Test extends AbstractH2TestTruncate {
 					() -> assertTrue(functions.containsAll(ExpressionGuide.CORE_FUNCTIONS), functions.toString()));
 	}
 
+	/**
+	 * The guide's text methods come from the gate, so it teaches none of the methods that the data mode's resolver
+	 * refuses on text when an expression runs.
+	 */
+	@Test
+	void theGuidesTextMethodsAreNoneTheResolverRefuses() {
+		List<Map<String, Object>> types = list(ExpressionGuide.lists(ExpressionGate.get(), CORE.getCustomer()), ExpressionGuide.TYPES_KEY);
+		List<?> text = (List<?>) types.get(new ArrayList<>(ExpressionGuide.RECEIVERS.keySet()).indexOf("text")).get(ExpressionGuide.METHODS_KEY);
+		List<String> refused = List.of("repeat(", "indent(", "formatted(", "matches(", "replaceAll(", "replaceFirst(", "split(");
+
+		assertAll(() -> assertTrue(text.contains("replace("), text.toString()),
+					() -> assertTrue(refused.stream().noneMatch(text::contains), text.toString()));
+	}
+
 	@Test
 	void theCoreIsShort() {
-		String core = ExpressionGuide.core(new FakeGate(Map.of()), CORE.getCustomer());
+		String core = ExpressionGuide.core(new FakeGate(everyExample()), CORE.getCustomer());
 
 		assertTrue(core.length() < 5000, "the core is " + core.length() + " characters");
 	}
@@ -250,19 +278,32 @@ class ExpressionGuideH2Test extends AbstractH2TestTruncate {
 		}
 
 		String core = ExpressionGuide.core(new FakeGate(refused), customer);
-		String accepted = ExpressionGuide.core(new FakeGate(Map.of()), customer);
+		String limits = "- Limits: " + GateLimits.MAX_LENGTH + " characters, " + GateLimits.MAX_DEPTH + " levels of nesting, and a tree " +
+						GateLimits.MAX_HEIGHT + " nodes high";
 
 		assertAll(() -> assertTrue(core.contains("For example"), core),
 					() -> assertTrue(core.contains("- bean.total * 0.1 (in task)\n  - decimalOperator: Refused bean.total * 0.1 (replace with the replacement)"), core),
 					() -> assertTrue(core.contains("in a task an enumeration is its code, so == 'code' is right there"), core),
-					() -> assertTrue(core.contains("- Limits: 4096 characters, 64 levels of nesting, and a tree 128 nodes high"), core),
+					() -> assertTrue(core.contains(limits), core),
+					() -> assertTrue(core.contains("a pattern of at most " + GateLimits.MAX_FORMAT_PATTERN + " characters"), core),
+					() -> assertTrue(core.contains("wrap silently past " + Long.MAX_VALUE), core),
 					() -> assertTrue(core.contains("No decimal literals: write " + ExpressionGuide.DECIMAL_FROM_TEXT + "('0.1')"), core),
 					() -> assertTrue(core.contains("Decimal2('0.1') works only in an expression that calls no function"), core),
 					() -> assertTrue(core.contains("give null when the decimal they are called on is null, and throw when an argument is null"), core),
 					() -> assertTrue(core.contains("Functions: newDecimal2, newDecimal5."), core),
 					() -> assertTrue(core.contains(ExpressionGuide.URI), core),
-					() -> assertTrue(core.contains(AgentToolNames.EXPRESSION_LISTS_KEY + ": true"), core),
-					() -> assertFalse(accepted.contains("For example"), "an example the gate accepts is never shown as refused"));
+					() -> assertTrue(core.contains(AgentToolNames.EXPRESSION_LISTS_KEY + ": true"), core));
+	}
+
+	@Test
+	void aCoreExampleTheGateAcceptsFailsTheCoreLoudly() {
+		Map<String, String> refused = everyExample();
+		String example = ExpressionGuide.CORE_EXAMPLES.get(0);
+		refused.remove(example);
+
+		IllegalStateException core = assertThrows(IllegalStateException.class, () -> ExpressionGuide.core(new FakeGate(refused), CORE.getCustomer()));
+
+		assertTrue(core.getMessage().contains(example), core.getMessage());
 	}
 
 	@Test
@@ -292,7 +333,8 @@ class ExpressionGuideH2Test extends AbstractH2TestTruncate {
 		Map<String, Object> decimalExample = examples.get(rules.indexOf(GateRules.DECIMAL_LITERAL));
 		Map<String, Object> enumeration = list(enumerationExample, ExpressionGuide.PROBLEMS_KEY).get(0);
 		Map<String, Object> decimal = list(decimalExample, ExpressionGuide.PROBLEMS_KEY).get(0);
-		GateContext enumerationContext = gate.contexts.get(ExpressionGuide.EXAMPLES.get(ExpressionGuide.ENUMERATION_EXAMPLE));
+		GateContext enumerationContext = gate.contexts.get(ExpressionGuide.EXAMPLES.get(GateRules.ENUM_STRING));
+		GateContext untypedContext = gate.contexts.get(ExpressionGuide.EXAMPLES.get(GateRules.UNTYPED_VALUE));
 		AgentTool describeSystem = AgentTools.tool(AgentToolNames.DESCRIBE_SYSTEM);
 		assertNotNull(describeSystem);
 		Map<?, ?> schema = (Map<?, ?>) ((Map<?, ?>) describeSystem.outputSchema().get("properties")).get(AgentToolNames.EXPRESSION_LISTS_KEY);
@@ -309,6 +351,7 @@ class ExpressionGuideH2Test extends AbstractH2TestTruncate {
 					() -> assertEquals(ExpressionGuide.IN_STORED_TEXT, enumerationExample.get(ExpressionGuide.CHECKED_IN_KEY), "the enumeration example says it is stored text"),
 					() -> assertEquals(ExpressionGuide.IN_A_TASK, decimalExample.get(ExpressionGuide.CHECKED_IN_KEY)),
 					() -> assertEquals("Contact", enumerationContext.document().getName()),
+					() -> assertEquals(GateContext.Mode.DATA, untypedContext.mode(), "stash is checked in stored text"),
 					() -> assertEquals(GateContext.Mode.TASK, gate.contexts.get(ExpressionGuide.EXAMPLES.get(GateRules.DECIMAL_LITERAL)).mode()));
 		AgentSchemas.assertValid(lists, schema, AgentToolNames.EXPRESSION_LISTS_KEY);
 	}
@@ -387,10 +430,14 @@ class ExpressionGuideH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
-	 * Returns every example of a refused form, by its text, with its rule, for a fake gate that refuses them all.
+	 * Returns every example of a refused form, the core's and the lists', by its text, with its rule, for a fake gate that
+	 * refuses them all.
 	 */
 	private static Map<String, String> everyExample() {
 		Map<String, String> result = new HashMap<>();
+		for (String example : ExpressionGuide.CORE_EXAMPLES) {
+			result.put(example, GateRules.DECIMAL_OPERATOR);
+		}
 		for (Map.Entry<String, String> example : ExpressionGuide.EXAMPLES.entrySet()) {
 			result.put(example.getValue(), example.getKey());
 		}

@@ -91,15 +91,15 @@ What is new in Skyve 12, and what an application has to do to take it.
   action whose agent policy is `human`, only with the person's confirmation; an action whose agent policy is `never`
   is never run by an agent. A customer has it only when its customer XML lists `<agentRoles>`. See
   [The agent service](#the-agent-service).
-- **Expressions that people and agents type are checked before they run.** The expression gate reads the
-  `{el:...}` and `{rtel:...}` parts of text users save, and an agent task's expressions, as a strict subset of EL typed
-  from the metadata, and refuses what would run code or give a wrong answer: an operator on a Skyve decimal (use its
-  methods, `bean.total.multiply(newDecimal2FromString('0.1'))`), a decimal literal, a division of whole numbers, an
-  enumeration compared with a string that is not one of its constants, a decimal passed where a whole number is taken,
-  and a `Decimal2('...')` constructor beside a function call, which always fails. A refusal says where, what it found, what it expected and
-  how to write it instead. Metadata keeps full EL and gets warnings in `generateDomain`. A scan job lists the stored
-  rows the gate refuses, once after the upgrade, and stored report templates call no Java method but bean getters and
-  what the application allows. See [The expression gate](#the-expression-gate).
+- **Expressions that people and agents type are checked before they run.** The expression gate reads the `{el:...}` and
+  `{rtel:...}` parts of text users save, and an agent task's expressions, as a strict subset of EL typed from the
+  metadata, and refuses what would run code or give a wrong answer: an operator on a Skyve decimal (use its methods,
+  `bean.total.multiply(newDecimal2FromString('0.1'))`), a decimal literal, a division of whole numbers, an enumeration
+  compared with a string that is not one of its constants, a decimal passed where a whole number is taken, and a
+  `Decimal2('...')` constructor beside a function call, which always fails. A refusal says where, what it found, what it
+  expected and how to write it instead. Metadata keeps full EL and gets warnings in `generateDomain`. A scan job lists
+  the stored rows the gate refuses, once after the upgrade, and stored report templates call no Java method but bean
+  getters and what the application allows. See [The expression gate](#the-expression-gate).
 
 ## Upgrading: what breaks
 
@@ -288,12 +288,12 @@ Work through this list. Each item links to the detail.
     items your users' agents should reach, and a project with its own copy of admin's `router.xml` takes the new
     `agent` entry. A `views/agent/` folder is now the agent's view, validated by `generateDomain`: rename one that
     means something else. See [The agent UX/UI](#the-agent-uxui).
-41. **Expressions in templates stored as data may no longer call methods on beans, name classes, call static
-    methods, use lambdas or assign.** A communication, the password reset email, an export column's expression or a
-    tag's condition that does is refused when it is saved, and when it is sent or run. A `<@format expression="...">`
+41. **Expressions in templates stored as data call only the methods on the gate's list, and may not name classes, call
+    static methods, use lambdas or assign.** A communication, the password reset email, an export column's expression or
+    a tag's condition that does is refused when it is saved, and when it is sent or run. A `<@format expression="...">`
     in a report template stored in `admin.ReportTemplate` is refused when the report runs. Metadata, and the report
-    template files in your project, are unchanged. Run the SQL in
-    [Expressions in stored templates](#expressions-in-stored-templates) to find the rows to check before you upgrade.
+    template files in your project, are unchanged. Run the SQL in [Expressions in stored
+    templates](#expressions-in-stored-templates) to find the rows to check before you upgrade.
 42. **A project that keeps its own copy of `schemas/` must add `task.xsd`, and take the new `behaviour.xsd`.**
     Without `task.xsd` no metadata loads: startup fails with "Could not initialize one of the metadata JAXB
     contexts". A module folder called `tasks` is now the module's agent tasks, never a document's, so a document
@@ -305,8 +305,9 @@ Work through this list. Each item links to the detail.
 43. **Expressions in text stored as data, and in agent tasks, pass the expression gate** (every installation). Beyond
     item 41, a stored `{el:...}` or `{rtel:...}` that uses an operator on a decimal, a decimal literal, a division of
     whole numbers, a method off the gate's list, or an enumeration compared with a string that is not one of its
-    constants is refused when it is saved, sent or run. The first startup of Skyve 12 runs the expression scan job
-    (on an instance with `environment.jobScheduler` on), which lists every such row. Its totals and first refusals are
+    constants is refused when it is saved, sent or run. The first startup of each Skyve release (each
+    `UtilImpl.SKYVE_VERSION`) runs the expression scan job (on an instance with `environment.jobScheduler` on), which
+    lists every such row. Its totals and first refusals are
     in the server log, at WARN when a row is refused; every refusal is in its job log in Admin, Jobs, which the
     JobMaintainer role reads. Fix the rows, then run the scan again with Scan Expressions on the Control Panel's Design
     tab (DevOps role). A project that keeps its own admin module or Control Panel view needs the `jExpressionScan` job,
@@ -319,10 +320,12 @@ Work through this list. Each item links to the detail.
     numbers, doubles and floats.** Java that passed one got an `IllegalArgumentException`, and now gets an answer.
     `equals` and `hashCode` do not change. See [Decimal comparisons](#decimal-comparisons).
 46. **`generateDomain` and the startup metadata validation warn about metadata expressions that give a wrong
-    answer, or always fail.** They are warnings: the build and startup go on, and the expressions run as before. See
+    answer.** They are warnings: the build and startup go on, and the expressions run as before. An expression that
+    always fails, a `Decimal2('...')` constructor beside a function call, already failed the validation, which runs
+    it; its error now carries the gate's message and fix. See
     [Warnings for metadata expressions](#warnings-for-metadata-expressions).
-47. **An agent task's decimals are Skyve decimals again, and its operators on them are refused.** A task file that
-    computes with `+`, `*` or `lt` on a decimal no longer validates: write `bean.amount.add(tax)`,
+47. **An agent task's decimals are Skyve decimals, and its operators on them are refused.** A task file that
+    computes with `+`, `*` or `lt` on a decimal does not validate: write `bean.amount.add(tax)`,
     `bean.amount.lessThan(0)`. See [Expressions in agent tasks](#expressions-in-agent-tasks).
 
 `skyve:assemble` does items 5 and 6 and most of 11, but it does not merge: it deletes and
@@ -1387,16 +1390,18 @@ or `sendSimpleBeanCommunication`, are formatted as data too, because the text th
 default text with a bean method call such as `{el:bean.getName()}` is now refused when sent: use the property
 (`{el:bean.name}`), or put the value in a bean attribute.
 
-**What is refused** in an `{el:...}` or `{rtel:...}` expression of these texts:
+**What is refused** in an `{el:...}` or `{rtel:...}` expression of these texts. The expression gate checks each one
+first and accepts only its subset (see [The expression gate](#the-expression-gate) for what it accepts); behind it,
+evaluation refuses these as well:
 
-- a method call, except on a value (a `String`, `Boolean`, `Character`, `Integer`, `Long`, `Short`, `Byte`, `Double`,
-  `Float`, `BigInteger`, `BigDecimal`, `Decimal2`, `Decimal5` or `Decimal10`, a `java.util.Date` or subclass such as
-  `DateOnly`, or a type in `java.time` or its sub-packages) and `size()`, `isEmpty()`, `contains()` and
-  `containsKey()` on a collection or map. So `{el:bean.name.toUpperCase()}` and `{el:bean.roles.size()}` work, but a
-  call on `bean`, `user`, `stash`, another bean, an enumeration value or another `Number` (an `AtomicInteger`, say)
-  does not;
+- a method that is not on the gate's list for its receiver's type (text, Skyve decimals, Skyve dates and times, four
+  `java.time` types and geometry) and that the application does not allow. Numbers, booleans, collections, maps,
+  `bean`, `user`, `stash`, other beans and enumeration values have no methods: `{el:bean.name.toUpperCase()}` works,
+  and a list's size is `{el:size(bean.roles)}`;
 - `getClass`, `getDeclaringClass`, `wait`, `notify`, `notifyAll` and any method whose name starts with `set`, on
-  anything; `repeat` on a `String`, and `pow` on a number;
+  anything; `repeat`, `indent`, `formatted`, `matches`, `replaceAll`, `replaceFirst` and `split` on a `String`, and
+  `pow` on a number;
+- a `replace` whose result would be more than 1,000,000 characters;
 - a static method, however it is called (`Math.max(1, 2)`, and also through a value, such as `true.getBoolean('x')`),
   a static field or a constructor, except the constructors and constants of `Decimal2`, `Decimal5` and `Decimal10` and
   the constants of an enumeration;
@@ -1415,7 +1420,7 @@ named `class` is refused. Prefixes that your application registers keep working 
 
 **What existing templates are likely to hit**, and the way out:
 
-- `list.get(0)` and `map.get('k')`: write `list[0]` and `map['k']`;
+- `list.get(0)`, `map.get('k')` and `list.size()`: write `list[0]`, `map['k']` and `size(list)`;
 - getters written as calls, such as `bean.getName()` or `user.getContactName()`: write `bean.name` and
   `user.contactName`;
 - methods on an enumeration value, such as `bean.status.name()` or `toString()`: compare the value instead
@@ -1424,8 +1429,10 @@ named `class` is refused. Prefixes that your application registers keep working 
 - lambdas, such as `bean.items.stream().map(x -> x.name)`: compute the value in a bean attribute;
 - `user.passwordHash`, `user.sessionId` and the other properties of `user` outside the list above.
 
-A refusal names the expression and what it uses, for example `Expression bean.getClass().getName() is refused in text
-from data: it uses the method getClass`. Saving such a text fails validation with that message, and sending or
+A refusal names the expression, then where each problem is and what to write instead, for example
+``Expression bean.getClass().getName() is refused in text from data: At line 1, column 6: an expression calls no method
+on a admin.User: read its attributes. At line 1, column 17: `getName` is on no type's list of methods; did you mean
+`getTime`?``. Saving such a text fails validation with that message, and sending or
 running it fails with it. A refusal is not logged as an error. A communication's templates are checked when it is
 saved for refusals and syntax only, as the beans it is sent with are known only when it is sent. Values that users
 type into fields are still shown as they are, never evaluated.
@@ -1515,7 +1522,18 @@ EL: see [Warnings for metadata expressions](#warnings-for-metadata-expressions).
 
 It refuses `;`, `=`, `->`, set, list and map literals, class names, static members other than the `Decimal` ones, any
 other method, a nested `${` or `#{`, more than 4096 characters, more than 64 levels of nesting, and a tree more than
-128 nodes high (a chain of about 120 operators, such as `a + a + ... + a`).
+128 nodes high, which a chain of about as many operators reaches (`a + a + ... + a`). The guide for agents reads
+these limits from the gate (`GateLimits`). It also refuses a literal `0` on the right of `/`, `div`, `%` or `mod`, a
+negative literal index or `substring` position, and decimal text with more significant digits than its type keeps
+(20 for `Decimal2`, 23 for `Decimal5`, 28 for `Decimal10`), as in `newDecimal2FromString('...')`, which would be
+rounded. When it runs, in stored text and agent tasks, a `replace` whose result would be more than 1,000,000
+characters is refused.
+
+**The EL self-test.** At startup Skyve runs a fixed set of probes through the server's EL implementation, as the gate
+reads text as Expressly 6 parses and runs it. If the implementation disagrees with a probe, one error is logged and
+every expression from data or a task is refused when it runs, with that reason; metadata EL is not affected and the
+application starts. When startup did not run the self-test, as in a unit test or a tool, it runs once before the first
+gated expression, so a self-test that never ran is never read as passed.
 
 **Decimals.** A `decimal2`, `decimal5` or `decimal10` value stays a `Decimal2`, `Decimal5` or `Decimal10` in EL, in
 stored text, in agent tasks and in metadata. EL's operators truncate them, so in gated text every operator with a
@@ -1529,22 +1547,23 @@ decimal side is refused, comparisons and `==` included, with the method to use i
 | `bean.amount == bean.paid` | `bean.amount.compareTo(bean.paid) == 0` |
 | `bean.quantity / 3` | `newDecimal2(bean.quantity).divide(newDecimal2(3))` |
 
-The receiver decides the result's type and scale, rounding half up, and an argument with more places than its
-receiver is refused, as it would be rounded silently: narrow it first, `bean.total.add(newDecimal2FromDecimal(bean.rate))`.
-`/` and `div` of two whole numbers are refused, as EL gives a binary fraction; `mod` of whole numbers is exact. Whole
+The receiver decides the result's type and scale, rounding half up, and an argument with more places than its receiver
+is refused, as it would be rounded silently: narrow it first, `bean.total.add(newDecimal2FromDecimal(bean.rate))`. `/`
+and `div` of two whole numbers are refused, as EL gives a binary fraction; `mod` of whole numbers is exact. Whole
 numbers wrap silently past 9223372036854775807; a decimal does not. A decimal passed where a whole number is taken
-(`bean.name.substring(bean.total)`) loses its places, and a literal beyond an `int`'s range wraps, so both are
-refused. A decimal's methods give null when the decimal they are called on is null, and throw when an argument is
-null; EL's own arithmetic takes null as 0 and its comparisons give false, and a condition reads null as false. So
-guard an argument:
+(`bean.name.substring(bean.total)`) loses its places, and a literal beyond an `int`'s range wraps, so both are refused.
+A decimal's methods give null when the decimal they are called on is null, and throw when an argument is null; EL's own
+arithmetic takes null as 0 and its comparisons give false, and a condition reads null as false. So guard an argument:
 `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`.
 
 **Decimal constructors beside a function.** `Decimal2('0.5')` (and `Decimal5`, `Decimal10`) throws a
 `NullPointerException` in an expression that also calls a function, in every mode, metadata included: Expressly (the
 EL implementation) captures the functions an expression calls when it parses it, and then looks the constructor up
-among them only. The gate refuses the constructor in such an expression (rule `constructorWithFunction`), and
-`generateDomain` warns about it in metadata, with `newDecimal2FromString('0.5')` as the fix, which works everywhere.
-A constructor in an expression with no function call works.
+among them only. In stored text and agent tasks the gate refuses the constructor in such an expression before it
+runs (rule `constructorWithFunction`), with `newDecimal2FromString('0.5')` as the fix, which works everywhere. In
+metadata the validation runs the expression, so the build fails with EL's `NullPointerException`; the error now ends
+with ` (EL gate [constructorWithFunction] on {el:...}: message)`, the message ending with the same fix. A constructor
+in an expression with no function call works.
 
 **Enumerations.** An enumeration compared with a string that is not one of its constants' names is refused, with
 the names it has ("did you mean"): `bean.contactType == 'Person'` throws in EL, as the constant is `person`.
@@ -1569,13 +1588,16 @@ comparisons and as the argument of `newDecimal2/5/10`, and its constructive oper
 #### Decimal comparisons
 
 `Decimal.compareTo(Number)`, and `lessThan`, `greaterThan`, `lessThanOrEqual` and `greaterThanOrEqual` with it, accept
-any `Number`. Before, anything but a `Decimal` threw `IllegalArgumentException`.
+a `Decimal`, a `BigDecimal`, an `Integer`, `Long`, `Short`, `Byte`, `BigInteger`, `Double` or `Float`. Any other
+`Number` throws `IllegalArgumentException`, naming its class, as anything but a `Decimal` did before.
 
 - An `Integer`, `Long`, `Short`, `Byte` or `BigInteger` compares exactly.
-- A `Double` compares as `BigDecimal.valueOf(double)`, its shortest decimal, so `0.10` equals `0.1`; a `Float` as
-  `Float.toString`, so `0.1f` is 0.1. A double from a calculation compares as itself: `0.1 + 0.2` is
-  0.30000000000000004.
+- A `Double` compares as `BigDecimal.valueOf(double)`, the decimal `Double.toString` writes for it, so `0.1` is 0.1: the
+  shortest decimal on JDK 19 and later, where JDK 17 writes a longer one for a few doubles beyond about 1e22, such as
+  `1.0E23`. A `Float` compares as `Float.toString`, so `0.1f` is 0.1. A double from a calculation compares as itself:
+  `0.1 + 0.2` is 0.30000000000000004.
 - NaN and the infinities throw `IllegalArgumentException`, naming the value.
+- `compareTo(null)` throws `NullPointerException`, as `Comparable` says. Before, it threw `IllegalArgumentException`.
 
 `equals` and `hashCode` do not change. This is what makes `bean.amount.greaterThan(0)` work in an expression, and Java
 code that relied on the exception must change.
@@ -1586,11 +1608,18 @@ Metadata keeps full EL and runs as before. `generateDomain` and the startup meta
 metadata `{el:...}` and `{rtel:...}` expressions and warn about the forms that give a wrong answer: an operator on a
 decimal, a decimal literal, a division of whole numbers, an enumeration compared with a string that is not one of its
 names, a decimal argument with more places than its receiver, and an argument converted with a loss (a decimal where a
-whole number is taken, a literal beyond an `int`). They also warn about a form that always fails: a `Decimal2('...')`
-constructor beside a function call (see "Decimal constructors beside a function" in
-[The expression gate](#the-expression-gate)). Each warning gives the replacement, and the last line
-is a count per rule. Anything else outside the subset is not reported in metadata. Skyve's own modules have 492 such
-expressions and one warning, in a kitchen-sink test fixture; Apps has 5 and none.
+whole number is taken, a literal beyond an `int`). Each warning gives the replacement, and the last line is a count
+per rule. Anything else outside the subset is not reported in metadata. A form that always fails, a `Decimal2('...')`
+constructor beside a function call, fails the validation instead, as the validation runs the expression (see
+"Decimal constructors beside a function" in [The expression gate](#the-expression-gate)). A validation error for a
+metadata expression the gate has a problem with now ends with ` (EL gate [rule] on {el:...}: message)` for each
+problem, the message ending with the gate's "Write ..." fix where it has one.
+
+`generateDomain` prints the warnings on standard output, as it always printed its validation. At startup, and when
+dev mode reloads metadata, they go to the server log, each at WARN and the count line at INFO.
+
+`generateDomain` over Skyve's own four customers (697 expressions and messages) gives no warning, and nor does Apps
+(5).
 
 #### The scan job
 
@@ -1599,10 +1628,11 @@ rows whose expressions the gate refuses, in its log, which Admin, Jobs shows to 
 refused `{...}` part the document, bizId, field and the part, then for each problem where it is in the expression
 (the line and column count from the expression's first character, not the field's), the rule, the gate's message and
 the replacement. A row with nothing refused writes nothing, and the log ends with the rows scanned of each document and
-the number refused. Nothing is changed. For example:
+the number refused. Nothing is changed. For example, where `<version>` is the running release's
+`UtilImpl.SKYVE_VERSION`:
 
 ```
-Expression scan for Skyve 12.0.0
+Expression scan for Skyve <version>
 admin.Communication 01J... subject: {el:bean.total * 0.1}
   at line 1, column 12 of the expression (decimalOperator): ... Replace "..." with "...".
 admin.Tag 01J... documentCondition: {el:bean.status == 'Active'}
@@ -1620,17 +1650,18 @@ is refused when it runs, whatever the scan found, at WARN. A row whose module or
 document, as the evaluator reads such a bean, and is checked untyped.
 
 - It covers a communication's sender, recipients, CC, subject, body and calendar title and description (typed against
-  the document the communication names), the password reset email's subject and body (typed against `admin.User`),
-  each `<@format expression="...">` of a stored report template (untyped, as a template's beans are known only when
-  it runs) and the template's Java member accesses (see below), an export column's expression (typed against its
-  import's document), and a tag's condition (typed as a condition against the tag action's document). A text with an
-  opening brace and no closing one, and a row that names a document the customer does not have, are listed too.
+  the document the communication names), the password reset email's subject and body (typed against `admin.User`), each
+  `<@format expression="...">` of a stored report template (untyped, as a template's beans are known only when it runs,
+  and read as FreeMarker's parser reads the template, so not in a comment or `#noparse`) and the template's Java member
+  accesses (see below), an export column's expression (typed against its import's document), and a tag's condition
+  (typed as a condition against the tag action's document). A text with an opening brace and no closing one, and a row
+  that names a document the customer does not have, are listed too.
 - It reads every row of the customer, whoever runs it.
 - It runs once at startup after an upgrade: each run's display name ends with `(Skyve <version>)`, and at startup
   every customer with no complete run of the running version in its job history is scanned, as a super user named
   `expressionScan`. So the first startup of a new release, or of a new installation, scans, and later startups do
   not; deleting the job history makes the next startup scan again. Only an instance that schedules jobs
-  (`environment.jobScheduler` in `skyve.json`) does this; another logs a WARN that it did not. A failure to start it
+  (`environment.jobScheduler` in `skyve.json`) does this; another logs at INFO that it did not. A failure to start it
   for a customer fails that startup job, which names each customer it could not start; the server still starts.
 - It runs on demand from the Control Panel's Design tab ("Scan Expressions", which the DevOps role may run), and as
   any admin job can, from a job schedule.
@@ -1652,6 +1683,8 @@ Java. Report templates supplied by the project (files under `/modules` and `/tem
   cannot change this with `<#setting>` or its `#ftl` header.
 - A project template can no longer include or import a stored template. A stored row still replaces a project template
   of the same name when that name is looked up as a report, and is then rendered as a stored template.
+- A row's key is read one name at a time: `row['total']` works, and a key holding `.`, `[` or `(`, such as
+  `row['text.bytes']` or `row['lines[0]']`, is refused with a message naming the key (the scan reports a literal one).
 
 **What a template author sees.** A refused member fails the report with FreeMarker's message, which names it and its
 position, followed by advice:
@@ -1709,7 +1742,10 @@ replacements. The
 `skyve://expressions` (`resources/list`, `resources/read`, and an empty `resources/templates/list`), to a request with
 a good token only. A modern `resources/read` must send the `Mcp-Name` header with the resource's URI; an unknown
 resource is answered with -32602 to a modern request and -32002 to a legacy one. Every list is generated from the
-gate, `ELFunctions` and `AllowedMethods`, so the guide cannot drift from what the gate accepts.
+gate, `ELFunctions` and `AllowedMethods`, and the core's limits from `GateLimits`. Each refused form is checked with
+the gate whenever the guide is built, and one the gate accepts fails the guide loudly. The refused forms show the
+metadata warnings' rules and the refusals an agent meets most: a list literal, a method off the list and arithmetic
+on an untyped `stash` value.
 
 #### Expressions in agent tasks
 
@@ -1718,23 +1754,22 @@ gate in its task mode, with the task's inputs and variables typed by their decla
 task mode:
 
 - `bean` is a map of the fields the current view shows, by binding (`bean.contact.name` reads the `contact.name`
-  field). A hidden or `secret` field is not in it, and the gate refuses reading one through `bean` before it runs, as
-  it refuses a name the task does not have (`expressionRefused` when the task is validated); `{binding}` of such a
-  field fails when it runs. List literals are refused, so a task does not build a list in EL: a `<where op="in">`
-  takes one `<value expression="..."/>` child (or a `<value>` of plain text) per value. Decimals are `Decimal2`,
-  `Decimal5` or `Decimal10` at the field's type, as are decimal inputs and outputs (3a gave a task `BigDecimal`s),
-  dates are Skyve's date types, an enumeration is its code, an association its bizId, and a data grid a list of rows.
-- `user` and `stash` are not defined, and no input or variable may be called `bean`, `user` or `stash`. A function's
-  name (`count`, say) is no longer reserved: an input `count` and `count(...)` work in one task.
+  field). A hidden or `secret` field is not in it, and the gate refuses reading one through `bean` before it runs, as it
+  refuses a name the task does not have (`expressionRefused` when the task is validated); `{binding}` of such a field
+  fails when it runs. List literals are refused, so a task does not build a list in EL: a `<where op="in">` takes one
+  `<value expression="..."/>` child (or a `<value>` of plain text) per value. Decimals are `Decimal2`, `Decimal5` or
+  `Decimal10` at the field's type, as are decimal inputs and outputs, dates are Skyve's date types, an enumeration is
+  its code, an association its bizId, and a data grid a list of rows.
+- `user` and `stash` are not defined, and no input or variable may be called `bean`, `user` or `stash`. The names of
+  the gate's functions (`count`, say) are not reserved: an input `count` and `count(...)` work in one task.
 - Methods are those on the gate's list and the application's allowed methods, as in stored text: compute with
   decimals by their methods (`bean.amount.add(tax)`, `bean.amount.lessThan(0)`). `empty` works, and `+=` joins
   values as text.
 - `newDecimal2FromString('1.5')` (and the 5 and 10 forms) gives that decimal, and `newDecimal2(count)` makes a
   whole number one. `Decimal2('1.5')` with a string literal works too, but only in an expression that calls no
   function. The functions above are allowed.
-- 3a's checks before parsing, of a binary fraction as a value, and of a product of more than 10 places, are replaced
-  by the gate: a decimal literal, an operator on a decimal and a division of whole numbers are refused when the task
-  is validated, with their replacements, so a value cannot become a binary fraction.
+- A decimal literal, an operator on a decimal and a division of whole numbers are refused when the task is
+  validated, with their replacements, so a value cannot become a binary fraction.
 - Prefixes: `{el:...}`, `{binding}` and `{bean:binding}` (read from the same map), `{USER}`, `{USERID}`,
   `{USERNAME}`, `{CONTACTID}`, `{DATAGROUPID}`, `{CUSTOMER}`, `{DATE}`, `{TIME}`, `{DATETIME}`, `{TIMESTAMP}`,
   `{i18n:key}` and `{role:module.role}`, with no format suffix. Any other prefix, including `{rtel:}`, `{stash:}`,
@@ -1745,10 +1780,9 @@ task mode:
 
 A refused form throws `RefusedExpressionException`, whose message says the expression is refused in a task expression;
 anything else that fails (a `{binding}` the view does not show, no record open, a constructor of text that is not a
-number)
-throws a `DomainException` that names the expression. Validation types the expression from metadata (the document's
-attribute types and the declared types of the inputs and variables), so it needs no generated class and never runs
-`ExpressionEvaluator.validate`.
+number) throws a `DomainException` that names the expression. Validation types the expression from metadata (the
+document's attribute types and the declared types of the inputs and variables), so it needs no generated class and never
+runs `ExpressionEvaluator.validate`.
 
 ### Error messages are markup
 
@@ -2193,11 +2227,28 @@ that does the least it safely can: `getTaskNames` names no task, `getTask` and `
 `UnsupportedOperationException` rather than lose the task. A repository that holds tasks overrides them, as Skyve's
 own do. The kitchen-sink module's `tasks/` folder holds examples that between them use every statement.
 
+**A `find`'s `<where>` values.** A `<where>` gives its column's value in its `expression` attribute, or as `<value>`
+children: `<value expression="{el:...}"/>` for an expression, and `<value>text</value>` for a literal, which is never
+evaluated; a `<where>` uses one or the other, not both. `null` and `notNull` take no value, `in` takes one or more (one
+`<value>` per value, as an expression cannot build a list: the gate refuses list literals), and every other operator
+exactly one. Each value is typed in the task mode and checked against the column's type, as a `set` is: a plain value
+for a decimal, date or geometry column must read as one, and a plain `true` for a boolean column is refused as text. The
+query tool still refuses more than 100 values for `in` when the task runs.
+
+```xml
+<find document="AgentFixtureCategory" variable="category">
+	<where column="name" op="in">
+		<value expression="{el:categoryName}"/>
+		<value>Travel</value>
+	</where>
+</find>
+```
+
 **Behaviour `forEach`.** A metadata action (`behaviour.xsd`) can loop over a collection of the current bean:
 
 ```xml
 <forEach binding="lines" var="line" max="100">
-	<set binding="amount" expression="{el:line.quantity * line.price}"/>
+	<set binding="amount" expression="{el:line.price.multiply(newDecimal2(line.quantity))}"/>
 </forEach>
 ```
 

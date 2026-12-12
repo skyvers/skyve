@@ -7,6 +7,7 @@ import java.util.Set;
 
 import org.skyve.impl.bind.gate.ExpressionGate;
 import org.skyve.impl.bind.gate.GateContext;
+import org.skyve.impl.bind.gate.GateLimits;
 import org.skyve.impl.bind.gate.GateResult;
 import org.skyve.impl.bind.gate.GateType;
 import org.skyve.impl.util.UtilImpl;
@@ -38,7 +39,7 @@ final class CachedExpressionGate implements ExpressionGate {
 	/** The most results kept. */
 	static final int MAX_ENTRIES = 4096;
 	/** The most characters of a text whose result is kept: the gate's own limit, beyond which it refuses the text. */
-	static final int MAX_TEXT_LENGTH = 4096;
+	static final int MAX_TEXT_LENGTH = GateLimits.MAX_LENGTH;
 
 	/**
 	 * What a result is kept by. The document is compared by identity, as documents do not override {@code equals}.

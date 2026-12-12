@@ -179,8 +179,10 @@ public final class GateRules {
 															NARROWING_SCALE, LOSSY_ARGUMENT);
 
 	/**
-	 * The rules that find a text which fails every time it runs, rather than giving a wrong answer: reported, as
-	 * warnings, in {@link GateContext.Mode#METADATA} beside {@link #WRONG_ANSWER}.
+	 * The rules that find a text which fails every time it runs, rather than giving a wrong answer. The data and task
+	 * modes refuse it before it runs. In {@link GateContext.Mode#METADATA} the gate reports it beside
+	 * {@link #WRONG_ANSWER}, but the metadata validation runs the expression, so it fails, with the gate's message and
+	 * fix in its error.
 	 */
 	public static final Set<String> ALWAYS_FAILS = Set.of(CONSTRUCTOR_WITH_FUNCTION);
 

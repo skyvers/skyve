@@ -6,12 +6,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -28,6 +26,7 @@ import org.quartz.JobExecutionException;
 import org.skyve.CORE;
 import org.skyve.domain.Bean;
 import org.skyve.domain.PersistentBean;
+import org.skyve.domain.app.AppConstants;
 import org.skyve.domain.types.Timestamp;
 import org.skyve.impl.bind.ExpressionSelfTest;
 import org.skyve.impl.bind.gate.ExpressionGate;
@@ -169,7 +168,7 @@ class ExpressionScanJobH2Test extends AbstractH2TestTruncate {
 		Communication communication = communication("Dear {el:bean.refused}", "{el:bean.clean} and {bean.refused} and {i18n:refused.key}");
 		Communication clean = communication("Dear {el:bean.clean}", "Hello {bean.contact.name}");
 		Configuration configuration = configuration("{rtel:bean.refused}");
-		ReportTemplate template = template("<p>${bean.name}</p><@format expression=\"{el:bean.refused}\" /><@format bean=bean expression='Hi {el:bean.clean}'/>[@format expression=\"{el:bean.refused.noFix}\"/]");
+		ReportTemplate template = template("<p>${bean.name}</p><@format expression=\"{el:bean.refused}\" /><@format bean=bean expression='Hi {el:bean.clean}'/><@format expression=\"{el:bean.refused.noFix}\"/>");
 		ReportTemplate cleanTemplate = template("<@format expression=\"{el:bean.clean}\"/>");
 		ImportExportColumn column = column("{el:bean.refused}");
 		ImportExportColumn cleanColumn = column("{el:bean.clean}");
@@ -357,6 +356,13 @@ class ExpressionScanJobH2Test extends AbstractH2TestTruncate {
 	}
 
 	@Test
+	void theNamesTheScanQueriesAreTheAdminModules() {
+		assertAll(() -> assertEquals(ImportExportColumn.DOCUMENT_NAME, AppConstants.IMPORT_EXPORT_COLUMN_DOCUMENT_NAME),
+					() -> assertEquals(Tag.actionModuleNamePropertyName, AppConstants.ACTION_MODULE_NAME_ATTRIBUTE_NAME),
+					() -> assertEquals(Tag.actionDocumentNamePropertyName, AppConstants.ACTION_DOCUMENT_NAME_ATTRIBUTE_NAME));
+	}
+
+	@Test
 	void executeScansWithTheGateAndMarksTheRelease() {
 		Communication refused = communication("{el:bean.contactType == 'Person'}", "Dear {el:bean.name}");
 		Communication clean = communication("{el:bean.contactType == 'person'}", "Dear {el:bean.name}");
@@ -534,28 +540,33 @@ class ExpressionScanJobH2Test extends AbstractH2TestTruncate {
 	}
 
 	@Test
-	void formatExpressionsReadsTheDirectivesParameters() {
-		assertAll(() -> assertEquals(List.of("one"), ExpressionScanJob.formatExpressions("<@format bean=x pattern=\"a>b\" expression=\"one\"/>")),
-					() -> assertEquals(List.of("two"), ExpressionScanJob.formatExpressions("[@format expression='two'/]")),
-					() -> assertEquals(List.of("th\\\"ree"), ExpressionScanJob.formatExpressions("<@format expression = \"th\\\"ree\" />")),
-					() -> assertEquals(List.of("a", "b"), ExpressionScanJob.formatExpressions("<@format expression='a'/> text <@format expression=\"b\">")),
-					() -> assertEquals(List.of(), ExpressionScanJob.formatExpressions("<@formatter expression=\"no\"/>")),
-					() -> assertEquals(List.of(), ExpressionScanJob.formatExpressions("<@format myexpression=\"no\" expressions=\"no\"/>")),
-					() -> assertEquals(List.of(), ExpressionScanJob.formatExpressions("<@format expression=\"unclosed")),
-					() -> assertEquals(List.of(), ExpressionScanJob.formatExpressions("<@format x=1> expression=\"after the directive\"")),
-					() -> assertEquals(List.of(), ExpressionScanJob.formatExpressions("@format expression=\"no bracket\"")),
-					() -> assertEquals(List.of(), ExpressionScanJob.formatExpressions("<@format expression=bean.unquoted/>")),
-					() -> assertEquals(List.of(), ExpressionScanJob.formatExpressions("<@format expression")),
-					() -> assertEquals(List.of(), ExpressionScanJob.formatExpressions("<@format expression =")),
-					() -> assertEquals(List.of(), ExpressionScanJob.formatExpressions("<@format")));
+	void formatExpressionsReadsTheDirectivesParametersAsFreeMarkerParsesThem() {
+		assertAll(() -> assertEquals(List.of("one"), formats("<@format bean=x pattern=\"a>b\" expression=\"one\"/>")),
+					() -> assertEquals(List.of(), formats("[@format expression='two'/]"), "square brackets are text to the stored configuration"),
+					() -> assertEquals(List.of("th\\\"ree"), formats("<@format expression = \"th\\\"ree\" />")),
+					() -> assertEquals(List.of("raw"), formats("<@format expression=r\"raw\"/>")),
+					() -> assertEquals(List.of("a", "b"), formats("<@format expression='a'/> text <@format expression=\"b\"></@format>")),
+					() -> assertEquals(List.of(), formats("<@formatter expression=\"no\"/>")),
+					() -> assertEquals(List.of(), formats("<@format myexpression=\"no\" expressions=\"no\"/>")),
+					() -> assertEquals(List.of(), formats("<@format x=1/> expression=\"after the directive\"")),
+					() -> assertEquals(List.of(), formats("@format expression=\"no bracket\"")),
+					() -> assertEquals(List.of(), formats("<@format expression=bean.unquoted/>")),
+					() -> assertEquals(List.of(), formats("<#-- <@format expression=\"commented\"/> -->")),
+					() -> assertEquals(List.of(), formats("<#noparse><@format expression=\"not parsed\"/></#noparse>")),
+					() -> assertEquals(List.of(), formats("<@format expression=\"unclosed")));
 	}
 
 	@Test
-	void formatExpressionsTakesLinearTimeOnAMegabyteOfAdversarialTemplate() {
-		for (String unit : List.of("<@format ", "<@format expression ", "<@format expression=\"", "<@format a='")) {
-			String template = unit.repeat((1 << 20) / unit.length() + 1);
-			assertTimeoutPreemptively(Duration.ofSeconds(1), () -> ExpressionScanJob.formatExpressions(template), unit);
-		}
+	void aTemplateThatDoesNotParseIsRefusedThoughItsFormatsCannotBeRead() {
+		ReportTemplate template = template("<@format expression=\"{el:bean.refused.unparsed}\"");
+		List<String> log = new ArrayList<>();
+
+		ExpressionScanJob.scan(new FakeGate(), CORE.getPersistence(), log);
+
+		String joined = String.join("\n", log);
+		assertAll(() -> assertTrue(log.stream().anyMatch(line -> line.startsWith("admin.ReportTemplate " + template.getBizId() + " template: ") && line.contains("does not parse")), joined),
+					() -> assertFalse(joined.contains("bean.refused.unparsed"), joined),
+					() -> assertEquals("1 row(s) refused", log.get(log.size() - 1)));
 	}
 
 	@Test
@@ -674,6 +685,16 @@ class ExpressionScanJobH2Test extends AbstractH2TestTruncate {
 		stored("ADM_Communication", "subject", saved, subject);
 		stored("ADM_Communication", "body", saved, body);
 		return saved;
+	}
+
+	/**
+	 * Returns the expressions of a stored template's format directives, as the scan reads them.
+	 *
+	 * @param template the template's markup
+	 * @return the expressions
+	 */
+	private static List<String> formats(String template) {
+		return FreemarkerReportUtil.formatExpressions("scanned.ftlh", template);
 	}
 
 	/**
