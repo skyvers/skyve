@@ -1686,7 +1686,7 @@ public final class ExpressionTyper {
 		if (! keptWhole(decimal, scale)) {
 			return metadataBesideFunction(call, null, "", type,
 											refuse(call, literalOffset, GateRules.FUNCTION_LITERAL, "'" + value + '\'', digitsKept(scale),
-													roundsDigits(name, scale, value), null, false, type, type, spliced));
+													tooManyDigits(name, scale, value), null, false, type, type, spliced));
 		}
 		return constructed(call, scale, value, type);
 	}
@@ -2681,9 +2681,9 @@ public final class ExpressionTyper {
 	}
 
 	/**
-	 * Tells whether a decimal of a scale made from a value keeps it whole: a decimal made from text rounds to its
-	 * type's significant digits ({@link Decimal2#PRECISION} and the like), so the value's digits before the point and
-	 * the scale's places must fit in them.
+	 * Tells whether a decimal of a scale made from a value keeps it whole and fits its column: the type's significant
+	 * digits ({@link Decimal2#PRECISION} and the like) are its column's, and a decimal made from text rounds to them,
+	 * so the value's digits before the point and the scale's places must fit in them.
 	 *
 	 * @param value the value
 	 * @param scale 2, 5 or 10
@@ -2717,16 +2717,17 @@ public final class ExpressionTyper {
 	}
 
 	/**
-	 * Says that a decimal made from text would round it, as a refusal's message.
+	 * Says that text has more digits before the point than a decimal's column holds, as a refusal's message. The
+	 * decimal itself may keep them, but saving it would overflow its column.
 	 *
 	 * @param name the constructor or function
 	 * @param scale its decimal's scale
 	 * @param value the text
 	 * @return the message
 	 */
-	static @Nonnull String roundsDigits(@Nonnull String name, int scale, @Nonnull String value) {
-		return "`" + name + "` keeps " + precision(scale) + " significant digits, " + scale + " of them places, so '" + value +
-				"' would be rounded";
+	static @Nonnull String tooManyDigits(@Nonnull String name, int scale, @Nonnull String value) {
+		return "`" + name + "` holds " + precision(scale) + " significant digits, " + scale + " of them places, as its column does, so '" +
+				value + "' has too many digits before the point to fit";
 	}
 
 	/**
