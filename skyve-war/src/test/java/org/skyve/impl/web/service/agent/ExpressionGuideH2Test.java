@@ -159,7 +159,18 @@ class ExpressionGuideH2Test extends AbstractH2TestTruncate {
 	}
 
 	@Test
-	void theCoresLiteralsLimitsAndFormatsAreWhatTheGateDoes() {
+	void theCoresLiteralsAreWhatTheGateDoes() {
+		ExpressionGate gate = ExpressionGate.get();
+		GateContext task = task();
+
+		assertAll(() -> assertTrue(gate.check(ExpressionGuide.DECIMAL_FROM_TEXT + "('0.1')", task).accepted(), "the literal form the core teaches"),
+					() -> assertTrue(gate.check("Decimal2('0.5').add(bean.total)", task).accepted(), "a constructor with no function call"),
+					() -> assertFalse(gate.check("Decimal2('0.5').add(newDecimal2(bean.quantity))", task).accepted(), "a constructor beside a function call"),
+					() -> assertFalse(gate.check("bean.notes", task).accepted(), "a field the view does not show"));
+	}
+
+	@Test
+	void theCoresLimitsAreWhatTheGateDoes() {
 		ExpressionGate gate = ExpressionGate.get();
 		GateContext task = task();
 		String withinTheHeight = "bean.quantity" + " + 1".repeat(GateLimits.MAX_HEIGHT - 10);
@@ -169,22 +180,27 @@ class ExpressionGuideH2Test extends AbstractH2TestTruncate {
 		String longest = "bean.name += '" + "x".repeat(GateLimits.MAX_LENGTH - 15) + "'";
 		String tooLong = "bean.name += '" + "x".repeat(GateLimits.MAX_LENGTH - 14) + "'";
 
-		assertAll(() -> assertTrue(gate.check(ExpressionGuide.DECIMAL_FROM_TEXT + "('0.1')", task).accepted(), "the literal form the core teaches"),
-					() -> assertTrue(gate.check("Decimal2('0.5').add(bean.total)", task).accepted(), "a constructor with no function call"),
-					() -> assertFalse(gate.check("Decimal2('0.5').add(newDecimal2(bean.quantity))", task).accepted(), "a constructor beside a function call"),
-					() -> assertTrue(gate.check(withinTheHeight, task).accepted(), "a chain of about the tree's height in operators"),
+		assertAll(() -> assertTrue(gate.check(withinTheHeight, task).accepted(), "a chain of about the tree's height in operators"),
 					() -> assertFalse(gate.check(pastTheHeight, task).accepted(), "a chain past the tree's height"),
 					() -> assertTrue(gate.check(deepest, task).accepted(), "nesting within the depth"),
 					() -> assertFalse(gate.check(tooDeep, task).accepted(), "nesting past the depth"),
 					() -> assertEquals(GateLimits.MAX_LENGTH, longest.length()),
 					() -> assertTrue(gate.check(longest, task).accepted(), "an expression of the most characters"),
-					() -> assertFalse(gate.check(tooLong, task).accepted(), "an expression of one more"),
-					() -> assertTrue(gate.check("format(bean.total, '#,##0.00')", task).accepted()),
+					() -> assertFalse(gate.check(tooLong, task).accepted(), "an expression of one more"));
+	}
+
+	@Test
+	void theCoresFormatsAreWhatTheGateDoes() {
+		ExpressionGate gate = ExpressionGate.get();
+		GateContext task = task();
+		String longestPattern = "format(bean.total, '" + "0".repeat(GateLimits.MAX_FORMAT_PATTERN) + "')";
+		String tooLongPattern = "format(bean.total, '" + "0".repeat(GateLimits.MAX_FORMAT_PATTERN + 1) + "')";
+
+		assertAll(() -> assertTrue(gate.check("format(bean.total, '#,##0.00')", task).accepted()),
 					() -> assertTrue(gate.check("format(bean.total, '#,##0.00 kg')", task).accepted(), "a number pattern with text"),
-					() -> assertFalse(gate.check("bean.notes", task).accepted(), "a field the view does not show"),
 					() -> assertFalse(gate.check("format(bean.total, 'dd/MM/yyyy')", task).accepted(), "a date pattern for a number"),
-					() -> assertTrue(gate.check("format(bean.total, '" + "0".repeat(GateLimits.MAX_FORMAT_PATTERN) + "')", task).accepted(), "a pattern of the most characters"),
-					() -> assertFalse(gate.check("format(bean.total, '" + "0".repeat(GateLimits.MAX_FORMAT_PATTERN + 1) + "')", task).accepted(), "a pattern of one more"));
+					() -> assertTrue(gate.check(longestPattern, task).accepted(), "a pattern of the most characters"),
+					() -> assertFalse(gate.check(tooLongPattern, task).accepted(), "a pattern of one more"));
 	}
 
 	/**
@@ -301,7 +317,10 @@ class ExpressionGuideH2Test extends AbstractH2TestTruncate {
 		String example = ExpressionGuide.CORE_EXAMPLES.get(0);
 		refused.remove(example);
 
-		IllegalStateException core = assertThrows(IllegalStateException.class, () -> ExpressionGuide.core(new FakeGate(refused), CORE.getCustomer()));
+		FakeGate gate = new FakeGate(refused);
+		Customer customer = CORE.getCustomer();
+
+		IllegalStateException core = assertThrows(IllegalStateException.class, () -> ExpressionGuide.core(gate, customer));
 
 		assertTrue(core.getMessage().contains(example), core.getMessage());
 	}

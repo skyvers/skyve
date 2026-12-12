@@ -154,20 +154,16 @@ class ExpressionScanJobH2Test extends AbstractH2TestTruncate {
 		}
 	}
 
-	@BeforeAll
-	static void initFreemarker() {
-		FreemarkerReportUtil.init();
-	}
-
 	/**
-	 * Empties the tables before the class's first test, as the base class empties them after each test. Every class in
-	 * a JVM shares the H2 database, and a class that ran earlier may have committed rows, such as a configuration, which
-	 * the scan would count, as it reads every row of the customer.
+	 * Starts FreeMarker for the stored templates, then empties the tables before the class's first test, as the base
+	 * class empties them after each test. Every class in a JVM shares the H2 database, and a class that ran earlier may
+	 * have committed rows, such as a configuration, which the scan would count, as it reads every row of the customer.
 	 *
 	 * @throws Exception if the tables cannot be emptied
 	 */
 	@BeforeAll
-	static void emptyTheTablesOfEarlierClasses() throws Exception {
+	static void initFreemarkerAndEmptyTheTablesOfEarlierClasses() throws Exception {
+		FreemarkerReportUtil.init();
 		internalBefore();
 		internalAfter(false);
 		Persistence persistence = CORE.getPersistence();
