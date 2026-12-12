@@ -1,0 +1,301 @@
+package org.skyve.impl.bind.gate;
+
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.skyve.impl.bind.gate.Typing.accepted;
+import static org.skyve.impl.bind.gate.Typing.problems;
+import static org.skyve.impl.bind.gate.Typing.refused;
+
+import java.time.DayOfWeek;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.logging.Level;
+
+import org.junit.jupiter.api.Test;
+import org.skyve.metadata.model.Attribute.AttributeType;
+
+/**
+ * The typer's less common paths, by area: each case pins its rule and whole message, and every whole corrected
+ * expression is checked again ({@link Typing#assertFixAccepted}).
+ */
+class EdgeCasesTest {
+	private final GateFixture fixture = new GateFixture();
+	private final GateContext data = fixture.data(null);
+	private final GateContext metadata = fixture.metadata(null);
+	private final GateContext condition = fixture.data(GateType.BOOLEAN);
+	private final GateContext task;
+
+	EdgeCasesTest() {
+		Map<String, GateType> fields = new LinkedHashMap<>();
+		fields.put("name", GateType.STRING);
+		fields.put("amount", GateFixture.value(AttributeType.decimal2));
+		Map<String, GateType> names = new LinkedHashMap<>();
+		names.put("bean", new GateType.Fields(fields, fixture.order, false));
+		names.put("rows", new GateType.Fields(fields, fixture.order, true));
+		names.put("level", GateType.of(Level.class));
+		names.put("mode", GateType.of(DayOfWeek.class));
+		names.put("day", GateType.of(LocalDate.class));
+		names.put("moment", GateType.of(LocalDateTime.class));
+		names.put("clock", GateType.of(LocalTime.class));
+		task = fixture.task(names, null);
+	}
+
+	/** The decimal constructors refuse the wrong kind of argument, with the constructor that takes it. */
+	@Test
+	void decimalConstructors() {
+		assertAll(refused("newDecimal2(bean.name)", data, GateRules.ARGUMENT_TYPE,
+							"At line 1, column 18: `newDecimal2` takes a whole number, or a geometry's measure, not text. Write `newDecimal2FromString(bean.name)`."),
+					refused("newDecimal2FromString(bean.amount)", data, GateRules.ARGUMENT_TYPE,
+							"At line 1, column 28: `newDecimal2FromString` takes text in plain decimal notation, not decimal2. Write `newDecimal2FromDecimal(bean.amount)`."),
+					refused("newDecimal2FromDecimal(bean.quantity)", data, GateRules.ARGUMENT_TYPE,
+							"At line 1, column 29: `newDecimal2FromDecimal` takes a decimal, not integer. Write `newDecimal2(bean.quantity)`."),
+					refused("newDecimal2FromDecimal(bean.name)", data, GateRules.ARGUMENT_TYPE,
+							"At line 1, column 29: `newDecimal2FromDecimal` takes a decimal, not text. Write `newDecimal2FromString(bean.name)`."),
+					refused("newDecimal2(stash['x'])", data, GateRules.UNTYPED_VALUE,
+							"At line 1, column 18: `newDecimal2` takes a whole number, or a geometry's measure, not an untyped value. Write `newDecimal2FromString(stash['x'])`."),
+					refused("newDecimal2FromDecimal(stash['x'])", data, GateRules.UNTYPED_VALUE,
+							"At line 1, column 29: `newDecimal2FromDecimal` takes a decimal, not an untyped value. Write `newDecimal2FromString(stash['x'])`."),
+					refused("newDecimal2(bean.paid)", data, GateRules.ARGUMENT_TYPE,
+							"At line 1, column 18: `newDecimal2` takes a whole number, or a geometry's measure, not bool."),
+					refused("newDecimal5(1.5)", data, GateRules.DECIMAL_LITERAL,
+							"At line 1, column 13: a decimal literal is a binary fraction in EL. Write `Decimal5('1.5')`."));
+	}
+
+	/** The {@code java.time} constructors of the Skyve temporal types take only their own {@code java.time} type. */
+	@Test
+	void temporalConstructors() {
+		assertAll(refused("newTimeOnlyFromLocalTime(bean.due)", data, GateRules.ARGUMENT_TYPE,
+							"At line 1, column 31: `newTimeOnlyFromLocalTime` takes a LocalTime, not date."),
+					accepted("newTimeOnlyFromLocalTime(bean.startTime.toLocalTime())", data, null),
+					refused("newDateOnlyFromLocalDate(bean.name)", data, GateRules.ARGUMENT_TYPE,
+							"At line 1, column 31: `newDateOnlyFromLocalDate` takes a LocalDate, not text."));
+	}
+
+	/** The functions refuse untyped and unsuitable arguments; an unknown or null value is left to the name's own refusal. */
+	@Test
+	void functionArguments() {
+		assertAll(refused("format(stash['x'], '#')", data, GateRules.UNTYPED_VALUE,
+							"At line 1, column 13: `stash['x']` is untyped, so it may only be compared with null, tested with `empty` or joined as text: convert first, as in `newDecimal2FromString(stash['x'])`."),
+					refused("format(bean.contact, '#')", data, GateRules.ARGUMENT_TYPE,
+							"At line 1, column 13: `format` takes a temporal value or a number, not a test.Contact."),
+					refused("format(bean.name, 'HH:mm')", data, GateRules.ARGUMENT_TYPE,
+							"At line 1, column 13: `format` takes a temporal value or a number, not text."),
+					accepted("format(null, 'HH:mm')", data, null),
+					refused("format(bean.foo, 'xx[')", data, GateRules.UNKNOWN_ATTRIBUTE,
+							"At line 1, column 13: test.Order has no attribute `foo`."),
+					refused("size(stash['x'])", data, GateRules.UNTYPED_VALUE,
+							"At line 1, column 11: `stash['x']` is untyped, so it may only be compared with null, tested with `empty` or joined as text: convert first, as in `newDecimal2FromString(stash['x'])`."),
+					refused("size(bean.name)", data, GateRules.ARGUMENT_TYPE,
+							"At line 1, column 11: `size` takes a list (a collection), not text."),
+					accepted("size(rows)", task, null),
+					accepted("sum(rows, 'amount')", task, null),
+					refused("daysBetween(bean.foo, bean.due)", data, GateRules.UNKNOWN_ATTRIBUTE,
+							"At line 1, column 18: test.Order has no attribute `foo`."));
+	}
+
+	/** Comparisons of content, enumerations, booleans, beans, geometry, temporal values and Java enumerations. */
+	@Test
+	void comparisons() {
+		assertAll(accepted("bean.photo == 'x'", data, null),
+					accepted("bean.file == bean.name", data, null),
+					accepted("bean.file == bean.photo", data, null),
+					refused("bean.status == stash['x']", data, GateRules.UNTYPED_VALUE,
+							"At line 1, column 13: `==` on an untyped value: `stash['x']` is untyped, so it may only be compared with null, tested with `empty` or joined as text: convert first, as in `newDecimal2FromString(stash['x'])`."),
+					refused("stash['x'] == bean.status", data, GateRules.UNTYPED_VALUE,
+							"At line 1, column 12: `==` on an untyped value: `stash['x']` is untyped, so it may only be compared with null, tested with `empty` or joined as text: convert first, as in `newDecimal2FromString(stash['x'])`."),
+					refused("bean.status < bean.status", data, GateRules.OPERAND_TYPE,
+							"At line 1, column 13: an enumeration has no order in an expression: compare it with `==` or `!=`."),
+					refused("bean.status == bean.name", data, GateRules.OPERAND_TYPE,
+							"At line 1, column 13: `==` compares enumeration Status with text that cannot be checked: compare it with a constant."),
+					refused("bean.name == bean.status", data, GateRules.OPERAND_TYPE,
+							"At line 1, column 11: `==` compares enumeration Status with text that cannot be checked: compare it with a constant."),
+					refused("level == 'INFO'", task, GateRules.OPERAND_TYPE,
+							"At line 1, column 7: `==` cannot compare Level with text."),
+					accepted("mode == 'MONDAY'", task, null),
+					accepted("'MONDAY' == mode", task, null),
+					refused("mode == 'MONDY'", task, GateRules.ENUM_STRING,
+							"At line 1, column 9: 'MONDY' is no constant of DayOfWeek, and EL compares an enumeration with its constants' names; did you mean `MONDAY`? Write `mode == 'MONDAY'`."),
+					refused("bean.paid < true", data, GateRules.OPERAND_TYPE,
+							"At line 1, column 11: a boolean has no order in an expression: compare it with `==` or `!=`."),
+					refused("bean.contact == bean.contact", data, GateRules.BEAN_OPERATOR,
+							"At line 1, column 14: `==` on a test.Contact: a bean is not a value: compare its `bizId`, or test it with `empty`. Write `bean.contact.bizId == bean.contact.bizId`."),
+					refused("bean.contact == bean.name", data, GateRules.BEAN_OPERATOR,
+							"At line 1, column 14: `==` on a test.Contact: a bean is not a value: compare its `bizId`, or test it with `empty`. Write `bean.contact.bizId == bean.name`."),
+					refused("bean.shape == bean.shape", data, GateRules.GEOMETRY_OPERATOR,
+							"At line 1, column 12: `==` on geometry: use the geometry methods, such as `equalsTopo`, `intersects` and `distance`. Write `bean.shape.equalsTopo(bean.shape)`."),
+					refused("bean.shape < bean.shape", data, GateRules.GEOMETRY_OPERATOR,
+							"At line 1, column 12: `<` on geometry: use the geometry methods, such as `equalsTopo`, `intersects` and `distance`."),
+					refused("bean.at < bean.due", data, GateRules.TEMPORAL_OPERATOR,
+							"At line 1, column 9: `<` on dateTime: use the temporal methods, `daysBetween` and the other time functions, and compare values of one type."),
+					refused("bean.at == bean.due", data, GateRules.TEMPORAL_OPERATOR,
+							"At line 1, column 9: `==` on dateTime: use the temporal methods, `daysBetween` and the other time functions, and compare values of one type."));
+	}
+
+	/** Arithmetic on each kind of operand, with the fix where one is sure. */
+	@Test
+	void arithmetic() {
+		assertAll(refused("-stash['x']", data, GateRules.UNTYPED_VALUE,
+							"At line 1, column 1: `-` on an untyped value: `stash['x']` is untyped, so it may only be compared with null, tested with `empty` or joined as text: convert first, as in `newDecimal2FromString(stash['x'])`."),
+					refused("-bean.name", data, GateRules.TEXT_ARITHMETIC,
+							"At line 1, column 1: `-` on text: text has no arithmetic: `+=` joins text, and the text methods change it."),
+					refused("-bean.paid", data, GateRules.BOOLEAN_ARITHMETIC,
+							"At line 1, column 1: `-` on bool: a boolean has no arithmetic: use `and`, `or` and `not`."),
+					problems("bean.amount + 1.5", data,
+								GateRules.DECIMAL_OPERATOR,
+								"At line 1, column 13: `+` with a `decimal2` side gives a wrong answer in EL. Write `bean.amount.add(Decimal2('1.5'))`.",
+								GateRules.DECIMAL_LITERAL,
+								"At line 1, column 15: a decimal literal is a binary fraction in EL. Write `bean.amount.add(Decimal2('1.5'))`."),
+					problems("1.5 + bean.amount", data,
+								GateRules.DECIMAL_LITERAL,
+								"At line 1, column 1: a decimal literal is a binary fraction in EL. Write `Decimal2('1.5').add(bean.amount)`.",
+								GateRules.DECIMAL_OPERATOR,
+								"At line 1, column 5: `+` with a `decimal2` side gives a wrong answer in EL. Write `Decimal2('1.5').add(bean.amount)`."),
+					refused("bean.amount + bean.rate", data, GateRules.DECIMAL_OPERATOR,
+							"At line 1, column 13: `+` with a `decimal5` side gives a wrong answer in EL. Write `newDecimal5FromDecimal(bean.amount).add(bean.rate)`."),
+					refused("bean.quantity + bean.amount", data, GateRules.DECIMAL_OPERATOR,
+							"At line 1, column 15: `+` with a `decimal2` side gives a wrong answer in EL. Write `newDecimal2(bean.quantity).add(bean.amount)`."),
+					refused("bean.shape.getArea() + 1", data, GateRules.MEASURE_OPERATOR,
+							"At line 1, column 22: `+` on double: a geometry's measure is a binary double, allowed only in comparisons: convert it with `newDecimal2(...)`. Write `newDecimal2(bean.shape.getArea()).add(newDecimal2(1))`."),
+					refused("bean.due + bean.due", data, GateRules.TEMPORAL_OPERATOR,
+							"At line 1, column 10: `+` on date: use the temporal methods, `daysBetween` and the other time functions, and compare values of one type."),
+					refused("bean.due - 1", data, GateRules.TEMPORAL_OPERATOR,
+							"At line 1, column 10: `-` on date: use the temporal methods, `daysBetween` and the other time functions, and compare values of one type. Write `bean.due.toLocalDate().minusDays(1)`."),
+					refused("bean.due + 'x'", data, GateRules.TEMPORAL_OPERATOR,
+							"At line 1, column 10: `+` on date: use the temporal methods, `daysBetween` and the other time functions, and compare values of one type."),
+					refused("bean.stamp - bean.at", data, GateRules.TEMPORAL_OPERATOR,
+							"At line 1, column 12: `-` on timestamp: use the temporal methods, `daysBetween` and the other time functions, and compare values of one type."),
+					refused("bean.contact + 1", data, GateRules.BEAN_OPERATOR,
+							"At line 1, column 14: `+` on a test.Contact: a bean is not a value: compare its `bizId`, or test it with `empty`."),
+					refused("bean.lines + 1", data, GateRules.COLLECTION_OPERATOR,
+							"At line 1, column 12: `+` on a list of test.Line: a list is not a value: use `size`, `sum`, `min`, `max`, `count` or `[n]`."),
+					refused("bean.photo + 1", data, GateRules.CONTENT_OPERATOR,
+							"At line 1, column 12: `+` on image: content is an id: test it with `empty`."),
+					refused("bean.lines[0].amount + 1", data, GateRules.DECIMAL_OPERATOR,
+							"At line 1, column 22: `+` with a `decimal2` side gives a wrong answer in EL. Write `bean.lines[0].amount.add(newDecimal2(1))`."),
+					refused("bean.contact.name.length() / 2", data, GateRules.WHOLE_DIVISION,
+							"At line 1, column 28: `/` of two whole numbers gives a binary double in EL: divide decimals, or use `mod` for the remainder. Write `newDecimal2(bean.contact.name.length()).divide(newDecimal2(2))`."),
+					refused("bean.total / bean.quantity", data, GateRules.WHOLE_DIVISION,
+							"At line 1, column 12: `/` of two whole numbers gives a binary double in EL: divide decimals, or use `mod` for the remainder. Write `newDecimal2(bean.total).divide(newDecimal2(bean.quantity))`."),
+					accepted("bean.quantity mod 2", data, null));
+	}
+
+	/** Conditionals and condition targets: decimal literals meet the other branch, and a condition must be a boolean. */
+	@Test
+	void conditionals() {
+		assertAll(refused("bean.paid ? 1.5 : bean.amount", data, GateRules.DECIMAL_LITERAL,
+							"At line 1, column 13: a decimal literal is a binary fraction in EL. Write `bean.paid ? Decimal2('1.5') : bean.amount`."),
+					refused("bean.paid ? bean.amount : 1.5", data, GateRules.DECIMAL_LITERAL,
+							"At line 1, column 27: a decimal literal is a binary fraction in EL. Write `bean.paid ? bean.amount : Decimal2('1.5')`."),
+					accepted("bean.paid ? stash['x'] : 1", data, null),
+					refused("bean.name", condition, GateRules.RESULT_TYPE,
+							"At line 1, column 6: the expression gives text, where boolean is needed."),
+					refused("bean.amount", condition, GateRules.RESULT_TYPE,
+							"At line 1, column 6: the expression gives decimal2, where boolean is needed."),
+					refused("stash['x']", condition, GateRules.RESULT_TYPE,
+							"At line 1, column 6: the expression gives an untyped value, where boolean is needed."),
+					refused("empty bean.name ? bean.paid : bean.name", condition, GateRules.BRANCH_TYPES,
+							"At line 1, column 17: the branches of `?` give bool and text: make them one type."),
+					accepted("empty bean.lines", data, null),
+					refused("not bean.name", data, GateRules.CONDITION_TYPE,
+							"At line 1, column 10: `not` needs a boolean, not text."));
+	}
+
+	/** Names after a list, an untyped value, a bean without a parent, an enumeration, a {@code Decimal} class and the user. */
+	@Test
+	void names() {
+		assertAll(refused("bean.lines[bean.name]", data, GateRules.INDEX_TYPE,
+							"At line 1, column 11: an index must be a whole number."),
+					refused("bean.lines['x']", data, GateRules.COLLECTION_OPERATOR,
+							"At line 1, column 11: a list has no `x`: read one element, as in `list[0].x`, or use `sum`, `min`, `max` or `count`."),
+					accepted("stash.x", data, null),
+					accepted("user.attributes.x", data, null),
+					refused("bean.contact.parent", data, GateRules.UNKNOWN_ATTRIBUTE,
+							"At line 1, column 14: test.Contact has no attribute `parent`."),
+					refused("Status.opne", data, GateRules.ENUM_CONSTANT,
+							"At line 1, column 8: the enumeration Status has no constant `opne`; did you mean `open`? Write `Status.open`."),
+					refused("Decimal2.ZER", data, GateRules.STATIC_ACCESS,
+							"At line 1, column 10: the class Decimal2 has no constant `ZER`; did you mean `ZERO`? Write `Decimal2.ZERO`."),
+					refused("Status", data, GateRules.STATIC_ACCESS,
+							"At line 1, column 1: `Status` names the enumeration Status, not a value: name one of its constants, such as `Status.closed`."),
+					refused("user.nmae", data, GateRules.UNKNOWN_ATTRIBUTE,
+							"At line 1, column 6: the user has no `nmae` an expression may read; did you mean `name`? Write `user.name`."),
+					refused("user.attribute", data, GateRules.UNKNOWN_ATTRIBUTE,
+							"At line 1, column 6: the user has no `attribute` an expression may read; did you mean `attributes`? Write `user.attributes`."),
+					accepted("bean.lines[0]", data, null));
+	}
+
+	/** Method arguments: untyped values, text, decimal literals (meeting the receiver's scale), null and the wrong temporal type. */
+	@Test
+	void methodArguments() {
+		assertAll(refused("bean.amount.scal()", data, GateRules.UNKNOWN_METHOD,
+							"At line 1, column 13: `scal` is not on the list of methods of decimal2; did you mean `scale`?"),
+					refused("bean.amount.add(stash['x'])", data, GateRules.UNTYPED_VALUE,
+							"At line 1, column 22: `stash['x']` is untyped, so it may only be compared with null, tested with `empty` or joined as text: convert first, as in `newDecimal2FromString(stash['x'])`. Write `bean.amount.add(newDecimal2FromString(stash['x']))`."),
+					refused("bean.amount.add('1.5')", data, GateRules.ARGUMENT_TYPE,
+							"At line 1, column 17: `add` takes a decimal, not text. Write `bean.amount.add(newDecimal2FromString('1.5'))`."),
+					refused("bean.amount.add(bean.name)", data, GateRules.ARGUMENT_TYPE,
+							"At line 1, column 22: `add` takes a decimal, not text. Write `bean.amount.add(newDecimal2FromString(bean.name))`."),
+					refused("bean.amount.add(1.5)", data, GateRules.DECIMAL_LITERAL,
+							"At line 1, column 17: a decimal literal is a binary fraction in EL. Write `bean.amount.add(Decimal2('1.5'))`."),
+					problems("bean.amount.add(1.123)", data,
+								GateRules.DECIMAL_LITERAL,
+								"At line 1, column 17: a decimal literal is a binary fraction in EL. Write `bean.amount.add(newDecimal2FromDecimal(Decimal5('1.123')))`.",
+								GateRules.NARROWING_SCALE,
+								"At line 1, column 17: `add` on a decimal2 rounds its decimal5 argument to 2 places silently: narrow it explicitly. Write `bean.amount.add(newDecimal2FromDecimal(Decimal5('1.123')))`."),
+					problems("bean.name.substring(1.5)", data,
+								GateRules.DECIMAL_LITERAL,
+								"At line 1, column 21: a decimal literal is a binary fraction in EL. Write `Decimal2('1.5')` there.",
+								GateRules.ARGUMENT_TYPE,
+								"At line 1, column 21: `substring` takes a whole number, not decimal2."),
+					refused("bean.name.substring(stash['x'])", data, GateRules.UNTYPED_VALUE,
+							"At line 1, column 26: `stash['x']` is untyped, so it may only be compared with null, tested with `empty` or joined as text: convert first, as in `newDecimal2FromString(stash['x'])`."),
+					refused("bean.amount.add(null)", data, GateRules.ARGUMENT_TYPE,
+							"At line 1, column 17: `add` throws for a null argument: guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`."),
+					refused("bean.due.toLocalDate().isBefore(bean.due)", data, GateRules.ARGUMENT_TYPE,
+							"At line 1, column 38: `isBefore` takes LocalDate, not date."));
+	}
+
+	/** The {@code java.time} values a task names: their methods and their enumeration results. */
+	@Test
+	void javaTime() {
+		assertAll(accepted("day.plusDays(1)", task, null),
+					accepted("day.getDayOfWeek() == 'MONDAY'", task, null),
+					accepted("moment.getHour()", task, null),
+					accepted("clock.getHour() + 1", task, null),
+					accepted("clock.plusHours(1)", task, null));
+	}
+
+	/** A fix keeps the text's quoting and escapes as written. */
+	@Test
+	void quotes() {
+		assertAll(refused("'a\\'b' + 1", data, GateRules.TEXT_ARITHMETIC,
+							"At line 1, column 8: `+` on text: text has no arithmetic: `+=` joins text, and the text methods change it. Write `'a\\'b' += 1`."),
+					refused("\"a\\\"b\" + 1", data, GateRules.TEXT_ARITHMETIC,
+							"At line 1, column 8: `+` on text: text has no arithmetic: `+=` joins text, and the text methods change it. Write `\"a\\\"b\" += 1`."),
+					refused("bean.name + 'it\\'s'", data, GateRules.TEXT_ARITHMETIC,
+							"At line 1, column 11: `+` on text: text has no arithmetic: `+=` joins text, and the text methods change it. Write `bean.name += 'it\\'s'`."));
+	}
+
+	/** In the metadata mode the whole corrected expression comes from a second pass that goes on with each fix's type, so it is complete: it is accepted when checked again. */
+	@Test
+	void metadataFixes() {
+		assertAll(problems("0.1 + 0.2 + bean.amount", metadata,
+								GateRules.DECIMAL_LITERAL,
+								"At line 1, column 1: a decimal literal is a binary fraction in EL. Write `Decimal2('0.1').add(Decimal2('0.2')).add(bean.amount)`.",
+								GateRules.DECIMAL_LITERAL,
+								"At line 1, column 7: a decimal literal is a binary fraction in EL. Write `Decimal2('0.1').add(Decimal2('0.2')).add(bean.amount)`.",
+								GateRules.DECIMAL_OPERATOR,
+								"At line 1, column 11: `+` with a `decimal2` side gives a wrong answer in EL. Write `Decimal2('0.1').add(Decimal2('0.2')).add(bean.amount)`."),
+					problems("bean.amount > 0.5", metadata,
+								GateRules.DECIMAL_OPERATOR,
+								"At line 1, column 13: `>` with a `decimal2` side truncates in EL. Write `bean.amount.greaterThan(Decimal2('0.5'))`.",
+								GateRules.DECIMAL_LITERAL,
+								"At line 1, column 15: a decimal literal is a binary fraction in EL. Write `bean.amount.greaterThan(Decimal2('0.5'))`."),
+					refused("bean.amount.add(0.5)", metadata, GateRules.DECIMAL_LITERAL,
+							"At line 1, column 17: a decimal literal is a binary fraction in EL. Write `bean.amount.add(Decimal2('0.5'))`."),
+					refused("bean.amount * 2 > 1", metadata, GateRules.DECIMAL_OPERATOR,
+							"At line 1, column 13: `*` with a `decimal2` side gives a wrong answer in EL. Write `bean.amount.multiply(newDecimal2(2)).greaterThan(1)`."));
+	}
+}

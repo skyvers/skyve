@@ -1,0 +1,470 @@
+package org.skyve.impl.bind.gate;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+import org.skyve.impl.bind.gate.ExpressionTyper.Typed;
+import org.skyve.impl.bind.gate.GateTypes.Kind;
+import org.skyve.metadata.customer.Customer;
+import org.skyve.metadata.model.Attribute.AttributeType;
+import org.skyve.metadata.model.document.Document;
+
+import jakarta.annotation.Nonnull;
+import jakarta.annotation.Nullable;
+
+/**
+ * Types the calls of the gate's functions ({@link GateFunctions}): each argument checked against what the function
+ * takes, the {@code 'attr'} of {@code sum}, {@code min} and {@code max} against the list's element document, and the
+ * {@code 'condition'} of {@code count} as a boolean expression with {@code bean} as the element, in the data mode for
+ * beans and the task mode for a task's rows. A problem inside a literal is reported at the literal (seam rule 16).
+ *
+ * <p>Threading: not thread-safe; one instance belongs to one typer.
+ */
+final class GateCalls {
+	private static final String ATTRIBUTE = "attribute";
+	private static final String A_STRING_LITERAL = "a string literal";
+	private static final String NEW_DECIMAL = "newDecimal";
+
+	private final ExpressionTyper typer;
+
+	/**
+	 * Creates the calls of a typer.
+	 *
+	 * @param typer the typer
+	 */
+	GateCalls(@Nonnull ExpressionTyper typer) {
+		this.typer = typer;
+	}
+
+	/**
+	 * Types a call of a function of the gate's list.
+	 *
+	 * @param call the call
+	 * @param typed the arguments' types
+	 * @return the type
+	 */
+	@Nonnull Typed call(@Nonnull Node.FunctionCall call, @Nonnull List<Typed> typed) {
+		String name = call.name();
+		List<Node> arguments = call.arguments();
+		GateFunctions.Function function = Objects.requireNonNull(GateFunctions.get(name));
+		int arity = function.parameters().size();
+		String spliced = typer.splice(call, arguments, typed);
+		if (arguments.size() != arity) {
+			return typer.refuse(call, call.offset(), GateRules.ARGUMENT_TYPE, arguments.size() + " arguments", arity + " arguments",
+								"`" + name + "` takes " + arity + " arguments, not " + arguments.size(), null, false,
+								GateType.UNKNOWN, GateType.UNKNOWN, spliced);
+		}
+		if ("today".equals(name)) {
+			return new Typed(new GateType.Value(AttributeType.date, null), spliced, false);
+		}
+		if ("now".equals(name)) {
+			return new Typed(new GateType.Value(AttributeType.dateTime, null), spliced, false);
+		}
+		if ("format".equals(name)) {
+			return format(call, typed, spliced);
+		}
+		if (GateFunctions.DATE_UNITS.contains(name) || GateFunctions.TIME_UNITS.contains(name)) {
+			return between(call, typed, spliced);
+		}
+		if ("size".equals(name)) {
+			list(call, 0, typed.get(0));
+			return new Typed(GateType.LONG, spliced, false);
+		}
+		if ("count".equals(name)) {
+			return count(call, typed);
+		}
+		if (GateFunctions.AGGREGATES.contains(name)) {
+			return aggregate(call, typed);
+		}
+		if (name.startsWith(NEW_DECIMAL)) {
+			return newDecimal(call, typed, spliced);
+		}
+		return fromJavaTime(call, typed, spliced);
+	}
+
+	/**
+	 * Types {@code format(value, 'pattern')}: a temporal value with a {@code DateTimeFormatter} pattern, a number with
+	 * a {@code DecimalFormat} pattern.
+	 *
+	 * @param call the call
+	 * @param typed the arguments' types
+	 * @param spliced the call's text with its arguments' fixes
+	 * @return the text type
+	 */
+	private @Nonnull Typed format(@Nonnull Node.FunctionCall call, @Nonnull List<Typed> typed, @Nullable String spliced) {
+		Node valueNode = call.arguments().get(0);
+		Node patternNode = call.arguments().get(1);
+		GateType type = typed.get(0).type();
+		Kind kind = GateTypes.kind(type);
+		boolean temporal = (kind == Kind.TEMPORAL) || (kind == Kind.JAVA_TIME);
+		boolean number = (kind == Kind.WHOLE) || (kind == Kind.DECIMAL);
+		if (kind == Kind.UNTYPED) {
+			typer.refuse(valueNode, valueNode.offset(), GateRules.UNTYPED_VALUE, GateTypes.describe(type), "a temporal value or a number",
+							typer.untyped(valueNode, null), null, false, GateType.UNKNOWN, GateType.UNKNOWN, null);
+		}
+		else if ((! temporal) && (! number) && (kind != Kind.UNKNOWN) && (kind != Kind.NULL)) {
+			typer.refuse(valueNode, valueNode.offset(), GateRules.ARGUMENT_TYPE, GateTypes.describe(type), "a temporal value or a number",
+							"`format` takes a temporal value or a number, not " + GateTypes.describe(type), null, false,
+							GateType.UNKNOWN, GateType.UNKNOWN, null);
+		}
+		if (patternNode instanceof Node.StringLiteral literal) {
+			String pattern = literal.value();
+			String error = ExpressionTyper.patternError(pattern, temporal);
+			if ((! temporal) && (! number) && (error != null)) {
+				// the value's type is not known: either kind of pattern will do
+				error = ExpressionTyper.patternError(pattern, true);
+			}
+			if (error != null) {
+				typer.refuse(literal, literal.offset(), GateRules.FUNCTION_LITERAL, "the pattern '" + pattern + '\'',
+								temporal ? "a DateTimeFormatter pattern" : "a DecimalFormat pattern",
+								"'" + pattern + "' is not a pattern: " + error, null, false, GateType.UNKNOWN, GateType.UNKNOWN, null);
+			}
+		}
+		else {
+			notLiteral(patternNode, "format", "pattern");
+		}
+		return new Typed(GateType.STRING, spliced, false);
+	}
+
+	/**
+	 * Types a time between function: two values of one temporal type that has the function's unit.
+	 *
+	 * @param call the call
+	 * @param typed the arguments' types
+	 * @param spliced the call's text with its arguments' fixes
+	 * @return the whole-number type
+	 */
+	private @Nonnull Typed between(@Nonnull Node.FunctionCall call, @Nonnull List<Typed> typed, @Nullable String spliced) {
+		String name = call.name();
+		boolean dates = GateFunctions.DATE_UNITS.contains(name);
+		GateType from = typed.get(0).type();
+		GateType to = typed.get(1).type();
+		Kind fromKind = GateTypes.kind(from);
+		Kind toKind = GateTypes.kind(to);
+		String expected = dates ? "two dates, date-times or timestamps of one type" : "two times, date-times or timestamps of one type";
+		if ((fromKind == Kind.UNKNOWN) || (toKind == Kind.UNKNOWN)) {
+			return new Typed(GateType.LONG, spliced, false);
+		}
+		boolean same = (fromKind == toKind) && GateTypes.same(from, to) && ((fromKind == Kind.TEMPORAL) || (fromKind == Kind.JAVA_TIME));
+		if (same && hasUnit(from, dates)) {
+			return new Typed(GateType.LONG, spliced, false);
+		}
+		String what = same ?
+						"`" + name + "` does not take " + GateTypes.describe(from) + " values" :
+						"`" + name + "` takes " + expected + ", not " + GateTypes.describe(from) + " and " + GateTypes.describe(to);
+		return typer.refuse(call, call.offset(), GateRules.ARGUMENT_TYPE, GateTypes.describe(from) + " and " + GateTypes.describe(to), expected,
+							what, null, false, GateType.LONG, GateType.LONG, spliced);
+	}
+
+	/**
+	 * Tells whether a temporal type has a function's unit.
+	 *
+	 * @param type the type
+	 * @param dates {@code true} for days and longer, {@code false} for hours and minutes
+	 * @return {@code true} when it has
+	 */
+	private static boolean hasUnit(@Nonnull GateType type, boolean dates) {
+		AttributeType temporal = GateTypes.temporal(type);
+		Class<?> javaTime = GateTypes.javaTime(type);
+		if (dates) {
+			return (temporal == AttributeType.date) || (temporal == AttributeType.dateTime) || (temporal == AttributeType.timestamp) ||
+					LocalDate.class.equals(javaTime) || LocalDateTime.class.equals(javaTime);
+		}
+		return (temporal == AttributeType.time) || (temporal == AttributeType.dateTime) || (temporal == AttributeType.timestamp) ||
+				LocalTime.class.equals(javaTime) || LocalDateTime.class.equals(javaTime);
+	}
+
+	/**
+	 * Checks a list argument.
+	 *
+	 * @param call the call
+	 * @param index the argument's index
+	 * @param typed its type
+	 * @return the list's element type: a bean, a task row, or {@code null} when it is not known
+	 */
+	private @Nullable GateType list(@Nonnull Node.FunctionCall call, int index, @Nonnull Typed typed) {
+		Node node = call.arguments().get(index);
+		GateType type = typed.type();
+		Kind kind = GateTypes.kind(type);
+		if (kind == Kind.BEANS) {
+			return new GateType.Beans(((GateType.Beans) type).document(), false);
+		}
+		if (kind == Kind.ROWS) {
+			return new GateType.Fields(Map.of(), ((GateType.Fields) type).document(), false);
+		}
+		if (kind == Kind.UNTYPED) {
+			typer.refuse(node, node.offset(), GateRules.UNTYPED_VALUE, GateTypes.describe(type), "a list", typer.untyped(node, null), null, false,
+							GateType.UNKNOWN, GateType.UNKNOWN, null);
+		}
+		else if (kind != Kind.UNKNOWN) {
+			typer.refuse(node, node.offset(), GateRules.ARGUMENT_TYPE, GateTypes.describe(type), "a list",
+							"`" + call.name() + "` takes a list (a collection), not " + GateTypes.describe(type), null, false,
+							GateType.UNKNOWN, GateType.UNKNOWN, null);
+		}
+		return null;
+	}
+
+	/**
+	 * Types {@code sum}, {@code min} or {@code max} of a list's attribute: the attribute's own type, a whole number's
+	 * sum a {@code Long}.
+	 *
+	 * @param call the call
+	 * @param typed the arguments' types
+	 * @return the type
+	 */
+	private @Nonnull Typed aggregate(@Nonnull Node.FunctionCall call, @Nonnull List<Typed> typed) {
+		String name = call.name();
+		GateType element = list(call, 0, typed.get(0));
+		Node attributeNode = call.arguments().get(1);
+		List<Typed> checked = new ArrayList<>(typed);
+		GateType result = GateType.UNKNOWN;
+		if (! (attributeNode instanceof Node.StringLiteral literal)) {
+			notLiteral(attributeNode, name, ATTRIBUTE);
+		}
+		else if (literal.value().isEmpty()) {
+			typer.refuse(literal, literal.offset(), GateRules.FUNCTION_LITERAL, "''", "an attribute's name",
+							"`" + name + "` needs the name of an attribute of the list's elements", null, false, GateType.UNKNOWN, GateType.UNKNOWN, null);
+		}
+		else if (element != null) {
+			String binding = literal.value();
+			String innerText = "bean." + binding;
+			Node root = new Node.Identifier(0, 4, 0, "bean");
+			int at = 5;
+			for (String step : binding.split("\\.", -1)) {
+				int end = at + step.length();
+				root = new Node.Property(0, end, at, root, step, false);
+				at = end + 1;
+			}
+			ExpressionTyper.Nested inner = ExpressionTyper.nested(innerText, root, nestedContext(element, null, false));
+			String fix = typer.nestedProblems(literal, name, inner, innerText, 5, false);
+			if (fix != null) {
+				checked.set(1, new Typed(GateType.STRING, fix, false));
+			}
+			GateType type = inner.result().type();
+			result = aggregateType(call, literal, (type == null) ? GateType.UNKNOWN : type);
+		}
+		return new Typed(result, typer.splice(call, call.arguments(), checked), false);
+	}
+
+	/**
+	 * Returns an aggregate's type from its attribute's, refusing an attribute it cannot aggregate.
+	 *
+	 * @param call the call
+	 * @param literal the attribute's literal
+	 * @param type the attribute's type
+	 * @return the aggregate's type
+	 */
+	private @Nonnull GateType aggregateType(@Nonnull Node.FunctionCall call, @Nonnull Node.StringLiteral literal, @Nonnull GateType type) {
+		String name = call.name();
+		Kind kind = GateTypes.kind(type);
+		boolean sum = "sum".equals(name);
+		if ((kind == Kind.UNKNOWN) || (kind == Kind.DECIMAL) || (kind == Kind.WHOLE)) {
+			return (sum && (kind == Kind.WHOLE)) ? GateType.LONG : type;
+		}
+		if ((! sum) && ((kind == Kind.TEXT) || (kind == Kind.TEMPORAL))) {
+			return type;
+		}
+		String expected = sum ? "a number attribute" : "a number, text or temporal attribute";
+		typer.refuse(literal, literal.offset(), GateRules.ARGUMENT_TYPE, "the attribute '" + literal.value() + "' of " + GateTypes.describe(type),
+						expected, "`" + name + "` takes " + expected + ", not " + GateTypes.describe(type), null, false,
+						GateType.UNKNOWN, GateType.UNKNOWN, null);
+		return GateType.UNKNOWN;
+	}
+
+	/**
+	 * Types {@code count(list, 'condition')}: the condition is typed as a boolean expression with {@code bean} as the
+	 * element, in the mode it is evaluated in.
+	 *
+	 * @param call the call
+	 * @param typed the arguments' types
+	 * @return the whole-number type
+	 */
+	private @Nonnull Typed count(@Nonnull Node.FunctionCall call, @Nonnull List<Typed> typed) {
+		GateType element = list(call, 0, typed.get(0));
+		Node conditionNode = call.arguments().get(1);
+		List<Typed> checked = new ArrayList<>(typed);
+		if (! (conditionNode instanceof Node.StringLiteral literal)) {
+			notLiteral(conditionNode, "count", "condition");
+		}
+		else {
+			String condition = literal.value();
+			ExpressionTyper.Nested inner;
+			if (condition.isBlank()) {
+				inner = null;
+				typer.refuse(literal, literal.offset(), GateRules.FUNCTION_LITERAL, "''", "a condition",
+								"`count` needs a condition", null, false, GateType.UNKNOWN, GateType.UNKNOWN, null);
+			}
+			else {
+				try {
+					inner = ExpressionTyper.nested(condition, ExpressionParser.parse(condition), nestedContext(element, GateType.BOOLEAN, true));
+				}
+				catch (GateSyntaxException e) {
+					GateProblem problem = e.getProblem();
+					inner = new ExpressionTyper.Nested(GateResult.refuse(List.of(problem)), null, List.of(problem.message()));
+				}
+			}
+			if (inner != null) {
+				String fix = typer.nestedProblems(literal, "count", inner, condition, 0, gated(element));
+				if (fix != null) {
+					checked.set(1, new Typed(GateType.STRING, fix, false));
+				}
+			}
+		}
+		return new Typed(GateType.LONG, typer.splice(call, call.arguments(), checked), false);
+	}
+
+	/**
+	 * Returns the context a list function's condition or attribute is checked in: the data mode with the element's
+	 * document for beans, the task mode with the row as {@code bean} for a task's rows, and in the metadata mode, the
+	 * metadata mode. A {@code count} condition is evaluated through the gate at run time, so in the metadata mode it is
+	 * checked in the mode it runs in when its elements' type is known (decision D17).
+	 *
+	 * @param element the element's type, or {@code null} when it is not known
+	 * @param target the result's type, or {@code null}
+	 * @param condition {@code true} for a {@code count} condition
+	 * @return the context
+	 */
+	private @Nonnull GateContext nestedContext(@Nullable GateType element, @Nullable GateType target, boolean condition) {
+		GateContext outer = typer.context();
+		GateContext.Mode outerMode = outer.mode();
+		Customer customer = outer.customer();
+		boolean metadata = (outerMode == GateContext.Mode.METADATA) && (! (condition && gated(element)));
+		if (element instanceof GateType.Fields row) {
+			GateContext.Mode mode = metadata ? outerMode : GateContext.Mode.TASK;
+			return new GateContext(mode, customer, null, Map.of("bean", row), target);
+		}
+		Document document = (element instanceof GateType.Beans beans) ? beans.document() : null;
+		GateContext.Mode mode = metadata ? outerMode : GateContext.Mode.DATA;
+		return new GateContext(mode, customer, document, Map.of(), target);
+	}
+
+	/**
+	 * Tells whether a {@code count} condition over elements of a type is checked as the gate checks it at run time:
+	 * when the elements are beans of a document or a task's rows.
+	 *
+	 * @param element the elements' type, or {@code null} when it is not known
+	 * @return {@code true} when every rule applies to the condition
+	 */
+	private static boolean gated(@Nullable GateType element) {
+		return (element instanceof GateType.Beans) || (element instanceof GateType.Fields);
+	}
+
+	/**
+	 * Types {@code newDecimal2/5/10(number)}, {@code newDecimal2/5/10FromString(text)} and
+	 * {@code newDecimal2/5/10FromDecimal(decimal)}.
+	 *
+	 * @param call the call
+	 * @param typed the arguments' types
+	 * @param spliced the call's text with its arguments' fixes
+	 * @return the decimal type
+	 */
+	private @Nonnull Typed newDecimal(@Nonnull Node.FunctionCall call, @Nonnull List<Typed> typed, @Nullable String spliced) {
+		String name = call.name();
+		String rest = name.substring(NEW_DECIMAL.length());
+		String suffix = rest.replaceFirst("^\\d+", "");
+		int scale = Integer.parseInt(rest.substring(0, rest.length() - suffix.length()));
+		GateType result = ExpressionTyper.decimalType(scale);
+		Node argument = call.arguments().get(0);
+		Typed argumentType = typed.get(0);
+		Kind kind = GateTypes.kind(argumentType.type());
+		String text = typer.text(argument, argumentType);
+		if ((kind == Kind.UNKNOWN) || (typer.mode() == GateContext.Mode.METADATA)) {
+			return new Typed(result, spliced, false);
+		}
+		if (suffix.isEmpty()) {
+			if (argument instanceof Node.DecimalLiteral literal) {
+				Typed met = typer.meet(literal, scale);
+				return new Typed(result, met.fix(), false);
+			}
+			if ((kind == Kind.WHOLE) || (kind == Kind.MEASURE)) {
+				return new Typed(result, spliced, false);
+			}
+		}
+		else if ("FromString".equals(suffix)) {
+			if ((kind == Kind.TEXT) || (kind == Kind.UNTYPED)) {
+				if ((argument instanceof Node.StringLiteral literal) && (! ExpressionTyper.plainDecimal(literal.value()))) {
+					return typer.refuse(literal, literal.offset(), GateRules.FUNCTION_LITERAL, "'" + literal.value() + '\'', "a decimal in plain notation",
+										"`" + name + "` needs a decimal in plain notation with at most 64 digits before and after the point, such as '1.50'",
+										null, false, result, result, spliced);
+				}
+				return new Typed(result, spliced, false);
+			}
+		}
+		else if (kind == Kind.DECIMAL) {
+			return new Typed(result, spliced, false);
+		}
+		String fix = null;
+		if (kind == Kind.DECIMAL) {
+			fix = NEW_DECIMAL + scale + "FromDecimal(" + text + ')';
+		}
+		else if ((kind == Kind.TEXT) || (kind == Kind.UNTYPED)) {
+			fix = NEW_DECIMAL + scale + "FromString(" + text + ')';
+		}
+		else if ((kind == Kind.WHOLE) || (kind == Kind.MEASURE)) {
+			fix = NEW_DECIMAL + scale + '(' + text + ')';
+		}
+		String rule = (kind == Kind.UNTYPED) ? GateRules.UNTYPED_VALUE : GateRules.ARGUMENT_TYPE;
+		String expected = Objects.requireNonNull(GateFunctions.get(name)).parameters().get(0);
+		return typer.refuse(call, argument.offset(), rule, GateTypes.describe(argumentType.type()), expected,
+							"`" + name + "` takes " + expected + ", not " + GateTypes.describe(argumentType.type()), fix, false, result, result, spliced);
+	}
+
+	/**
+	 * Types a Skyve temporal value made from a {@code java.time} value, such as {@code newDateOnlyFromLocalDate}.
+	 *
+	 * @param call the call
+	 * @param typed the arguments' types
+	 * @param spliced the call's text with its arguments' fixes
+	 * @return the temporal type
+	 */
+	private @Nonnull Typed fromJavaTime(@Nonnull Node.FunctionCall call, @Nonnull List<Typed> typed, @Nullable String spliced) {
+		String name = call.name();
+		int from = name.indexOf("FromLocal");
+		String made = name.substring("new".length(), from);
+		AttributeType type;
+		if ("DateOnly".equals(made)) {
+			type = AttributeType.date;
+		}
+		else if ("TimeOnly".equals(made)) {
+			type = AttributeType.time;
+		}
+		else {
+			type = "DateTime".equals(made) ? AttributeType.dateTime : AttributeType.timestamp;
+		}
+		GateType result = new GateType.Value(type, null);
+		String source = name.substring(from + "From".length());
+		Class<?> expected;
+		if ("LocalDate".equals(source)) {
+			expected = LocalDate.class;
+		}
+		else {
+			expected = "LocalTime".equals(source) ? LocalTime.class : LocalDateTime.class;
+		}
+		Node argument = call.arguments().get(0);
+		GateType argumentType = typed.get(0).type();
+		Kind kind = GateTypes.kind(argumentType);
+		if ((kind == Kind.UNKNOWN) || expected.equals(GateTypes.javaTime(argumentType)) || (typer.mode() == GateContext.Mode.METADATA)) {
+			return new Typed(result, spliced, false);
+		}
+		return typer.refuse(call, argument.offset(), GateRules.ARGUMENT_TYPE, GateTypes.describe(argumentType), "a " + source,
+							"`" + name + "` takes a " + source + ", not " + GateTypes.describe(argumentType), null, false, result, result, spliced);
+	}
+
+	/**
+	 * Refuses an argument that must be a string literal.
+	 *
+	 * @param node the argument
+	 * @param function the function's name
+	 * @param what what the literal is, such as {@code pattern}
+	 */
+	private void notLiteral(@Nonnull Node node, @Nonnull String function, @Nonnull String what) {
+		typer.refuse(node, node.offset(), GateRules.FUNCTION_LITERAL, "an expression", A_STRING_LITERAL,
+						"the " + what + " of `" + function + "` must be a string literal, so that the gate can check it",
+						null, false, GateType.UNKNOWN, GateType.UNKNOWN, null);
+	}
+}
