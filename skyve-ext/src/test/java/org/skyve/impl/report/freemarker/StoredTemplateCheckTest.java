@@ -207,8 +207,9 @@ class StoredTemplateCheckTest {
 
 	/**
 	 * A get on an imported namespace calls a library function; a key with an interpolation or made by an expression is
-	 * read when the report runs; a variable assigned something other than a get is not one; text made for ?interpret
-	 * when the report runs is not checked. None of these is reported.
+	 * read when the report runs; a variable assigned something other than a get, a get on an imported namespace, or a
+	 * get and then something else is not one; text made for ?interpret when the report runs is not checked. None of
+	 * these is reported.
 	 */
 	@Test
 	void formsTheCheckCannotOrNeedNotReportAreNotReported() {
@@ -217,6 +218,8 @@ class StoredTemplateCheckTest {
 			"interpolated.ftlh", "${row.get(\"${a.b}\")} ${row[\"${a.b}\"]} ${row.get(\"x${a}.b\")}",
 			"expression.ftlh", "${row.get(key)} ${row[key + '.b']} ${row.get()}",
 			"variable.ftlh", "<#assign g = row.text><#assign h = (row.get)!>${g('a.b')}",
+			"reassigned.ftlh", "<#assign g = row.get><#assign g = row.text>${g('a.b')}",
+			"importGet.ftlh", "<#import 'lib.ftlh' as f><#assign g = f.get>${g('a.b')} <#assign h = (f.get)>${h('a.b')}",
 			"made.ftlh", "<#assign t = (\"$\" + \"{row.summary()}\")?interpret><@t /><#assign u = [r\"${row.summary()}\", 'n']?interpret><@u />");
 
 		assertAll(clean.entrySet().stream().map(e -> (Executable) () ->
@@ -243,6 +246,57 @@ class StoredTemplateCheckTest {
 					() -> assertTrue(brokenProblems.get(0).startsWith(where), brokenProblems::toString),
 					() -> assertTrue(brokenProblems.get(0).contains("the template does not parse"), brokenProblems::toString),
 					() -> assertEquals(List.of("{el:a}", "{el:bean.total * 0.1}"), FreemarkerReportUtil.formatExpressions("interpret.ftlh", formats)));
+	}
+
+	/**
+	 * A variable names a get from its assignment of one on, and again after it is assigned one, in the text's order.
+	 */
+	@Test
+	void aVariableNamesAGetFromWhereItIsAssignedOne() {
+		String text = "${g('a.b')}<#assign g = row.text><#assign g = row.get>${g('c.d')}";
+
+		assertEquals(List.of("order.ftlh at line 1, column 57: reads the key \"c.d\"" + KEY_ADVICE),
+						FreemarkerReportUtil.refusedMembers("order.ftlh", text));
+	}
+
+	/**
+	 * The text ?interpret runs is parsed with the output format in effect where ?interpret is, from the name's
+	 * extension, #ftl or #outputformat, so ?no_esc parses in it there; with no markup output format, it does not parse,
+	 * as when the report runs.
+	 */
+	@Test
+	void textInterpretRunsKeepsTheOutputFormat() {
+		String interpreted = "<#assign t = r\"${row.text?no_esc}\"?interpret><@t/>";
+		List<String> plain = FreemarkerReportUtil.refusedMembers("plain.ftl", interpreted);
+
+		assertAll(() -> assertEquals(List.of(), FreemarkerReportUtil.refusedMembers("x.ftlh", interpreted)),
+					() -> assertEquals(List.of(), FreemarkerReportUtil.refusedMembers("x.ftl", "<#ftl output_format='HTML'>" + interpreted)),
+					() -> assertEquals(List.of(), FreemarkerReportUtil.refusedMembers("x.ftl", "<#outputformat 'HTML'>" + interpreted + "</#outputformat>")),
+					() -> assertEquals(1, plain.size(), plain::toString),
+					() -> assertTrue(plain.get(0).startsWith("plain.ftl (the text ?interpret runs at line 1, column 14) at line 1, column "), plain::toString),
+					() -> assertTrue(plain.get(0).contains("the template does not parse"), plain::toString));
+	}
+
+	/**
+	 * The text ?interpret runs knows the namespaces the template imports and the variables it has assigned a get.
+	 */
+	@Test
+	void textInterpretRunsKnowsTheTemplatesNames() {
+		String imported = "<#import 'lib.ftlh' as f><#assign t = r\"${f.money(1)} ${f.get('a.b')}\"?interpret><@t/>";
+		String variable = "<#assign g = row.get><#assign t = r\"${g('a.b')}\"?interpret><@t/>";
+
+		assertAll(() -> assertEquals(List.of(), FreemarkerReportUtil.refusedMembers("imported.ftlh", imported)),
+					() -> assertEquals(List.of("variable.ftlh (the text ?interpret runs at line 1, column 35) at line 1, column 3: reads the key \"a.b\"" + KEY_ADVICE),
+										FreemarkerReportUtil.refusedMembers("variable.ftlh", variable)));
+	}
+
+	/**
+	 * A FreeMarker that keeps the output format a built-in is bound to elsewhere fails the check loudly.
+	 */
+	@Test
+	void aMissingBuiltInFieldFailsLoudly() {
+		assertAll(() -> assertThrows(IllegalStateException.class, () -> StoredTemplateCheck.builtInField("freemarker.core.OutputFormatBoundBuiltIn", "missingForStoredTemplateCheckTest")),
+					() -> assertThrows(IllegalStateException.class, () -> StoredTemplateCheck.builtInField("freemarker.core.MissingForStoredTemplateCheckTest", "outputFormat")));
 	}
 
 	/**

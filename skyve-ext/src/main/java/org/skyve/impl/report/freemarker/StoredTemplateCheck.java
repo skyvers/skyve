@@ -2,6 +2,7 @@ package org.skyve.impl.report.freemarker;
 
 import java.io.IOException;
 import java.io.StringReader;
+import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -16,11 +17,13 @@ import java.util.Set;
 import org.skyve.metadata.controller.AllowedMethods;
 
 import freemarker.cache.TemplateConfigurationFactoryException;
+import freemarker.core.OutputFormat;
 import freemarker.core.ParseException;
-import freemarker.core.TemplateConfiguration;
+import freemarker.core.ParserConfiguration;
 import freemarker.core.TemplateElement;
 import freemarker.core.TemplateObject;
 import freemarker.core._CoreAPI;
+import freemarker.core._ParserConfigurationWithInheritedFormat;
 import freemarker.template.Configuration;
 import freemarker.template.Template;
 import freemarker.template.TemplateScalarModel;
@@ -53,6 +56,8 @@ final class StoredTemplateCheck {
 	private static final String API = "?api";
 	/** The node type symbol of the <code>?interpret</code> built-in. */
 	private static final String INTERPRET = "?interpret";
+	/** The class of the built-ins bound to the output format in effect where they are, <code>?interpret</code> among them. */
+	private static final String FORMAT_BOUND_BUILT_IN_CLASS = "freemarker.core.OutputFormatBoundBuiltIn";
 	/** The node type symbol of an expression in parentheses, <code>(x)</code>. */
 	private static final String PARENTHESES = "(...)";
 	/** The class of one variable's assignment, <code>&lt;#assign g = x&gt;</code>, also of #global and #local. */
@@ -121,8 +126,6 @@ final class StoredTemplateCheck {
 	private final TreeAccess tree;
 	/** The configuration of stored templates, whose parser settings are used. */
 	private final Configuration configuration;
-	/** The name whose template configuration is used, which the text <code>?interpret</code> runs shares. */
-	private final String configurationName;
 	/** The template's name, for the messages. */
 	private final String templateName;
 	/** The method names applications allow, read once per check. */
@@ -133,30 +136,60 @@ final class StoredTemplateCheck {
 	private final Set<Object> visited = Collections.newSetFromMap(new IdentityHashMap<>());
 	/** The nodes walked, in order, to check once the walk is done. */
 	private final List<TemplateObject> nodes = new ArrayList<>();
-	/** The namespace names the template binds with <code>#import</code>. */
-	private final Set<String> importedNamespaces = new HashSet<>();
-	/** The variable names the template assigns a <code>get</code> method, <code>&lt;#assign g = row.get&gt;</code>. */
-	private final Set<String> getAliases = new HashSet<>();
+	/** The namespace names the template binds with <code>#import</code>, and those of the template it runs in. */
+	private final Set<String> importedNamespaces;
+	/**
+	 * The variable names assigned a <code>get</code> method, <code>&lt;#assign g = row.get&gt;</code>, as the check
+	 * reaches each node in the text's order, starting from those of the template it runs in.
+	 */
+	private final Set<String> getAliases;
 	/** The <code>expression</code> of each <code>&lt;@format&gt;</code> directive given as a string literal, in order. */
 	private final List<String> formatExpressions = new ArrayList<>();
 
 	/**
-	 * Creates a check of one template.
+	 * Creates a check of one template, which starts knowing the names the template it runs in binds.
 	 */
 	private StoredTemplateCheck(@Nonnull String templateName,
-									@Nonnull String configurationName,
 									@Nonnull Configuration configuration,
 									@Nonnull TreeAccess tree,
 									@Nonnull Method parameterCount,
 									@Nonnull Method parameterValue,
-									@Nonnull Method nodeTypeSymbol) {
+									@Nonnull Method nodeTypeSymbol,
+									@Nonnull Set<String> importedNamespaces,
+									@Nonnull Set<String> getAliases) {
 		this.templateName = templateName;
-		this.configurationName = configurationName;
 		this.configuration = configuration;
 		this.tree = tree;
 		this.parameterCount = parameterCount;
 		this.parameterValue = parameterValue;
 		this.nodeTypeSymbol = nodeTypeSymbol;
+		this.importedNamespaces = new HashSet<>(importedNamespaces);
+		this.getAliases = new HashSet<>(getAliases);
+	}
+
+	/**
+	 * Creates a check of one template, reading the tree with the methods given.
+	 *
+	 * @param templateName	The template's name, for the messages.
+	 * @param configuration	The configuration of stored templates.
+	 * @param tree	The methods to read the tree with.
+	 * @param importedNamespaces	The namespace names the template it runs in binds with <code>#import</code>.
+	 * @param getAliases	The variable names the template it runs in has assigned a <code>get</code> method.
+	 * @return	The check.
+	 * @throws IllegalStateException	When the methods were not found.
+	 */
+	private static @Nonnull StoredTemplateCheck create(@Nonnull String templateName,
+															@Nonnull Configuration configuration,
+															@Nonnull TreeAccess tree,
+															@Nonnull Set<String> importedNamespaces,
+															@Nonnull Set<String> getAliases) {
+		Method count = tree.parameterCount();
+		Method value = tree.parameterValue();
+		Method symbol = tree.nodeTypeSymbol();
+		if ((count == null) || (value == null) || (symbol == null)) {
+			throw new IllegalStateException("This FreeMarker version cannot be checked for stored report templates", tree.failure());
+		}
+		return new StoredTemplateCheck(templateName, configuration, tree, count, value, symbol, importedNamespaces, getAliases);
 	}
 
 	/**
@@ -187,7 +220,7 @@ final class StoredTemplateCheck {
 										@Nonnull String templateText,
 										@Nonnull Configuration configuration,
 										@Nonnull TreeAccess tree) {
-		return run(templateName, templateName, templateText, configuration, tree).problems;
+		return run(templateName, templateText, configuration, tree).problems;
 	}
 
 	/**
@@ -203,14 +236,14 @@ final class StoredTemplateCheck {
 	 * @throws IllegalStateException	When this FreeMarker version cannot be checked, on every call.
 	 */
 	static @Nonnull List<String> formatExpressions(@Nonnull String templateName, @Nonnull String templateText, @Nonnull Configuration configuration) {
-		return run(templateName, templateName, templateText, configuration, TREE).formatExpressions;
+		return run(templateName, templateText, configuration, TREE).formatExpressions;
 	}
 
 	/**
-	 * Parses the template and walks its tree, checking each node.
+	 * Parses the template, with the template configuration its name gives (the output format) as the template cache
+	 * would, and walks its tree, checking each node.
 	 *
-	 * @param templateName	The template's name, for the messages.
-	 * @param configurationName	The name whose template configuration (the output format) the text is parsed with.
+	 * @param templateName	The template's name, for the messages and its template configuration.
 	 * @param templateText	The template's text.
 	 * @param configuration	The configuration of stored templates, whose parser settings are used.
 	 * @param tree	The methods to read the tree with.
@@ -218,40 +251,50 @@ final class StoredTemplateCheck {
 	 * @throws IllegalStateException	When the methods were not found, on every call.
 	 */
 	private static @Nonnull StoredTemplateCheck run(@Nonnull String templateName,
-													@Nonnull String configurationName,
 													@Nonnull String templateText,
 													@Nonnull Configuration configuration,
 													@Nonnull TreeAccess tree) {
-		Method count = tree.parameterCount();
-		Method value = tree.parameterValue();
-		Method symbol = tree.nodeTypeSymbol();
-		if ((count == null) || (value == null) || (symbol == null)) {
-			throw new IllegalStateException("This FreeMarker version cannot be checked for stored report templates", tree.failure());
-		}
-		StoredTemplateCheck check = new StoredTemplateCheck(templateName, configurationName, configuration, tree, count, value, symbol);
-		Template template;
+		StoredTemplateCheck check = create(templateName, configuration, tree, Set.of(), Set.of());
+		ParserConfiguration parserConfiguration;
 		try {
-			// parse as the template cache would, with the template configuration its name gives (the output format)
-			TemplateConfiguration templateConfiguration = configuration.getTemplateConfigurations().get(configurationName, templateText);
-			template = new Template(templateName, null, new StringReader(templateText), configuration, templateConfiguration, null);
-		}
-		catch (ParseException e) {
-			check.problems.add(String.format("%s at line %d, column %d: the template does not parse: %s",
-												templateName,
-												Integer.valueOf(e.getLineNumber()),
-												Integer.valueOf(e.getColumnNumber()),
-												e.getEditorMessage()));
-			return check;
+			parserConfiguration = configuration.getTemplateConfigurations().get(templateName, templateText);
 		}
 		catch (IOException | TemplateConfigurationFactoryException e) {
-			// a StringReader does not fail, and Skyve's template configuration factories do not throw
+			// Skyve's template configuration factories do not throw
 			throw new IllegalStateException(e);
 		}
-		check.visit(template.getRootTreeNode());
-		for (TemplateObject node : check.nodes) {
-			check.checkNode(node);
-		}
+		check.parseAndCheck(templateText, parserConfiguration);
 		return check;
+	}
+
+	/**
+	 * Parses the text with the parser configuration given and walks its tree, checking each node in the text's order.
+	 *
+	 * @param templateText	The text.
+	 * @param parserConfiguration	The parser configuration, or null for the configuration's own.
+	 */
+	private void parseAndCheck(@Nonnull String templateText, @Nullable ParserConfiguration parserConfiguration) {
+		Template template;
+		try {
+			template = new Template(templateName, null, new StringReader(templateText), configuration, parserConfiguration, null);
+		}
+		catch (ParseException e) {
+			problems.add(String.format("%s at line %d, column %d: the template does not parse: %s",
+										templateName,
+										Integer.valueOf(e.getLineNumber()),
+										Integer.valueOf(e.getColumnNumber()),
+										e.getEditorMessage()));
+			return;
+		}
+		catch (IOException e) {
+			// a StringReader does not fail
+			throw new IllegalStateException(e);
+		}
+		visit(template.getRootTreeNode());
+		for (TemplateObject node : nodes) {
+			recordAssignment(node);
+			checkNode(template, node);
+		}
 	}
 
 	/**
@@ -263,7 +306,7 @@ final class StoredTemplateCheck {
 	private void visit(@Nullable Object value) {
 		if ((value instanceof TemplateObject node) && visited.add(node)) {
 			nodes.add(node);
-			recordName(node);
+			recordImport(node);
 			int count = ((Integer) Objects.requireNonNull(invoke(parameterCount, node))).intValue();
 			for (int i = 0; i < count; i++) {
 				visit(invoke(parameterValue, node, Integer.valueOf(i)));
@@ -278,20 +321,33 @@ final class StoredTemplateCheck {
 	}
 
 	/**
-	 * Records a name the node binds: a namespace bound by <code>#import</code>, or a variable assigned a
-	 * <code>get</code> method, <code>&lt;#assign g = row.get&gt;</code>.
+	 * Records a namespace name the node binds with <code>#import</code>, wherever it is in the template.
 	 */
-	private void recordName(@Nonnull TemplateObject node) {
+	private void recordImport(@Nonnull TemplateObject node) {
 		if (IMPORT.equals(invoke(nodeTypeSymbol, node))) {
 			// #import's parameters are the template name expression and the namespace name
 			importedNamespaces.add((String) invoke(parameterValue, node, Integer.valueOf(1)));
 		}
-		else if (ASSIGNMENT_CLASS.equals(node.getClass().getName()) &&
-					(unwrap(invoke(parameterValue, node, Integer.valueOf(2))) instanceof TemplateObject assigned) &&
-					DOT.equals(invoke(nodeTypeSymbol, assigned)) &&
-					GENERIC_GET.equals(invoke(parameterValue, assigned, Integer.valueOf(1)))) {
+	}
+
+	/**
+	 * Follows a variable's assignment: assigned a <code>get</code> method after a dot (in parentheses or not), not on an
+	 * imported namespace, <code>&lt;#assign g = row.get&gt;</code>, the variable names a get from here on; assigned
+	 * anything else, it no longer does.
+	 */
+	private void recordAssignment(@Nonnull TemplateObject node) {
+		if (ASSIGNMENT_CLASS.equals(node.getClass().getName())) {
 			// an assignment's parameters are the variable name, the operator and the value
-			getAliases.add((String) invoke(parameterValue, node, Integer.valueOf(0)));
+			String variable = (String) invoke(parameterValue, node, Integer.valueOf(0));
+			if ((unwrap(invoke(parameterValue, node, Integer.valueOf(2))) instanceof TemplateObject assigned) &&
+					DOT.equals(invoke(nodeTypeSymbol, assigned)) &&
+					GENERIC_GET.equals(invoke(parameterValue, assigned, Integer.valueOf(1))) &&
+					(! isImportedNamespace(invoke(parameterValue, assigned, Integer.valueOf(0))))) {
+				getAliases.add(variable);
+			}
+			else {
+				getAliases.remove(variable);
+			}
 		}
 	}
 
@@ -299,7 +355,7 @@ final class StoredTemplateCheck {
 	 * Records a problem when the node is a method call that cannot be allowed, a key a row refuses, or a refused
 	 * built-in, keeps a format directive's expression, and checks the text <code>?interpret</code> runs.
 	 */
-	private void checkNode(@Nonnull TemplateObject node) {
+	private void checkNode(@Nonnull Template template, @Nonnull TemplateObject node) {
 		String symbol = (String) invoke(nodeTypeSymbol, node);
 		if (METHOD_CALL.equals(symbol)) {
 			checkMethodCall(node);
@@ -317,7 +373,7 @@ final class StoredTemplateCheck {
 			addFormatExpression(node);
 		}
 		else if (INTERPRET.equals(symbol)) {
-			checkInterpretedText(node);
+			checkInterpretedText(template, node);
 		}
 	}
 
@@ -374,25 +430,45 @@ final class StoredTemplateCheck {
 
 	/**
 	 * Checks the text <code>?interpret</code> runs, when it is a string literal without interpolations: its methods,
-	 * keys and built-ins as this template's, and its format directives' expressions. Its problems name the position of
-	 * <code>?interpret</code> and their own within the text. Text made when the report runs cannot be checked here; it
-	 * is refused then, as the stored wrapper and configuration also hold for what <code>?interpret</code> runs.
+	 * keys and built-ins as this template's, and its format directives' expressions. It is parsed as FreeMarker parses
+	 * it when the report runs, with this template's parser settings and the output format in effect where
+	 * <code>?interpret</code> is (from the name's extension, <code>&lt;#ftl output_format&gt;</code> or an enclosing
+	 * <code>&lt;#outputformat&gt;</code>), and starts knowing the namespaces this template imports and the variables it
+	 * has assigned a <code>get</code>. Its problems name the position of <code>?interpret</code> and their own within
+	 * the text. Text made when the report runs cannot be checked here; it is refused then, as the stored wrapper and
+	 * configuration also hold for what <code>?interpret</code> runs.
 	 */
-	private void checkInterpretedText(@Nonnull TemplateObject node) {
+	private void checkInterpretedText(@Nonnull Template template, @Nonnull TemplateObject node) {
 		// a built-in's parameters are its target and its name
 		if ((unwrap(invoke(parameterValue, node, Integer.valueOf(0))) instanceof TemplateObject text) && isPlainLiteral(text)) {
 			String name = String.format("%s (the text ?interpret runs at line %d, column %d)",
 											templateName,
 											Integer.valueOf(node.getBeginLine()),
 											Integer.valueOf(node.getBeginColumn()));
-			StoredTemplateCheck interpreted = run(name,
-													configurationName,
-													(String) Objects.requireNonNull(invoke(SCALAR_TEXT, text)),
-													configuration,
-													tree);
+			StoredTemplateCheck interpreted = create(name, configuration, tree, importedNamespaces, getAliases);
+			interpreted.parseAndCheck((String) Objects.requireNonNull(invoke(SCALAR_TEXT, text)), interpretedParserConfiguration(template, node));
 			problems.addAll(interpreted.problems);
 			formatExpressions.addAll(interpreted.formatExpressions);
 		}
+	}
+
+	/**
+	 * Returns the parser configuration FreeMarker parses the text of a <code>?interpret</code> with: the template's,
+	 * with the output format and auto-escaping bound to the built-in where it is, when they differ.
+	 *
+	 * @param template	The template <code>?interpret</code> is in.
+	 * @param interpret	The <code>?interpret</code> built-in.
+	 * @return	The parser configuration.
+	 * @throws IllegalStateException	When this FreeMarker version keeps the bound output format elsewhere.
+	 */
+	private static @Nonnull ParserConfiguration interpretedParserConfiguration(@Nonnull Template template, @Nonnull TemplateObject interpret) {
+		ParserConfiguration result = template.getParserConfiguration();
+		OutputFormat outputFormat = (OutputFormat) read(builtInField(FORMAT_BOUND_BUILT_IN_CLASS, "outputFormat"), interpret);
+		if (result.getOutputFormat() != outputFormat) {
+			Integer autoEscapingPolicy = (Integer) read(builtInField(FORMAT_BOUND_BUILT_IN_CLASS, "autoEscapingPolicy"), interpret);
+			result = new _ParserConfigurationWithInheritedFormat(result, outputFormat, autoEscapingPolicy);
+		}
+		return result;
 	}
 
 	/**
@@ -500,6 +576,42 @@ final class StoredTemplateCheck {
 		}
 		catch (NoSuchMethodException e) {
 			throw new IllegalStateException("This FreeMarker version cannot be checked for stored report templates", e);
+		}
+	}
+
+	/**
+	 * Returns a field FreeMarker declares on one of its built-in classes, made accessible.
+	 *
+	 * @param className	The class's name.
+	 * @param name	The field's name.
+	 * @return	The field.
+	 * @throws IllegalStateException	When this FreeMarker version has no such class or field.
+	 */
+	static @Nonnull Field builtInField(@Nonnull String className, @Nonnull String name) {
+		try {
+			Field result = Class.forName(className).getDeclaredField(name);
+			result.setAccessible(true); // NOSONAR java:S3011 FreeMarker has no public way to read the output format a built-in is bound to
+			return result;
+		}
+		catch (ClassNotFoundException | NoSuchFieldException e) {
+			throw new IllegalStateException("This FreeMarker version cannot be checked for stored report templates", e);
+		}
+	}
+
+	/**
+	 * Reads one of the reflected fields.
+	 *
+	 * @param field	The field.
+	 * @param target	The object to read it of.
+	 * @return	Its value, boxed.
+	 * @throws IllegalStateException	When it cannot be read.
+	 */
+	static @Nullable Object read(@Nonnull Field field, @Nonnull Object target) {
+		try {
+			return field.get(target);
+		}
+		catch (IllegalAccessException e) {
+			throw new IllegalStateException("Cannot read the FreeMarker template tree", e);
 		}
 	}
 

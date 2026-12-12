@@ -552,11 +552,15 @@ public final class FreemarkerReportUtil {
 	 * <li>every method called through a key, <code>x[key](...)</code>, which cannot be checked;</li>
 	 * <li>a key holding <code>.</code>, <code>[</code> or <code>(</code>, written as a string literal without
 	 * interpolations, read with brackets or passed to <code>get</code>: <code>x['a.b']</code>, <code>x.get('a.b')</code>,
-	 * <code>(x.get)('a.b')</code>, or <code>g('a.b')</code> after <code>&lt;#assign g = x.get&gt;</code>; a row refuses
-	 * such a key (the check cannot tell a row from a map, so a map's key is reported too, although a map reads it);</li>
+	 * <code>(x.get)('a.b')</code>, or <code>g('a.b')</code> after <code>&lt;#assign g = x.get&gt;</code> (the variable's
+	 * last assignment before the call, in the text's order, being a <code>get</code> on something other than an imported
+	 * namespace); a row refuses such a key (the check cannot tell a row from a map, so a map's key is reported too,
+	 * although a map reads it);</li>
 	 * <li>every use of <code>?new</code> and <code>?api</code>;</li>
 	 * <li>all of these in the text <code>?interpret</code> runs, when that text is a string literal without
-	 * interpolations, and a parse error in it.</li>
+	 * interpolations, and a parse error in it; the text is parsed as when the report runs, with the output format in
+	 * effect where <code>?interpret</code> is, and knows the namespaces the template imports and the variables it has
+	 * assigned a <code>get</code> by then.</li>
 	 * </ul>
 	 *
 	 * <p>It cannot find what depends on the type of a value at run time, because FreeMarker resolves members when it
