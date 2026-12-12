@@ -19,8 +19,6 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.lang.reflect.Field;
-import java.sql.Connection;
-import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Locale;
 import java.util.List;
@@ -47,6 +45,7 @@ import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.metadata.user.User;
+import org.skyve.persistence.Persistence;
 import org.skyve.util.GeoIPService;
 import org.skyve.util.IPGeolocation;
 import org.skyve.util.DataBuilder;
@@ -63,10 +62,14 @@ import modules.admin.Configuration.ConfigurationExtension;
 import modules.admin.Startup.StartupBizlet;
 import modules.admin.domain.AdminDocument;
 import modules.admin.domain.UserRole;
-import util.AbstractH2Test;
+import util.AbstractH2TestTruncate;
 
+/**
+ * Tests {@link WebUtil} against H2. The password reset requests and several tests commit, so the tables are emptied
+ * after each test: no test sees another's rows, and no later test class sees this class's.
+ */
 @SuppressWarnings({ "static-method", "boxing" })
-class WebUtilH2Test extends AbstractH2Test {
+class WebUtilH2Test extends AbstractH2TestTruncate {
 	private final CaptureMailService capture = new CaptureMailService();
 
 	private MailService originalMailService;
@@ -117,6 +120,8 @@ class WebUtilH2Test extends AbstractH2Test {
 		StateUtil.removeSessions(USER);
 		StateUtil.removeSessions("h2-session-user");
 		StateUtil.removeSessions("h2-concurrent-user");
+		// a request that commits ends its persistence, user and all, and the tables are emptied as the test user
+		applyTestUser();
 	}
 
 	@SuppressWarnings("null") // a null here fails the test
@@ -174,11 +179,16 @@ class WebUtilH2Test extends AbstractH2Test {
 		useDirectBasicUserRole(user);
 		CORE.getPersistence().save(user);
 		applyTestUser();
-		ensurePasswordResetExpiryMinutes(60);
-		// the request rolls back its transaction, and this update with it
-		CORE.getPersistence().newSQL("update ADM_Configuration set passwordResetEmailSubject = :subject")
+		configurePasswordResetExpiryMinutes(60);
+		// saving would refuse this subject, so it is written in SQL; the request rolls back its transaction, and this
+		// update with it
+		Persistence persistence = CORE.getPersistence();
+		persistence.newSQL("update ADM_Configuration set passwordResetEmailSubject = :subject")
 				.putParameter("subject", "Reset {el:bean.getClass().getName()}", false)
 				.execute();
+		// the configuration saved above is still in the session, without the subject, so the request would read it
+		// rather than the row
+		persistence.evictAllCached();
 
 		DomainException e = assertThrows(DomainException.class, () -> WebUtil.requestPasswordReset(CUSTOMER, email));
 
@@ -285,7 +295,7 @@ class WebUtilH2Test extends AbstractH2Test {
 
 	@Test
 	void testResetPasswordReturnsExpiredMessageForExpiredToken() throws Exception {
-		ensurePasswordResetExpiryMinutes(1);
+		configurePasswordResetExpiryMinutes(1);
 		long suffix = System.nanoTime();
 		String token = "expired-token-" + suffix;
 		UserExtension user = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.USER);
@@ -364,6 +374,10 @@ class WebUtilH2Test extends AbstractH2Test {
 	@Test
 	void processUserPrincipalForRequestReplacesSessionUserWhenPrincipalDiffers() {
 		UtilImpl.CONCURRENT_SESSION_WARNINGS = false;
+		// the repository reads the principal's user on a connection of its own, so the test user must be committed
+		Persistence persistence = CORE.getPersistence();
+		persistence.commit(false);
+		persistence.begin();
 		UserImpl sessionUser = new UserImpl();
 		sessionUser.setId("h2-session-user");
 		sessionUser.setCustomerName(CUSTOMER);
@@ -601,24 +615,24 @@ class WebUtilH2Test extends AbstractH2Test {
 		return session;
 	}
 
-	private static void ensurePasswordResetExpiryMinutes(int minutes) throws Exception {
-		if (updatePasswordResetExpiryMinutes(minutes) == 0) {
-			ConfigurationExtension configuration = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.CONFIGURATION);
+	/**
+	 * Saves and commits the configuration with a password reset token expiry: the one there is, or a new one. The
+	 * tables are emptied after the test, so the configuration goes with them.
+	 *
+	 * @param minutes	the minutes a password reset token lasts
+	 */
+	private static void configurePasswordResetExpiryMinutes(int minutes) {
+		Persistence persistence = CORE.getPersistence();
+		ConfigurationExtension configuration = persistence.newDocumentQuery(AdminDocument.CONFIGURATION).beanResult();
+		if (configuration == null) {
+			configuration = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.CONFIGURATION);
 			configuration.getStartup().setMapLayer(StartupBizlet.MAP_LAYER_GMAP);
 			configuration.getStartup().setMailPort(Integer.valueOf(25));
 			configuration.setPasswordMinLength(Integer.valueOf(ConfigurationExtension.PASSWORD_DEFAULT_MIN_LENGTH));
-			configuration.setPasswordResetTokenExpiryMinutes(Integer.valueOf(minutes));
-			CORE.getPersistence().save(configuration);
-			CORE.getPersistence().commit(false);
-			CORE.getPersistence().begin();
-			updatePasswordResetExpiryMinutes(minutes);
 		}
-	}
-
-	private static int updatePasswordResetExpiryMinutes(int minutes) throws Exception {
-		try (Connection connection = EXT.getDataStoreConnection();
-				Statement statement = connection.createStatement()) {
-			return statement.executeUpdate("update ADM_Configuration set passwordResetTokenExpiryMinutes = " + minutes);
-		}
+		configuration.setPasswordResetTokenExpiryMinutes(Integer.valueOf(minutes));
+		persistence.save(configuration);
+		persistence.commit(false);
+		persistence.begin();
 	}
 }
