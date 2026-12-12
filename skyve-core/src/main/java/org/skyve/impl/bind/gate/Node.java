@@ -51,7 +51,6 @@ public sealed interface Node permits Node.StringLiteral, Node.WholeLiteral, Node
 	 * @param value the literal's value, with its escapes resolved as EL resolves them
 	 */
 	record StringLiteral(int start, int end, int offset, @Nonnull String value) implements Node {
-		// a record
 	}
 
 	/**
@@ -63,7 +62,6 @@ public sealed interface Node permits Node.StringLiteral, Node.WholeLiteral, Node
 	 * @param text the literal as written
 	 */
 	record WholeLiteral(int start, int end, int offset, @Nonnull String text) implements Node {
-		// a record
 	}
 
 	/**
@@ -76,7 +74,6 @@ public sealed interface Node permits Node.StringLiteral, Node.WholeLiteral, Node
 	 * @param text the literal as written
 	 */
 	record DecimalLiteral(int start, int end, int offset, @Nonnull String text) implements Node {
-		// a record
 	}
 
 	/**
@@ -88,7 +85,6 @@ public sealed interface Node permits Node.StringLiteral, Node.WholeLiteral, Node
 	 * @param value the literal's value
 	 */
 	record BooleanLiteral(int start, int end, int offset, boolean value) implements Node {
-		// a record
 	}
 
 	/**
@@ -99,7 +95,6 @@ public sealed interface Node permits Node.StringLiteral, Node.WholeLiteral, Node
 	 * @param offset the offset of the literal
 	 */
 	record NullLiteral(int start, int end, int offset) implements Node {
-		// a record
 	}
 
 	/**
@@ -112,7 +107,6 @@ public sealed interface Node permits Node.StringLiteral, Node.WholeLiteral, Node
 	 * @param name the name
 	 */
 	record Identifier(int start, int end, int offset, @Nonnull String name) implements Node {
-		// a record
 	}
 
 	/**
@@ -126,32 +120,19 @@ public sealed interface Node permits Node.StringLiteral, Node.WholeLiteral, Node
 	 * @param bracketed {@code true} for <code>target['name']</code>
 	 */
 	record Property(int start, int end, int offset, @Nonnull Node target, @Nonnull String name, boolean bracketed) implements Node {
-		/**
-		 * Tests equality as a record does, without recursion: see {@link NodeMethods}.
-		 *
-		 * @param other the other object
-		 * @return {@code true} when it is equal
-		 */
+		/** {@inheritDoc} */
 		@Override
 		public boolean equals(@Nullable Object other) {
-			return NodeMethods.equal(this, other);
+			return NodeMethods.sameTree(this, other);
 		}
 
-		/**
-		 * Returns the hash code, without recursion: see {@link NodeMethods}.
-		 *
-		 * @return the hash code
-		 */
+		/** {@inheritDoc} */
 		@Override
 		public int hashCode() {
 			return NodeMethods.hash(this);
 		}
 
-		/**
-		 * Returns the record's text, without recursion: see {@link NodeMethods}.
-		 *
-		 * @return the text
-		 */
+		/** {@inheritDoc} */
 		@Override
 		public String toString() {
 			return NodeMethods.print(this);
@@ -168,32 +149,19 @@ public sealed interface Node permits Node.StringLiteral, Node.WholeLiteral, Node
 	 * @param index the index
 	 */
 	record Index(int start, int end, int offset, @Nonnull Node target, @Nonnull Node index) implements Node {
-		/**
-		 * Tests equality as a record does, without recursion: see {@link NodeMethods}.
-		 *
-		 * @param other the other object
-		 * @return {@code true} when it is equal
-		 */
+		/** {@inheritDoc} */
 		@Override
 		public boolean equals(@Nullable Object other) {
-			return NodeMethods.equal(this, other);
+			return NodeMethods.sameTree(this, other);
 		}
 
-		/**
-		 * Returns the hash code, without recursion: see {@link NodeMethods}.
-		 *
-		 * @return the hash code
-		 */
+		/** {@inheritDoc} */
 		@Override
 		public int hashCode() {
 			return NodeMethods.hash(this);
 		}
 
-		/**
-		 * Returns the record's text, without recursion: see {@link NodeMethods}.
-		 *
-		 * @return the text
-		 */
+		/** {@inheritDoc} */
 		@Override
 		public String toString() {
 			return NodeMethods.print(this);
@@ -212,38 +180,26 @@ public sealed interface Node permits Node.StringLiteral, Node.WholeLiteral, Node
 	 */
 	record MethodCall(int start, int end, int offset, @Nonnull Node target, @Nonnull String name, @Nonnull List<Node> arguments) implements Node {
 		/**
-		 * Makes the arguments unmodifiable.
+		 * Copies the arguments, so that the node stays immutable whatever the caller later does with its list: nodes are
+		 * compared and hashed as values.
 		 */
 		public MethodCall {
 			arguments = List.copyOf(arguments);
 		}
 
-		/**
-		 * Tests equality as a record does, without recursion: see {@link NodeMethods}.
-		 *
-		 * @param other the other object
-		 * @return {@code true} when it is equal
-		 */
+		/** {@inheritDoc} */
 		@Override
 		public boolean equals(@Nullable Object other) {
-			return NodeMethods.equal(this, other);
+			return NodeMethods.sameTree(this, other);
 		}
 
-		/**
-		 * Returns the hash code, without recursion: see {@link NodeMethods}.
-		 *
-		 * @return the hash code
-		 */
+		/** {@inheritDoc} */
 		@Override
 		public int hashCode() {
 			return NodeMethods.hash(this);
 		}
 
-		/**
-		 * Returns the record's text, without recursion: see {@link NodeMethods}.
-		 *
-		 * @return the text
-		 */
+		/** {@inheritDoc} */
 		@Override
 		public String toString() {
 			return NodeMethods.print(this);
@@ -262,38 +218,26 @@ public sealed interface Node permits Node.StringLiteral, Node.WholeLiteral, Node
 	 */
 	record FunctionCall(int start, int end, int offset, @Nonnull String name, @Nonnull List<Node> arguments) implements Node {
 		/**
-		 * Makes the arguments unmodifiable.
+		 * Copies the arguments, so that the node stays immutable whatever the caller later does with its list: nodes are
+		 * compared and hashed as values.
 		 */
 		public FunctionCall {
 			arguments = List.copyOf(arguments);
 		}
 
-		/**
-		 * Tests equality as a record does, without recursion: see {@link NodeMethods}.
-		 *
-		 * @param other the other object
-		 * @return {@code true} when it is equal
-		 */
+		/** {@inheritDoc} */
 		@Override
 		public boolean equals(@Nullable Object other) {
-			return NodeMethods.equal(this, other);
+			return NodeMethods.sameTree(this, other);
 		}
 
-		/**
-		 * Returns the hash code, without recursion: see {@link NodeMethods}.
-		 *
-		 * @return the hash code
-		 */
+		/** {@inheritDoc} */
 		@Override
 		public int hashCode() {
 			return NodeMethods.hash(this);
 		}
 
-		/**
-		 * Returns the record's text, without recursion: see {@link NodeMethods}.
-		 *
-		 * @return the text
-		 */
+		/** {@inheritDoc} */
 		@Override
 		public String toString() {
 			return NodeMethods.print(this);
@@ -310,32 +254,19 @@ public sealed interface Node permits Node.StringLiteral, Node.WholeLiteral, Node
 	 * @param operand the operand
 	 */
 	record Unary(int start, int end, int offset, @Nonnull String operator, @Nonnull Node operand) implements Node {
-		/**
-		 * Tests equality as a record does, without recursion: see {@link NodeMethods}.
-		 *
-		 * @param other the other object
-		 * @return {@code true} when it is equal
-		 */
+		/** {@inheritDoc} */
 		@Override
 		public boolean equals(@Nullable Object other) {
-			return NodeMethods.equal(this, other);
+			return NodeMethods.sameTree(this, other);
 		}
 
-		/**
-		 * Returns the hash code, without recursion: see {@link NodeMethods}.
-		 *
-		 * @return the hash code
-		 */
+		/** {@inheritDoc} */
 		@Override
 		public int hashCode() {
 			return NodeMethods.hash(this);
 		}
 
-		/**
-		 * Returns the record's text, without recursion: see {@link NodeMethods}.
-		 *
-		 * @return the text
-		 */
+		/** {@inheritDoc} */
 		@Override
 		public String toString() {
 			return NodeMethods.print(this);
@@ -353,32 +284,19 @@ public sealed interface Node permits Node.StringLiteral, Node.WholeLiteral, Node
 	 * @param right the right operand
 	 */
 	record Binary(int start, int end, int offset, @Nonnull String operator, @Nonnull Node left, @Nonnull Node right) implements Node {
-		/**
-		 * Tests equality as a record does, without recursion: see {@link NodeMethods}.
-		 *
-		 * @param other the other object
-		 * @return {@code true} when it is equal
-		 */
+		/** {@inheritDoc} */
 		@Override
 		public boolean equals(@Nullable Object other) {
-			return NodeMethods.equal(this, other);
+			return NodeMethods.sameTree(this, other);
 		}
 
-		/**
-		 * Returns the hash code, without recursion: see {@link NodeMethods}.
-		 *
-		 * @return the hash code
-		 */
+		/** {@inheritDoc} */
 		@Override
 		public int hashCode() {
 			return NodeMethods.hash(this);
 		}
 
-		/**
-		 * Returns the record's text, without recursion: see {@link NodeMethods}.
-		 *
-		 * @return the text
-		 */
+		/** {@inheritDoc} */
 		@Override
 		public String toString() {
 			return NodeMethods.print(this);
@@ -396,32 +314,19 @@ public sealed interface Node permits Node.StringLiteral, Node.WholeLiteral, Node
 	 * @param whenFalse the value otherwise
 	 */
 	record Conditional(int start, int end, int offset, @Nonnull Node condition, @Nonnull Node whenTrue, @Nonnull Node whenFalse) implements Node {
-		/**
-		 * Tests equality as a record does, without recursion: see {@link NodeMethods}.
-		 *
-		 * @param other the other object
-		 * @return {@code true} when it is equal
-		 */
+		/** {@inheritDoc} */
 		@Override
 		public boolean equals(@Nullable Object other) {
-			return NodeMethods.equal(this, other);
+			return NodeMethods.sameTree(this, other);
 		}
 
-		/**
-		 * Returns the hash code, without recursion: see {@link NodeMethods}.
-		 *
-		 * @return the hash code
-		 */
+		/** {@inheritDoc} */
 		@Override
 		public int hashCode() {
 			return NodeMethods.hash(this);
 		}
 
-		/**
-		 * Returns the record's text, without recursion: see {@link NodeMethods}.
-		 *
-		 * @return the text
-		 */
+		/** {@inheritDoc} */
 		@Override
 		public String toString() {
 			return NodeMethods.print(this);

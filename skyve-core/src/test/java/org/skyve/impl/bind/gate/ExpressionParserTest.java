@@ -181,7 +181,7 @@ class ExpressionParserTest {
 
 	@Test
 	void groupsAsExpresslyDoes() {
-		// the shapes step 0 recorded from Expressly 6.0.0 (el-grammar.md, sections 2 and 3)
+		// the shapes Expressly 6.0.0's own parser gives
 		String[][] cases = {{"a+=b==c", "Equal(Concat(Identifier[a] Identifier[b]) Identifier[c])"},
 							{"a < b+=c", "LessThan(Identifier[a] Concat(Identifier[b] Identifier[c]))"},
 							{"a+b+=c", "Concat(Plus(Identifier[a] Identifier[b]) Identifier[c])"},
@@ -243,7 +243,7 @@ class ExpressionParserTest {
 
 	/**
 	 * A refusal: the text, the rule, the offset and length of the span, the replacement, and whether Expressly parses
-	 * the text (when it does, the form must be on the plan's refused list).
+	 * the text (when it does, the form must be one the gate refuses on purpose).
 	 *
 	 * @param text the expression
 	 * @param rule the rule's code
@@ -253,11 +253,10 @@ class ExpressionParserTest {
 	 * @param elParses whether Expressly parses the text
 	 */
 	private record Refusal(String text, String rule, int offset, int length, String replacement, boolean elParses) {
-		// a record
 	}
 
 	@Test
-	@SuppressWarnings("java:S5961") // one case per refused form, as the acceptance checklist asks
+	@SuppressWarnings("java:S5961") // one case per refused form
 	void refusesEachFormOutsideTheSubset() {
 		List<Refusal> refusals = List.of(new Refusal("a; b", GateRules.SEMICOLON, 1, 1, null, true),
 											new Refusal("f(a;b)", GateRules.SEMICOLON, 3, 1, null, true),
@@ -299,6 +298,8 @@ class ExpressionParserTest {
 											new Refusal("a.b.not(x)", GateRules.RESERVED_WORD, 3, 4, null, false),
 											new Refusal("a . empty ( )", GateRules.RESERVED_WORD, 2, 7, null, false),
 											new Refusal("a.empty b", GateRules.RESERVED_WORD, 1, 6, null, false),
+											// the replacement would make the text longer than the limit
+											new Refusal("a.empty" + " ".repeat(4089), GateRules.RESERVED_WORD, 1, 6, null, false),
 											new Refusal("a instanceof b", GateRules.INSTANCEOF, 2, 10, null, false),
 											new Refusal("instanceof", GateRules.INSTANCEOF, 0, 10, null, false),
 											new Refusal("9223372036854775808", GateRules.WHOLE_LITERAL_RANGE, 0, 19, null, true),
@@ -444,7 +445,8 @@ class ExpressionParserTest {
 
 	@Test
 	void refusesWithoutAStackTrace() {
-		GateSyntaxException refusal = assertThrows(GateSyntaxException.class, () -> ExpressionParser.parse("(".repeat(70)));
+		String deep = "(".repeat(70);
+		GateSyntaxException refusal = assertThrows(GateSyntaxException.class, () -> ExpressionParser.parse(deep));
 		assertAll(() -> assertEquals(0, refusal.getStackTrace().length),
 					() -> assertEquals(refusal.getProblem().message(), refusal.getMessage()));
 	}
@@ -551,7 +553,7 @@ class ExpressionParserTest {
 										new Node.FunctionCall(0, 3, 0, "f", List.of()).toString()),
 					() -> assertEquals(tree, again),
 					() -> assertEquals(tree.hashCode(), again.hashCode()),
-					() -> assertEquals(tree, tree),
+					() -> assertTrue(NodeMethods.sameTree(tree, tree)),
 					() -> assertNotEquals(tree, deepChange),
 					() -> assertNotEquals(dotted, new Node.Property(0, 3, 2, a, "b", true)),
 					() -> assertNotEquals(dotted, new Node.Property(0, 3, 2, a, "c", false)),
@@ -559,10 +561,32 @@ class ExpressionParserTest {
 					() -> assertNotEquals(one, two),
 					() -> assertNotEquals(two, one),
 					() -> assertNotEquals(index, new Node.Index(0, 3, 2, a, new Node.Identifier(0, 1, 0, "b"))),
-					() -> assertNotEquals(index, new Node.Binary(0, 3, 2, "+", a, a)),
-					() -> assertNotEquals(dotted, null),
-					() -> assertNotEquals(dotted, "a.b"),
-					() -> assertEquals(new java.util.HashSet<>(List.of(tree)), new java.util.HashSet<>(List.of(again))));
+					() -> assertFalse(NodeMethods.sameTree(index, new Node.Binary(0, 3, 2, "+", a, a))),
+					() -> assertFalse(NodeMethods.sameTree(dotted, null)),
+					() -> assertFalse(NodeMethods.sameTree(dotted, "a.b")),
+					() -> assertEquals(new java.util.HashSet<>(List.of(tree)), new java.util.HashSet<>(List.of(again))),
+					() -> assertEquals(sameKinds(a), sameKinds(new Node.Identifier(0, 1, 0, "a"))));
+	}
+
+	/**
+	 * Makes one node of every kind that holds others, and returns their hash codes.
+	 *
+	 * @param leaf the node they hold
+	 * @return the hash codes, in a fixed order
+	 */
+	private static List<Integer> sameKinds(Node leaf) {
+		List<Node> nodes = List.of(new Node.Property(0, 3, 2, leaf, "b", false),
+									new Node.Index(0, 3, 1, leaf, leaf),
+									new Node.MethodCall(0, 5, 2, leaf, "m", List.of(leaf)),
+									new Node.FunctionCall(0, 4, 0, "f", List.of(leaf)),
+									new Node.Unary(0, 2, 0, "-", leaf),
+									new Node.Binary(0, 3, 1, "+", leaf, leaf),
+									new Node.Conditional(0, 5, 1, leaf, leaf, leaf));
+		List<Integer> result = new ArrayList<>(nodes.size());
+		for (Node node : nodes) {
+			result.add(Integer.valueOf(node.hashCode()));
+		}
+		return result;
 	}
 
 	/**
@@ -572,13 +596,14 @@ class ExpressionParserTest {
 	 * @return the text
 	 */
 	private static String recordText(Object value) {
-		if (value instanceof Record record) {
-			StringBuilder result = new StringBuilder(record.getClass().getSimpleName()).append('[');
-			java.lang.reflect.RecordComponent[] components = record.getClass().getRecordComponents();
+		if (value instanceof Record node) {
+			Class<?> type = node.getClass();
+			StringBuilder result = new StringBuilder(type.getSimpleName()).append('[');
+			java.lang.reflect.RecordComponent[] components = type.getRecordComponents();
 			for (int i = 0; i < components.length; i++) {
 				java.lang.reflect.RecordComponent component = components[i];
 				try {
-					result.append((i == 0) ? "" : ", ").append(component.getName()).append('=').append(recordText(component.getAccessor().invoke(record)));
+					result.append((i == 0) ? "" : ", ").append(component.getName()).append('=').append(recordText(component.getAccessor().invoke(node)));
 				}
 				catch (ReflectiveOperationException e) {
 					throw new IllegalStateException(e);
@@ -680,7 +705,7 @@ class ExpressionParserTest {
 
 	@Test
 	void runsTheDeepestAcceptedTextOnHalfTheDefaultStack() throws InterruptedException {
-		// Expressly parses and evaluates by recursion and throws StackOverflowError on deep text (step 0: about 800
+		// Expressly parses and evaluates by recursion and throws StackOverflowError on deep text (about 800
 		// parentheses on an 8 MB main thread), and the typer recurses on the tree. What the gate
 		// accepts must run on a 512 KB thread: the deepest text of each nesting shape and the highest of each chain parse in
 		// the gate and in Expressly and evaluate in EL, and the highest trees print, compare and hash.

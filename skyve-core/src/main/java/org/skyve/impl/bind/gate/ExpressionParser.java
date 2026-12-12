@@ -61,6 +61,9 @@ public final class ExpressionParser {
 	/** The digits of {@link Long#MAX_VALUE}. */
 	private static final String LONG_MAX_DIGITS = String.valueOf(Long.MAX_VALUE);
 
+	/** The start of what a limit's refusal expected, such as <code>at most 64 levels of nesting</code>. */
+	private static final String AT_MOST = "at most ";
+
 	/** The text. */
 	private final String text;
 
@@ -114,7 +117,7 @@ public final class ExpressionParser {
 																		length,
 																		GateRules.TOO_LONG,
 																		length + " characters",
-																		"at most " + ExpressionTokenizer.MAX_LENGTH + " characters",
+																		AT_MOST + ExpressionTokenizer.MAX_LENGTH + " characters",
 																		"the expression has " + length + " characters, and at most " +
 																			ExpressionTokenizer.MAX_LENGTH + " are allowed."));
 		}
@@ -200,7 +203,7 @@ public final class ExpressionParser {
 																	token.end() - start,
 																	GateRules.TOO_DEEP,
 																	found,
-																	"at most " + MAX_HEIGHT + " levels",
+																	AT_MOST + MAX_HEIGHT + " levels",
 																	"the expression is more than " + MAX_HEIGHT + " levels deep at `" +
 																		GateSyntaxException.shown(found) + "`: each operator, `.name`, " +
 																		"call, `[...]`, prefix operator and `?:` adds a level to what it " +
@@ -226,43 +229,6 @@ public final class ExpressionParser {
 			}
 		}
 		return tokens.get(low);
-	}
-
-	/**
-	 * Returns a node's children, in the order of the text.
-	 *
-	 * @param node the node
-	 * @return the children, none for a literal or a name
-	 */
-	private static @Nonnull List<Node> children(@Nonnull Node node) {
-		List<Node> result = new ArrayList<>(3);
-		if (node instanceof Node.Binary binary) {
-			result.add(binary.left());
-			result.add(binary.right());
-		}
-		else if (node instanceof Node.Unary unary) {
-			result.add(unary.operand());
-		}
-		else if (node instanceof Node.Property property) {
-			result.add(property.target());
-		}
-		else if (node instanceof Node.Index index) {
-			result.add(index.target());
-			result.add(index.index());
-		}
-		else if (node instanceof Node.MethodCall call) {
-			result.add(call.target());
-			result.addAll(call.arguments());
-		}
-		else if (node instanceof Node.FunctionCall call) {
-			result.addAll(call.arguments());
-		}
-		else if (node instanceof Node.Conditional conditional) {
-			result.add(conditional.condition());
-			result.add(conditional.whenTrue());
-			result.add(conditional.whenFalse());
-		}
-		return result;
 	}
 
 	/**
@@ -792,7 +758,7 @@ public final class ExpressionParser {
 																		found.length(),
 																		GateRules.TOO_DEEP,
 																		found,
-																		"at most " + MAX_DEPTH + " levels of nesting",
+																		AT_MOST + MAX_DEPTH + " levels of nesting",
 																		"the expression nests more than " + MAX_DEPTH +
 																			" levels deep here (brackets, parentheses, calls, prefix operators and " +
 																			"`?:` each count one level)."));
@@ -947,6 +913,43 @@ public final class ExpressionParser {
 		private Frame(@Nonnull Node node) {
 			this.node = node;
 			children = children(node);
+		}
+
+		/**
+		 * Returns a node's children, in the order of the text.
+		 *
+		 * @param node the node
+		 * @return the children, none for a literal or a name
+		 */
+		private static @Nonnull List<Node> children(@Nonnull Node node) {
+			List<Node> result = new ArrayList<>(3);
+			if (node instanceof Node.Binary binary) {
+				result.add(binary.left());
+				result.add(binary.right());
+			}
+			else if (node instanceof Node.Unary unary) {
+				result.add(unary.operand());
+			}
+			else if (node instanceof Node.Property property) {
+				result.add(property.target());
+			}
+			else if (node instanceof Node.Index index) {
+				result.add(index.target());
+				result.add(index.index());
+			}
+			else if (node instanceof Node.MethodCall call) {
+				result.add(call.target());
+				result.addAll(call.arguments());
+			}
+			else if (node instanceof Node.FunctionCall call) {
+				result.addAll(call.arguments());
+			}
+			else if (node instanceof Node.Conditional conditional) {
+				result.add(conditional.condition());
+				result.add(conditional.whenTrue());
+				result.add(conditional.whenFalse());
+			}
+			return result;
 		}
 	}
 }

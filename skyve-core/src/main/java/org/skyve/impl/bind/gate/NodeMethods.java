@@ -43,7 +43,6 @@ final class NodeMethods {
 	 * Not made.
 	 */
 	private NodeMethods() {
-		// static methods only
 	}
 
 	/**
@@ -53,7 +52,7 @@ final class NodeMethods {
 	 * @param other the other object
 	 * @return {@code true} when the other is a node of the same kind with equal components
 	 */
-	static boolean equal(@Nonnull Node node, @Nullable Object other) {
+	static boolean sameTree(@Nonnull Node node, @Nullable Object other) {
 		if (node == other) {
 			return true;
 		}
@@ -102,35 +101,57 @@ final class NodeMethods {
 		while (! pending.isEmpty()) {
 			Object item = pending.pop();
 			if (item instanceof Node child) {
-				Object[] values = components(child);
-				if (values == null) {
-					result.append(child); // a literal or a name, whose own toString does not recurse
-				}
-				else {
-					String[] names = NAMES.get(child.getClass());
-					pending.push("]");
-					for (int i = values.length - 1; i >= 0; i--) {
-						pending.push(printable(values[i]));
-						pending.push(((i == 0) ? "" : ", ") + names[i] + '=');
-					}
-					pending.push(child.getClass().getSimpleName() + '[');
-				}
+				printNode(child, result, pending);
 			}
 			else if (item instanceof List<?> list) {
-				pending.push("]");
-				for (int i = list.size() - 1; i >= 0; i--) {
-					pending.push(list.get(i));
-					if (i > 0) {
-						pending.push(", ");
-					}
-				}
-				pending.push("[");
+				pushList(list, pending);
 			}
 			else {
 				result.append(item);
 			}
 		}
 		return result.toString();
+	}
+
+	/**
+	 * Prints a literal or a name, whose own {@code toString} does not recurse, or pushes the pieces of a record that
+	 * holds nodes: its name, each component's name and value, and the closing bracket.
+	 *
+	 * @param node the node
+	 * @param result the text so far
+	 * @param pending the pieces still to print, the next on top
+	 */
+	private static void printNode(@Nonnull Node node, @Nonnull StringBuilder result, @Nonnull Deque<Object> pending) {
+		Object[] values = components(node);
+		if (values == null) {
+			result.append(node);
+			return;
+		}
+		Class<?> type = node.getClass();
+		String[] names = NAMES.get(type);
+		pending.push("]");
+		for (int i = values.length - 1; i >= 0; i--) {
+			pending.push(printable(values[i]));
+			pending.push(((i == 0) ? "" : ", ") + names[i] + '=');
+		}
+		pending.push(type.getSimpleName() + '[');
+	}
+
+	/**
+	 * Pushes the pieces of a list: its brackets, and its elements with commas between them.
+	 *
+	 * @param list the list
+	 * @param pending the pieces still to print, the next on top
+	 */
+	private static void pushList(@Nonnull List<?> list, @Nonnull Deque<Object> pending) {
+		pending.push("]");
+		for (int i = list.size() - 1; i >= 0; i--) {
+			pending.push(list.get(i));
+			if (i > 0) {
+				pending.push(", ");
+			}
+		}
+		pending.push("[");
 	}
 
 	/**
