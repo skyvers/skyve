@@ -644,13 +644,31 @@ Mike's answers to the run's questions (`~/skyve-sail-work/el-gate/FOR-MIKE.md`),
   the details to the job log (FOR-MIKE 6). A stored Communication is typed against the document it names
   (FOR-MIKE 7).
 
-Carried on with the recommendation, not yet answered by Mike (listed under "Open decisions" in plan_agent_mcp.md):
+Answered by Mike on 13 December, after the report (decisions 160 to 162 in plan_agent_mcp.md):
 
-- **FOR-MIKE 8:** a task's `<where op="in">` takes several `<value expression>` or `<value>text</value>` children,
-  each typed against the column; the gate still refuses list literals.
-- **FOR-MIKE 9:** a Decimal2 result keeps two places, so the gate's fix for `bean.amount * 0.1` gives cents.
-- **FOR-MIKE 10:** a called task's decimal2 input refuses a `Decimal5` even when only zeros would go, while
+- **FOR-MIKE 8 (b), as built:** a task's `<where op="in">` takes several `<value expression>` or `<value>text</value>`
+  children, each typed against the column; the gate still refuses list literals, and there is no list-typed input.
+- **FOR-MIKE 9 (a) + (c):** a Decimal2 result keeps two places, rounded half up, so the gate's fix for
+  `bean.amount * 0.1` gives cents; the expression guide says so and shows decimal5 for more places.
+- **FOR-MIKE 10 (a), strict:** a called task's decimal2 input refuses a `Decimal5` even when only zeros would go, while
   `<set binding>` takes it.
+
+Rework Mike asked for on 13 December, merged and gated:
+
+- **A refusal names each problem's rule** (decision 163): data, task and agent surfaces show `[rule] message` through
+  `RefusedExpressionException.shown`, as metadata warnings do; `GateProblem.message()` is unchanged. A task problem
+  has no separate rule field (one refusal can break several rules), and the resolver's second-layer refusals have no
+  rule code.
+- **Division by zero says what EL does:** a decimal literal EL reads as 0 (`1e-400`) is refused as "by 0" with the
+  reason; an exponent beyond an int is named; `%` and `mod` by zero say EL gives NaN where it takes the sides as
+  doubles and that it throws otherwise.
+- **The stored-template scan's edge forms:** it lists `(x.get)('a.b')`, a `get` assigned to a variable first,
+  `(x.m)()`, and the problems and `<@format>` expressions in a literal `?interpret` text, parsed with the output
+  format bound there (read by reflection from FreeMarker's `OutputFormatBoundBuiltIn`; the check fails loudly if a
+  FreeMarker upgrade removes the fields) and knowing the template's imports and get variables, tracked in order; it no
+  longer lists an imported library's `get` or an interpolated key, which the run-time wrapper still refuses.
+- **`%` and `mod` by zero** follow what EL computes for the whole dividend; where that cannot be told (a stash value,
+  conditional branches that differ) the message says both.
 
 Taken by the streams within the plan (their decision logs are under `~/skyve-sail-work/el-gate/`):
 

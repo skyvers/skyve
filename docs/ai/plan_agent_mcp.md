@@ -505,6 +505,14 @@ The EL gate run's questions (`~/skyve-sail-work/el-gate/FOR-MIKE.md`), answered 
 158. **DevOps runs the expression scan**; totals and the first refusals go to the application log, details to the job
      log, and no role is widened (FOR-MIKE 6 (a)).
 159. **A stored Communication is typed against the document it names** (FOR-MIKE 7 (a)).
+160. **A task's `<where op="in">` stays as built** (EL gate FOR-MIKE 8 (b)): several `<value>` children, each typed
+     against the column and fixed when the task is written; no list literal and no list-typed input.
+161. **A Decimal2 result keeps two places, rounded half up** (EL gate FOR-MIKE 9 (a) + (c)): the gate's fix for a 10%
+     tax gives cents, and the expression guide says so and shows decimal5 for more places.
+162. **A called task's input is held to its type's places as written** (EL gate FOR-MIKE 10 (a)): a decimal2 input
+     refuses a `Decimal5` even with only zero places to drop; nothing is ever rounded.
+163. **A refusal names each problem's rule** (EL gate rework, 13 December): data, task and agent surfaces show
+     `[rule] message`, as metadata warnings do, so each problem's `Write` fix stays its last words.
 
 ### Open decisions
 
@@ -513,12 +521,6 @@ The EL gate run's questions (`~/skyve-sail-work/el-gate/FOR-MIKE.md`), answered 
   bare strict Ajv refuses the keyword; the Inspector `--strict`, both SDKs and Claude Code accept it. 3a carries on
   with (a), keeping it and documenting the keyword, and revisits moving it beside the schema if a 3b or 3c client
   compiles task schemas.
-- **The EL gate run's FOR-MIKE 8 to 10**, carried on with the recommendation
-  ([plan_el_gate.md](plan_el_gate.md), "Decisions made during the run"):
-  - 8: a task's `<where op="in">` takes several `<value>` children, each typed against the column (built);
-  - 9: a Decimal2 result keeps two places, so the gate's fix for a 10% tax gives cents (no change);
-  - 10: a called task's decimal2 input refuses a `Decimal5` with only zero places to drop, while `<set binding>` takes
-    it (as built; 3b's S5 owns the call path if Mike wants them to agree).
 
 The statement table's exact names are settled in the phase 3 plan, within decision 44. That plan,
 [plan_agent_mcp_3.md](plan_agent_mcp_3.md), proposes them with P1 to P23, all answered by Mike on 11 December and
@@ -1595,7 +1597,9 @@ Claude Code writing a right decimal expression first time from plain words. In t
 16 to 44 of 80 runs (52 counting cents as right), and runs that saved an expression which then failed at export fell
 from 12 to 2.
 
-FOR-MIKE 1 to 7 are decisions 153 to 159; 8 to 10 are carried on (see Open decisions). **Next: 3b**, from
+FOR-MIKE 1 to 7 are decisions 153 to 159; 8 to 10 are decisions 160 to 162. Mike's rework on 13 December (refusals
+name their rule, decision 163; truer division-by-zero wording; the stored-template scan's edge forms; the guide's
+Decimal2 sentence) is merged and gated. **Next: 3b**, from
 `~/skyve-sail-work/agent-3/KICKOFF-3b.md`.
 
 ### Later phases
