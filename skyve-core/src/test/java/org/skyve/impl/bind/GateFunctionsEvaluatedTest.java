@@ -186,8 +186,9 @@ class GateFunctionsEvaluatedTest {
 	private void addThrows(@Nonnull List<Executable> checks, @Nonnull String text) {
 		for (Map.Entry<String, Function<String, Object>> evaluator : evaluators.entrySet()) {
 			String where = evaluator.getKey() + ": " + text;
+			Function<String, Object> evaluate = evaluator.getValue();
 			checks.add(() -> {
-				String messages = messages(assertThrows(RuntimeException.class, () -> evaluator.getValue().apply(text), where));
+				String messages = messages(assertThrows(RuntimeException.class, () -> evaluate.apply(text), where));
 				assertTrue(messages.contains(NOT_NULL), where + ": " + messages);
 			});
 		}

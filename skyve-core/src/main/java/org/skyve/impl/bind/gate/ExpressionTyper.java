@@ -131,6 +131,7 @@ public final class ExpressionTyper {
 	private static final String A_DECIMAL = "a decimal";
 	private static final String PLACES = " places";
 	private static final String AT_MOST = "at most ";
+	private static final String TAKES = "` takes ";
 	private static final String BEAN = "bean";
 	private static final String USER = "user";
 	private static final String STASH = "stash";
@@ -1248,7 +1249,7 @@ public final class ExpressionTyper {
 				}
 			}
 			if (entry == null) {
-				what = "`" + name + "` takes " + arities(entries) + " arguments, not " + count;
+				what = "`" + name + TAKES + arities(entries) + " arguments, not " + count;
 			}
 		}
 		if (entry == null) {
@@ -1317,17 +1318,17 @@ public final class ExpressionTyper {
 		boolean intParameter = (parameter == Parameter.INT) || (parameter == Parameter.POSITION);
 		if ((intParameter || (parameter == Parameter.WHOLE)) && (kind == Kind.DECIMAL)) {
 			return lossy(node, A_DECIMAL + GateTypes.decimalScale(type), expected,
-							"`" + name + "` takes a whole number, and EL drops a decimal's places silently");
+							"`" + name + TAKES + "a whole number, and EL drops a decimal's places silently");
 		}
 		if ((! intParameter) || (kind != Kind.WHOLE)) {
 			return null;
 		}
 		if (! GateTypes.wholeFits(Integer.class, node)) {
-			return lossy(node, GateTypes.describe(type), expected, "`" + name + "` takes an int, and EL wraps a literal beyond its range silently:" + INT_VALUES);
+			return lossy(node, GateTypes.describe(type), expected, "`" + name + TAKES + "an int, and EL wraps a literal beyond its range silently:" + INT_VALUES);
 		}
 		if ((parameter == Parameter.POSITION) && GateTypes.negativeLiteral(node)) {
 			return refuse(node, node.offset(), GateRules.ARGUMENT_TYPE, "a negative number", expected,
-							"`" + name + "` takes a position in the text, and throws for a negative one", null, false,
+							"`" + name + TAKES + "a position in the text, and throws for a negative one", null, false,
 							GateType.UNKNOWN, GateType.UNKNOWN, null);
 		}
 		return null;
@@ -1380,7 +1381,7 @@ public final class ExpressionTyper {
 		}
 		String fix = (parameter == Parameter.DECIMAL) ? decimalArgument(kind, scale, written) : null;
 		String found = GateTypes.describe(type);
-		return refuse(node, offset, GateRules.ARGUMENT_TYPE, found, expected, "`" + name + "` takes " + expected + ", not " + found,
+		return refuse(node, offset, GateRules.ARGUMENT_TYPE, found, expected, "`" + name + TAKES + expected + ", not " + found,
 						fix, false, decimalOrUnknown(fix, scale), GateType.UNKNOWN, null);
 	}
 
@@ -1636,7 +1637,7 @@ public final class ExpressionTyper {
 		if (count != 1) {
 			return metadataBesideFunction(call, null, "", type,
 											refuse(call, offset, GateRules.ARGUMENT_TYPE, count + " arguments", "one string literal",
-													"`" + name + "` takes one string literal, such as " + name + "('1.50')", null, false, type, type, spliced));
+													"`" + name + TAKES + "one string literal, such as " + name + "('1.50')", null, false, type, type, spliced));
 		}
 		Node argument = arguments.get(0);
 		Typed argumentType = typed.get(0);
@@ -1649,7 +1650,7 @@ public final class ExpressionTyper {
 		String fix = (argument instanceof Node.WholeLiteral whole) ? decimalText(scale, whole.text()) : toDecimal(scale, kind, written);
 		return metadataBesideFunction(call, fix, "", type,
 										refuse(call, argument.offset(), GateRules.FUNCTION_LITERAL, GateTypes.describe(given), "a string literal",
-												"`" + name + "` takes a string literal, such as " + name + "('1.50')", fix, false, type, type, spliced));
+												"`" + name + TAKES + "a string literal, such as " + name + "('1.50')", fix, false, type, type, spliced));
 	}
 
 	/**
@@ -1679,7 +1680,7 @@ public final class ExpressionTyper {
 		if ((decimal.precision() - places > MAX_DECIMAL_DIGITS) || (places > MAX_DECIMAL_DIGITS)) {
 			return metadataBesideFunction(call, null, "", type,
 											refuse(call, literalOffset, GateRules.FUNCTION_LITERAL, "'" + value + '\'', AT_MOST + MAX_DECIMAL_DIGITS + " digits before and after the point",
-													"`" + name + "` takes " + AT_MOST + MAX_DECIMAL_DIGITS + " digits before and after the point", null, false, type, type, spliced));
+													"`" + name + TAKES + AT_MOST + MAX_DECIMAL_DIGITS + " digits before and after the point", null, false, type, type, spliced));
 		}
 		if (places > scale) {
 			return widerLiteral(call, decimal, value, scale, spliced);
