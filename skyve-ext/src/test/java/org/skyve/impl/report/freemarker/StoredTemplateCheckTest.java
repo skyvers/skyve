@@ -26,6 +26,8 @@ import freemarker.template.Configuration;
  */
 @SuppressWarnings("static-method")
 class StoredTemplateCheckTest {
+	private static final String KEY_ADVICE = ", which a stored report template may not read from a row: a key holding '.', '[' or '(' is " +
+												"refused. Read one property at a time, as in row.a.b";
 	private static final String ADVICE = ", which a stored report template may not call. It may read bean properties, " +
 											"and call a method an application allows with AllowedMethods.allow() in " +
 											"Customisations.registerAllowedMethods()";
@@ -187,6 +189,60 @@ class StoredTemplateCheckTest {
 		assertEquals(List.of("imports.ftlh at line 1, column 52: calls the method money()" + ADVICE,
 								"imports.ftlh at line 1, column 66: calls the method money()" + ADVICE),
 						found);
+	}
+
+	/**
+	 * A get reached through parentheses or a variable assigned it is checked like one after a dot, and a method in
+	 * parentheses like one called directly.
+	 */
+	@Test
+	void aGetOrMethodInParenthesesOrAVariableIsReported() {
+		String text = "<#assign g = row.get>${g('a.b')} ${(row.get)('c.d')} ${(row.summary)()}";
+
+		assertEquals(List.of("edge.ftlh at line 1, column 24: reads the key \"a.b\"" + KEY_ADVICE,
+								"edge.ftlh at line 1, column 36: reads the key \"c.d\"" + KEY_ADVICE,
+								"edge.ftlh at line 1, column 56: calls the method summary()" + ADVICE),
+						FreemarkerReportUtil.refusedMembers("edge.ftlh", text));
+	}
+
+	/**
+	 * A get on an imported namespace calls a library function; a key with an interpolation or made by an expression is
+	 * read when the report runs; a variable assigned something other than a get is not one; text made for ?interpret
+	 * when the report runs is not checked. None of these is reported.
+	 */
+	@Test
+	void formsTheCheckCannotOrNeedNotReportAreNotReported() {
+		Map<String, String> clean = Map.of(
+			"import.ftlh", "<#import 'lib.ftlh' as f>${f.get('a.b')} ${(f.get)('a.b')}",
+			"interpolated.ftlh", "${row.get(\"${a.b}\")} ${row[\"${a.b}\"]} ${row.get(\"x${a}.b\")}",
+			"expression.ftlh", "${row.get(key)} ${row[key + '.b']} ${row.get()}",
+			"variable.ftlh", "<#assign g = row.text><#assign h = (row.get)!>${g('a.b')}",
+			"made.ftlh", "<#assign t = (\"$\" + \"{row.summary()}\")?interpret><@t /><#assign u = [r\"${row.summary()}\", 'n']?interpret><@u />");
+
+		assertAll(clean.entrySet().stream().map(e -> (Executable) () ->
+						assertEquals(List.of(), FreemarkerReportUtil.refusedMembers(e.getKey(), e.getValue()), e.getKey())));
+	}
+
+	/**
+	 * The text ?interpret runs, when it is a string literal without interpolations, is checked as the template is: its
+	 * methods, keys, parse errors and format expressions, each named with where ?interpret runs.
+	 */
+	@Test
+	void textInterpretRunsIsCheckedWhenItIsALiteral() {
+		String text = "<#assign t = r\"${row.summary()} ${row['a.b']}\"?interpret><@t />";
+		String broken = "<#assign t = r\"<#if>\"?interpret><@t />";
+		String formats = "<@format expression='{el:a}' /><#assign t = \"<@format expression='{el:bean.total * 0.1}'/>\"?interpret><@t />" +
+							"<#assign u = (\"<@format expression='{el:\" + x + \"}'/>\")?interpret><@u />";
+		String where = "interpret.ftlh (the text ?interpret runs at line 1, column 14) at line 1, column ";
+
+		List<String> brokenProblems = FreemarkerReportUtil.refusedMembers("interpret.ftlh", broken);
+		assertAll(() -> assertEquals(List.of(where + "3: calls the method summary()" + ADVICE,
+												where + "20: reads the key \"a.b\"" + KEY_ADVICE),
+										FreemarkerReportUtil.refusedMembers("interpret.ftlh", text)),
+					() -> assertEquals(1, brokenProblems.size(), brokenProblems::toString),
+					() -> assertTrue(brokenProblems.get(0).startsWith(where), brokenProblems::toString),
+					() -> assertTrue(brokenProblems.get(0).contains("the template does not parse"), brokenProblems::toString),
+					() -> assertEquals(List.of("{el:a}", "{el:bean.total * 0.1}"), FreemarkerReportUtil.formatExpressions("interpret.ftlh", formats)));
 	}
 
 	/**

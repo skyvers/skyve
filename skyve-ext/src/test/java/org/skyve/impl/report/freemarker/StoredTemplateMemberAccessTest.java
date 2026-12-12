@@ -361,6 +361,29 @@ class StoredTemplateMemberAccessTest {
 	}
 
 	/**
+	 * A row's get reached through parentheses or a variable assigned it refuses a compound key as well, and the check
+	 * reports both.
+	 */
+	@Test
+	void aRowRefusesACompoundKeyThroughAGetReachedOtherwise() {
+		DynamicBean row = new DynamicBean("ftl", "Access", new HashMap<>(Map.of(DynamicBean.BEAN_PROPERTY_KEY, ledger)));
+		Map<String, Object> model = Map.of("row", row);
+		List<String> templates = List.of("${(row.get)('text.bytes')?size}", "<#assign g = row.get>${g('text.bytes')?size}");
+		for (int i = 0; i < templates.size(); i++) {
+			store("stored-row-get-" + i + ".ftlh", templates.get(i));
+		}
+
+		assertAll(templates.stream().map(template -> (Executable) () -> {
+			String name = "stored-row-get-" + templates.indexOf(template) + ".ftlh";
+			Exception e = assertThrows(Exception.class, () -> FreemarkerReportUtil.createReport(name, model), template);
+			assertTrue(Stream.iterate((Throwable) e, Objects::nonNull, Throwable::getCause)
+								.anyMatch(t -> String.valueOf(t.getMessage()).contains("may not read the key \"text.bytes\" of a row")),
+						e::toString);
+			assertEquals(1, FreemarkerReportUtil.refusedMembers(name, template).size(), template);
+		}));
+	}
+
+	/**
 	 * Every way a stored template's text can run is restricted: as the main template; including a project template, or
 	 * importing a project macro library and calling a macro with its own arguments; through ?interpret and ?eval;
 	 * through .data_model, .vars and .globals; with a #ftl header that tries to mark it as a project template. None of
