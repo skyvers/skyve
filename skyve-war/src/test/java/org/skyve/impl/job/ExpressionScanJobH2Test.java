@@ -293,16 +293,24 @@ class ExpressionScanJobH2Test extends AbstractH2TestTruncate {
 
 	@Test
 	void executeScansWithTheGateAndMarksTheRelease() {
-		communication("{el:bean.total}", null);
+		Communication refused = communication("{el:bean.contactType == 'Person'}", "Dear {el:bean.name}");
+		Communication clean = communication("{el:bean.contactType == 'person'}", "Dear {el:bean.name}");
 		ExpressionScanJob job = new ExpressionScanJob();
 		job.setDisplayName("Scan");
 
 		job.execute();
 
 		List<String> log = job.getLog();
+		String joined = String.join("\n", log);
+		String part = "admin.Communication " + refused.getBizId() + " subject: {el:bean.contactType == 'Person'}";
+		int index = log.indexOf(part);
 		assertAll(() -> assertEquals("Scan" + ExpressionScanJob.RELEASE_SUFFIX, job.getDisplayName()),
 					() -> assertEquals("Expression scan for Skyve " + UtilImpl.SKYVE_VERSION, log.get(0)),
-					() -> assertEquals("0 row(s) refused", log.get(log.size() - 1), "the seam's gate accepts everything"));
+					() -> assertTrue(index > 0, joined),
+					() -> assertTrue(log.get(index + 1).startsWith("  at line 1, column 21 of the expression (" + GateRules.ENUM_STRING + "): "), joined),
+					() -> assertTrue(log.get(index + 1).endsWith(" Replace \"'Person'\" with \"'person'\"."), joined),
+					() -> assertFalse(joined.contains(clean.getBizId()), "the gate accepts the clean row: " + joined),
+					() -> assertEquals("1 row(s) refused", log.get(log.size() - 1), "the gate refuses one row"));
 	}
 
 	@Test

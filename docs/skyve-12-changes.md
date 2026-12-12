@@ -94,8 +94,9 @@ What is new in Skyve 12, and what an application has to do to take it.
 - **Expressions that people and agents type are checked before they run.** The expression gate reads the
   `{el:...}` and `{rtel:...}` parts of text users save, and an agent task's expressions, as a strict subset of EL typed
   from the metadata, and refuses what would run code or give a wrong answer: an operator on a Skyve decimal (use its
-  methods, `bean.total.multiply(Decimal2('0.1'))`), a decimal literal, a division of whole numbers, an enumeration
-  compared with a string that is not one of its constants. A refusal says where, what it found, what it expected and
+  methods, `bean.total.multiply(newDecimal2FromString('0.1'))`), a decimal literal, a division of whole numbers, an
+  enumeration compared with a string that is not one of its constants, a decimal passed where a whole number is taken,
+  and a `Decimal2('...')` constructor beside a function call, which always fails. A refusal says where, what it found, what it expected and
   how to write it instead. Metadata keeps full EL and gets warnings in `generateDomain`. A scan job lists the stored
   rows the gate refuses, once after the upgrade, and stored report templates call no Java method but bean getters and
   what the application allows. See [The expression gate](#the-expression-gate).
@@ -318,7 +319,7 @@ Work through this list. Each item links to the detail.
     numbers, doubles and floats.** Java that passed one got an `IllegalArgumentException`, and now gets an answer.
     `equals` and `hashCode` do not change. See [Decimal comparisons](#decimal-comparisons).
 46. **`generateDomain` and the startup metadata validation warn about metadata expressions that give a wrong
-    answer.** They are warnings: the build and startup go on, and the expressions run as before. See
+    answer, or always fail.** They are warnings: the build and startup go on, and the expressions run as before. See
     [Warnings for metadata expressions](#warnings-for-metadata-expressions).
 47. **An agent task's decimals are Skyve decimals again, and its operators on them are refused.** A task file that
     computes with `+`, `*` or `lt` on a decimal no longer validates: write `bean.amount.add(tax)`,
@@ -1500,7 +1501,8 @@ EL: see [Warnings for metadata expressions](#warnings-for-metadata-expressions).
 **What the gate accepts:**
 
 - literals: `'text'` or `"text"`, whole numbers, `true`, `false` and `null`. Decimal literals are refused: write
-  `Decimal2('0.1')` (or `Decimal5`, `Decimal10`);
+  `newDecimal2FromString('0.1')` (or `newDecimal5FromString`, `newDecimal10FromString`). `Decimal2('0.1')` works
+  only in an expression that calls no function (see "Decimal constructors beside a function" below);
 - names: `bean`, a task's inputs and variables, an enumeration's constants as `Type.constant`, and the
   `Decimal2.ZERO` family. In stored text `user` and `stash` are untyped: compare them with `null`, test them with
   `empty`, or join them as text; convert one first to compute with it (`newDecimal2FromString(stash.rate)`);
@@ -1513,7 +1515,7 @@ EL: see [Warnings for metadata expressions](#warnings-for-metadata-expressions).
 
 It refuses `;`, `=`, `->`, set, list and map literals, class names, static members other than the `Decimal` ones, any
 other method, a nested `${` or `#{`, more than 4096 characters, more than 64 levels of nesting, and a tree more than
-256 nodes high (a chain of about 250 operators, such as `a + a + ... + a`).
+128 nodes high (a chain of about 120 operators, such as `a + a + ... + a`).
 
 **Decimals.** A `decimal2`, `decimal5` or `decimal10` value stays a `Decimal2`, `Decimal5` or `Decimal10` in EL, in
 stored text, in agent tasks and in metadata. EL's operators truncate them, so in gated text every operator with a
@@ -1521,7 +1523,7 @@ decimal side is refused, comparisons and `==` included, with the method to use i
 
 | Instead of | Write |
 |---|---|
-| `bean.total * 0.1` | `bean.total.multiply(Decimal2('0.1'))` |
+| `bean.total * 0.1` | `bean.total.multiply(newDecimal2FromString('0.1'))` |
 | `bean.amount + bean.tax` | `bean.amount.add(bean.tax)` (and `subtract`, `divide`, `negate`, `abs`, `min`, `max`) |
 | `bean.amount > 0` | `bean.amount.greaterThan(0)` (and `lessThan`, `greaterThanOrEqual`, `lessThanOrEqual`) |
 | `bean.amount == bean.paid` | `bean.amount.compareTo(bean.paid) == 0` |
@@ -1530,16 +1532,26 @@ decimal side is refused, comparisons and `==` included, with the method to use i
 The receiver decides the result's type and scale, rounding half up, and an argument with more places than its
 receiver is refused, as it would be rounded silently: narrow it first, `bean.total.add(newDecimal2FromDecimal(bean.rate))`.
 `/` and `div` of two whole numbers are refused, as EL gives a binary fraction; `mod` of whole numbers is exact. Whole
-numbers wrap silently past 9223372036854775807; a decimal does not. A method on a null value gives null and a
-condition reads null as false, but a null argument throws, so guard it:
+numbers wrap silently past 9223372036854775807; a decimal does not. A decimal passed where a whole number is taken
+(`bean.name.substring(bean.total)`) loses its places, and a literal beyond an `int`'s range wraps, so both are
+refused. A decimal's arithmetic methods give null when the decimal they are called on is null, and throw when an
+argument is null; a condition reads null as false. So guard an argument:
 `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`.
+
+**Decimal constructors beside a function.** `Decimal2('0.5')` (and `Decimal5`, `Decimal10`) throws a
+`NullPointerException` in an expression that also calls a function, in every mode, metadata included: Expressly (the
+EL implementation) captures the functions an expression calls when it parses it, and then looks the constructor up
+among them only. The gate refuses the constructor in such an expression (rule `constructorWithFunction`), and
+`generateDomain` warns about it in metadata, with `newDecimal2FromString('0.5')` as the fix, which works everywhere.
+A constructor in an expression with no function call works.
 
 **Enumerations.** An enumeration compared with a string that is not one of its constants' names is refused, with
 the names it has ("did you mean"): `bean.contactType == 'Person'` throws in EL, as the constant is `person`.
 
 **Functions.** New static functions on `ELFunctions`, which work in full EL too:
 
-- `today()`, `now()` and `format(value, pattern)`;
+- `today()`, `now()` and `format(value, pattern)`, whose pattern is at most 100 characters and is checked against the
+  value's type (a number pattern for a number, a date pattern for a date);
 - `daysBetween`, `weeksBetween`, `monthsBetween`, `yearsBetween`, `hoursBetween` and `minutesBetween`, each of two
   values of one temporal type, giving a whole number;
 - `size(list)`, `sum(list, 'attribute')`, `min(list, 'attribute')`, `max(list, 'attribute')` and
@@ -1571,7 +1583,10 @@ code that relied on the exception must change.
 Metadata keeps full EL and runs as before. `generateDomain` and the startup metadata validation run the gate over
 metadata `{el:...}` and `{rtel:...}` expressions and warn about the forms that give a wrong answer: an operator on a
 decimal, a decimal literal, a division of whole numbers, an enumeration compared with a string that is not one of its
-names, and a decimal argument with more places than its receiver. Each warning gives the replacement, and the last line
+names, a decimal argument with more places than its receiver, and an argument converted with a loss (a decimal where a
+whole number is taken, a literal beyond an `int`). They also warn about a form that always fails: a `Decimal2('...')`
+constructor beside a function call (see "Decimal constructors beside a function" in
+[The expression gate](#the-expression-gate)). Each warning gives the replacement, and the last line
 is a count per rule. Anything else outside the subset is not reported in metadata. Skyve's own modules have 492 such
 expressions and one warning, in a kitchen-sink test fixture; Apps has 5 and none.
 
@@ -1707,8 +1722,9 @@ task mode:
 - Methods are those on the gate's list and the application's allowed methods, as in stored text: compute with
   decimals by their methods (`bean.amount.add(tax)`, `bean.amount.lessThan(0)`). `empty` works, and `+=` joins
   values as text.
-- `Decimal2('1.5')`, `Decimal5('...')` and `Decimal10('...')` with a string literal give that decimal, and
-  `newDecimal2(count)` makes a whole number one. The functions above are allowed.
+- `newDecimal2FromString('1.5')` (and the 5 and 10 forms) gives that decimal, and `newDecimal2(count)` makes a
+  whole number one. `Decimal2('1.5')` with a string literal works too, but only in an expression that calls no
+  function. The functions above are allowed.
 - 3a's checks before parsing, of a binary fraction as a value, and of a product of more than 10 places, are replaced
   by the gate: a decimal literal, an operator on a decimal and a division of whole numbers are refused when the task
   is validated, with their replacements, so a value cannot become a binary fraction.

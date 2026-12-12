@@ -40,10 +40,6 @@ import util.AbstractH2TestTruncate;
  * {@code resources/list}, {@code resources/templates/list} and {@code resources/read}, served only to a good token, with
  * the {@code Mcp-Name} header naming the resource read, and an unknown resource answered as invalid params to a modern
  * request and as resource not found to a legacy one.
- *
- * <p>Until the gate is merged, the seam's gate accepts every expression, so the guide's lists fail loudly
- * ({@link ExpressionGuide#lists}) and a read of the guide gets past the headers and the token to that failure: status
- * 500. With the gate, the reads answer the guide's text.
  */
 @SuppressWarnings({"java:S5960", "static-method"}) // assertions are test-only; tests are instance methods
 class McpResourcesH2Test extends AbstractH2TestTruncate {
@@ -96,19 +92,20 @@ class McpResourcesH2Test extends AbstractH2TestTruncate {
 	}
 
 	@Test
-	void aGoodTokensReadReachesTheGuide() throws Exception {
+	void aGoodTokenReadsTheGuide() throws Exception {
 		client.token(issue(user("aliceAgent", AGENT_USER, BASIC_USER)));
-		ExpressionGate gate = ExpressionGate.get();
+		String expected = ExpressionGuide.resource(ExpressionGate.get(), CORE.getCustomer());
 
-		MockHttpServletResponse modern = client.post(read(ExpressionGuide.URI, ExpressionGuide.URI));
-		MockHttpServletResponse legacy = client.post(client.legacy(RESOURCES_READ, Map.of(URI, ExpressionGuide.URI)));
+		Map<String, Object> modern = result(client.post(read(ExpressionGuide.URI, ExpressionGuide.URI)));
+		Map<String, Object> legacy = result(client.post(client.legacy(RESOURCES_READ, Map.of(URI, ExpressionGuide.URI))));
 		String encoded = "=?base64?" + Base64.getEncoder().encodeToString(ExpressionGuide.URI.getBytes(StandardCharsets.UTF_8)) + "?=";
-		MockHttpServletResponse base64 = client.post(read(ExpressionGuide.URI, encoded));
+		Map<String, Object> base64 = result(client.post(read(ExpressionGuide.URI, encoded)));
 
-		assertAll(() -> assertThrows(IllegalStateException.class, () -> ExpressionGuide.resource(gate, CORE.getCustomer()), "the seam's gate accepts the examples"),
-					() -> error(modern, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, McpError.INTERNAL_ERROR),
-					() -> error(legacy, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, McpError.INTERNAL_ERROR),
-					() -> error(base64, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, McpError.INTERNAL_ERROR));
+		assertAll(() -> assertEquals(List.of(Map.of(URI, ExpressionGuide.URI, "mimeType", ExpressionGuide.MIME_TYPE, "text", expected)), list(modern, "contents")),
+					() -> assertTrue(expected.startsWith("# " + ExpressionGuide.TITLE), expected),
+					() -> assertTrue(expected.contains("## Refused forms"), expected),
+					() -> assertEquals(list(modern, "contents"), list(legacy, "contents"), "a legacy request needs no Mcp-Name"),
+					() -> assertEquals(list(modern, "contents"), list(base64, "contents"), "an Mcp-Name in base64"));
 	}
 
 	@Test

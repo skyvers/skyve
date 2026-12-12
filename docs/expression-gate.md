@@ -20,7 +20,7 @@ returns a `GateResult`: the expression's type, and its `GateProblem`s. The `Gate
 |---|---|---|---|
 | task | `GateContext.task(customer, names, target)` | an agent task's expressions; `bean` is the view's fields | errors |
 | data | `GateContext.data(customer, document, target)` | `ExpressionEvaluator.evaluateData`, `formatData` and `validateData`, `BindUtil.evaluateConditionData` | errors |
-| metadata | `GateContext.metadata(customer, document, target)` | `generateDomain` and the startup validation | warnings, wrong-answer rules only |
+| metadata | `GateContext.metadata(customer, document, target)` | `generateDomain` and the startup validation | warnings, wrong-answer and always-fails rules only |
 
 The target is the type the result must have: `GateType.BOOLEAN` for a condition, the attribute's type for a task's
 `set`, or none for a template part, which is displayed. `safe-el`'s resolver stays behind the gate as a second layer.
@@ -28,7 +28,9 @@ The target is the type the result must have: `GateType.BOOLEAN` for a condition,
 ## What it accepts
 
 - **Literals:** `'text'` or `"text"`, whole numbers, `true`, `false`, `null`. Decimal literals are refused: write
-  `Decimal2('0.1')` (or `Decimal5`, `Decimal10`).
+  `newDecimal2FromString('0.1')` (or `newDecimal5FromString`, `newDecimal10FromString`). `Decimal2('0.1')` works only
+  in an expression that calls no function: Expressly loses the constructor when an expression also calls a function,
+  and throws, so the gate refuses it there (`constructorWithFunction`).
 - **Names:** `bean`, a task's inputs and variables, enumeration constants as `Type.constant`, and the `Decimal2.ZERO`
   family. In data mode `user` and `stash` are untyped: compare them with `null`, test them with `empty`, or join them
   as text.
@@ -39,7 +41,7 @@ The target is the type the result must have: `GateType.BOOLEAN` for a condition,
   type, plus the methods the application allows (below).
 - **Refused:** `;`, `=`, `->`, set, list and map literals, class names, static members other than the `Decimal` ones,
   any other method, and `${` or `#{` inside an expression.
-- **Limits:** at most 4096 characters, 64 levels of nesting, and a tree 256 nodes high (a chain of about 250
+- **Limits:** at most 4096 characters, 64 levels of nesting, and a tree 128 nodes high (a chain of about 120
   operators, such as `a + a + ... + a`).
 
 **Decimals** stay `Decimal2`, `Decimal5` and `Decimal10`. EL's operators truncate them, so every operator with a
@@ -48,14 +50,19 @@ decimal side is refused, comparisons included, with the method to use in its pla
 `greaterThanOrEqual`, `lessThanOrEqual`; `a.compareTo(b) == 0` for equality. The receiver decides the result's type
 and scale, rounding half up, and an argument with more places than its receiver is refused: narrow it first with
 `newDecimal2FromDecimal(rate)`. `/` and `div` of two whole numbers are refused too:
-`newDecimal2(quantity).divide(newDecimal2(3))`.
+`newDecimal2(quantity).divide(newDecimal2(3))`. A decimal passed where a whole number is taken loses its places, so
+that is refused too (`lossyArgument`).
+
+**Formats.** `format(value, pattern)` takes a pattern of at most 100 characters that suits the value's type: a number
+pattern for a number, a date pattern for a date.
 
 **Enumerations.** In a task an enumeration is its code, so `bean.contactType == 'Person'` compares it with the code.
 In stored text and metadata it is the enumeration, which EL compares with a constant's name, `bean.contactType ==
 'person'`; a string that is not a constant's name is refused, with the names it has.
 
-**Nulls.** A method on a null value gives null and a condition reads null as false, but a null argument throws, so
-guard it: `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`.
+**Nulls.** A decimal's arithmetic methods give null when the decimal they are called on is null, and throw when an
+argument is null; a condition reads null as false. So guard an argument:
+`empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`.
 
 ## Allowing an application's methods
 
@@ -126,6 +133,7 @@ loudly, and a test checks that every decimal method and function the core's pros
 
 A `GateProblem` gives the offset and length of the span, its line and column (from 1), the `rule` (the codes are in
 `GateRules`), what was `found` and `expected`, a `replacement` for the span where one fix applies, and the whole
-`message` for a person. The wrong-answer rules (`GateRules.WRONG_ANSWER`) are the ones metadata reports: an operator
-on a decimal, a decimal literal, a division of whole numbers, an enumeration compared with a string that is not one of
-its constants, and a decimal argument with more places than its receiver.
+`message` for a person. Metadata reports `GateRules.METADATA_WARNINGS`: the wrong-answer rules (`WRONG_ANSWER`: an
+operator on a decimal, a decimal literal, a division of whole numbers, an enumeration compared with a string that is
+not one of its constants, a decimal argument with more places than its receiver, and an argument converted with a
+loss), and the rule for a form that always fails (`ALWAYS_FAILS`: a `Decimal` constructor beside a function call).

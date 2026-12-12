@@ -7,7 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.skyve.impl.web.service.agent.AgentFixtures.BASIC_USER;
 import static org.skyve.impl.web.service.agent.AgentFixtures.call;
 import static org.skyve.impl.web.service.agent.AgentFixtures.commit;
@@ -50,8 +49,9 @@ import util.AbstractH2TestTruncate;
  * Tests the expression guide ({@link ExpressionGuide}): its core in {@value AgentToolNames#DESCRIBE_SYSTEM}'s answer,
  * its full lists behind {@value AgentToolNames#EXPRESSION_LISTS_KEY}, its resource text, and that what the guide lists
  * is what the gate it is given says, using a fake gate whose answers the test knows, as no test can tell generated
- * lists from copied ones with the seam's gate, which lists nothing. Until the gate is merged, the seam's gate accepts
- * every example, so the lists fail loudly with it.
+ * lists from copied ones with a gate whose answers a test cannot know in advance. The real gate is tested too: every
+ * example is refused with its own rule, the core's examples are refused, the decimal methods and functions the core
+ * names are on its lists, and the core's limits and literal forms are what it does.
  */
 @SuppressWarnings({"java:S5960", "static-method"}) // assertions are test-only; tests are instance methods
 class ExpressionGuideH2Test extends AbstractH2TestTruncate {
@@ -117,8 +117,57 @@ class ExpressionGuideH2Test extends AbstractH2TestTruncate {
 	}
 
 	@Test
-	void everyRuleThatGivesAWrongAnswerHasAnExample() {
-		assertEquals(new TreeSet<>(GateRules.WRONG_ANSWER), new TreeSet<>(ExpressionGuide.EXAMPLES.keySet()));
+	void everyRuleMetadataReportsHasAnExample() {
+		assertEquals(new TreeSet<>(GateRules.METADATA_WARNINGS), new TreeSet<>(ExpressionGuide.EXAMPLES.keySet()));
+	}
+
+	@Test
+	void theGateRefusesEachExampleWithItsOwnRule() {
+		Map<String, Object> lists = ExpressionGuide.lists(ExpressionGate.get(), CORE.getCustomer());
+
+		List<Map<String, Object>> examples = list(lists, ExpressionGuide.REFUSED_KEY);
+		Map<String, Set<Object>> rules = new HashMap<>();
+		for (Map<String, Object> example : examples) {
+			Set<Object> found = new TreeSet<>();
+			for (Map<String, Object> problem : list(example, ExpressionGuide.PROBLEMS_KEY)) {
+				found.add(problem.get(ExpressionGuide.RULE_KEY));
+			}
+			rules.put((String) example.get(ExpressionGuide.EXPRESSION_KEY), found);
+		}
+		Map<String, Set<Object>> expected = new HashMap<>();
+		for (Map.Entry<String, String> example : ExpressionGuide.EXAMPLES.entrySet()) {
+			expected.put(example.getValue(), Set.of(example.getKey()));
+		}
+		assertEquals(expected, rules);
+	}
+
+	@Test
+	void theGateRefusesTheCoresExamples() {
+		ExpressionGate gate = ExpressionGate.get();
+		GateContext task = task();
+
+		String core = ExpressionGuide.core(gate, CORE.getCustomer());
+
+		assertAll(() -> assertTrue(core.contains("For example"), core),
+					() -> assertTrue(ExpressionGuide.CORE_EXAMPLES.stream().allMatch(example -> ! gate.check(example, task).accepted()), "every core example is refused"),
+					() -> assertTrue(ExpressionGuide.CORE_EXAMPLES.stream().allMatch(example -> core.contains("- " + example + " (in task)\n")), core));
+	}
+
+	@Test
+	void theCoresLiteralsLimitsAndFormatsAreWhatTheGateDoes() {
+		ExpressionGate gate = ExpressionGate.get();
+		GateContext task = task();
+		String withinTheHeight = "bean.quantity" + " + 1".repeat(118);
+		String pastTheHeight = "bean.quantity" + " + 1".repeat(130);
+
+		assertAll(() -> assertTrue(gate.check(ExpressionGuide.DECIMAL_FROM_TEXT + "('0.1')", task).accepted(), "the literal form the core teaches"),
+					() -> assertTrue(gate.check("Decimal2('0.5').add(bean.total)", task).accepted(), "a constructor with no function call"),
+					() -> assertFalse(gate.check("Decimal2('0.5').add(newDecimal2(bean.quantity))", task).accepted(), "a constructor beside a function call"),
+					() -> assertTrue(gate.check(withinTheHeight, task).accepted(), "a chain of about 120 operators"),
+					() -> assertFalse(gate.check(pastTheHeight, task).accepted(), "a chain past the tree's height"),
+					() -> assertTrue(gate.check("format(bean.total, '#,##0.00')", task).accepted()),
+					() -> assertFalse(gate.check("format(bean.total, 'dd/MM/yyyy')", task).accepted(), "a date pattern for a number"),
+					() -> assertFalse(gate.check("format(bean.total, '" + "0".repeat(101) + "')", task).accepted(), "a pattern over 100 characters"));
 	}
 
 	@Test
@@ -147,13 +196,12 @@ class ExpressionGuideH2Test extends AbstractH2TestTruncate {
 	void theCoreNamesOnlyDecimalMethodsAndFunctionsOnTheGatesLists() {
 		ExpressionGate gate = ExpressionGate.get();
 		Set<String> functions = gate.functions();
-		// the seam's gate lists nothing; the gate's merge takes this assumption out
-		assumeFalse(functions.isEmpty(), "the seam's gate lists no functions");
 		List<String> members = gate.members(new GateType.Value(AttributeType.decimal2, null), GateContext.task(CORE.getCustomer(), Map.of(), null));
 		List<String> named = new ArrayList<>(ExpressionGuide.DECIMAL_METHODS);
 		named.addAll(ExpressionGuide.DECIMAL_COMPARISONS);
 
-		assertAll(() -> assertTrue(named.stream().allMatch(name -> members.contains(name + "(")), members.toString()),
+		// a method with arguments is listed as name(, one without as name()
+		assertAll(() -> assertTrue(named.stream().allMatch(name -> members.contains(name + "(") || members.contains(name + "()")), members.toString()),
 					() -> assertTrue(functions.containsAll(ExpressionGuide.CORE_FUNCTIONS), functions.toString()));
 	}
 
@@ -178,7 +226,7 @@ class ExpressionGuideH2Test extends AbstractH2TestTruncate {
 		assertAll(() -> assertTrue(core.contains("For example"), core),
 					() -> assertTrue(core.contains("- bean.total * 0.1 (in task)\n  - decimalOperator: Refused bean.total * 0.1 (replace with the replacement)"), core),
 					() -> assertTrue(core.contains("in a task an enumeration is its code, so == 'code' is right there"), core),
-					() -> assertTrue(core.contains("- Limits: 4096 characters, 64 levels of nesting, and a tree 256 nodes high"), core),
+					() -> assertTrue(core.contains("- Limits: 4096 characters, 64 levels of nesting, and a tree 128 nodes high"), core),
 					() -> assertTrue(core.contains("Functions: newDecimal2, newDecimal5."), core),
 					() -> assertTrue(core.contains(ExpressionGuide.URI), core),
 					() -> assertTrue(core.contains(AgentToolNames.EXPRESSION_LISTS_KEY + ": true"), core),
@@ -283,15 +331,13 @@ class ExpressionGuideH2Test extends AbstractH2TestTruncate {
 
 		Map<String, Object> plain = result(basic, AgentToolNames.DESCRIBE_SYSTEM, Map.of());
 		Map<String, Object> no = result(basic, AgentToolNames.DESCRIBE_SYSTEM, Map.of(AgentToolNames.EXPRESSION_LISTS_KEY, Boolean.FALSE));
+		Map<String, Object> yes = result(basic, AgentToolNames.DESCRIBE_SYSTEM, Map.of(AgentToolNames.EXPRESSION_LISTS_KEY, Boolean.TRUE));
 		AgentAnswer bad = call(basic, AgentToolNames.DESCRIBE_SYSTEM, Map.of(AgentToolNames.EXPRESSION_LISTS_KEY, "yes"));
-		// the seam's gate accepts every example, so the lists fail loudly; with the gate they are its lists
-		IllegalStateException yes = assertThrows(IllegalStateException.class,
-													() -> call(basic, AgentToolNames.DESCRIBE_SYSTEM, Map.of(AgentToolNames.EXPRESSION_LISTS_KEY, Boolean.TRUE)));
 
 		assertAll(() -> assertEquals(ExpressionGuide.core(gate, customer), plain.get(AgentToolNames.EXPRESSIONS_KEY)),
 					() -> assertNull(plain.get(AgentToolNames.EXPRESSION_LISTS_KEY)),
 					() -> assertNull(no.get(AgentToolNames.EXPRESSION_LISTS_KEY)),
-					() -> assertTrue(yes.getMessage().startsWith("The expression gate accepts the guide's example of "), yes.getMessage()),
+					() -> assertEquals(ExpressionGuide.lists(gate, customer), yes.get(AgentToolNames.EXPRESSION_LISTS_KEY)),
 					() -> assertEquals(AgentRefusal.BAD_REQUEST, bad.code()),
 					() -> assertTrue(String.valueOf(bad.message()).contains(AgentToolNames.EXPRESSION_LISTS_KEY), bad.message()),
 					() -> assertTrue(Objects.requireNonNull(AgentTools.tool(AgentToolNames.DESCRIBE_SYSTEM)).description().contains(AgentToolNames.EXPRESSION_LISTS_KEY)));
@@ -306,5 +352,16 @@ class ExpressionGuideH2Test extends AbstractH2TestTruncate {
 			result.put(example.getValue(), example.getKey());
 		}
 		return result;
+	}
+
+	/**
+	 * Returns the context the guide's task examples are checked in: a task whose {@code bean} has decimal2
+	 * {@code total}, integer {@code quantity} and text {@code name}.
+	 */
+	private static GateContext task() {
+		Map<String, GateType> fields = Map.of("total", new GateType.Value(AttributeType.decimal2, null),
+												"quantity", new GateType.Value(AttributeType.integer, null),
+												"name", new GateType.Value(AttributeType.text, null));
+		return GateContext.task(CORE.getCustomer(), Map.of("bean", new GateType.Fields(fields, null, false)), null);
 	}
 }
