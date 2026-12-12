@@ -291,11 +291,15 @@ class StoredTemplateCheckTest {
 	}
 
 	/**
-	 * A FreeMarker that keeps the output format a built-in is bound to elsewhere fails the check loudly.
+	 * A FreeMarker that keeps the output format a built-in is bound to elsewhere, or where it cannot be read, fails the
+	 * check loudly.
 	 */
 	@Test
-	void aMissingBuiltInFieldFailsLoudly() {
-		assertAll(() -> assertThrows(IllegalStateException.class, () -> StoredTemplateCheck.builtInField("freemarker.core.OutputFormatBoundBuiltIn", "missingForStoredTemplateCheckTest")),
+	void aMissingOrUnreadableBuiltInFieldFailsLoudly() throws Exception {
+		Field inaccessible = String.class.getDeclaredField("value");
+
+		assertAll(() -> assertThrows(IllegalStateException.class, () -> StoredTemplateCheck.read(inaccessible, "text")),
+					() -> assertThrows(IllegalStateException.class, () -> StoredTemplateCheck.builtInField("freemarker.core.OutputFormatBoundBuiltIn", "missingForStoredTemplateCheckTest")),
 					() -> assertThrows(IllegalStateException.class, () -> StoredTemplateCheck.builtInField("freemarker.core.MissingForStoredTemplateCheckTest", "outputFormat")));
 	}
 

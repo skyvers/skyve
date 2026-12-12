@@ -123,7 +123,7 @@ final class StoredTemplateCheck {
 	/** <code>TemplateObject.getNodeTypeSymbol()</code>. */
 	private final Method nodeTypeSymbol;
 	/** How the tree is read, for a template that <code>?interpret</code> runs. */
-	private final TreeAccess tree;
+	private final TreeAccess treeAccess;
 	/** The configuration of stored templates, whose parser settings are used. */
 	private final Configuration configuration;
 	/** The template's name, for the messages. */
@@ -151,18 +151,16 @@ final class StoredTemplateCheck {
 	 */
 	private StoredTemplateCheck(@Nonnull String templateName,
 									@Nonnull Configuration configuration,
-									@Nonnull TreeAccess tree,
-									@Nonnull Method parameterCount,
-									@Nonnull Method parameterValue,
-									@Nonnull Method nodeTypeSymbol,
+									@Nonnull TreeAccess treeAccess,
 									@Nonnull Set<String> importedNamespaces,
 									@Nonnull Set<String> getAliases) {
 		this.templateName = templateName;
 		this.configuration = configuration;
-		this.tree = tree;
-		this.parameterCount = parameterCount;
-		this.parameterValue = parameterValue;
-		this.nodeTypeSymbol = nodeTypeSymbol;
+		this.treeAccess = treeAccess;
+		// create checked that the methods were found
+		this.parameterCount = Objects.requireNonNull(treeAccess.parameterCount());
+		this.parameterValue = Objects.requireNonNull(treeAccess.parameterValue());
+		this.nodeTypeSymbol = Objects.requireNonNull(treeAccess.nodeTypeSymbol());
 		this.importedNamespaces = new HashSet<>(importedNamespaces);
 		this.getAliases = new HashSet<>(getAliases);
 	}
@@ -183,13 +181,10 @@ final class StoredTemplateCheck {
 															@Nonnull TreeAccess tree,
 															@Nonnull Set<String> importedNamespaces,
 															@Nonnull Set<String> getAliases) {
-		Method count = tree.parameterCount();
-		Method value = tree.parameterValue();
-		Method symbol = tree.nodeTypeSymbol();
-		if ((count == null) || (value == null) || (symbol == null)) {
+		if ((tree.parameterCount() == null) || (tree.parameterValue() == null) || (tree.nodeTypeSymbol() == null)) {
 			throw new IllegalStateException("This FreeMarker version cannot be checked for stored report templates", tree.failure());
 		}
-		return new StoredTemplateCheck(templateName, configuration, tree, count, value, symbol, importedNamespaces, getAliases);
+		return new StoredTemplateCheck(templateName, configuration, tree, importedNamespaces, getAliases);
 	}
 
 	/**
@@ -255,15 +250,14 @@ final class StoredTemplateCheck {
 													@Nonnull Configuration configuration,
 													@Nonnull TreeAccess tree) {
 		StoredTemplateCheck check = create(templateName, configuration, tree, Set.of(), Set.of());
-		ParserConfiguration parserConfiguration;
 		try {
-			parserConfiguration = configuration.getTemplateConfigurations().get(templateName, templateText);
+			check.parseAndCheck(templateText, configuration.getTemplateConfigurations().get(templateName, templateText));
 		}
 		catch (IOException | TemplateConfigurationFactoryException e) {
-			// Skyve's template configuration factories do not throw
+			// Skyve's template configuration factories do not throw, and a template read from a string fails only to
+			// parse, which parseAndCheck reports
 			throw new IllegalStateException(e);
 		}
-		check.parseAndCheck(templateText, parserConfiguration);
 		return check;
 	}
 
@@ -272,8 +266,9 @@ final class StoredTemplateCheck {
 	 *
 	 * @param templateText	The text.
 	 * @param parserConfiguration	The parser configuration, or null for the configuration's own.
+	 * @throws IOException	Never: FreeMarker declares it for a reader that fails, and a string's reader does not.
 	 */
-	private void parseAndCheck(@Nonnull String templateText, @Nullable ParserConfiguration parserConfiguration) {
+	private void parseAndCheck(@Nonnull String templateText, @Nullable ParserConfiguration parserConfiguration) throws IOException {
 		Template template;
 		try {
 			template = new Template(templateName, null, new StringReader(templateText), configuration, parserConfiguration, null);
@@ -285,10 +280,6 @@ final class StoredTemplateCheck {
 										Integer.valueOf(e.getColumnNumber()),
 										e.getEditorMessage()));
 			return;
-		}
-		catch (IOException e) {
-			// a StringReader does not fail
-			throw new IllegalStateException(e);
 		}
 		visit(template.getRootTreeNode());
 		for (TemplateObject node : nodes) {
@@ -355,7 +346,7 @@ final class StoredTemplateCheck {
 	 * Records a problem when the node is a method call that cannot be allowed, a key a row refuses, or a refused
 	 * built-in, keeps a format directive's expression, and checks the text <code>?interpret</code> runs.
 	 */
-	private void checkNode(@Nonnull Template template, @Nonnull TemplateObject node) {
+	private void checkNode(@Nonnull Template template, @Nonnull TemplateObject node) throws IOException {
 		String symbol = (String) invoke(nodeTypeSymbol, node);
 		if (METHOD_CALL.equals(symbol)) {
 			checkMethodCall(node);
@@ -438,14 +429,14 @@ final class StoredTemplateCheck {
 	 * the text. Text made when the report runs cannot be checked here; it is refused then, as the stored wrapper and
 	 * configuration also hold for what <code>?interpret</code> runs.
 	 */
-	private void checkInterpretedText(@Nonnull Template template, @Nonnull TemplateObject node) {
+	private void checkInterpretedText(@Nonnull Template template, @Nonnull TemplateObject node) throws IOException {
 		// a built-in's parameters are its target and its name
 		if ((unwrap(invoke(parameterValue, node, Integer.valueOf(0))) instanceof TemplateObject text) && isPlainLiteral(text)) {
 			String name = String.format("%s (the text ?interpret runs at line %d, column %d)",
 											templateName,
 											Integer.valueOf(node.getBeginLine()),
 											Integer.valueOf(node.getBeginColumn()));
-			StoredTemplateCheck interpreted = create(name, configuration, tree, importedNamespaces, getAliases);
+			StoredTemplateCheck interpreted = create(name, configuration, treeAccess, importedNamespaces, getAliases);
 			interpreted.parseAndCheck((String) Objects.requireNonNull(invoke(SCALAR_TEXT, text)), interpretedParserConfiguration(template, node));
 			problems.addAll(interpreted.problems);
 			formatExpressions.addAll(interpreted.formatExpressions);
