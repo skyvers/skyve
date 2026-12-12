@@ -204,7 +204,8 @@ class ExpressionParserCorpusTest {
 	 */
 	private static String problemPosition(String text, GateProblem problem) {
 		int offset = problem.offset();
-		boolean inside = (offset >= 0) && (problem.length() >= 0) && (offset + problem.length() <= text.length()) &&
+		int length = problem.length();
+		boolean inside = (offset >= 0) && (length >= 0) && (offset + length <= text.length()) &&
 							(problem.line() == GateProblem.line(text, offset)) && (problem.column() == GateProblem.column(text, offset));
 		return inside ? null : "problem outside the text: " + problem;
 	}

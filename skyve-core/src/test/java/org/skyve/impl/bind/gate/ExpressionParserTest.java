@@ -261,6 +261,8 @@ class ExpressionParserTest {
 											new Refusal("a = b", GateRules.ASSIGNMENT, 2, 1, null, true),
 											new Refusal("f(a=b)", GateRules.ASSIGNMENT, 3, 1, null, true),
 											new Refusal("a[b=c]", GateRules.ASSIGNMENT, 3, 1, null, true),
+											new Refusal("a => b", GateRules.ASSIGNMENT, 2, 1, null, false),
+											new Refusal("a =< b", GateRules.ASSIGNMENT, 2, 1, null, false),
 											new Refusal("x -> x", GateRules.LAMBDA, 2, 2, null, true),
 											new Refusal("a.b(x->x)", GateRules.LAMBDA, 5, 2, null, true),
 											new Refusal("a[x->x]", GateRules.LAMBDA, 3, 2, null, true),
@@ -274,7 +276,12 @@ class ExpressionParserTest {
 											new Refusal("x + fn : f (1)", GateRules.NAMESPACED_FUNCTION, 4, 6, null, true),
 											new Refusal("a ? b : c(1)", GateRules.NAMESPACED_FUNCTION, 4, 1, "(b)", false),
 											new Refusal("a ? -b:c(1)", GateRules.NAMESPACED_FUNCTION, 5, 1, "(b)", false),
-											new Refusal("a ? b : c(1) : d", GateRules.NAMESPACED_FUNCTION, 4, 1, "(b)", true),
+											// a replacement only when the gate accepts the corrected text
+											new Refusal("a ? b : c(1) : d", GateRules.NAMESPACED_FUNCTION, 4, 1, null, true),
+											new Refusal("a ? b : c(1)(2)", GateRules.NAMESPACED_FUNCTION, 4, 1, null, false),
+											new Refusal("a ? b : c(1) ? d : e(2)", GateRules.NAMESPACED_FUNCTION, 4, 1, null, false),
+											new Refusal("a ? b : c(1) ? (d) : e(2)", GateRules.NAMESPACED_FUNCTION, 4, 1, "(b)", false),
+											new Refusal("x ? a ? y : b : c(1)", GateRules.NAMESPACED_FUNCTION, 12, 1, "(b)", false),
 											new Refusal("x ? f(b : c(1)) : d", GateRules.NAMESPACED_FUNCTION, 6, 5, null, true),
 											new Refusal("f(1)(2)", GateRules.REPEATED_CALL, 4, 1, null, true),
 											new Refusal("a.b(1)(2)", GateRules.REPEATED_CALL, 6, 1, null, false),
@@ -284,6 +291,10 @@ class ExpressionParserTest {
 											new Refusal("bean . not", GateRules.RESERVED_WORD, 5, 5, "['not']", false),
 											new Refusal("bean.instanceof", GateRules.RESERVED_WORD, 4, 11, "['instanceof']", false),
 											new Refusal("bean.true", GateRules.RESERVED_WORD, 4, 5, "['true']", false),
+											new Refusal("a.empty()", GateRules.RESERVED_WORD, 1, 6, null, false),
+											new Refusal("a.b.not(x)", GateRules.RESERVED_WORD, 3, 4, null, false),
+											new Refusal("a . empty ( )", GateRules.RESERVED_WORD, 2, 7, null, false),
+											new Refusal("a.empty b", GateRules.RESERVED_WORD, 1, 6, null, false),
 											new Refusal("a instanceof b", GateRules.INSTANCEOF, 2, 10, null, false),
 											new Refusal("instanceof", GateRules.INSTANCEOF, 0, 10, null, false),
 											new Refusal("9223372036854775808", GateRules.WHOLE_LITERAL_RANGE, 0, 19, null, true),
@@ -327,23 +338,26 @@ class ExpressionParserTest {
 											new Refusal("", GateRules.SYNTAX, 0, 0, null, false),
 											new Refusal(" \t\r\n", GateRules.SYNTAX, 4, 0, null, false),
 											new Refusal("a".repeat(4097), GateRules.TOO_LONG, 0, 4097, null, true),
-											new Refusal("(".repeat(65) + 'a' + ")".repeat(65), GateRules.TOO_DEEP, 64, 1, null, true));
+											new Refusal("(".repeat(65) + 'a' + ")".repeat(65), GateRules.TOO_DEEP, 64, 1, null, true),
+											new Refusal("1" + "+1".repeat(256), GateRules.TOO_DEEP, 511, 1, null, true),
+											new Refusal("a" + ".a".repeat(256), GateRules.TOO_DEEP, 512, 1, null, true));
 		List<Executable> checks = new ArrayList<>(refusals.size() + 1);
 		Set<String> rules = new HashSet<>();
 		for (Refusal refusal : refusals) {
 			String text = refusal.text();
-			rules.add(refusal.rule());
+			String rule = refusal.rule();
+			rules.add(rule);
 			checks.add(() -> {
 				GateProblem problem = refuse(text);
+				String message = problem.message();
 				String label = text.length() > 40 ? text.substring(0, 40) + "..." : text;
-				assertAll(() -> assertEquals(refusal.rule(), problem.rule(), label),
+				assertAll(() -> assertEquals(rule, problem.rule(), label),
 							() -> assertEquals(refusal.offset(), problem.offset(), "offset " + label),
 							() -> assertEquals(refusal.length(), problem.length(), "length " + label),
 							() -> assertEquals(refusal.replacement(), problem.replacement(), "replacement " + label),
 							() -> assertEquals(Boolean.valueOf(refusal.elParses()), Boolean.valueOf(ExpresslyShape.expressly(text).parses()),
 												"Expressly parses " + label),
-							() -> assertTrue(problem.message().startsWith("At line " + problem.line() + ", column " + problem.column() + ": "),
-												problem.message()),
+							() -> assertTrue(message.startsWith("At line " + problem.line() + ", column " + problem.column() + ": "), message),
 							() -> assertFalse(problem.found().isEmpty(), "found " + label),
 							() -> assertFalse(problem.expected().isEmpty(), "expected " + label));
 			});
@@ -373,6 +387,65 @@ class ExpressionParserTest {
 	}
 
 	@Test
+	void offersAReplacementOnlyWhenTheGateAcceptsIt() {
+		GateProblem call = refuse("a.empty()");
+		GateProblem chained = refuse("a ? b : c(1) : d");
+		GateProblem greater = refuse("a => b");
+		GateProblem less = refuse("a =< b");
+		GateProblem equal = refuse("a = b");
+		assertAll(() -> assertEquals("At line 1, column 2: `empty` is a reserved word in EL, so it cannot follow a dot, and no expression can " +
+										"call a method with that name.",
+										call.message()),
+					() -> assertEquals("a method name that is not a reserved word", call.expected()),
+					() -> assertEquals("At line 1, column 5: EL reads `b : c(` as the function `c` of the namespace `b`, not as the end of the " +
+										"middle of `?:`. Put the middle in parentheses.",
+										chained.message()),
+					() -> assertEquals("At line 1, column 3: `=` assigns a value in EL, which is not allowed. To compare, `>=` and `<=` are " +
+										"written with the `=` second.",
+										greater.message()),
+					() -> assertEquals(greater.message(), less.message().replace("=<", "=>")),
+					() -> assertEquals(">= or <= to compare", less.expected()),
+					() -> assertEquals("At line 1, column 3: `=` assigns a value in EL, which is not allowed. To compare, use `==`.",
+										equal.message()));
+	}
+
+	@Test
+	void escapesAndCutsWhatTheMessageEchoes() {
+		String longName = "n".repeat(100);
+		GateProblem bell = refuse("a\u0007b");
+		GateProblem format = refuse("a '\u202e' c");
+		GateProblem escape = refuse("'a\\\nb'");
+		GateProblem trailing = refuse("a " + longName);
+		GateProblem number = refuse("1".repeat(200));
+		GateProblem corrected = refuse("x ? b : c('\u0007\n')");
+		String cut = "n".repeat(GateSyntaxException.MAX_SHOWN) + "\u2026";
+		assertAll(() -> assertEquals("At line 1, column 2: EL does not accept the character U+0007 here.", bell.message()),
+					() -> assertEquals("<U+0007>", bell.found()),
+					() -> assertEquals("At line 1, column 3: found `'<U+202E>'` where an operator or the end of the expression was expected.",
+										format.message()),
+					() -> assertEquals("'<U+202E>'", format.found()),
+					() -> assertTrue(escape.message().startsWith("At line 1, column 3: `\\<U+000A>` is not an escape EL accepts"), escape.message()),
+					() -> assertEquals(cut, trailing.found()),
+					() -> assertEquals("At line 1, column 3: found `" + cut + "` where an operator or the end of the expression was expected.",
+										trailing.message()),
+					() -> assertEquals(GateSyntaxException.MAX_SHOWN + 1, number.found().length()),
+					() -> assertEquals("(b)", corrected.replacement()),
+					() -> assertTrue(corrected.message().endsWith(" Write `x ? (b) : c('<U+0007><U+000A>')`."), corrected.message()),
+					() -> assertEquals("a\ud83d\ude00", GateSyntaxException.shown("a\ud83d\ude00")),
+					() -> assertEquals("<U+D83D>", GateSyntaxException.shown("\ud83d")),
+					() -> assertEquals("n".repeat(GateSyntaxException.MAX_SHOWN - 1) + "\u2026",
+										GateSyntaxException.shown("n".repeat(GateSyntaxException.MAX_SHOWN - 1) + "\ud83d\ude00x")),
+					() -> assertEquals("n".repeat(GateSyntaxException.MAX_SHOWN), GateSyntaxException.shown("n".repeat(GateSyntaxException.MAX_SHOWN))));
+	}
+
+	@Test
+	void refusesWithoutAStackTrace() {
+		GateSyntaxException refusal = assertThrows(GateSyntaxException.class, () -> ExpressionParser.parse("(".repeat(70)));
+		assertAll(() -> assertEquals(0, refusal.getStackTrace().length),
+					() -> assertEquals(refusal.getProblem().message(), refusal.getMessage()));
+	}
+
+	@Test
 	void limitsTheLength() {
 		String longest = "'" + "x".repeat(ExpressionTokenizer.MAX_LENGTH - 2) + "'";
 		assertAll(() -> assertEquals(ExpressionTokenizer.MAX_LENGTH, longest.length()),
@@ -399,6 +472,60 @@ class ExpressionParserTest {
 						"mixed", n -> "(-a[".repeat(n / 3) + "-".repeat(n % 3) + "0" + "])".repeat(n / 3));
 	}
 
+	/**
+	 * The chains the parser builds by iteration, each of a given height, evaluable by EL with {@code m} a map whose
+	 * {@code a} and {@code 0} are itself, {@code l} a list holding itself, and {@code s} a string.
+	 *
+	 * @return the shapes by name
+	 */
+	private static Map<String, IntFunction<String>> chainShapes() {
+		String parentheses = "(".repeat(ExpressionParser.MAX_DEPTH);
+		String closing = ")".repeat(ExpressionParser.MAX_DEPTH);
+		int enclosing = ExpressionParser.MAX_DEPTH - 1; // the chained calls' argument lists are the deepest level
+		String calls = "''.concat(".repeat(enclosing);
+		String[] links = {".a", "['a']", "[0]", ".get('a')"};
+		return Map.of("binary", n -> "1" + "+1".repeat(n - 1),
+						"concatenation", n -> "1" + "+=1".repeat(n - 1),
+						"property", n -> "m" + ".a".repeat(n - 1),
+						"index", n -> "l" + "[0]".repeat(n - 1),
+						"method calls", n -> "s" + ".trim()".repeat(n - 1),
+						"mixed suffixes", n -> {
+							StringBuilder result = new StringBuilder("m");
+							for (int i = 1; i < n; i++) {
+								result.append(links[i % links.length]);
+							}
+							return result.toString();
+						},
+						"binary in the deepest parentheses", n -> parentheses + "1" + "+1".repeat(n - 1) + closing,
+						"calls chained in the deepest calls", n -> calls + "''" + ".concat('')".repeat(n - 1 - enclosing) + ")".repeat(enclosing));
+	}
+
+	@Test
+	void limitsTheHeightOfEveryChain() {
+		List<Executable> checks = new ArrayList<>();
+		chainShapes().forEach((name, shape) -> {
+			String highest = shape.apply(ExpressionParser.MAX_HEIGHT);
+			String over = shape.apply(ExpressionParser.MAX_HEIGHT + 1);
+			checks.add(() -> assertNotNull(parse(highest), name));
+			checks.add(() -> {
+				GateProblem problem = refuse(over);
+				String message = problem.message();
+				assertAll(() -> assertEquals(GateRules.TOO_DEEP, problem.rule(), name),
+							() -> assertTrue(message.contains("more than 256 levels deep at `"), message));
+			});
+		});
+		// the first node too high, in the order the parser builds them: the 256th `+` of a chain, wherever the chain ends
+		String chain = "1" + "+1".repeat(300);
+		checks.add(() -> assertEquals(1 + 2 * 255, refuse(chain).offset()));
+		checks.add(() -> assertEquals("At line 1, column 512: the expression is more than 256 levels deep at `+`: each operator, `.name`, call, " +
+										"`[...]`, prefix operator and `?:` adds a level to what it applies to.",
+										refuse(chain).message()));
+		// siblings do not add up: a chain on each side of `?:`
+		String half = "1" + "+1".repeat(ExpressionParser.MAX_HEIGHT - 2);
+		checks.add(() -> assertNotNull(parse("true ? " + half + " : " + half)));
+		assertAll(checks);
+	}
+
 	@Test
 	void limitsTheNestingOfEveryConstructThatRecurses() {
 		List<Executable> checks = new ArrayList<>();
@@ -408,8 +535,9 @@ class ExpressionParserTest {
 			checks.add(() -> assertNotNull(parse(deepest), name));
 			checks.add(() -> {
 				GateProblem problem = refuse(over);
+				String message = problem.message();
 				assertAll(() -> assertEquals(GateRules.TOO_DEEP, problem.rule(), name),
-							() -> assertTrue(problem.message().contains("more than 64 levels"), problem.message()));
+							() -> assertTrue(message.contains("more than 64 levels"), message));
 			});
 		});
 		checks.add(() -> assertNotNull(parse("f(".repeat(64) + "1" + ")".repeat(64))));
@@ -422,29 +550,26 @@ class ExpressionParserTest {
 	@Test
 	void runsTheDeepestAcceptedTextOnHalfTheDefaultStack() throws InterruptedException {
 		// Expressly parses and evaluates by recursion and throws StackOverflowError on deep text (step 0: about 800
-		// parentheses on an 8 MB main thread). What the gate accepts must run on a 512 KB thread: the deepest text of each
-		// shape, and the longest chain of binary operators (which both parsers build without recursion but EL evaluates
-		// by it), inside the deepest parentheses.
+		// parentheses on an 8 MB main thread), and the tree's records recurse in toString, equals and hashCode. What the gate
+		// accepts must run on a 512 KB thread: the deepest text of each nesting shape and the highest of each chain parse in
+		// the gate and in Expressly and evaluate in EL, and the highest trees print, compare and hash.
 		Map<String, String> texts = new java.util.TreeMap<>();
 		nestingShapes().forEach((name, shape) -> texts.put(name, shape.apply(ExpressionParser.MAX_DEPTH)));
-		String parentheses = "(".repeat(ExpressionParser.MAX_DEPTH);
-		int chain = (ExpressionTokenizer.MAX_LENGTH - 2 * ExpressionParser.MAX_DEPTH - 1) / 2;
-		texts.put("binary chain", parentheses + "1" + "+1".repeat(chain) + ")".repeat(ExpressionParser.MAX_DEPTH));
-		texts.put("concatenation chain", "a[0]" + "+=a[0]".repeat((ExpressionTokenizer.MAX_LENGTH - 4) / 6));
+		chainShapes().forEach((name, shape) -> texts.put(name + " chain", shape.apply(ExpressionParser.MAX_HEIGHT)));
 		Map<String, String> outcomes = new java.util.TreeMap<>();
-		Thread thread = new Thread(null, () -> texts.forEach((name, text) -> outcomes.put(name, run(text))), "small stack", SMALL_STACK);
+		Thread thread = new Thread(null, () -> texts.forEach((name, text) -> outcomes.put(name, run(text) + ", " + records(text))), "small stack", SMALL_STACK);
 		thread.start();
 		thread.join();
 		List<Executable> checks = new ArrayList<>();
-		texts.forEach((name, text) -> checks.add(() -> assertEquals("ok", outcomes.get(name), name + " (" + text.length() + " characters)")));
-		checks.add(() -> assertTrue(texts.get("binary chain").length() >= ExpressionTokenizer.MAX_LENGTH - 1));
-		checks.add(() -> assertEquals(ExpressionTokenizer.MAX_LENGTH, texts.get("concatenation chain").length()));
+		texts.forEach((name, text) -> checks.add(() -> assertEquals("ok, ok", outcomes.get(name), name + " (" + text.length() + " characters)")));
+		checks.add(() -> assertEquals(17, texts.size()));
 		assertAll(checks);
 	}
 
 	/**
 	 * Parses a text with the gate and with Expressly, and evaluates it with EL, where {@code a} is a list holding
-	 * {@code 0L}.
+	 * {@code 0L}, {@code m} a map whose {@code a} and {@code 0} are itself, {@code l} a list holding itself, and
+	 * {@code s} a string.
 	 *
 	 * @param text the expression
 	 * @return {@code ok}, or what failed
@@ -454,10 +579,37 @@ class ExpressionParserTest {
 		try {
 			ExpressionParser.parse(text);
 			org.glassfish.expressly.parser.ELParser.parse("${" + text + '}');
+			Map<Object, Object> map = new java.util.HashMap<>();
+			map.put("a", map);
+			map.put(Long.valueOf(0), map);
+			List<Object> list = new ArrayList<>();
+			list.add(list);
 			ELProcessor processor = new ELProcessor();
 			processor.defineBean("a", List.of(Long.valueOf(0)));
+			processor.defineBean("m", map);
+			processor.defineBean("l", list);
+			processor.defineBean("s", "x");
 			processor.eval(text);
 			return "ok";
+		}
+		catch (Throwable t) {
+			return t.toString();
+		}
+	}
+
+	/**
+	 * Parses a text twice and prints, compares and hashes the two trees, whose records recurse on their children.
+	 *
+	 * @param text the expression
+	 * @return {@code ok}, or what failed
+	 */
+	@SuppressWarnings("java:S1181") // a StackOverflowError is what the test looks for
+	private static String records(String text) {
+		try {
+			Node first = ExpressionParser.parse(text);
+			Node second = ExpressionParser.parse(text);
+			boolean same = first.equals(second) && (first.hashCode() == second.hashCode()) && first.toString().equals(second.toString());
+			return same ? "ok" : "the two trees differ";
 		}
 		catch (Throwable t) {
 			return t.toString();

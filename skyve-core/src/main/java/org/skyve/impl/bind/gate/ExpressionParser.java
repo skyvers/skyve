@@ -1,6 +1,8 @@
 package org.skyve.impl.bind.gate;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.List;
 
 import org.skyve.impl.bind.gate.ExpressionTokenizer.Kind;
@@ -25,8 +27,8 @@ import jakarta.annotation.Nonnull;
  * (<code>f(1)(2)</code>, <code>a.b(1)(2)</code>); a call on a bracketed name (<code>a['b'](c)</code>); a reserved word
  * after a dot (<code>bean.empty</code>); {@code instanceof}; a whole literal above {@link Long#MAX_VALUE}, which EL
  * parses and fails on only when it runs; text after the expression; more than {@link ExpressionTokenizer#MAX_LENGTH}
- * characters; and more than {@link #MAX_DEPTH} levels of nesting. Class names, statics and methods parse to ordinary
- * nodes: the typer decides which it allows.
+ * characters; more than {@link #MAX_DEPTH} levels of nesting; and a tree more than {@link #MAX_HEIGHT} nodes high.
+ * Class names, statics and methods parse to ordinary nodes: the typer decides which it allows.
  *
  * <p>Between brackets any expression of the subset parses: a string literal gives a {@link Node.Property}, anything
  * else a {@link Node.Index}, whose type the typer checks.
@@ -34,7 +36,7 @@ import jakarta.annotation.Nonnull;
  * <p>Thread safety: {@link #parse(String)} is thread safe; each call parses with its own instance.
  *
  * <p>Complexity: O(n) time and space in the length of the text; recursion is no deeper than {@link #MAX_DEPTH}
- * levels.
+ * levels. A replacement in a message costs one more parse of the corrected text.
  */
 public final class ExpressionParser {
 	/**
@@ -44,6 +46,16 @@ public final class ExpressionParser {
 	 * limit keeps both parsers far from it.
 	 */
 	static final int MAX_DEPTH = 64;
+
+	/**
+	 * The most nodes a path from the tree's root to a leaf may hold. The parser builds chains of binary operators,
+	 * <code>.name</code>, <code>.name(...)</code> and <code>[...]</code> by iteration, so {@link #MAX_DEPTH} does not
+	 * bound them, but each link is one more level of the tree, which the records' {@code toString}, {@code equals} and
+	 * {@code hashCode}, and the typer, walk by recursion. Every node counts, so a chain adds to the height of the
+	 * nesting around it. The limit keeps that recursion, and Expressly's when it evaluates the text, far from the end of
+	 * a 512 KB stack; a real expression is under 20 nodes high.
+	 */
+	static final int MAX_HEIGHT = 256;
 
 	/** The digits of {@link Long#MAX_VALUE}. */
 	private static final String LONG_MAX_DIGITS = String.valueOf(Long.MAX_VALUE);
@@ -56,6 +68,12 @@ public final class ExpressionParser {
 
 	/** The index of the current token. */
 	private int position;
+
+	/**
+	 * {@code true} while parsing a corrected text to check a replacement, when no replacement is offered, so that the
+	 * check cannot recurse.
+	 */
+	private final boolean checking;
 
 	/** The levels of nesting open. */
 	private int depth;
@@ -70,9 +88,11 @@ public final class ExpressionParser {
 	 * Creates a parser.
 	 *
 	 * @param text the expression text
+	 * @param checking {@code true} to parse a corrected text, offering no replacement
 	 */
-	private ExpressionParser(@Nonnull String text) {
+	private ExpressionParser(@Nonnull String text, boolean checking) {
 		this.text = text;
+		this.checking = checking;
 		tokens = ExpressionTokenizer.tokenize(text);
 	}
 
@@ -97,19 +117,149 @@ public final class ExpressionParser {
 																		"the expression has " + length + " characters, and at most " +
 																			ExpressionTokenizer.MAX_LENGTH + " are allowed."));
 		}
-		return new ExpressionParser(text).whole();
+		return new ExpressionParser(text, false).expression();
 	}
 
 	/**
-	 * Parses the whole text as one expression.
+	 * Tests whether the gate accepts a corrected text, without offering replacements while it parses.
+	 *
+	 * @param text the corrected text
+	 * @return {@code true} when it parses
+	 */
+	private static boolean accepts(@Nonnull String text) {
+		if (text.length() > ExpressionTokenizer.MAX_LENGTH) {
+			return false;
+		}
+		try {
+			new ExpressionParser(text, true).expression();
+			return true;
+		}
+		catch (@SuppressWarnings("unused") GateSyntaxException e) {
+			return false;
+		}
+	}
+
+	/**
+	 * Parses the whole text as one expression, and checks the tree's height.
 	 *
 	 * @return the tree
 	 */
-	private @Nonnull Node whole() {
+	private @Nonnull Node expression() {
 		Node result = choice();
 		Token token = current();
 		if (token.kind() != Kind.END) {
 			throw unexpected(token, GateRules.TRAILING_TEXT, "an operator or the end of the expression");
+		}
+		checkHeight(result);
+		return result;
+	}
+
+	/**
+	 * Refuses a tree more than {@link #MAX_HEIGHT} nodes high, at the first node, in the order the parser builds them,
+	 * that is higher. It walks the tree with a stack of its own, so a tree of any height is checked without recursion.
+	 *
+	 * @param root the tree
+	 */
+	private void checkHeight(@Nonnull Node root) {
+		Deque<Frame> stack = new ArrayDeque<>();
+		stack.push(new Frame(root));
+		while (! stack.isEmpty()) {
+			Frame frame = stack.peek();
+			List<Node> children = frame.children;
+			if (frame.next < children.size()) {
+				stack.push(new Frame(children.get(frame.next)));
+				frame.next++;
+			}
+			else {
+				stack.pop();
+				int height = frame.height + 1;
+				if (height > MAX_HEIGHT) {
+					throw tooHigh(frame.node);
+				}
+				Frame parent = stack.peek();
+				if ((parent != null) && (parent.height < height)) {
+					parent.height = height;
+				}
+			}
+		}
+	}
+
+	/**
+	 * Makes the refusal of a tree more than {@link #MAX_HEIGHT} nodes high.
+	 *
+	 * @param node the first node built that is higher
+	 * @return the exception
+	 */
+	private @Nonnull GateSyntaxException tooHigh(@Nonnull Node node) {
+		Token token = tokenAt(node.offset());
+		int start = token.start();
+		String found = text(token);
+		return new GateSyntaxException(GateSyntaxException.problem(text,
+																	start,
+																	token.end() - start,
+																	GateRules.TOO_DEEP,
+																	found,
+																	"at most " + MAX_HEIGHT + " levels",
+																	"the expression is more than " + MAX_HEIGHT + " levels deep at `" +
+																		GateSyntaxException.shown(found) + "`: each operator, `.name`, " +
+																		"call, `[...]`, prefix operator and `?:` adds a level to what it " +
+																		"applies to."));
+	}
+
+	/**
+	 * Returns the token that starts at an offset.
+	 *
+	 * @param offset the offset of a node's token
+	 * @return the token
+	 */
+	private @Nonnull Token tokenAt(int offset) {
+		int low = 0;
+		int high = tokens.size() - 1;
+		while (low < high) {
+			int middle = (low + high) >>> 1;
+			if (tokens.get(middle).start() < offset) {
+				low = middle + 1;
+			}
+			else {
+				high = middle;
+			}
+		}
+		return tokens.get(low);
+	}
+
+	/**
+	 * Returns a node's children, in the order of the text.
+	 *
+	 * @param node the node
+	 * @return the children, none for a literal or a name
+	 */
+	private static @Nonnull List<Node> children(@Nonnull Node node) {
+		List<Node> result = new ArrayList<>(3);
+		if (node instanceof Node.Binary binary) {
+			result.add(binary.left());
+			result.add(binary.right());
+		}
+		else if (node instanceof Node.Unary unary) {
+			result.add(unary.operand());
+		}
+		else if (node instanceof Node.Property property) {
+			result.add(property.target());
+		}
+		else if (node instanceof Node.Index index) {
+			result.add(index.target());
+			result.add(index.index());
+		}
+		else if (node instanceof Node.MethodCall call) {
+			result.add(call.target());
+			result.addAll(call.arguments());
+		}
+		else if (node instanceof Node.FunctionCall call) {
+			result.addAll(call.arguments());
+		}
+		else if (node instanceof Node.Conditional conditional) {
+			result.add(conditional.condition());
+			result.add(conditional.whenTrue());
+			result.add(conditional.whenFalse());
 		}
 		return result;
 	}
@@ -293,7 +443,8 @@ public final class ExpressionParser {
 		enter(operator);
 		Node operand = unary();
 		depth--;
-		return new Node.Unary(operator.start(), previousEnd(), operator.start(), text(operator), operand);
+		int start = operator.start();
+		return new Node.Unary(start, previousEnd(), start, text(operator), operand);
 	}
 
 	/**
@@ -317,7 +468,7 @@ public final class ExpressionParser {
 
 	/**
 	 * Parses what follows a dot: a property's name, or a method's name and arguments. A reserved word there is
-	 * refused, with the bracket form that reads the property.
+	 * refused, with the bracket form that reads the property when the gate accepts the text with it.
 	 *
 	 * @param start the offset of the value's first token
 	 * @param dot the dot
@@ -327,31 +478,73 @@ public final class ExpressionParser {
 	private @Nonnull Node dot(int start, @Nonnull Token dot, @Nonnull Node target) {
 		Token name = current();
 		Kind kind = name.kind();
+		int nameStart = name.start();
+		int nameEnd = name.end();
 		if (kind != Kind.IDENTIFIER) {
-			if ((kind != Kind.END) && (kind != Kind.ERROR) && ExpressionTokenizer.isLetter(text.charAt(name.start()))) {
-				String word = text(name);
-				String replacement = "['" + word + "']";
-				GateProblem problem = GateSyntaxException.problem(text,
-																	dot.start(),
-																	name.end() - dot.start(),
-																	GateRules.RESERVED_WORD,
-																	word,
-																	"a property or method name",
-																	'`' + word + "` is a reserved word in EL, so it cannot follow a dot; " +
-																		"brackets read the property.");
-				throw new GateSyntaxException(GateSyntaxException.replace(text, problem, replacement));
+			if ((kind != Kind.END) && (kind != Kind.ERROR) && ExpressionTokenizer.isLetter(text.charAt(nameStart))) {
+				throw reservedWord(dot, name);
 			}
 			throw unexpected(name, GateRules.SYNTAX, "a property or method name after `.`");
 		}
 		position++;
 		String spelling = text(name);
 		if (current().kind() != Kind.LPAREN) {
-			return new Node.Property(start, name.end(), name.start(), target, spelling, false);
+			return new Node.Property(start, nameEnd, nameStart, target, spelling, false);
 		}
 		List<Node> arguments = arguments();
-		Node result = new Node.MethodCall(start, previousEnd(), name.start(), target, spelling, arguments);
+		Node result = new Node.MethodCall(start, previousEnd(), nameStart, target, spelling, arguments);
 		refuseSecondArguments(GateRules.REPEATED_CALL, "the result of `" + spelling + "(...)` cannot be called again.");
 		return result;
+	}
+
+	/**
+	 * Makes the refusal of a reserved word after a dot. Before an argument list it names a method no expression can
+	 * call; otherwise brackets read the property, which is the replacement when the gate accepts the text with it.
+	 *
+	 * @param dot the dot
+	 * @param name the reserved word
+	 * @return the exception
+	 */
+	private @Nonnull GateSyntaxException reservedWord(@Nonnull Token dot, @Nonnull Token name) {
+		int dotStart = dot.start();
+		int length = name.end() - dotStart;
+		String word = text(name);
+		if (token(position + 1).kind() == Kind.LPAREN) {
+			return new GateSyntaxException(GateSyntaxException.problem(text,
+																		dotStart,
+																		length,
+																		GateRules.RESERVED_WORD,
+																		word,
+																		"a method name that is not a reserved word",
+																		'`' + word + "` is a reserved word in EL, so it cannot follow a dot, and " +
+																			"no expression can call a method with that name."));
+		}
+		GateProblem problem = GateSyntaxException.problem(text,
+															dotStart,
+															length,
+															GateRules.RESERVED_WORD,
+															word,
+															"a property or method name",
+															'`' + word + "` is a reserved word in EL, so it cannot follow a dot; " +
+																"brackets read the property.");
+		return new GateSyntaxException(withReplacement(problem, "['" + word + "']"));
+	}
+
+	/**
+	 * Gives a problem a replacement for its span when the gate accepts the text with it, and the problem was not
+	 * found while checking another replacement.
+	 *
+	 * @param problem the problem, with no replacement
+	 * @param replacement the text that would replace the problem's span
+	 * @return the problem with the replacement, or the problem as it was
+	 */
+	private @Nonnull GateProblem withReplacement(@Nonnull GateProblem problem, @Nonnull String replacement) {
+		if (checking) {
+			return problem;
+		}
+		int offset = problem.offset();
+		String corrected = text.substring(0, offset) + replacement + text.substring(offset + problem.length());
+		return accepts(corrected) ? GateSyntaxException.replace(problem, replacement, corrected) : problem;
 	}
 
 	/**
@@ -370,9 +563,10 @@ public final class ExpressionParser {
 		inChoiceMiddle = outerMiddle;
 		expect(Kind.RBRACK, "`]`");
 		depth--;
+		int offset = bracket.start();
 		Node result = (index instanceof Node.StringLiteral name) ?
-						new Node.Property(start, previousEnd(), bracket.start(), target, name.value(), true) :
-						new Node.Index(start, previousEnd(), bracket.start(), target, index);
+						new Node.Property(start, previousEnd(), offset, target, name.value(), true) :
+						new Node.Index(start, previousEnd(), offset, target, index);
 		refuseSecondArguments(GateRules.BRACKET_CALL,
 								"EL would call the method the brackets name, which is not allowed. Call a method with `.name(...)`.");
 		return result;
@@ -412,7 +606,7 @@ public final class ExpressionParser {
 				return new Node.StringLiteral(start, end, start, string(token));
 			case WHOLE:
 				position++;
-				return whole(token);
+				return wholeLiteral(token);
 			case DECIMAL:
 				position++;
 				return new Node.DecimalLiteral(start, end, start, text(token));
@@ -449,7 +643,8 @@ public final class ExpressionParser {
 	 * @param token the literal
 	 * @return the node
 	 */
-	private @Nonnull Node whole(@Nonnull Token token) {
+	private @Nonnull Node wholeLiteral(@Nonnull Token token) {
+		int start = token.start();
 		String literal = text(token);
 		int length = literal.length();
 		int first = 0; // the first significant digit
@@ -460,7 +655,7 @@ public final class ExpressionParser {
 		if ((digits > LONG_MAX_DIGITS.length()) ||
 				((digits == LONG_MAX_DIGITS.length()) && (literal.substring(first).compareTo(LONG_MAX_DIGITS) > 0))) {
 			throw new GateSyntaxException(GateSyntaxException.problem(text,
-																		token.start(),
+																		start,
 																		length,
 																		GateRules.WHOLE_LITERAL_RANGE,
 																		literal,
@@ -468,7 +663,7 @@ public final class ExpressionParser {
 																		"the whole number is larger than " + Long.MAX_VALUE +
 																			", the largest EL can hold."));
 		}
-		return new Node.WholeLiteral(token.start(), token.end(), token.start(), literal);
+		return new Node.WholeLiteral(start, token.end(), start, literal);
 	}
 
 	/**
@@ -497,13 +692,14 @@ public final class ExpressionParser {
 	 * @return the node
 	 */
 	private @Nonnull Node name(@Nonnull Token name) {
+		int start = name.start();
 		String spelling = text(name);
 		Token next = token(position + 1);
 		Kind kind = next.kind();
 		if (kind == Kind.LPAREN) {
 			position++;
 			List<Node> arguments = arguments();
-			Node result = new Node.FunctionCall(name.start(), previousEnd(), name.start(), spelling, arguments);
+			Node result = new Node.FunctionCall(start, previousEnd(), start, spelling, arguments);
 			refuseSecondArguments(GateRules.REPEATED_CALL, "the result of `" + spelling + "(...)` cannot be called again.");
 			return result;
 		}
@@ -514,39 +710,42 @@ public final class ExpressionParser {
 			}
 		}
 		position++;
-		return new Node.Identifier(name.start(), name.end(), name.start(), spelling);
+		return new Node.Identifier(start, name.end(), start, spelling);
 	}
 
 	/**
 	 * Makes the refusal of a function from a namespace, <code>ns:f(</code>. In the middle of a {@code ?:}, EL reads
-	 * <code>a ? b : c(1)</code> this way too, so the message there says to put the middle in parentheses.
+	 * <code>a ? b : c(1)</code> this way too, so the message there says to put the middle in parentheses, and gives that
+	 * as the replacement when the gate accepts the text with it.
 	 *
 	 * @param prefix the namespace
 	 * @param function the function's name
 	 * @return the exception
 	 */
 	private @Nonnull GateSyntaxException namespaced(@Nonnull Token prefix, @Nonnull Token function) {
-		String found = text.substring(prefix.start(), function.end());
+		int start = prefix.start();
+		String found = text.substring(start, function.end());
+		String shown = GateSyntaxException.shown(found);
 		String namespace = text(prefix);
-		String name = text(function);
 		if (inChoiceMiddle) {
 			GateProblem problem = GateSyntaxException.problem(text,
-																prefix.start(),
+																start,
 																namespace.length(),
 																GateRules.NAMESPACED_FUNCTION,
 																found,
 																"`:` and the value when the condition is false",
-																"EL reads `" + found + "(` as the function `" + name + "` of the namespace `" + namespace +
+																"EL reads `" + shown + "(` as the function `" + GateSyntaxException.shown(text(function)) +
+																	"` of the namespace `" + GateSyntaxException.shown(namespace) +
 																	"`, not as the end of the middle of `?:`. Put the middle in parentheses.");
-			return new GateSyntaxException(GateSyntaxException.replace(text, problem, '(' + namespace + ')'));
+			return new GateSyntaxException(withReplacement(problem, '(' + namespace + ')'));
 		}
 		return new GateSyntaxException(GateSyntaxException.problem(text,
-																	prefix.start(),
+																	start,
 																	found.length(),
 																	GateRules.NAMESPACED_FUNCTION,
 																	found,
 																	"a function without a namespace",
-																	'`' + found + "(` calls a function from a namespace, which is not allowed. " +
+																	'`' + shown + "(` calls a function from a namespace, which is not allowed. " +
 																		"Only functions without a prefix may be called."));
 	}
 
@@ -562,11 +761,14 @@ public final class ExpressionParser {
 		boolean outerMiddle = inChoiceMiddle;
 		inChoiceMiddle = false;
 		List<Node> result = new ArrayList<>(4);
-		if (current().kind() != Kind.RPAREN) {
+		Token token = current();
+		if (token.kind() != Kind.RPAREN) {
 			result.add(choice());
-			while (current().kind() == Kind.COMMA) {
+			token = current();
+			while (token.kind() == Kind.COMMA) {
 				position++;
 				result.add(choice());
+				token = current();
 			}
 		}
 		inChoiceMiddle = outerMiddle;
@@ -652,7 +854,8 @@ public final class ExpressionParser {
 																	rule,
 																	found,
 																	expected,
-																	"found `" + found + "` where " + expected + " was expected."));
+																	"found `" + GateSyntaxException.shown(found) + "` where " + expected +
+																		" was expected."));
 	}
 
 	/**
@@ -701,9 +904,10 @@ public final class ExpressionParser {
 	 * @return the value
 	 */
 	private @Nonnull String string(@Nonnull Token token) {
+		int start = token.start();
 		int end = token.end() - 1;
-		StringBuilder result = new StringBuilder(end - token.start());
-		int i = token.start() + 1;
+		StringBuilder result = new StringBuilder(end - start);
+		int i = start + 1;
 		while (i < end) {
 			char c = text.charAt(i);
 			if (c == '\\') {
@@ -716,5 +920,32 @@ public final class ExpressionParser {
 			result.append(c);
 		}
 		return result.toString();
+	}
+
+	/**
+	 * A node on the stack of {@link #checkHeight(Node)}.
+	 */
+	private static final class Frame {
+		/** The node. */
+		private final Node node;
+
+		/** Its children, in the order of the text. */
+		private final List<Node> children;
+
+		/** The index of the next child to visit. */
+		private int next;
+
+		/** The height of its highest child visited so far, 0 before any. */
+		private int height;
+
+		/**
+		 * Makes the frame of a node.
+		 *
+		 * @param node the node
+		 */
+		private Frame(@Nonnull Node node) {
+			this.node = node;
+			children = children(node);
+		}
 	}
 }

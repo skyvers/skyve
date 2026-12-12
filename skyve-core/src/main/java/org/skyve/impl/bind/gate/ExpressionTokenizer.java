@@ -241,7 +241,7 @@ final class ExpressionTokenizer {
 									GateRules.STRING_ESCAPE,
 									escape,
 									"\\\\ or \\" + quote,
-									'`' + escape + "` is not an escape EL accepts: in a string quoted with " + quote +
+									'`' + GateSyntaxException.shown(escape) + "` is not an escape EL accepts: in a string quoted with " + quote +
 										", a backslash may only escape a backslash (`\\\\`) or " + quote + " (`\\" + quote +
 										"`). Write the character itself.");
 				}
@@ -316,9 +316,10 @@ final class ExpressionTokenizer {
 	}
 
 	/**
-	 * Adds a name or keyword. A name starts with {@code #} or a letter and goes on with letters and ASCII digits, so
-	 * {@code #} only starts one, and only {@code #} alone ends in it. A name ending in {@code $} or {@code #} followed by
-	 * <code>{</code> is a nested <code>${</code> or <code>#{</code>.
+	 * Adds a name or keyword. A name starts with {@code #} or a letter and goes on with letters and ASCII digits.
+	 * {@code #} is not a letter, so it can only be a name's first character, and the one name that ends with it is
+	 * {@code #} itself. A name ending in {@code $} or {@code #} followed by <code>{</code> is a nested <code>${</code> or
+	 * <code>#{</code>.
 	 *
 	 * @param start the offset of the first character
 	 * @return the offset just after the name, or -1 when it is refused
@@ -367,8 +368,7 @@ final class ExpressionTokenizer {
 				}
 				return refuse(start, 2, GateRules.LAMBDA, "->", "no lambda expression", "`->` makes a lambda expression, which is not allowed.");
 			case '=':
-				return refuse(start, 1, GateRules.ASSIGNMENT, "=", "== to compare",
-								"`=` assigns a value in EL, which is not allowed. To compare, use `==`.");
+				return assignment(start, next);
 			case ';':
 				return refuse(start, 1, GateRules.SEMICOLON, ";", "one expression",
 								"`;` separates statements in EL, and an expression is one statement.");
@@ -385,6 +385,24 @@ final class ExpressionTokenizer {
 			default:
 				return illegal(start, null);
 		}
+	}
+
+	/**
+	 * Refuses a lone {@code =}. Before {@code >} or {@code <} it is most likely {@code >=} or {@code <=} written the
+	 * wrong way round; otherwise {@code ==} is the likely intent. No replacement is given, as neither is sure.
+	 *
+	 * @param start the offset of the {@code =}
+	 * @param next the next character, or {@code 0} at the end
+	 * @return -1
+	 */
+	private int assignment(int start, char next) {
+		if ((next == '>') || (next == '<')) {
+			return refuse(start, 1, GateRules.ASSIGNMENT, "=", ">= or <= to compare",
+							"`=` assigns a value in EL, which is not allowed. To compare, `>=` and `<=` are written with " +
+								"the `=` second.");
+		}
+		return refuse(start, 1, GateRules.ASSIGNMENT, "=", "== to compare",
+						"`=` assigns a value in EL, which is not allowed. To compare, use `==`.");
 	}
 
 	/**
@@ -472,7 +490,11 @@ final class ExpressionTokenizer {
 		int codePoint = text.codePointAt(start);
 		int length = Character.charCount(codePoint);
 		String found = text.substring(start, start + length);
-		String reason = String.format("EL does not accept the character `%s` (U+%04X) here.", found, Integer.valueOf(codePoint));
+		String shown = GateSyntaxException.shown(found);
+		Integer code = Integer.valueOf(codePoint);
+		String reason = shown.equals(found) ?
+							String.format("EL does not accept the character `%s` (U+%04X) here.", found, code) :
+							String.format("EL does not accept the character U+%04X here.", code);
 		if (operator != null) {
 			reason += " The operator is `" + operator + "`.";
 		}
@@ -525,7 +547,7 @@ final class ExpressionTokenizer {
 	 * @param c the character
 	 * @return {@code true} when it is
 	 */
-	static boolean isWhitespace(char c) {
+	private static boolean isWhitespace(char c) {
 		return (c == ' ') || (c == '\t') || (c == '\n') || (c == '\r');
 	}
 
