@@ -54,7 +54,11 @@ class TargetsTest {
 							"At line 1, column 12: the branches of `?` give whole number and text: make them one type."));
 	}
 
-	/** A task's {@code set} target takes its attribute's type and the task conversions. */
+	/**
+	 * A task's {@code set} target takes its attribute's type and the task conversions. Text into a decimal target gets
+	 * a fix only when it is a decimal in plain notation the decimal keeps whole: text that is no number, or one in
+	 * exponent notation, which {@code newDecimalNFromString} refuses, gets none.
+	 */
 	@Test
 	void setTargets() {
 		GateContext decimal2 = fixture.data(GateFixture.value(AttributeType.decimal2));
@@ -80,6 +84,14 @@ class TargetsTest {
 					refused("'1.50'", decimal2, GateRules.RESULT_TYPE,
 							"At line 1, column 1: the expression gives text, where decimal2 is needed. Write `newDecimal2FromString('1.50')`."),
 					refused("'12345678901234567890'", decimal2, GateRules.RESULT_TYPE,
+							"At line 1, column 1: the expression gives text, where decimal2 is needed."),
+					refused("'abc'", decimal2, GateRules.RESULT_TYPE,
+							"At line 1, column 1: the expression gives text, where decimal2 is needed."),
+					refused("'1e2'", decimal2, GateRules.RESULT_TYPE,
+							"At line 1, column 1: the expression gives text, where decimal2 is needed."),
+					refused("'1e400'", decimal2, GateRules.RESULT_TYPE,
+							"At line 1, column 1: the expression gives text, where decimal2 is needed."),
+					refused("'1E-30'", decimal2, GateRules.RESULT_TYPE,
 							"At line 1, column 1: the expression gives text, where decimal2 is needed."),
 					refused("bean.at", date, GateRules.RESULT_TYPE,
 							"At line 1, column 6: the expression gives dateTime, where date is needed."),
