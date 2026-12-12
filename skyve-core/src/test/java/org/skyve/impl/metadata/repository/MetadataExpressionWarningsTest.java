@@ -340,4 +340,53 @@ class MetadataExpressionWarningsTest {
 			ProvidedRepositoryFactory.set(original);
 		}
 	}
+
+	/**
+	 * With the real gate, a collection keeps the metadata mode's warnings: a wrong answer, and a {@code Decimal}
+	 * constructor beside a function call, which always fails; an expression written as the gate steers gives none.
+	 * (A metadata expression that always fails also fails the validation's own evaluation, so in metadata this warning
+	 * is a second voice; it is kept in case the validation ever stops evaluating.)
+	 */
+	@Test
+	void theRealGateWarnsAboutAWrongAnswerAndAConstructorBesideAFunction() {
+		MetadataExpressionWarnings warnings = new MetadataExpressionWarnings("c");
+		warnings.start();
+		try {
+			MetadataExpressionWarnings.checkExpression("default a", "{el:Decimal2('1').add(newDecimal2(1))}", customer, document, null);
+			MetadataExpressionWarnings.checkExpression("default b", "{el:7 / 2}", customer, document, null);
+			MetadataExpressionWarnings.checkExpression("default c", "{el:newDecimal2(7).divide(newDecimal2(2))}", customer, document, null);
+		}
+		finally {
+			warnings.stop();
+		}
+		List<String> lines = warnings.lines();
+		assertAll(() -> assertEquals(3, lines.size(), "two warnings, then the count: " + lines),
+					() -> assertTrue(lines.get(0).startsWith("EL gate warning [constructorWithFunction] in customer c, default a: {el:Decimal2('1').add(newDecimal2(1))}: At line 1, column "),
+										lines.get(0)),
+					() -> assertTrue(lines.get(1).startsWith("EL gate warning [wholeDivision] in customer c, default b: {el:7 / 2}: At line 1, column "),
+										lines.get(1)),
+					() -> assertEquals("EL gate warnings in customer c: 2 (constructorWithFunction 1, wholeDivision 1) in 3 metadata expressions checked",
+										lines.get(lines.size() - 1),
+										"the count"));
+	}
+
+	/**
+	 * A problem the gate reports twice for one expression is one warning, counted once.
+	 */
+	@Test
+	void aProblemReportedTwiceIsOneWarning() {
+		GateProblem twice = problem(0, 1, GateRules.WHOLE_DIVISION, null, "Divides");
+		AnsweringGate gate = new AnsweringGate(text -> GateResult.refuse(List.of(twice, twice)));
+		MetadataExpressionWarnings warnings = new MetadataExpressionWarnings("c", gate);
+		warnings.start();
+		try {
+			MetadataExpressionWarnings.checkExpression("condition a", "{el:a / 2}", customer, document, GateType.BOOLEAN);
+		}
+		finally {
+			warnings.stop();
+		}
+		assertEquals(List.of("EL gate warning [wholeDivision] in customer c, condition a: {el:a / 2}: Divides",
+								"EL gate warnings in customer c: 1 (wholeDivision 1) in 1 metadata expressions checked"),
+						warnings.lines());
+	}
 }

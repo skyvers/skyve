@@ -34,6 +34,7 @@ import org.skyve.impl.bind.gate.GateContext;
 import org.skyve.impl.bind.gate.GateContext.Mode;
 import org.skyve.impl.bind.gate.GateProblem;
 import org.skyve.impl.bind.gate.GateResult;
+import org.skyve.impl.bind.gate.GateRules;
 import org.skyve.impl.bind.gate.GateType;
 import org.skyve.impl.generate.DomainGenerator;
 import org.skyve.impl.metadata.repository.router.UxUiMetadata;
@@ -185,22 +186,75 @@ class MetadataExpressionWarningsTreeH2Test extends AbstractH2Test {
 	}
 
 	/**
-	 * {@code generateDomain}'s validation of the fixture customer, with the gate, succeeds, and writes the gate's
+	 * {@code generateDomain}'s validation of the fixture customer, with the real gate, succeeds, and writes the gate's
 	 * warnings and then a line counting them by rule, after the validation's other output: a warning never fails it.
+	 * Each of the {@code elwarn} module's expressions gives the warning of the wrong-answer rule it breaks, where it is,
+	 * every wrong-answer rule among them, and the {@code elclean} module's give none.
 	 */
 	@Test
 	void theValidationGoesOnAndPrintsTheWarningsThenTheCount() {
 		List<String> output = validateTheCustomer();
 		List<String> gate = output.stream().filter(line -> line.startsWith("EL gate warning")).toList();
 		String count = gate.get(gate.size() - 1);
+		List<String> warnings = gate.subList(0, gate.size() - 1);
+		String prefix = "EL gate warning [";
+		String customer = "] in customer " + CUSTOMER_NAME + ", ";
+		Map<String, String> expected = fixtureWarnings();
+		List<String> fixture = warnings.stream().filter(warning -> isInTheFixture(warning, warning.substring(0, warning.indexOf(customer) + customer.length()))).toList();
+		Map<String, Integer> byRule = new TreeMap<>();
+		for (String warning : warnings) {
+			byRule.merge(warning.substring(prefix.length(), warning.indexOf(customer)), Integer.valueOf(1), Integer::sum);
+		}
 		Matcher checked = Pattern.compile(" in (\\d+) metadata expressions checked$").matcher(count);
+		int checkedCount = checked.find() ? Integer.parseInt(checked.group(1)) : -1;
 		// at least the fixture modules' expressions; the application's admin module may add its own
-		int fixture = fixturePlaces().size();
-		assertAll(() -> assertTrue(count.startsWith("EL gate warnings in customer " + CUSTOMER_NAME + ": "), count),
-					() -> assertTrue(checked.find() && (Integer.parseInt(checked.group(1)) >= fixture), count + " checks fewer than the fixture's " + fixture),
-					() -> assertEquals(1, gate.stream().filter(line -> line.startsWith("EL gate warnings in customer ")).count(), "one count: " + gate),
-					() -> assertEquals(count, output.get(output.size() - 2), "the count is the validation's last line but its time: " + output),
-					() -> assertTrue(output.get(output.size() - 1).startsWith("Customer " + CUSTOMER_NAME + " validated in "), output.get(output.size() - 1)));
+		int places = fixturePlaces().size();
+
+		List<Executable> checks = new ArrayList<>();
+		for (Map.Entry<String, String> entry : expected.entrySet()) {
+			String start = prefix + entry.getValue() + customer + entry.getKey() + ": ";
+			checks.add(() -> assertTrue(fixture.stream().anyMatch(warning -> warning.startsWith(start) && warning.contains(": At line ")),
+										"no warning starting " + start + " in " + fixture));
+		}
+		checks.add(() -> assertEquals(expected.size(), fixture.size(), "one warning a wrong expression of the fixture: " + fixture));
+		checks.add(() -> assertEquals(GateRules.WRONG_ANSWER, Set.copyOf(expected.values()), "the fixture breaks every wrong-answer rule"));
+		checks.add(() -> assertTrue(fixture.stream().noneMatch(warning -> warning.contains(customer + "document elclean.") || warning.contains(customer + "Action elclean.")),
+									"the clean module gives no warning: " + fixture));
+		checks.add(() -> assertEquals(MetadataExpressionWarnings.summary(CUSTOMER_NAME, byRule, checkedCount),
+										count,
+										"the count line counts the warnings written by rule"));
+		checks.add(() -> assertTrue(checkedCount >= places, count + " checks fewer than the fixture's " + places));
+		checks.add(() -> assertEquals(1, gate.stream().filter(line -> line.startsWith("EL gate warnings in customer ")).count(), "one count: " + gate));
+		checks.add(() -> assertEquals(count, output.get(output.size() - 2), "the count is the validation's last line but its time: " + output));
+		checks.add(() -> assertTrue(output.get(output.size() - 1).startsWith("Customer " + CUSTOMER_NAME + " validated in "), output.get(output.size() - 1)));
+		assertAll(checks);
+	}
+
+	/**
+	 * Returns the {@code elwarn} module's expressions that break a wrong-answer rule, each with the rule its warning has.
+	 *
+	 * @return the rules by where the expression is and the expression, sorted
+	 */
+	private static @Nonnull Map<String, String> fixtureWarnings() {
+		Map<String, String> expected = new TreeMap<>();
+		expected.put(AMOUNTS + "condition positive: {el:bean.total > 0}", GateRules.DECIMAL_OPERATOR);
+		expected.put(AMOUNTS + "condition halfCount: {el:bean.count / 2 gt 1}", GateRules.WHOLE_DIVISION);
+		expected.put(AMOUNTS + "condition statusOpen: {el:bean.status == 'Open'}", GateRules.ENUM_STRING);
+		expected.put(AMOUNTS + "condition aboveHalf: {el:bean.count gt 0.5}", GateRules.DECIMAL_LITERAL);
+		expected.put(AMOUNTS + "condition narrowed: {el:bean.total.add(bean.rate).greaterThan(0)}", GateRules.NARROWING_SCALE);
+		expected.put(AMOUNTS + "condition lossy: {el:bean.due.toLocalDate().withDayOfMonth(bean.total).getYear() gt 0}", GateRules.LOSSY_ARGUMENT);
+		expected.put(AMOUNTS + "bizKey: {el:bean.total - 1}", GateRules.DECIMAL_OPERATOR);
+		expected.put(AMOUNTS + "attribute name default value: {el:bean.total * 2}", GateRules.DECIMAL_OPERATOR);
+		expected.put(AMOUNTS + "attribute doubled default value: {el:newDecimal2(bean.count / 2)}", GateRules.WHOLE_DIVISION);
+		expected.put(AMOUNTS + "unique constraint UniqueName message: {el:-bean.total}", GateRules.DECIMAL_OPERATOR);
+		expected.put(AMOUNTS_VIEW + " (a title): {el:bean.count div 3}", GateRules.WHOLE_DIVISION);
+		expected.put(AMOUNTS_VIEW + ", Text total: {el:bean.total lt 1}", GateRules.DECIMAL_OPERATOR);
+		expected.put(AMOUNTS_VIEW + ", A Label (a value): {el:bean.rate * 100}", GateRules.DECIMAL_OPERATOR);
+		expected.put(AMOUNTS_VIEW + ", A Blurb (markup): {el:bean.total / 2}", GateRules.DECIMAL_OPERATOR);
+		expected.put(RECALCULATE + "statements[0].if@condition: {el:bean.total ge 10}", GateRules.DECIMAL_OPERATOR);
+		expected.put(RECALCULATE + "statements[0].if.then[0].set@expression: {el:bean.count / 4}", GateRules.WHOLE_DIVISION);
+		expected.put(RECALCULATE + "statements[1].forEach[0].if@condition: {el:line.amount lt 0}", GateRules.DECIMAL_OPERATOR);
+		return expected;
 	}
 
 	/**
@@ -237,6 +291,8 @@ class MetadataExpressionWarningsTreeH2Test extends AbstractH2Test {
 		expected.put(AMOUNTS + "condition aboveHalf: {el:bean.count gt 0.5}", "bean.count gt 0.5");
 		expected.put(AMOUNTS + "condition narrowed: {el:bean.total.add(bean.rate).greaterThan(0)}", "bean.total.add(bean.rate).greaterThan(0)");
 		expected.put(AMOUNTS + "condition tidy: {el:bean.total.greaterThan(0)}", "bean.total.greaterThan(0)");
+		expected.put(AMOUNTS + "condition lossy: {el:bean.due.toLocalDate().withDayOfMonth(bean.total).getYear() gt 0}",
+						"bean.due.toLocalDate().withDayOfMonth(bean.total).getYear() gt 0");
 		expected.put(AMOUNTS + "bizKey: {el:bean.total - 1}", "bean.total - 1");
 		expected.put(AMOUNTS + "attribute name default value: {el:bean.total * 2}", "bean.total * 2");
 		expected.put(AMOUNTS + "attribute doubled default value: {el:newDecimal2(bean.count / 2)}", "newDecimal2(bean.count / 2)");
