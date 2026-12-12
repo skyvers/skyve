@@ -115,6 +115,13 @@ public final class AgentToolNames {
 	public static final String MODULES_KEY = "modules";
 	/** The result field {@value}. */
 	public static final String INSTRUCTIONS_KEY = "instructions";
+	/** The result field {@value}: the expression guide's core, for writing expressions the gate accepts. */
+	public static final String EXPRESSIONS_KEY = "expressions";
+	/**
+	 * The argument {@value} of {@value #DESCRIBE_SYSTEM}: {@code true} for the expression guide's full lists, which the
+	 * result gives in the field of the same name.
+	 */
+	public static final String EXPRESSION_LISTS_KEY = "expressionLists";
 	/** The result field {@value}. */
 	public static final String LISTS_KEY = "lists";
 	/** The result field {@value}, the titles of the menu groups a list or an edit item is in. */

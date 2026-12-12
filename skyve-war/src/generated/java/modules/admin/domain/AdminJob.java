@@ -42,7 +42,9 @@ public enum AdminJob implements ModuleJob {
 	/** The "ArchiveJob" job. */
 	ARCHIVE_JOB("ArchiveJob"),
 	/** The "DumpHeapJob" job. */
-	DUMP_HEAP_JOB("DumpHeapJob");
+	DUMP_HEAP_JOB("DumpHeapJob"),
+	/** The "jExpressionScan" job. */
+	J_EXPRESSION_SCAN("jExpressionScan");
 
 	private final String name;
 

@@ -11,6 +11,7 @@ import static org.mockito.Mockito.atLeast;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -428,15 +429,54 @@ class QuartzJobSchedulerTest {
 		assertThrows(DomainException.class, () -> quartzJobScheduler.cancelJob("instance"));
 	}
 
+	/**
+	 * Validating the metadata schedules the validation and, where the instance schedules jobs, the expression scan
+	 * after an upgrade, both as internal one-shot jobs.
+	 */
 	@Test
-	void validateMetaDataSchedulesInternalJob() throws Exception {
+	void validateMetaDataSchedulesInternalJobs() throws Exception {
 		new QuartzJobScheduler().validateMetaData();
 
 		ArgumentCaptor<org.quartz.JobDetail> detail = ArgumentCaptor.forClass(org.quartz.JobDetail.class);
 		ArgumentCaptor<Trigger> trigger = ArgumentCaptor.forClass(Trigger.class);
-		verify(scheduler).scheduleJob(detail.capture(), trigger.capture());
+		verify(scheduler, times(2)).scheduleJob(detail.capture(), trigger.capture());
+		List<org.quartz.JobDetail> details = detail.getAllValues();
+		List<Trigger> triggers = trigger.getAllValues();
+		assertSame(ValidateMetaDataJob.class, details.get(0).getJobClass());
+		assertSame(ExpressionScanJob.AfterUpgrade.class, details.get(1).getJobClass());
+		assertThat(triggers.get(0).getKey().getGroup(), is("INTERNAL"));
+		assertThat(triggers.get(1).getKey().getGroup(), is("INTERNAL"));
+	}
+
+	/**
+	 * An instance that does not schedule jobs validates the metadata but does not scan the stored expressions.
+	 */
+	@Test
+	void validateMetaDataDoesNotScanWithoutTheJobScheduler() throws Exception {
+		boolean jobScheduler = UtilImpl.JOB_SCHEDULER;
+		UtilImpl.JOB_SCHEDULER = false;
+		try {
+			new QuartzJobScheduler().validateMetaData();
+		}
+		finally {
+			UtilImpl.JOB_SCHEDULER = jobScheduler;
+		}
+
+		ArgumentCaptor<org.quartz.JobDetail> detail = ArgumentCaptor.forClass(org.quartz.JobDetail.class);
+		verify(scheduler).scheduleJob(detail.capture(), any(Trigger.class));
 		assertSame(ValidateMetaDataJob.class, detail.getValue().getJobClass());
-		assertThat(trigger.getValue().getKey().getGroup(), is("INTERNAL"));
+	}
+
+	/**
+	 * A failure to schedule the expression scan fails, naming it.
+	 */
+	@Test
+	void validateMetaDataWrapsTheExpressionScanSchedulerException() throws Exception {
+		when(scheduler.scheduleJob(any(org.quartz.JobDetail.class), any(Trigger.class))).thenReturn(null).thenThrow(new SchedulerException("boom"));
+		QuartzJobScheduler quartzJobScheduler = new QuartzJobScheduler();
+
+		IllegalStateException thrown = assertThrows(IllegalStateException.class, quartzJobScheduler::validateMetaData);
+		assertThat(thrown.getMessage(), is("Could not schedule the expression scan after an upgrade"));
 	}
 
 	@Test

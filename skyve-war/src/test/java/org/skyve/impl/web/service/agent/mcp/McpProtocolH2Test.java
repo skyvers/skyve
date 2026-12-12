@@ -104,7 +104,7 @@ class McpProtocolH2Test extends AbstractH2TestTruncate {
 		List<Map<String, Object>> content = list(call, CONTENT);
 		assertAll(() -> assertEquals("complete", discover.get(RESULT_TYPE)),
 					() -> assertEquals(McpHeaders.SUPPORTED_VERSIONS, discover.get("supportedVersions")),
-					() -> assertEquals(Map.of("tools", Map.of()), discover.get("capabilities")),
+					() -> assertEquals(Map.of("tools", Map.of(), "resources", Map.of()), discover.get("capabilities")),
 					() -> assertEquals(Map.of("name", McpServlet.SERVER_NAME, "version", UtilImpl.SKYVE_VERSION),
 										map(discover.get("_meta")).get("io.modelcontextprotocol/serverInfo")),
 					() -> assertEquals(EXT.getAgentService().instructions(), discover.get("instructions")),
@@ -145,7 +145,8 @@ class McpProtocolH2Test extends AbstractH2TestTruncate {
 		Map<String, Object> call = result(client.post(client.legacy(CALL, params)));
 
 		assertAll(() -> assertEquals(McpHeaders.LATEST_LEGACY_VERSION, initialize.get("protocolVersion")),
-					() -> assertEquals(Map.of("tools", Map.of("listChanged", Boolean.FALSE)), initialize.get("capabilities")),
+					() -> assertEquals(Map.of("tools", Map.of("listChanged", Boolean.FALSE), "resources", Map.of("subscribe", Boolean.FALSE, "listChanged", Boolean.FALSE)),
+										initialize.get("capabilities")),
 					() -> assertEquals(Map.of("name", McpServlet.SERVER_NAME, "version", UtilImpl.SKYVE_VERSION), initialize.get("serverInfo")),
 					() -> assertEquals(EXT.getAgentService().instructions(), initialize.get("instructions")),
 					() -> assertNull(initialize.get(RESULT_TYPE)),
@@ -232,7 +233,7 @@ class McpProtocolH2Test extends AbstractH2TestTruncate {
 
 	@Test
 	void anUnknownMethodIsNotFound() throws Exception {
-		Map<String, Object> error = error(client.post(client.modern("resources/list", Map.of())), HttpServletResponse.SC_NOT_FOUND, McpError.METHOD_NOT_FOUND);
+		Map<String, Object> error = error(client.post(client.modern("prompts/list", Map.of())), HttpServletResponse.SC_NOT_FOUND, McpError.METHOD_NOT_FOUND);
 
 		assertEquals("Method not found", error.get("message"));
 	}

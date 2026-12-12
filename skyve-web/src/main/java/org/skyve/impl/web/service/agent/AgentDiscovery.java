@@ -25,6 +25,7 @@ import org.skyve.impl.bind.I18NExpressionEvaluator;
 import org.skyve.impl.bind.RoleExpressionEvaluator;
 import org.skyve.impl.bind.StashExpressionEvaluator;
 import org.skyve.impl.bind.UserAttributesExpressionEvaluator;
+import org.skyve.impl.bind.gate.ExpressionGate;
 import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.model.document.DocumentImpl;
 import org.skyve.impl.metadata.model.document.field.LengthField;
@@ -422,20 +423,24 @@ final class AgentDiscovery {
 	/**
 	 * Answers {@value AgentToolNames#DESCRIBE_SYSTEM}: the modules the user can see, in the customer's order, each with
 	 * the lists and the edit items its menu offers the user and the documents of its own the user can see; and the
-	 * first {@value AgentToolNames#MAX_SYSTEM_TASKS} tasks the user can run ({@link AgentTasks#systemTasks}).
+	 * first {@value AgentToolNames#MAX_SYSTEM_TASKS} tasks the user can run ({@link AgentTasks#systemTasks}); and the
+	 * expression guide's core ({@link ExpressionGuide#core}), with its full lists when
+	 * {@value AgentToolNames#EXPRESSION_LISTS_KEY} is {@code true}.
 	 *
 	 * <p>Complexity: O(m + d) time, where m is the number of menu items and d the number of documents of the modules
 	 * the user can see, and it builds each list model on the user's menu (running its application code) to find the
 	 * document it lists, where the browsers build one only when its menu item is clicked.
 	 *
-	 * @param arguments the call's arguments, which must be empty; never {@code null}
+	 * @param arguments the call's arguments: at most {@value AgentToolNames#EXPRESSION_LISTS_KEY}, a boolean; never
+	 * 			{@code null}
 	 * @return the result; never {@code null}
-	 * @throws AgentRefusal {@value AgentRefusal#BAD_REQUEST} for any argument
+	 * @throws AgentRefusal {@value AgentRefusal#BAD_REQUEST} for any other argument, or one that is not a boolean
 	 * @throws RuntimeException what a list model on the user's menu throws when it is built: the whole tool fails, loudly
 	 * 			and on purpose, as bad metadata does, rather than leave the item out
 	 */
 	@Nonnull Map<String, Object> describeSystem(@Nonnull Map<String, Object> arguments) {
-		AgentTools.refuseOtherArguments(arguments);
+		AgentTools.refuseOtherArguments(arguments, AgentToolNames.EXPRESSION_LISTS_KEY);
+		boolean expressionLists = AgentTools.optionalBoolean(arguments, AgentToolNames.EXPRESSION_LISTS_KEY);
 		Set<String> visible = moduleNames();
 		List<Map<String, Object>> modules = new ArrayList<>(visible.size());
 		for (Module module : customer.getModules()) {
@@ -473,6 +478,11 @@ final class AgentDiscovery {
 		result.put(AgentToolNames.MODULES_KEY, modules);
 		result.put(AgentToolNames.TASKS_KEY, AgentTasks.systemTasks(user));
 		result.put(AgentToolNames.INSTRUCTIONS_KEY, AgentTools.INSTRUCTIONS);
+		ExpressionGate gate = ExpressionGate.get();
+		result.put(AgentToolNames.EXPRESSIONS_KEY, ExpressionGuide.core(gate, customer));
+		if (expressionLists) {
+			result.put(AgentToolNames.EXPRESSION_LISTS_KEY, ExpressionGuide.lists(gate, customer));
+		}
 		return result;
 	}
 

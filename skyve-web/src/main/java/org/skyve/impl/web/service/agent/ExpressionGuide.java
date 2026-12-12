@@ -1,0 +1,439 @@
+package org.skyve.impl.web.service.agent;
+
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.TreeSet;
+
+import org.skyve.domain.app.AppConstants;
+import org.skyve.impl.bind.ELFunctions;
+import org.skyve.impl.bind.gate.ExpressionGate;
+import org.skyve.impl.bind.gate.GateContext;
+import org.skyve.impl.bind.gate.GateProblem;
+import org.skyve.impl.bind.gate.GateResult;
+import org.skyve.impl.bind.gate.GateRules;
+import org.skyve.impl.bind.gate.GateType;
+import org.skyve.metadata.controller.AllowedMethods;
+import org.skyve.metadata.customer.Customer;
+import org.skyve.metadata.model.Attribute.AttributeType;
+import org.skyve.metadata.model.document.Document;
+
+import jakarta.annotation.Nonnull;
+
+/**
+ * The expression guide: what an agent must know to write an expression that the expression gate
+ * ({@link ExpressionGate}) accepts the first time. Its core is part of {@value AgentToolNames#DESCRIBE_SYSTEM}'s
+ * answer; its full lists are the MCP resource {@value #URI}, and {@value AgentToolNames#DESCRIBE_SYSTEM}'s answer with
+ * {@value AgentToolNames#EXPRESSION_LISTS_KEY}.
+ *
+ * <p>Everything in the lists is generated from the gate, so that it cannot drift from what the gate does: the
+ * functions from {@link ExpressionGate#functions()} with their signatures from {@link ELFunctions}; the methods allowed
+ * on each type from {@link ExpressionGate#members}; the methods the application allows from
+ * {@link AllowedMethods#allowedMethodNames()}; and the refused forms by checking an example of each with the gate,
+ * which gives its message and replacement. An example the gate accepts is left out, as the guide never says that the
+ * gate refuses what it accepts; a test keeps every example refused.
+ *
+ * <p>Threading: stateless and thread-safe.
+ */
+public final class ExpressionGuide {
+	/** The guide's resource. */
+	public static final String URI = "skyve://expressions";
+	/** The guide's resource's name. */
+	public static final String NAME = "expressions";
+	/** The guide's resource's title. */
+	public static final String TITLE = "Skyve expressions";
+	/** The guide's resource's description. */
+	public static final String DESCRIPTION = "How to write the expressions of agent tasks and stored templates that " +
+												"Skyve accepts: the functions with their signatures, the methods " +
+												"allowed on each type, and the refused forms with their replacements.";
+	/** The media type of the guide's resource. */
+	public static final String MIME_TYPE = "text/markdown";
+
+	/** The key of a function's or method list's name. */
+	static final String NAME_KEY = "name";
+	/** The key of a function's signatures. */
+	static final String SIGNATURES_KEY = "signatures";
+	/** The key of a method list's receiver type. */
+	static final String TYPE_KEY = "type";
+	/** The key of a method list's methods. */
+	static final String METHODS_KEY = "methods";
+	/** The key of a refused example's expression. */
+	static final String EXPRESSION_KEY = "expression";
+	/** The key of a refused example's problems. */
+	static final String PROBLEMS_KEY = "problems";
+	/** The key of a problem's rule. */
+	static final String RULE_KEY = "rule";
+	/** The key of a problem's message. */
+	static final String MESSAGE_KEY = "message";
+	/** The key of a problem's replacement. */
+	static final String REPLACEMENT_KEY = "replacement";
+	/** The key of the lists' functions. */
+	static final String FUNCTIONS_KEY = "functions";
+	/** The key of the lists' methods by type. */
+	static final String TYPES_KEY = "types";
+	/** The key of the lists' refused forms. */
+	static final String REFUSED_KEY = "refused";
+	/** The key of the lists' methods that the application allows, on whatever class declares them. */
+	static final String ALLOWED_METHODS_KEY = "allowedMethods";
+
+	/**
+	 * The fields of the record that the examples are typed against, in a task: {@code bean} with these fields.
+	 */
+	private static final Map<String, GateType> EXAMPLE_FIELDS = exampleFields();
+
+	/**
+	 * The examples of refused forms, by the rule each shows, in the guide's order. Each is checked with the gate in a
+	 * task whose {@code bean} has {@link #EXAMPLE_FIELDS}, except {@link #ENUMERATION_EXAMPLE}.
+	 */
+	static final Map<String, String> EXAMPLES = Map.ofEntries(Map.entry(GateRules.DECIMAL_OPERATOR, "bean.amount > 0"),
+																Map.entry(GateRules.DECIMAL_LITERAL, "bean.total.multiply(0.1)"),
+																Map.entry(GateRules.WHOLE_DIVISION, "bean.quantity / 3"),
+																Map.entry(GateRules.NARROWING_SCALE, "bean.total.add(bean.rate)"),
+																Map.entry(GateRules.ENUM_STRING, "bean.contactType == 'Person'"));
+
+	/** The rule whose example is checked against {@code admin.Contact} in the data mode, as a task reads an enumeration as its code. */
+	static final String ENUMERATION_EXAMPLE = GateRules.ENUM_STRING;
+
+	/** The core's two examples of messages: an operator on a decimal with a decimal literal, and a comparison. */
+	static final List<String> CORE_EXAMPLES = List.of("bean.total * 0.1", "bean.amount > 0");
+
+	/** The types whose allowed methods the lists give, by the name the guide gives each. */
+	static final Map<String, GateType> RECEIVERS = receivers();
+
+	/**
+	 * Prevents instances: the guide is static.
+	 */
+	private ExpressionGuide() {
+	}
+
+	/**
+	 * Returns the guide's core, for {@value AgentToolNames#DESCRIBE_SYSTEM}: the subset in short, decimals by their
+	 * methods with two of the gate's messages, the functions, nulls, and where the full lists are.
+	 *
+	 * @param gate the gate
+	 * @param customer the customer whose metadata types the examples
+	 * @return the core, as Markdown; never {@code null}
+	 */
+	static @Nonnull String core(@Nonnull ExpressionGate gate, @Nonnull Customer customer) {
+		StringBuilder result = new StringBuilder(4096);
+		result.append("Skyve checks an expression before it runs it: an agent task's expressions, and the {el:...} ")
+				.append("parts of templates that users store (communications, report templates, export columns, tag ")
+				.append("conditions). It accepts a strict subset of EL, typed from the metadata. A refusal says where ")
+				.append("(line and column), what it found, what it expected, and how to write it instead.\n\n")
+				.append("- Literals: 'text' or \"text\", whole numbers, true, false, null. No decimal literals: write ")
+				.append("Decimal2('0.1') (or Decimal5, Decimal10).\n")
+				.append("- Names: bean (in a task, the fields the view shows, by binding: bean.contact.name; in a stored ")
+				.append("template, the record), a task's inputs and variables, an enumeration's constants as ")
+				.append("Type.constant, and Decimal2.ZERO and the like. In stored templates user and stash are untyped: ")
+				.append("compare them with null, test them with empty, or join them as text.\n")
+				.append("- Access: a.b, a['b'], and list[0] with a whole number.\n")
+				.append("- Operators: + - * / div % mod, == != < > <= >= (eq ne lt gt le ge), && || ! (and or not), ")
+				.append("empty, ? :, += to join text, and parentheses, each only on the types it gives the right answer ")
+				.append("for.\n")
+				.append("- Refused: ; = ->, set, list and map literals, class names, static members other than the ")
+				.append("Decimal ones, methods off the list for their type (other than those the application allows), ")
+				.append("and ${ or #{ inside an expression.\n\n")
+				.append("Decimals (decimal2, decimal5, decimal10) stay Skyve decimals, and EL's operators give wrong ")
+				.append("answers on them, so every operator with a decimal side is refused, comparisons included. Use ")
+				.append("their methods, as Java does: a.add(b), subtract, multiply, divide, negate, abs, min, max; ")
+				.append("a.greaterThan(0), lessThan, greaterThanOrEqual, lessThanOrEqual; a.compareTo(b) == 0 for ")
+				.append("equality. The receiver decides the result's type and scale, rounding half up, and an argument ")
+				.append("with more places than its receiver is refused: narrow it first with newDecimal2FromDecimal(rate). ")
+				.append("Make a whole number a decimal with newDecimal2(quantity). / and div of two whole numbers are ")
+				.append("refused: newDecimal2(quantity).divide(newDecimal2(3)); mod of whole numbers is exact. Whole ")
+				.append("numbers wrap silently past 9223372036854775807.\n");
+		List<Map<String, Object>> examples = new ArrayList<>(CORE_EXAMPLES.size());
+		for (String example : CORE_EXAMPLES) {
+			refused(gate, example, taskContext(customer)).ifPresent(examples::add);
+		}
+		if (! examples.isEmpty()) {
+			result.append("For example, with bean.total and bean.amount decimal2:\n");
+			appendRefused(result, examples);
+		}
+		result.append("\nFunctions: ").append(String.join(", ", sortedFunctions(gate))).append(".\n\n")
+				.append("Nulls: a method on a null value gives null, and a condition reads null as false, but a null ")
+				.append("argument throws, so guard it: empty bean.tax ? bean.amount : bean.amount.add(bean.tax). sum, ")
+				.append("min and max of an empty list give null.\n\n")
+				.append("The full lists, each function's signatures, the methods allowed on each type and the refused ")
+				.append("forms with their replacements, are the resource ").append(URI).append(", and ")
+				.append(AgentToolNames.DESCRIBE_SYSTEM).append(" with ").append(AgentToolNames.EXPRESSION_LISTS_KEY)
+				.append(": true.\n");
+		return result.toString();
+	}
+
+	/**
+	 * Returns the guide's full lists, for {@value AgentToolNames#DESCRIBE_SYSTEM} with
+	 * {@value AgentToolNames#EXPRESSION_LISTS_KEY}: the functions with their signatures, the methods allowed on each
+	 * type, the methods the application allows, and the refused forms with the gate's messages and replacements.
+	 *
+	 * @param gate the gate
+	 * @param customer the customer whose metadata types the examples
+	 * @return a new map of {@value #FUNCTIONS_KEY}, {@value #TYPES_KEY}, {@value #ALLOWED_METHODS_KEY} and
+	 * 			{@value #REFUSED_KEY}; never {@code null}
+	 */
+	static @Nonnull Map<String, Object> lists(@Nonnull ExpressionGate gate, @Nonnull Customer customer) {
+		List<Map<String, Object>> functions = new ArrayList<>();
+		for (String name : sortedFunctions(gate)) {
+			Map<String, Object> function = new LinkedHashMap<>(4);
+			function.put(NAME_KEY, name);
+			function.put(SIGNATURES_KEY, signatures(name));
+			functions.add(function);
+		}
+		GateContext context = taskContext(customer);
+		List<Map<String, Object>> types = new ArrayList<>(RECEIVERS.size());
+		for (Map.Entry<String, GateType> receiver : RECEIVERS.entrySet()) {
+			Map<String, Object> type = new LinkedHashMap<>(4);
+			type.put(TYPE_KEY, receiver.getKey());
+			type.put(METHODS_KEY, gate.members(receiver.getValue(), context));
+			types.add(type);
+		}
+		Map<String, Object> result = new LinkedHashMap<>(8);
+		result.put(FUNCTIONS_KEY, functions);
+		result.put(TYPES_KEY, types);
+		result.put(ALLOWED_METHODS_KEY, List.copyOf(AllowedMethods.allowedMethodNames()));
+		result.put(REFUSED_KEY, refusedExamples(gate, customer));
+		return result;
+	}
+
+	/**
+	 * Returns the guide as the resource {@value #URI} gives it: the core, then the full lists.
+	 *
+	 * @param gate the gate
+	 * @param customer the customer whose metadata types the examples
+	 * @return the guide, as Markdown; never {@code null}
+	 */
+	public static @Nonnull String resource(@Nonnull ExpressionGate gate, @Nonnull Customer customer) {
+		StringBuilder result = new StringBuilder(8192);
+		result.append("# ").append(TITLE).append("\n\n").append(core(gate, customer));
+		Map<String, Object> lists = lists(gate, customer);
+		result.append("\n## Functions\n\n");
+		for (Map<String, Object> function : list(lists, FUNCTIONS_KEY)) {
+			for (Object signature : (List<?>) function.get(SIGNATURES_KEY)) {
+				result.append("- ").append(signature).append('\n');
+			}
+		}
+		result.append("\n## Methods by type\n\nThe methods allowed on a value of each type; any other is refused.\n\n");
+		for (Map<String, Object> type : list(lists, TYPES_KEY)) {
+			result.append("- ").append(type.get(TYPE_KEY)).append(": ")
+					.append(String.join(", ", strings((List<?>) type.get(METHODS_KEY)))).append('\n');
+		}
+		List<String> allowed = strings((List<?>) lists.get(ALLOWED_METHODS_KEY));
+		result.append("\n## Methods the application allows\n\nThe application allows these methods too, on the classes ")
+				.append("that declare them: ")
+				.append(allowed.isEmpty() ? "none" : String.join(", ", allowed)).append(".\n");
+		result.append("\n## Refused forms\n\nEach example is typed with bean.total and bean.amount decimal2, bean.rate ")
+				.append("decimal5, bean.quantity integer, bean.name text and bean.dueDate date; the enumeration example ")
+				.append("with bean an admin.Contact, whose contactType's constants are person and organisation.\n\n");
+		appendRefused(result, list(lists, REFUSED_KEY));
+		return result.toString();
+	}
+
+	/**
+	 * Returns the refused examples, checked with the gate, in the order of {@link #EXAMPLES}' rules sorted by name.
+	 *
+	 * @param gate the gate
+	 * @param customer the customer
+	 * @return the examples the gate refuses, each with its problems; never {@code null}
+	 */
+	private static @Nonnull List<Map<String, Object>> refusedExamples(@Nonnull ExpressionGate gate, @Nonnull Customer customer) {
+		List<Map<String, Object>> result = new ArrayList<>(EXAMPLES.size());
+		for (String rule : new TreeSet<>(EXAMPLES.keySet())) {
+			GateContext context = ENUMERATION_EXAMPLE.equals(rule) ? contactContext(customer) : taskContext(customer);
+			refused(gate, EXAMPLES.get(rule), context).ifPresent(result::add);
+		}
+		return result;
+	}
+
+	/**
+	 * Checks an example with the gate.
+	 *
+	 * @param gate the gate
+	 * @param expression the example
+	 * @param context the context to check it in
+	 * @return the example with its problems, or empty if the gate accepts it
+	 */
+	private static @Nonnull Optional<Map<String, Object>> refused(@Nonnull ExpressionGate gate, @Nonnull String expression, @Nonnull GateContext context) {
+		GateResult result = gate.check(expression, context);
+		if (result.accepted()) {
+			return Optional.empty();
+		}
+		List<Map<String, Object>> problems = new ArrayList<>(result.problems().size());
+		for (GateProblem problem : result.problems()) {
+			Map<String, Object> each = new LinkedHashMap<>(4);
+			each.put(RULE_KEY, problem.rule());
+			each.put(MESSAGE_KEY, problem.message());
+			String replacement = problem.replacement();
+			if (replacement != null) {
+				each.put(REPLACEMENT_KEY, replacement);
+			}
+			problems.add(each);
+		}
+		Map<String, Object> refused = new LinkedHashMap<>(4);
+		refused.put(EXPRESSION_KEY, expression);
+		refused.put(PROBLEMS_KEY, problems);
+		return Optional.of(refused);
+	}
+
+	/**
+	 * Appends refused examples as a list: each expression, then each of its problems' messages, with the replacement of
+	 * the problem's span when there is one.
+	 *
+	 * @param result the text to append to
+	 * @param examples the refused examples
+	 */
+	private static void appendRefused(@Nonnull StringBuilder result, @Nonnull List<Map<String, Object>> examples) {
+		for (Map<String, Object> example : examples) {
+			result.append("- ").append(example.get(EXPRESSION_KEY)).append('\n');
+			for (Map<String, Object> problem : list(example, PROBLEMS_KEY)) {
+				result.append("  - ").append(problem.get(RULE_KEY)).append(": ").append(problem.get(MESSAGE_KEY));
+				Object replacement = problem.get(REPLACEMENT_KEY);
+				if (replacement != null) {
+					result.append(" (replace with ").append(replacement).append(')');
+				}
+				result.append('\n');
+			}
+		}
+	}
+
+	/**
+	 * Returns the functions the gate allows, sorted.
+	 *
+	 * @param gate the gate
+	 * @return the names; never {@code null}
+	 */
+	private static @Nonnull List<String> sortedFunctions(@Nonnull ExpressionGate gate) {
+		return List.copyOf(new TreeSet<>(gate.functions()));
+	}
+
+	/**
+	 * Returns a function's signatures, from the public static methods of {@link ELFunctions} of its name, as
+	 * {@code name(Type, Type) -> Type}, sorted.
+	 *
+	 * @param name the function
+	 * @return the signatures; never empty
+	 * @throws IllegalStateException if {@link ELFunctions} has no public static method of the name, as the gate allows
+	 * 			only functions registered from it
+	 */
+	static @Nonnull List<String> signatures(@Nonnull String name) {
+		Set<String> result = new TreeSet<>();
+		for (Method method : ELFunctions.class.getMethods()) {
+			if (method.getName().equals(name) && Modifier.isStatic(method.getModifiers())) {
+				StringBuilder signature = new StringBuilder(64).append(name).append('(');
+				Class<?>[] parameters = method.getParameterTypes();
+				for (int i = 0; i < parameters.length; i++) {
+					if (i > 0) {
+						signature.append(", ");
+					}
+					signature.append(parameters[i].getSimpleName());
+				}
+				signature.append(") -> ").append(method.getReturnType().getSimpleName());
+				result.add(signature.toString());
+			}
+		}
+		if (result.isEmpty()) {
+			throw new IllegalStateException("The expression gate allows the function " + name + ", which ELFunctions does not define");
+		}
+		return List.copyOf(result);
+	}
+
+	/**
+	 * Returns the context the examples are checked in: a task whose {@code bean} has {@link #EXAMPLE_FIELDS}.
+	 *
+	 * @param customer the customer
+	 * @return the context; never {@code null}
+	 */
+	private static @Nonnull GateContext taskContext(@Nonnull Customer customer) {
+		return GateContext.task(customer, Map.of(BEAN, new GateType.Fields(EXAMPLE_FIELDS, null, false)), null);
+	}
+
+	/**
+	 * Returns the context of the enumeration example: the data mode with {@code bean} an {@code admin.Contact}.
+	 *
+	 * @param customer the customer
+	 * @return the context; never {@code null}
+	 */
+	private static @Nonnull GateContext contactContext(@Nonnull Customer customer) {
+		Document contact = customer.getModule(AppConstants.ADMIN_MODULE_NAME).getDocument(customer, AppConstants.CONTACT_DOCUMENT_NAME);
+		return GateContext.data(customer, contact, null);
+	}
+
+	/** The name of the record in an expression. */
+	private static final String BEAN = "bean";
+
+	/**
+	 * Builds {@link #EXAMPLE_FIELDS}.
+	 *
+	 * @return the fields, in order
+	 */
+	private static @Nonnull Map<String, GateType> exampleFields() {
+		Map<String, GateType> result = new LinkedHashMap<>(8);
+		result.put("total", new GateType.Value(AttributeType.decimal2, null));
+		result.put("amount", new GateType.Value(AttributeType.decimal2, null));
+		result.put("rate", new GateType.Value(AttributeType.decimal5, null));
+		result.put("quantity", new GateType.Value(AttributeType.integer, null));
+		result.put("name", new GateType.Value(AttributeType.text, null));
+		result.put("dueDate", new GateType.Value(AttributeType.date, null));
+		return result;
+	}
+
+	/**
+	 * Builds {@link #RECEIVERS}.
+	 *
+	 * @return the types, in the guide's order
+	 */
+	private static @Nonnull Map<String, GateType> receivers() {
+		Map<String, GateType> result = new LinkedHashMap<>(16);
+		result.put("text", GateType.STRING);
+		for (AttributeType type : Arrays.asList(AttributeType.decimal2,
+												AttributeType.decimal5,
+												AttributeType.decimal10,
+												AttributeType.date,
+												AttributeType.time,
+												AttributeType.dateTime,
+												AttributeType.timestamp,
+												AttributeType.geometry)) {
+			result.put(type.name(), new GateType.Value(type, null));
+		}
+		for (Class<?> type : Arrays.asList(LocalDate.class, LocalDateTime.class, LocalTime.class)) {
+			result.put(type.getSimpleName(), GateType.of(type));
+		}
+		return result;
+	}
+
+	/**
+	 * Returns a list of maps from a map.
+	 *
+	 * @param map the map
+	 * @param key the list's key
+	 * @return the list
+	 */
+	@SuppressWarnings("unchecked")
+	private static @Nonnull List<Map<String, Object>> list(@Nonnull Map<String, Object> map, @Nonnull String key) {
+		return (List<Map<String, Object>>) map.get(key);
+	}
+
+	/**
+	 * Returns the strings of a list.
+	 *
+	 * @param list the list
+	 * @return the strings, sorted as given
+	 */
+	private static @Nonnull List<String> strings(@Nonnull List<?> list) {
+		List<String> result = new ArrayList<>(list.size());
+		for (Object each : list) {
+			result.add(String.valueOf(each));
+		}
+		result.sort(Comparator.naturalOrder());
+		return result;
+	}
+}

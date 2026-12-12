@@ -1,0 +1,240 @@
+package org.skyve.impl.web.service.agent;
+
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.skyve.impl.web.service.agent.AgentFixtures.BASIC_USER;
+import static org.skyve.impl.web.service.agent.AgentFixtures.call;
+import static org.skyve.impl.web.service.agent.AgentFixtures.commit;
+import static org.skyve.impl.web.service.agent.AgentFixtures.list;
+import static org.skyve.impl.web.service.agent.AgentFixtures.principal;
+import static org.skyve.impl.web.service.agent.AgentFixtures.result;
+import static org.skyve.impl.web.service.agent.AgentFixtures.user;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.TreeSet;
+
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.skyve.CORE;
+import org.skyve.agent.AgentAnswer;
+import org.skyve.agent.AgentPrincipal;
+import org.skyve.agent.AgentTool;
+import org.skyve.impl.bind.gate.ExpressionGate;
+import org.skyve.impl.bind.gate.GateContext;
+import org.skyve.impl.bind.gate.GateProblem;
+import org.skyve.impl.bind.gate.GateResult;
+import org.skyve.impl.bind.gate.GateRules;
+import org.skyve.impl.bind.gate.GateType;
+import org.skyve.metadata.controller.AllowedMethods;
+import org.skyve.metadata.customer.Customer;
+
+import util.AbstractH2TestTruncate;
+
+/**
+ * Tests the expression guide ({@link ExpressionGuide}): its core in {@value AgentToolNames#DESCRIBE_SYSTEM}'s answer,
+ * its full lists behind {@value AgentToolNames#EXPRESSION_LISTS_KEY}, its resource text, and that what the guide lists
+ * is what the gate it is given says, using a fake gate whose answers the test knows, as no test can tell generated
+ * lists from copied ones with the seam's gate, which lists nothing.
+ */
+@SuppressWarnings({"java:S5960", "static-method"}) // assertions are test-only; tests are instance methods
+class ExpressionGuideH2Test extends AbstractH2TestTruncate {
+	/** The method a test application allows, which the lists must name. */
+	private static final String ALLOWED = "expressionGuideReading";
+	/** The replacement the fake gate gives, except for the examples it gives none for. */
+	private static final String REPLACEMENT = "the replacement";
+
+	/**
+	 * A class with a method that reads, for {@link AllowedMethods}.
+	 */
+	public static final class Reading {
+		/**
+		 * Reads nothing.
+		 *
+		 * @return nothing
+		 */
+		@SuppressWarnings("java:S3400") // a method to allow, not a constant
+		public String expressionGuideReading() {
+			return "";
+		}
+	}
+
+	/**
+	 * A gate that refuses the texts it is given with a rule each, accepts any other, lists two functions, and gives
+	 * each type's methods as the type's text, so that a test can tell what the guide asked for.
+	 */
+	private static final class FakeGate implements ExpressionGate {
+		/** The texts refused, with their rules. */
+		private final Map<String, String> refused;
+		/** The contexts the texts were checked in, by text. */
+		final Map<String, GateContext> contexts = new HashMap<>();
+
+		FakeGate(Map<String, String> refused) {
+			this.refused = refused;
+		}
+
+		@Override
+		public GateResult check(String text, GateContext context) {
+			contexts.put(text, context);
+			String rule = refused.get(text);
+			if (rule == null) {
+				return GateResult.accept(GateType.UNTYPED);
+			}
+			String replacement = GateRules.ENUM_STRING.equals(rule) ? null : REPLACEMENT;
+			return GateResult.refuse(List.of(new GateProblem(0, text.length(), 1, 1, rule, text, "something else", replacement, "Refused " + text)));
+		}
+
+		@Override
+		public List<String> members(GateType receiver, GateContext context) {
+			return List.of(String.valueOf(receiver) + "()");
+		}
+
+		@Override
+		public Set<String> functions() {
+			return Set.of("newDecimal5", "newDecimal2");
+		}
+	}
+
+	@BeforeAll
+	static void allow() {
+		AllowedMethods.allow(Reading.class, ALLOWED);
+	}
+
+	@Test
+	void everyRuleThatGivesAWrongAnswerHasAnExample() {
+		assertEquals(new TreeSet<>(GateRules.WRONG_ANSWER), new TreeSet<>(ExpressionGuide.EXAMPLES.keySet()));
+	}
+
+	@Test
+	void theCoreShowsTheGatesMessagesAndFunctions() {
+		Customer customer = CORE.getCustomer();
+		Map<String, String> refused = new HashMap<>();
+		for (String example : ExpressionGuide.CORE_EXAMPLES) {
+			refused.put(example, GateRules.DECIMAL_OPERATOR);
+		}
+
+		String core = ExpressionGuide.core(new FakeGate(refused), customer);
+		String accepted = ExpressionGuide.core(new FakeGate(Map.of()), customer);
+
+		assertAll(() -> assertTrue(core.contains("For example"), core),
+					() -> assertTrue(core.contains("- bean.total * 0.1\n  - decimalOperator: Refused bean.total * 0.1 (replace with the replacement)"), core),
+					() -> assertTrue(core.contains("Functions: newDecimal2, newDecimal5."), core),
+					() -> assertTrue(core.contains(ExpressionGuide.URI), core),
+					() -> assertTrue(core.contains(AgentToolNames.EXPRESSION_LISTS_KEY + ": true"), core),
+					() -> assertFalse(accepted.contains("For example"), "an example the gate accepts is never shown as refused"));
+	}
+
+	@Test
+	void theListsAreWhatTheGateSays() {
+		Customer customer = CORE.getCustomer();
+		Map<String, String> refused = new HashMap<>();
+		for (Map.Entry<String, String> example : ExpressionGuide.EXAMPLES.entrySet()) {
+			refused.put(example.getValue(), example.getKey());
+		}
+		FakeGate gate = new FakeGate(refused);
+
+		Map<String, Object> lists = ExpressionGuide.lists(gate, customer);
+
+		List<Map<String, Object>> functions = list(lists, ExpressionGuide.FUNCTIONS_KEY);
+		List<Map<String, Object>> types = list(lists, ExpressionGuide.TYPES_KEY);
+		List<Map<String, Object>> examples = list(lists, ExpressionGuide.REFUSED_KEY);
+		List<String> typeNames = new ArrayList<>();
+		List<Object> methods = new ArrayList<>();
+		List<Object> expected = new ArrayList<>();
+		for (Map<String, Object> type : types) {
+			String name = (String) type.get(ExpressionGuide.TYPE_KEY);
+			typeNames.add(name);
+			methods.add(type.get(ExpressionGuide.METHODS_KEY));
+			expected.add(gate.members(ExpressionGuide.RECEIVERS.get(name), GateContext.task(customer, Map.of(), null)));
+		}
+		List<String> rules = new ArrayList<>();
+		for (Map<String, Object> example : examples) {
+			rules.add((String) list(example, ExpressionGuide.PROBLEMS_KEY).get(0).get(ExpressionGuide.RULE_KEY));
+		}
+		Map<String, Object> enumeration = list(examples.get(rules.indexOf(GateRules.ENUM_STRING)), ExpressionGuide.PROBLEMS_KEY).get(0);
+		Map<String, Object> decimal = list(examples.get(rules.indexOf(GateRules.DECIMAL_LITERAL)), ExpressionGuide.PROBLEMS_KEY).get(0);
+		GateContext enumerationContext = gate.contexts.get(ExpressionGuide.EXAMPLES.get(ExpressionGuide.ENUMERATION_EXAMPLE));
+		AgentTool describeSystem = AgentTools.tool(AgentToolNames.DESCRIBE_SYSTEM);
+		assertNotNull(describeSystem);
+		Map<?, ?> schema = (Map<?, ?>) ((Map<?, ?>) describeSystem.outputSchema().get("properties")).get(AgentToolNames.EXPRESSION_LISTS_KEY);
+
+		assertAll(() -> assertEquals(List.of("newDecimal2", "newDecimal5"), functions.stream().map(f -> f.get(ExpressionGuide.NAME_KEY)).toList()),
+					() -> assertEquals(List.of("newDecimal2(double) -> Decimal2"), functions.get(0).get(ExpressionGuide.SIGNATURES_KEY)),
+					() -> assertEquals(new ArrayList<>(ExpressionGuide.RECEIVERS.keySet()), typeNames),
+					() -> assertEquals(expected, methods, "each type's methods are the gate's"),
+					() -> assertEquals(new ArrayList<>(new TreeSet<>(ExpressionGuide.EXAMPLES.keySet())), rules, "every example is checked, sorted by rule"),
+					() -> assertTrue(((List<?>) lists.get(ExpressionGuide.ALLOWED_METHODS_KEY)).contains(ALLOWED), "the methods the application allows"),
+					() -> assertEquals(REPLACEMENT, decimal.get(ExpressionGuide.REPLACEMENT_KEY)),
+					() -> assertFalse(enumeration.containsKey(ExpressionGuide.REPLACEMENT_KEY), "no replacement, no key"),
+					() -> assertEquals(GateContext.Mode.DATA, enumerationContext.mode(), "an enumeration is typed in the data mode"),
+					() -> assertEquals("Contact", enumerationContext.document().getName()),
+					() -> assertEquals(GateContext.Mode.TASK, gate.contexts.get(ExpressionGuide.EXAMPLES.get(GateRules.DECIMAL_LITERAL)).mode()));
+		AgentSchemas.assertValid(lists, schema, AgentToolNames.EXPRESSION_LISTS_KEY);
+	}
+
+	@Test
+	void anExampleTheGateAcceptsIsLeftOut() {
+		Map<String, Object> lists = ExpressionGuide.lists(new FakeGate(Map.of()), CORE.getCustomer());
+
+		assertEquals(List.of(), lists.get(ExpressionGuide.REFUSED_KEY));
+	}
+
+	@Test
+	void theResourceHasTheCoreAndTheLists() {
+		Map<String, String> refused = new HashMap<>();
+		refused.put(ExpressionGuide.EXAMPLES.get(GateRules.DECIMAL_LITERAL), GateRules.DECIMAL_LITERAL);
+		refused.put(ExpressionGuide.EXAMPLES.get(GateRules.ENUM_STRING), GateRules.ENUM_STRING);
+
+		String resource = ExpressionGuide.resource(new FakeGate(refused), CORE.getCustomer());
+
+		assertAll(() -> assertTrue(resource.startsWith("# " + ExpressionGuide.TITLE + "\n\nSkyve checks an expression"), resource),
+					() -> assertTrue(resource.contains("## Functions\n\n- newDecimal2(double) -> Decimal2\n"), resource),
+					() -> assertTrue(resource.contains("## Methods by type"), resource),
+					() -> assertTrue(resource.contains("- text: " + GateType.STRING + "()\n"), resource),
+					() -> assertTrue(resource.contains("## Methods the application allows"), resource),
+					() -> assertTrue(resource.contains(ALLOWED), resource),
+					() -> assertTrue(resource.contains("## Refused forms"), resource),
+					() -> assertTrue(resource.contains("  - decimalLiteral: Refused bean.total.multiply(0.1) (replace with the replacement)\n"), resource),
+					() -> assertTrue(resource.contains("  - enumString: Refused bean.contactType == 'Person'\n"), resource));
+	}
+
+	@Test
+	void aFunctionELFunctionsDoesNotDefineFailsLoudly() {
+		assertAll(() -> assertThrows(IllegalStateException.class, () -> ExpressionGuide.signatures("noSuchFunction")),
+					() -> assertThrows(IllegalStateException.class, () -> ExpressionGuide.signatures("hashCode"), "an instance method is not a function"));
+	}
+
+	@Test
+	void aSignatureListsEveryParameter() {
+		assertEquals(List.of("newTimeOnlyFromComponents(int, int, int) -> TimeOnly"), ExpressionGuide.signatures("newTimeOnlyFromComponents"));
+	}
+
+	@Test
+	void describeSystemAnswersTheCoreAndTheListsOnlyWhenAsked() {
+		AgentPrincipal basic = principal(commit(user("basicUser", BASIC_USER)));
+		ExpressionGate gate = ExpressionGate.get();
+		Customer customer = CORE.getCustomer();
+
+		Map<String, Object> plain = result(basic, AgentToolNames.DESCRIBE_SYSTEM, Map.of());
+		Map<String, Object> no = result(basic, AgentToolNames.DESCRIBE_SYSTEM, Map.of(AgentToolNames.EXPRESSION_LISTS_KEY, Boolean.FALSE));
+		Map<String, Object> yes = result(basic, AgentToolNames.DESCRIBE_SYSTEM, Map.of(AgentToolNames.EXPRESSION_LISTS_KEY, Boolean.TRUE));
+		AgentAnswer bad = call(basic, AgentToolNames.DESCRIBE_SYSTEM, Map.of(AgentToolNames.EXPRESSION_LISTS_KEY, "yes"));
+
+		assertAll(() -> assertEquals(ExpressionGuide.core(gate, customer), plain.get(AgentToolNames.EXPRESSIONS_KEY)),
+					() -> assertNull(plain.get(AgentToolNames.EXPRESSION_LISTS_KEY)),
+					() -> assertNull(no.get(AgentToolNames.EXPRESSION_LISTS_KEY)),
+					() -> assertEquals(ExpressionGuide.lists(gate, customer), yes.get(AgentToolNames.EXPRESSION_LISTS_KEY)),
+					() -> assertEquals(AgentRefusal.BAD_REQUEST, bad.code()),
+					() -> assertTrue(String.valueOf(bad.message()).contains(AgentToolNames.EXPRESSION_LISTS_KEY), bad.message()),
+					() -> assertTrue(Objects.requireNonNull(AgentTools.tool(AgentToolNames.DESCRIBE_SYSTEM)).description().contains(AgentToolNames.EXPRESSION_LISTS_KEY)));
+	}
+}
