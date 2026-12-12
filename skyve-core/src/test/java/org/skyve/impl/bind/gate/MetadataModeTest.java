@@ -7,13 +7,15 @@ import static org.skyve.impl.bind.gate.Typing.problems;
 import static org.skyve.impl.bind.gate.Typing.refused;
 
 import java.util.Set;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.skyve.metadata.model.Attribute.AttributeType;
 
 /**
- * The metadata mode (E2, seam rule 2): only the wrong-answer rules ({@link GateRules#WRONG_ANSWER}) are reported, as
- * warnings; typing goes on with the type EL gives; anything full EL allows but the gate's lists do not types as
+ * The metadata mode (E2, seam rule 2): only the wrong-answer rules ({@link GateRules#WRONG_ANSWER}) and the
+ * always-fails rule ({@link GateRules#ALWAYS_FAILS}) are reported, as warnings; typing goes on with the type EL gives; anything full EL allows but the gate's lists do not types as
  * unknown, never a false warning.
  */
 class MetadataModeTest {
@@ -29,6 +31,26 @@ class MetadataModeTest {
 								GateRules.NARROWING_SCALE, GateRules.LOSSY_ARGUMENT));
 	}
 
+	/**
+	 * The always-fails rule, a {@code Decimal} constructor beside a function, warns too, whatever the constructor's
+	 * argument (decision D35); a constructor with no function beside it runs, and is not reported.
+	 */
+	@Test
+	void alwaysFails() {
+		assertAll(() -> assertEquals(Set.of(GateRules.CONSTRUCTOR_WITH_FUNCTION), GateRules.ALWAYS_FAILS),
+					() -> assertEquals(GateRules.METADATA_WARNINGS,
+										Stream.concat(GateRules.WRONG_ANSWER.stream(), GateRules.ALWAYS_FAILS.stream()).collect(Collectors.toSet())),
+					refused("Decimal2('1').add(newDecimal2(1))", metadata, GateRules.CONSTRUCTOR_WITH_FUNCTION,
+							"At line 1, column 1: `Decimal2(...)` throws when it runs in an expression that also calls a function, as EL looks it up among the functions. Write `newDecimal2FromString('1').add(newDecimal2(1))`."),
+					refused("Decimal2(bean.name).add(newDecimal2(1))", metadata, GateRules.CONSTRUCTOR_WITH_FUNCTION,
+							"At line 1, column 1: `Decimal2(...)` throws when it runs in an expression that also calls a function, as EL looks it up among the functions. Write `newDecimal2FromString(bean.name).add(newDecimal2(1))`."),
+					refused("size(bean.lines) > 0 ? Decimal2(1) : null", metadata, GateRules.CONSTRUCTOR_WITH_FUNCTION,
+							"At line 1, column 24: `Decimal2(...)` throws when it runs in an expression that also calls a function, as EL looks it up among the functions. Write `size(bean.lines) > 0 ? newDecimal2FromString('1') : null`."),
+					refused("Decimal2('0.125').add(newDecimal2(1))", metadata, GateRules.CONSTRUCTOR_WITH_FUNCTION,
+							"At line 1, column 1: `Decimal2(...)` throws when it runs in an expression that also calls a function, as EL looks it up among the functions. Write `newDecimal5FromString('0.125').add(newDecimal2(1))`."),
+					accepted("Decimal2('1').add(Decimal2(bean.name))", metadata, GateFixture.value(AttributeType.decimal2)));
+	}
+
 	/** Each wrong-answer rule warns, with the fix and the type EL gives. */
 	@Test
 	void warnings() {
@@ -42,10 +64,10 @@ class MetadataModeTest {
 							"At line 1, column 16: 'Open' is no constant of enumeration Status, and EL compares an enumeration with its constants' names; did you mean `open`? Write `bean.status == 'open'`."),
 					refused("bean.amount.add(bean.rate)", metadata, GateRules.NARROWING_SCALE,
 							"At line 1, column 22: `add` on a decimal2 rounds its decimal5 argument to 2 places silently: narrow it explicitly. Write `bean.amount.add(newDecimal2FromDecimal(bean.rate))`."),
-					refused("bean.name.substring(bean.total)", metadata, GateRules.LOSSY_ARGUMENT,
-							"At line 1, column 26: `substring` takes an int, and EL wraps a whole number beyond its range silently: pass a whole number literal within its range or an `integer` attribute."),
-					refused("bean.lines[bean.total]", metadata, GateRules.LOSSY_ARGUMENT,
-							"At line 1, column 17: an index is an int, and EL wraps a whole number beyond its range silently: pass a whole number literal within its range or an `integer` attribute."),
+					refused("bean.name.substring(2147483648)", metadata, GateRules.LOSSY_ARGUMENT,
+							"At line 1, column 21: `substring` takes an int, and EL wraps a literal beyond its range silently: write one within it."),
+					refused("bean.lines[-2147483649]", metadata, GateRules.LOSSY_ARGUMENT,
+							"At line 1, column 12: an index is an int, and EL wraps a literal beyond its range silently: write one within it."),
 					refused("bean.whole(bean.amount)", metadata, GateRules.LOSSY_ARGUMENT,
 							"At line 1, column 17: `whole` takes whole number, not decimal2: EL would convert the decimal through a binary double or by dropping its places."),
 					problems("0.1 + 0.2", metadata,

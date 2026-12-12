@@ -61,8 +61,8 @@ public final class MethodAllowList {
 		/** A whole number, as a {@code long}. */
 		WHOLE,
 		/**
-		 * A whole number as an {@code int}, which EL wraps a {@code long} beyond its range into: a whole literal within
-		 * it, or an {@code integer} attribute.
+		 * A whole number as an {@code int}, which EL wraps a {@code long} beyond its range into: a whole literal must be
+		 * within it, and the evaluator refuses any other value beyond it when it runs (decision D34).
 		 */
 		INT,
 		/**

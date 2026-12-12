@@ -65,8 +65,8 @@ import jakarta.annotation.Nullable;
  * <p>Bindings are typed by their Skyve attribute type, through the document an attribute's document declares (never a
  * subtype, never Java generics). In {@link GateContext.Mode#TASK} values are read as a task reads them (seam rule 4).
  * After a refusal with a fix, typing goes on with the type of the fix, so that the whole corrected expression is
- * checked too; in {@link GateContext.Mode#METADATA} it goes on with the type EL gives, and only the wrong-answer rules
- * ({@link GateRules#WRONG_ANSWER}) are reported, so that full EL is never warned about wrongly (except in a
+ * checked too; in {@link GateContext.Mode#METADATA} it goes on with the type EL gives, and only the rules of
+ * {@link GateRules#METADATA_WARNINGS} are reported, so that full EL is never warned about wrongly (except in a
  * {@code count} condition, which runs through the gate: see {@link GateRules#WRONG_ANSWER}).
  *
  * <p>Threading: thread-safe; each check uses its own instance.
@@ -144,8 +144,11 @@ public final class ExpressionTyper {
 	private static final String WRITE = " Write `";
 	/** The most places a decimal keeps: {@code Decimal10}'s. */
 	private static final int MAX_SCALE = 10;
-	/** What an {@code int} takes without wrapping, ending a lossy argument's message. */
-	static final String INT_VALUES = " pass a whole number literal within its range or an `integer` attribute";
+	/**
+	 * Ends the message for a whole literal beyond an {@code int}, a {@code short} or a {@code byte}: any other whole
+	 * number is accepted, as the evaluator refuses one beyond the range when it runs (decision D34).
+	 */
+	static final String INT_VALUES = " write one within it";
 	private static final String GUARD = " guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`";
 	/**
 	 * Ends a decimal operator's message whose fix is a method: the method fails loudly for a null value, where EL's
@@ -213,6 +216,11 @@ public final class ExpressionTyper {
 	private boolean fixTypes;
 	/** {@code true} once a function other than a {@code Decimal} constructor is called. */
 	private boolean functionCalled;
+	/**
+	 * {@code true} for the metadata mode's second pass when the first found a function call, so that each
+	 * {@code Decimal} constructor, which then throws, is written as its fix in the whole corrected expression.
+	 */
+	private boolean fixConstructors;
 	/** The refusal of each {@code Decimal} constructor, reported when the expression also calls a function. */
 	private final List<Pending> constructors = new ArrayList<>();
 
@@ -401,6 +409,7 @@ public final class ExpressionTyper {
 		if (fixPass) {
 			ExpressionTyper fixer = new ExpressionTyper(text, context, nested);
 			fixer.fixTypes = true;
+			fixer.fixConstructors = functionCalled;
 			fixer.run(root);
 			passWhole = fixer.fixedWhole;
 		}
@@ -1031,9 +1040,9 @@ public final class ExpressionTyper {
 			refuse(index, offset, GateRules.INDEX_TYPE, "an index of " + GateTypes.describe(atType), "a whole number",
 					"an index must be a whole number", null, false, GateType.UNKNOWN, GateType.UNKNOWN, fix);
 		}
-		else if ((atKind == Kind.WHOLE) && (! GateTypes.wholeFits(Integer.class, position, atType))) {
+		else if ((atKind == Kind.WHOLE) && (! GateTypes.wholeFits(Integer.class, position))) {
 			lossy(position, GateTypes.describe(atType), "a whole number within an int",
-					"an index is an int, and EL wraps a whole number beyond its range silently:" + INT_VALUES);
+					"an index is an int, and EL wraps a literal beyond its range silently:" + INT_VALUES);
 		}
 		GateType type = list.type();
 		Kind kind = GateTypes.kind(type);
@@ -1248,8 +1257,8 @@ public final class ExpressionTyper {
 			return lossy(node, A_DECIMAL + GateTypes.decimalScale(type), expected,
 							"`" + name + "` takes a whole number, and EL drops a decimal's places silently");
 		}
-		if ((parameter == Parameter.INT) && (kind == Kind.WHOLE) && (! GateTypes.wholeFits(Integer.class, node, type))) {
-			return lossy(node, GateTypes.describe(type), expected, "`" + name + "` takes an int, and EL wraps a whole number beyond its range silently:" + INT_VALUES);
+		if ((parameter == Parameter.INT) && (kind == Kind.WHOLE) && (! GateTypes.wholeFits(Integer.class, node))) {
+			return lossy(node, GateTypes.describe(type), expected, "`" + name + "` takes an int, and EL wraps a literal beyond its range silently:" + INT_VALUES);
 		}
 		if ((kind == Kind.UNKNOWN) || ((mode == GateContext.Mode.METADATA) && (parameter != Parameter.DECIMAL))) {
 			return argument;
@@ -1436,13 +1445,47 @@ public final class ExpressionTyper {
 	 */
 	private @Nonnull Typed constructed(@Nonnull Node.FunctionCall call, int scale, @Nonnull String value, @Nonnull GateType type) {
 		String fix = decimalText(scale, value);
+		besideFunction(call, fix);
+		return new Typed(type, fix, false);
+	}
+
+	/**
+	 * Keeps a {@code Decimal} constructor's refusal for when the expression also calls a function, as it then throws
+	 * every time it runs, whatever its argument.
+	 *
+	 * @param call the constructor
+	 * @param fix its replacement, a {@code newDecimal} function, or {@code null} when there is none
+	 */
+	private void besideFunction(@Nonnull Node.FunctionCall call, @Nullable String fix) {
 		String name = call.name();
 		String what = "`" + name + "(...)` throws when it runs in an expression that also calls a function, as EL looks it up " +
 						"among the functions";
 		int start = call.start();
 		constructors.add(new Pending(start, call.end(), call.offset(), GateRules.CONSTRUCTOR_WITH_FUNCTION, "the constructor " + name,
-										NEW_DECIMAL + scale + "FromString", fix, what));
-		return new Typed(type, fix, false);
+										"a " + NEW_DECIMAL + " function", fix, what));
+	}
+
+	/**
+	 * Keeps a {@code Decimal} constructor's refusal for when the expression also calls a function, in
+	 * {@link GateContext.Mode#METADATA} only, where the constructor's other refusals are not reported: in the other modes
+	 * that refusal's fix, or its having none, already takes the constructor out. In the metadata mode's second pass,
+	 * when there is a function call, the constructor is written as its fix.
+	 *
+	 * @param call the constructor
+	 * @param fix its replacement, or {@code null} when there is none
+	 * @param fixedType the replacement's type
+	 * @param refused the constructor's other refusal
+	 * @return the type, with the text the whole corrected expression takes
+	 */
+	private @Nonnull Typed metadataBesideFunction(@Nonnull Node.FunctionCall call, @Nullable String fix, @Nonnull GateType fixedType,
+													@Nonnull Typed refused) {
+		if (mode == GateContext.Mode.METADATA) {
+			besideFunction(call, fix);
+			if (fixConstructors && (fix != null)) {
+				return new Typed(fixedType, fix, false);
+			}
+		}
+		return refused;
 	}
 
 	/**
@@ -1495,8 +1538,9 @@ public final class ExpressionTyper {
 		int count = arguments.size();
 		int offset = call.offset();
 		if (count != 1) {
-			return refuse(call, offset, GateRules.ARGUMENT_TYPE, count + " arguments", "one string literal",
-							"`" + name + "` takes one string literal, such as " + name + "('1.50')", null, false, type, type, spliced);
+			return metadataBesideFunction(call, null, type,
+											refuse(call, offset, GateRules.ARGUMENT_TYPE, count + " arguments", "one string literal",
+													"`" + name + "` takes one string literal, such as " + name + "('1.50')", null, false, type, type, spliced));
 		}
 		Node argument = arguments.get(0);
 		Typed argumentType = typed.get(0);
@@ -1505,14 +1549,16 @@ public final class ExpressionTyper {
 			String value = literal.value();
 			int literalOffset = literal.offset();
 			if (! PLAIN_DECIMAL.matcher(value).matches()) {
-				return refuse(call, literalOffset, GateRules.FUNCTION_LITERAL, "'" + value + '\'', "a decimal in plain notation",
-								"`" + name + "` needs a decimal in plain notation, such as '1.50'", null, false, type, type, spliced);
+				return metadataBesideFunction(call, null, type,
+												refuse(call, literalOffset, GateRules.FUNCTION_LITERAL, "'" + value + '\'', "a decimal in plain notation",
+														"`" + name + "` needs a decimal in plain notation, such as '1.50'", null, false, type, type, spliced));
 			}
 			BigDecimal decimal = new BigDecimal(value);
 			int places = decimal.scale();
 			if ((decimal.precision() - places > MAX_DECIMAL_DIGITS) || (places > MAX_DECIMAL_DIGITS)) {
-				return refuse(call, literalOffset, GateRules.FUNCTION_LITERAL, "'" + value + '\'', "at most " + MAX_DECIMAL_DIGITS + " digits before and after the point",
-								"`" + name + "` takes at most " + MAX_DECIMAL_DIGITS + " digits before and after the point", null, false, type, type, spliced);
+				return metadataBesideFunction(call, null, type,
+												refuse(call, literalOffset, GateRules.FUNCTION_LITERAL, "'" + value + '\'', "at most " + MAX_DECIMAL_DIGITS + " digits before and after the point",
+														"`" + name + "` takes at most " + MAX_DECIMAL_DIGITS + " digits before and after the point", null, false, type, type, spliced));
 			}
 			if (places > scale) {
 				int wider = scaleHolding(places);
@@ -1521,8 +1567,10 @@ public final class ExpressionTyper {
 				if (fix == null) {
 					what += ", and no decimal keeps " + places;
 				}
-				return refuse(call, offset, GateRules.LITERAL_SCALE, "'" + value + "' with " + places + PLACES, "at most " + scale + PLACES,
-								what, fix, false, decimalType(wider), type, spliced);
+				GateType widerType = decimalType(wider);
+				return metadataBesideFunction(call, fix, widerType,
+												refuse(call, offset, GateRules.LITERAL_SCALE, "'" + value + "' with " + places + PLACES, "at most " + scale + PLACES,
+														what, fix, false, widerType, type, spliced));
 			}
 			return constructed(call, scale, value, type);
 		}
@@ -1530,8 +1578,9 @@ public final class ExpressionTyper {
 		Kind kind = GateTypes.kind(given);
 		String written = text(argument, argumentType);
 		String fix = (argument instanceof Node.WholeLiteral whole) ? decimalText(scale, whole.text()) : toDecimal(scale, kind, written);
-		return refuse(call, argument.offset(), GateRules.FUNCTION_LITERAL, GateTypes.describe(given), "a string literal",
-						"`" + name + "` takes a string literal, such as " + name + "('1.50')", fix, false, type, type, spliced);
+		return metadataBesideFunction(call, fix, type,
+										refuse(call, argument.offset(), GateRules.FUNCTION_LITERAL, GateTypes.describe(given), "a string literal",
+												"`" + name + "` takes a string literal, such as " + name + "('1.50')", fix, false, type, type, spliced));
 	}
 
 	// ---- operators ----
@@ -1867,7 +1916,7 @@ public final class ExpressionTyper {
 	 * @return {@code true} when it was recorded
 	 */
 	boolean report(@Nonnull Pending pending) {
-		if ((mode == GateContext.Mode.METADATA) && (! GateRules.WRONG_ANSWER.contains(pending.rule()))) {
+		if ((mode == GateContext.Mode.METADATA) && (! GateRules.METADATA_WARNINGS.contains(pending.rule()))) {
 			return false;
 		}
 		problems.add(pending);

@@ -307,7 +307,7 @@ final class RegisteredMethods {
 		else if ((kind == Kind.WHOLE) && WHOLE_NUMBERS.contains(wrap(parameter))) {
 			String narrow = parameter.isPrimitive() ? parameter.getName() : parameter.getSimpleName();
 			rule = GateRules.LOSSY_ARGUMENT;
-			what = "`" + name + "` takes " + ("int".equals(narrow) ? "an " : "a ") + narrow + ", and EL wraps a whole number beyond its range silently:" + ExpressionTyper.INT_VALUES;
+			what = "`" + name + "` takes " + ("int".equals(narrow) ? "an " : "a ") + narrow + ", and EL wraps a literal beyond its range silently:" + ExpressionTyper.INT_VALUES;
 		}
 		GateType fixedType = (fix == null) ? GateType.UNKNOWN : ExpressionTyper.decimalType(scale);
 		return typer.refuse(node, node.offset(), rule, found, expected, what, fix, false, fixedType, GateType.UNKNOWN, null);
@@ -352,8 +352,8 @@ final class RegisteredMethods {
 		if (boxed.isAssignableFrom(argument) || (Enum.class.equals(argument) && boxed.isEnum())) {
 			return EXACT;
 		}
-		if ((kind == Kind.WHOLE) && WHOLE_NUMBERS.contains(boxed) && (! GateTypes.wholeFits(boxed, node, type))) {
-			// EL wraps it
+		if ((kind == Kind.WHOLE) && WHOLE_NUMBERS.contains(boxed) && (! GateTypes.wholeFits(boxed, node))) {
+			// a literal EL would wrap
 			return NONE;
 		}
 		return converted(boxed, argument, kind, node);

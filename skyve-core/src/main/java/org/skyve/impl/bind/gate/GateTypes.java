@@ -386,23 +386,18 @@ final class GateTypes {
 
 	/**
 	 * Tells whether a whole-number argument reaches a whole parameter without wrapping, as EL narrows a whole number by
-	 * dropping its high bits: a literal, or a negated one, within the parameter's range, or a value of a class no wider
-	 * (an {@code integer} attribute for an {@code int}). A {@code long} value or a result of {@code Long} arithmetic does
-	 * not reach an {@code int}.
+	 * dropping its high bits. Only a literal, or a negated one, is checked: it must be within the parameter's range. Any
+	 * other whole number is accepted, such as a {@code long} attribute, {@code Long} arithmetic or {@code size(...)}, as
+	 * the evaluator refuses a value beyond the parameter's range when it runs, before EL narrows it (decision D34).
 	 *
 	 * @param parameter the parameter's class, boxed: {@code Byte}, {@code Short}, {@code Integer}, {@code Long} or
 	 * 			{@code BigInteger}
 	 * @param node the argument
-	 * @param type the argument's type, a whole number
-	 * @return {@code true} when it reaches the parameter unchanged
+	 * @return {@code false} for a literal beyond the parameter's range
 	 */
-	static boolean wholeFits(@Nonnull Class<?> parameter, @Nonnull Node node, @Nonnull GateType type) {
-		int bits = bits(parameter);
+	static boolean wholeFits(@Nonnull Class<?> parameter, @Nonnull Node node) {
 		BigInteger literal = wholeLiteral(node);
-		if (literal != null) {
-			return literal.bitLength() < bits;
-		}
-		return bits(wholeClass(type)) <= bits;
+		return (literal == null) || (literal.bitLength() < bits(parameter));
 	}
 
 	/**
@@ -419,23 +414,6 @@ final class GateTypes {
 			return new BigInteger(negated.text()).negate();
 		}
 		return null;
-	}
-
-	/**
-	 * Returns the class of a whole number's type: {@code Integer} for an {@code integer} attribute, the Java class of a
-	 * Java type, and otherwise {@code Long}, the class of EL's whole literals and arithmetic.
-	 *
-	 * @param type the type
-	 * @return the class, boxed
-	 */
-	private static @Nonnull Class<?> wholeClass(@Nonnull GateType type) {
-		if (type instanceof GateType.Value value) {
-			return (value.type() == AttributeType.integer) ? Integer.class : Long.class;
-		}
-		if (type instanceof GateType.Java java) {
-			return java.type();
-		}
-		return Long.class;
 	}
 
 	/**

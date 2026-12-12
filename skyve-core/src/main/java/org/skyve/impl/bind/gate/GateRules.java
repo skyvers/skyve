@@ -170,13 +170,24 @@ public final class GateRules {
 	public static final String STACK_OVERFLOW = "stackOverflow";
 
 	/**
-	 * The rules that find a wrong answer EL would give, the only ones reported, as warnings, in
-	 * {@link GateContext.Mode#METADATA} (decision 144, E2). In that mode a text the gate cannot parse, or one outside its
-	 * subset, is not reported: full EL stays for metadata. The one exception is a {@code count} condition over beans or a
-	 * task's rows: it runs through the gate, so every rule is reported for it (decision D17 of the types stream).
+	 * The rules that find a wrong answer EL would give, reported, as warnings, in {@link GateContext.Mode#METADATA}
+	 * (decision 144, E2), with {@link #ALWAYS_FAILS}: together, {@link #METADATA_WARNINGS}. In that mode a text the gate
+	 * cannot parse, or one outside its subset, is not reported: full EL stays for metadata. The one exception is a
+	 * {@code count} condition over beans or a task's rows: it runs through the gate, so every rule is reported for it
+	 * (decision D17 of the types stream).
 	 */
 	public static final Set<String> WRONG_ANSWER = Set.of(DECIMAL_OPERATOR, DECIMAL_LITERAL, WHOLE_DIVISION, ENUM_STRING,
 															NARROWING_SCALE, LOSSY_ARGUMENT);
+
+	/**
+	 * The rules that find a text which fails every time it runs, rather than giving a wrong answer: reported, as
+	 * warnings, in {@link GateContext.Mode#METADATA} beside {@link #WRONG_ANSWER} (decision D35).
+	 */
+	public static final Set<String> ALWAYS_FAILS = Set.of(CONSTRUCTOR_WITH_FUNCTION);
+
+	/** The rules reported, as warnings, in {@link GateContext.Mode#METADATA}: {@link #WRONG_ANSWER} and {@link #ALWAYS_FAILS}. */
+	public static final Set<String> METADATA_WARNINGS = Set.of(DECIMAL_OPERATOR, DECIMAL_LITERAL, WHOLE_DIVISION, ENUM_STRING,
+																NARROWING_SCALE, LOSSY_ARGUMENT, CONSTRUCTOR_WITH_FUNCTION);
 
 	// The syntax rules: the parser's (ExpressionParser). They are refusals in the task and data modes; in the metadata
 	// mode a text that breaks one is not reported, since full EL stays for metadata.

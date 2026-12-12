@@ -47,42 +47,41 @@ class MethodsTest {
 	}
 
 	/**
-	 * A whole number reaches an {@code int} parameter or an index only when it cannot wrap: a literal within an
-	 * {@code int}, or an {@code integer} attribute; a {@code long} value or a result of {@code Long} arithmetic is lossy,
-	 * as is a decimal for any whole parameter (Q2 a). A {@code long} parameter takes any whole number.
+	 * Any whole-number expression reaches an {@code int} parameter or an index, such as a {@code long} attribute,
+	 * {@code Long} arithmetic or {@code size(...)}, as the evaluator refuses a value beyond the range when it runs
+	 * (decision D34); only a literal beyond the range is lossy, as is a decimal for any whole parameter (Q2 a). A
+	 * {@code long} parameter takes any whole number.
 	 */
 	@Test
 	void lossyArguments() {
 		assertAll(accepted("bean.name.substring(bean.quantity)", data, GateType.STRING),
 					accepted("bean.name.substring(2147483647)", data, GateType.STRING),
 					accepted("bean.name.substring(0, bean.quantity)", data, GateType.STRING),
+					accepted("bean.name.substring(bean.total)", data, GateType.STRING),
+					accepted("bean.name.substring(bean.quantity + 1)", data, GateType.STRING),
 					accepted("bean.lines[bean.quantity]", data, null),
+					accepted("bean.lines[bean.total]", data, null),
+					accepted("bean.lines[size(bean.lines) - 1]", data, null),
 					accepted("bean.lines[-2147483648]", data, null),
 					accepted("bean.due.toLocalDate().plusDays(bean.total)", data, GateType.of(LocalDate.class)),
+					accepted("bean.due.toLocalDate().withMonth(bean.total)", data, GateType.of(LocalDate.class)),
 					accepted("bean.sized(bean.quantity)", data, GateType.STRING),
+					accepted("bean.sized(bean.total)", data, GateType.STRING),
 					accepted("bean.whole(bean.total)", data, GateType.LONG),
 					refused("bean.name.substring(2147483648)", data, GateRules.LOSSY_ARGUMENT,
-							"At line 1, column 21: `substring` takes an int, and EL wraps a whole number beyond its range silently: pass a whole number literal within its range or an `integer` attribute."),
-					refused("bean.name.substring(bean.total)", data, GateRules.LOSSY_ARGUMENT,
-							"At line 1, column 26: `substring` takes an int, and EL wraps a whole number beyond its range silently: pass a whole number literal within its range or an `integer` attribute."),
-					refused("bean.name.substring(bean.quantity + 1)", data, GateRules.LOSSY_ARGUMENT,
-							"At line 1, column 35: `substring` takes an int, and EL wraps a whole number beyond its range silently: pass a whole number literal within its range or an `integer` attribute."),
+							"At line 1, column 21: `substring` takes an int, and EL wraps a literal beyond its range silently: write one within it."),
+					refused("bean.name.substring(0, -2147483649)", data, GateRules.LOSSY_ARGUMENT,
+							"At line 1, column 24: `substring` takes an int, and EL wraps a literal beyond its range silently: write one within it."),
 					refused("bean.name.substring(bean.amount)", data, GateRules.LOSSY_ARGUMENT,
 							"At line 1, column 26: `substring` takes a whole number, and EL drops a decimal's places silently."),
-					refused("bean.due.toLocalDate().withMonth(bean.total)", data, GateRules.LOSSY_ARGUMENT,
-							"At line 1, column 39: `withMonth` takes an int, and EL wraps a whole number beyond its range silently: pass a whole number literal within its range or an `integer` attribute."),
+					refused("bean.due.toLocalDate().withMonth(2147483648)", data, GateRules.LOSSY_ARGUMENT,
+							"At line 1, column 34: `withMonth` takes an int, and EL wraps a literal beyond its range silently: write one within it."),
 					refused("bean.due.toLocalDate().plusDays(bean.amount)", data, GateRules.LOSSY_ARGUMENT,
 							"At line 1, column 38: `plusDays` takes a whole number, and EL drops a decimal's places silently."),
-					refused("bean.lines[bean.total]", data, GateRules.LOSSY_ARGUMENT,
-							"At line 1, column 17: an index is an int, and EL wraps a whole number beyond its range silently: pass a whole number literal within its range or an `integer` attribute."),
-					refused("bean.lines[size(bean.lines) - 1]", data, GateRules.LOSSY_ARGUMENT,
-							"At line 1, column 29: an index is an int, and EL wraps a whole number beyond its range silently: pass a whole number literal within its range or an `integer` attribute."),
 					refused("bean.lines[-2147483649]", data, GateRules.LOSSY_ARGUMENT,
-							"At line 1, column 12: an index is an int, and EL wraps a whole number beyond its range silently: pass a whole number literal within its range or an `integer` attribute."),
-					refused("bean.sized(bean.total)", data, GateRules.LOSSY_ARGUMENT,
-							"At line 1, column 17: `sized` takes an int, and EL wraps a whole number beyond its range silently: pass a whole number literal within its range or an `integer` attribute."),
+							"At line 1, column 12: an index is an int, and EL wraps a literal beyond its range silently: write one within it."),
 					refused("bean.sized(3000000000)", data, GateRules.LOSSY_ARGUMENT,
-							"At line 1, column 12: `sized` takes an int, and EL wraps a whole number beyond its range silently: pass a whole number literal within its range or an `integer` attribute."));
+							"At line 1, column 12: `sized` takes an int, and EL wraps a literal beyond its range silently: write one within it."));
 	}
 
 	/** The decimal methods keep the receiver's type; arguments are checked and converted. */

@@ -90,7 +90,7 @@ class RuleCoverageTest {
 		result.put(GateRules.BRANCH_TYPES, "(bean.paid ? 1 : 'x') == 'x'");
 		result.put(GateRules.RESULT_TYPE, "bean.amount");
 		result.put(GateRules.LITERAL_SCALE, "Decimal2('0.125')");
-		result.put(GateRules.LOSSY_ARGUMENT, "bean.name.substring(bean.total)");
+		result.put(GateRules.LOSSY_ARGUMENT, "bean.name.substring(2147483648)");
 		result.put(GateRules.CONSTRUCTOR_WITH_FUNCTION, "Decimal2('1').add(newDecimal2(1))");
 		return result;
 	}
