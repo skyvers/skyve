@@ -14,8 +14,11 @@ import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
+import org.skyve.impl.bind.gate.GateFixture.OrderBean;
+import org.skyve.metadata.controller.AllowedMethods;
 import org.skyve.metadata.model.Attribute.AttributeType;
 
 /**
@@ -26,6 +29,16 @@ import org.skyve.metadata.model.Attribute.AttributeType;
 class MethodsTest {
 	private final GateFixture fixture = new GateFixture();
 	private final GateContext data = fixture.data(null);
+
+	/**
+	 * Registers the two bean methods {@link #lossyArguments()} calls, as {@code RegisteredMethodsTest} does, so this
+	 * class passes when it runs alone. The registry is global to the JVM, and registering a name twice is harmless.
+	 */
+	@BeforeAll
+	static void register() {
+		AllowedMethods.allow(OrderBean.class, "sized");
+		AllowedMethods.allow(OrderBean.class, "whole");
+	}
 
 	/** The text methods and their results. */
 	@Test

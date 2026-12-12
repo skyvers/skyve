@@ -60,6 +60,7 @@ import jakarta.servlet.http.HttpSession;
 import modules.admin.User.UserExtension;
 import modules.admin.Configuration.ConfigurationExtension;
 import modules.admin.Startup.StartupBizlet;
+import modules.admin.Startup.StartupExtension;
 import modules.admin.domain.AdminDocument;
 import modules.admin.domain.UserRole;
 import util.AbstractH2TestTruncate;
@@ -626,8 +627,9 @@ class WebUtilH2Test extends AbstractH2TestTruncate {
 		ConfigurationExtension configuration = persistence.newDocumentQuery(AdminDocument.CONFIGURATION).beanResult();
 		if (configuration == null) {
 			configuration = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.CONFIGURATION);
-			configuration.getStartup().setMapLayer(StartupBizlet.MAP_LAYER_GMAP);
-			configuration.getStartup().setMailPort(Integer.valueOf(25));
+			StartupExtension startup = configuration.getStartup();
+			startup.setMapLayer(StartupBizlet.MAP_LAYER_GMAP);
+			startup.setMailPort(Integer.valueOf(25));
 			configuration.setPasswordMinLength(Integer.valueOf(ConfigurationExtension.PASSWORD_DEFAULT_MIN_LENGTH));
 		}
 		configuration.setPasswordResetTokenExpiryMinutes(Integer.valueOf(minutes));

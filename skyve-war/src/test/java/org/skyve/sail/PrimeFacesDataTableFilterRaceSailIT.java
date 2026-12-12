@@ -17,8 +17,9 @@ import util.AbstractInterpretedSailScenario;
  * step read the wrong rows (as {@code pf-converters-numbers} once did on a busy machine). Here a script step forces
  * that order: the chord's key up filters at once, as when the filter delay has passed, so the request carrying the old
  * text goes out, and every key up after it waits 5 seconds to filter, so the request carrying the value goes out well
- * after the one carrying the old text has been answered. The script records what each filter request carried, in order, and the interaction checks that the stale
- * request really went first, so a pass cannot come from a race that did not happen.
+ * after the one carrying the old text has been answered. The script records what each filter request carried, in
+ * order, and the interaction checks that the stale request really went first, so a pass cannot come from a race that
+ * did not happen.
  * <p>
  * Two filter steps meet the race: typing {@code 0} into an empty filter, and deleting it again. The script runs under
  * Verify, so a step that ends too early shows as the wrong row count after it, and the requests are still recorded.
