@@ -299,17 +299,44 @@ final class AgentTools {
 		tasks.put(MAX_ITEMS, Integer.valueOf(AgentToolNames.MAX_SYSTEM_TASKS));
 		Map<String, Object> output = object(map(AgentToolNames.APPLICATION_KEY, string(), AgentToolNames.CUSTOMER_KEY, string(),
 												AgentToolNames.USER_KEY, object(map(AgentToolNames.NAME_KEY, string(), AgentToolNames.CONTACT_NAME_KEY, string()), AgentToolNames.NAME_KEY),
-												AgentToolNames.MODULES_KEY, array(module), AgentToolNames.TASKS_KEY, tasks, AgentToolNames.INSTRUCTIONS_KEY, string()),
-											AgentToolNames.CUSTOMER_KEY, AgentToolNames.USER_KEY, AgentToolNames.MODULES_KEY, AgentToolNames.TASKS_KEY, AgentToolNames.INSTRUCTIONS_KEY);
+												AgentToolNames.MODULES_KEY, array(module), AgentToolNames.TASKS_KEY, tasks, AgentToolNames.INSTRUCTIONS_KEY, string(),
+												AgentToolNames.EXPRESSIONS_KEY, string(), AgentToolNames.EXPRESSION_LISTS_KEY, expressionLists()),
+											AgentToolNames.CUSTOMER_KEY, AgentToolNames.USER_KEY, AgentToolNames.MODULES_KEY, AgentToolNames.TASKS_KEY, AgentToolNames.INSTRUCTIONS_KEY,
+											AgentToolNames.EXPRESSIONS_KEY);
 		return new AgentTool(AgentToolNames.DESCRIBE_SYSTEM,
 								"Describe the system",
 								"Lists the modules you can reach, in menu order, each with the lists (queries, " +
 									"document lists and list models, which query reads) and the edit items (a document " +
-									"to open) its menu offers, and the documents you can read; and up to " + AgentToolNames.MAX_SYSTEM_TASKS +
-									" of the tasks you can run (searchTasks finds the rest). Start here.",
-								freeze(object(map())),
+									"to open) its menu offers, and the documents you can read; up to " + AgentToolNames.MAX_SYSTEM_TASKS +
+									" of the tasks you can run (searchTasks finds the rest); and how to write expressions " +
+									"Skyve accepts. With " + AgentToolNames.EXPRESSION_LISTS_KEY + ": true, also every " +
+									"expression function, the methods allowed on each type and the refused forms, as the " +
+									"resource " + ExpressionGuide.URI + " gives them. Start here.",
+								freeze(object(map(AgentToolNames.EXPRESSION_LISTS_KEY, bool()))),
 								freeze(output),
 								AgentScope.read);
+	}
+
+	/**
+	 * Returns the schema of the expression guide's full lists ({@link ExpressionGuide#lists}).
+	 *
+	 * @return a new schema; never {@code null}
+	 */
+	private static @Nonnull Map<String, Object> expressionLists() {
+		Map<String, Object> function = object(map(ExpressionGuide.NAME_KEY, string(), ExpressionGuide.SIGNATURES_KEY, array(string())),
+												ExpressionGuide.NAME_KEY, ExpressionGuide.SIGNATURES_KEY);
+		Map<String, Object> type = object(map(ExpressionGuide.TYPE_KEY, string(), ExpressionGuide.METHODS_KEY, array(string())),
+											ExpressionGuide.TYPE_KEY, ExpressionGuide.METHODS_KEY);
+		Map<String, Object> problem = object(map(ExpressionGuide.RULE_KEY, string(), ExpressionGuide.MESSAGE_KEY, string(), ExpressionGuide.REPLACEMENT_KEY, string()),
+												ExpressionGuide.RULE_KEY, ExpressionGuide.MESSAGE_KEY);
+		Map<String, Object> checkedIn = enumeration(List.of(ExpressionGuide.IN_A_TASK, ExpressionGuide.IN_STORED_TEXT));
+		Map<String, Object> refused = object(map(ExpressionGuide.EXPRESSION_KEY, string(), ExpressionGuide.CHECKED_IN_KEY, checkedIn, ExpressionGuide.PROBLEMS_KEY, array(problem)),
+												ExpressionGuide.EXPRESSION_KEY, ExpressionGuide.CHECKED_IN_KEY, ExpressionGuide.PROBLEMS_KEY);
+		return object(map(ExpressionGuide.FUNCTIONS_KEY, array(function),
+							ExpressionGuide.TYPES_KEY, array(type),
+							ExpressionGuide.ALLOWED_METHODS_KEY, array(string()),
+							ExpressionGuide.REFUSED_KEY, array(refused)),
+						ExpressionGuide.FUNCTIONS_KEY, ExpressionGuide.TYPES_KEY, ExpressionGuide.ALLOWED_METHODS_KEY, ExpressionGuide.REFUSED_KEY);
 	}
 
 	/**

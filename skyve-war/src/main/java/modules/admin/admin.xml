@@ -21,6 +21,7 @@
 		<job name="jPasswordChangeNotification" displayName="Password change notification" className="modules.admin.ChangePassword.SendPasswordChangeNotificationJob"/>
 		<job name="ArchiveJob" displayName="Archive Job" className="org.skyve.impl.archive.job.ArchiveJob" />
 		<job name="DumpHeapJob" displayName="Dump Heap" className="modules.admin.HeapDumpList.jobs.DumpHeapJob" />
+		<job name="jExpressionScan" displayName="Scan stored expressions" className="org.skyve.impl.job.ExpressionScanJob" />
 	</jobs>
 	<documents>
 		<document ref="AgentToken" defaultQueryName="qAgentTokens" />
@@ -303,6 +304,7 @@
 					<action name="DownloadClientSAIL" />
 					<action name="GenerateTestData" />
 					<action name="DeleteTestData" />
+					<action name="ScanExpressions" />
 				</document>
 				<document name="Country" permission="_R__G" />
 				<document name="DataMaintenance" permission="CRUDC">

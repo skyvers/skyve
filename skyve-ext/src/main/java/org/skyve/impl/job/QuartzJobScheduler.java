@@ -733,6 +733,9 @@ public class QuartzJobScheduler implements JobScheduler {
 	
 	/**
 	 * {@inheritDoc}
+	 *
+	 * <p>Where this instance schedules jobs ({@link UtilImpl#JOB_SCHEDULER}), also schedules
+	 * {@link ExpressionScanJob.AfterUpgrade}, which scans each customer's stored expressions once after an upgrade.
 	 */
 	@Override
 	public void validateMetaData() {
@@ -751,6 +754,29 @@ public class QuartzJobScheduler implements JobScheduler {
 		}
 		catch (Exception e) {
 			throw new IllegalStateException("Could not schedule validate meta data job", e);
+		}
+
+		// Scan the stored expressions once after an upgrade, where this instance runs jobs
+		if (UtilImpl.JOB_SCHEDULER) {
+			try {
+				JobDetail detail = JobBuilder.newJob(ExpressionScanJob.AfterUpgrade.class)
+												.withIdentity("Expression Scan After Upgrade", INTERNAL_JOB_GROUP_NAME)
+												.storeDurably(false)
+												.build();
+				Trigger trigger = TriggerBuilder.newTrigger()
+													.forJob(detail)
+													.withIdentity("Expression Scan After Upgrade trigger", INTERNAL_JOB_GROUP_NAME)
+													.startNow()
+													.build();
+				JOB_SCHEDULER.scheduleJob(detail, trigger);
+			}
+			catch (Exception e) {
+				throw new IllegalStateException("Could not schedule the expression scan after an upgrade", e);
+			}
+		}
+		else {
+			LOGGER.warn("The expression scan after an upgrade was not scheduled because this instance does not schedule jobs (jobScheduler is false). " +
+							"Run it from the Control Panel, or on an instance that schedules jobs.");
 		}
 	}
 	

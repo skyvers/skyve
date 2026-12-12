@@ -23,11 +23,13 @@ import org.skyve.agent.AgentService;
 import org.skyve.agent.AgentTool;
 import org.skyve.content.MimeType;
 import org.skyve.domain.messages.SecurityException;
+import org.skyve.impl.bind.gate.ExpressionGate;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.web.WebErrorUtil;
 import org.skyve.impl.web.service.agent.AgentContent;
 import org.skyve.impl.web.service.agent.AgentRefusal;
+import org.skyve.impl.web.service.agent.ExpressionGuide;
 import org.skyve.impl.web.service.agent.FixedWindowCounter;
 import org.skyve.util.JSON;
 import org.skyve.util.OWASP;
@@ -49,7 +51,9 @@ import jakarta.servlet.http.HttpServletResponse;
  * {@value McpHeaders#MODERN_VERSION}) names its version in every request and may start with {@code server/discover};
  * a legacy client (revisions {@value McpHeaders#LATEST_LEGACY_VERSION} and earlier) starts with {@code initialize},
  * and no session is minted for it. The methods are {@code initialize}, {@code ping}, {@code server/discover},
- * {@code tools/list} and {@code tools/call}; a notification is accepted with status 202 and no body.
+ * {@code tools/list}, {@code tools/call}, {@code resources/list}, {@code resources/templates/list} and
+ * {@code resources/read}; a notification is accepted with status 202 and no body. The one resource is the expression
+ * guide ({@value ExpressionGuide#URI}), served, as the tools are, only to a request whose token is good.
  *
  * <p>A {@code POST} is checked in this order, and the first refusal answers: its {@code Origin} (status 403 unless it
  * has none or it is the server's own); its remote address (status 429 with {@code Retry-After} once the address
@@ -67,7 +71,7 @@ import jakarta.servlet.http.HttpServletResponse;
  * <p>A {@code download}'s file is a content block after the text copy of its structured content: an {@code image}
  * block for a PNG, JPEG, GIF or WebP image, otherwise an embedded {@code resource} with the file's bytes as its
  * {@code blob} and a {@code skyve:content/} URI naming the field and the file, which is not a resource the server
- * lists or serves (the server declares no {@code resources} capability).
+ * lists or serves.
  *
  * <p>A call that the service holds for the person's confirmation (a delete, or a call that reaches an action tagged
  * {@code human}) is asked of the person through form elicitation when the request is of revision
@@ -168,6 +172,18 @@ public class McpServlet extends HttpServlet {
 	private static final String CAPABILITIES = "capabilities";
 	/** The member, and capability, of the tools. */
 	private static final String TOOLS = "tools";
+	/** The member, and capability, of the resources. */
+	private static final String RESOURCES = "resources";
+	/** The member of the resource templates. */
+	private static final String RESOURCE_TEMPLATES = "resourceTemplates";
+	/** The member of a resource's contents. */
+	private static final String CONTENTS = "contents";
+	/** The member naming a resource. */
+	private static final String URI = "uri";
+	/** The member of a resource's media type. */
+	private static final String MIME_TYPE = "mimeType";
+	/** The member of a resource's text. */
+	private static final String TEXT = "text";
 	/** The member saying a modern result is complete. */
 	private static final String RESULT_TYPE = "resultType";
 	/** The member of MCP's caching hint: how long a result stays fresh. */
@@ -219,6 +235,12 @@ public class McpServlet extends HttpServlet {
 	static final String DISCOVER = "server/discover";
 	/** The request for the tools the principal may call. */
 	static final String TOOLS_LIST = "tools/list";
+	/** The method that lists the server's resources. */
+	static final String RESOURCES_LIST = "resources/list";
+	/** The method that lists the server's resource templates. */
+	static final String RESOURCES_TEMPLATES_LIST = "resources/templates/list";
+	/** The method that reads a resource. */
+	static final String RESOURCES_READ = McpHeaders.RESOURCES_READ;
 
 	/** The request header naming the page that sent a browser's request. */
 	private static final String ORIGIN_HEADER = "Origin";
@@ -433,12 +455,14 @@ public class McpServlet extends HttpServlet {
 		String method = (String) message.get(METHOD);
 		Map<String, Object> params = params(message);
 		String metaVersion = metaVersion(params);
+		// the name a modern request's Mcp-Name header must match: a resource's URI, or a tool's name
+		Object named = params.get(McpHeaders.RESOURCES_READ.equals(method) ? URI : NAME);
 		try {
 			McpHeaders.check(request.getHeader(McpHeaders.PROTOCOL_VERSION),
 								request.getHeader(McpHeaders.METHOD),
 								request.getHeader(McpHeaders.NAME),
 								method,
-								(params.get(NAME) instanceof String name) ? name : null,
+								(named instanceof String name) ? name : null,
 								metaVersion);
 			if (id == null) {
 				// a notification: there is nothing to answer
@@ -502,13 +526,16 @@ public class McpServlet extends HttpServlet {
 			case DISCOVER -> discover(service);
 			case TOOLS_LIST -> toolsList(service, principal);
 			case McpHeaders.TOOLS_CALL -> call(params, service, principal);
+			case RESOURCES_LIST -> resourcesList();
+			case RESOURCES_TEMPLATES_LIST -> resourceTemplatesList();
+			case RESOURCES_READ -> resourcesRead(params, principal);
 			default -> throw new McpError(HttpServletResponse.SC_NOT_FOUND, McpError.METHOD_NOT_FOUND, "Method not found", null);
 		};
 	}
 
 	/**
 	 * Answers a legacy client's {@code initialize}: the protocol version it asked for if the server speaks it as a
-	 * legacy version, else {@value McpHeaders#LATEST_LEGACY_VERSION}; the tools capability; the server's name and
+	 * legacy version, else {@value McpHeaders#LATEST_LEGACY_VERSION}; the tools and resources capabilities; the server's name and
 	 * version; and the service's instructions. No session is minted.
 	 *
 	 * @param params the request's params; must not be {@code null}
@@ -522,14 +549,14 @@ public class McpServlet extends HttpServlet {
 							McpHeaders.SUPPORTED_VERSIONS.contains(requested);
 		Map<String, Object> result = new LinkedHashMap<>();
 		result.put("protocolVersion", legacy ? requested : McpHeaders.LATEST_LEGACY_VERSION);
-		result.put(CAPABILITIES, Map.of(TOOLS, Map.of("listChanged", Boolean.FALSE)));
+		result.put(CAPABILITIES, Map.of(TOOLS, Map.of("listChanged", Boolean.FALSE), RESOURCES, Map.of("subscribe", Boolean.FALSE, "listChanged", Boolean.FALSE)));
 		result.put("serverInfo", serverInfo());
 		result.put(INSTRUCTIONS, service.instructions());
 		return result;
 	}
 
 	/**
-	 * Answers {@code server/discover}: the protocol versions the server speaks, the tools capability, the server's
+	 * Answers {@code server/discover}: the protocol versions the server speaks, the tools and resources capabilities, the server's
 	 * name and version, and the service's instructions, with MCP's caching hints. Nothing in it depends on the token,
 	 * so its cache scope is public.
 	 *
@@ -539,7 +566,7 @@ public class McpServlet extends HttpServlet {
 	private static @Nonnull Map<String, Object> discover(@Nonnull AgentService service) {
 		Map<String, Object> result = new LinkedHashMap<>();
 		result.put("supportedVersions", McpHeaders.SUPPORTED_VERSIONS);
-		result.put(CAPABILITIES, Map.of(TOOLS, Map.of()));
+		result.put(CAPABILITIES, Map.of(TOOLS, Map.of(), RESOURCES, Map.of()));
 		result.put(META, Map.of("io.modelcontextprotocol/serverInfo", serverInfo()));
 		result.put(INSTRUCTIONS, service.instructions());
 		result.put(TTL_MS, Long.valueOf(CACHE_MILLIS));
@@ -556,6 +583,69 @@ public class McpServlet extends HttpServlet {
 		Map<String, Object> result = new LinkedHashMap<>();
 		result.put(NAME, SERVER_NAME);
 		result.put("version", UtilImpl.SKYVE_VERSION);
+		return result;
+	}
+
+	/**
+	 * Answers {@code resources/list}: the expression guide, which is the same for every token, with MCP's caching
+	 * hints.
+	 *
+	 * @return a new mutable result; never {@code null}
+	 */
+	private static @Nonnull Map<String, Object> resourcesList() {
+		Map<String, Object> guide = new LinkedHashMap<>();
+		guide.put(URI, ExpressionGuide.URI);
+		guide.put(NAME, ExpressionGuide.NAME);
+		guide.put(TITLE, ExpressionGuide.TITLE);
+		guide.put("description", ExpressionGuide.DESCRIPTION);
+		guide.put(MIME_TYPE, ExpressionGuide.MIME_TYPE);
+		Map<String, Object> result = new LinkedHashMap<>();
+		result.put(RESOURCES, List.of(guide));
+		result.put(TTL_MS, Long.valueOf(CACHE_MILLIS));
+		result.put(CACHE_SCOPE, CACHE_SCOPE_PRIVATE);
+		return result;
+	}
+
+	/**
+	 * Answers {@code resources/templates/list}: none, as the one resource has a fixed URI.
+	 *
+	 * @return a new mutable result; never {@code null}
+	 */
+	private static @Nonnull Map<String, Object> resourceTemplatesList() {
+		Map<String, Object> result = new LinkedHashMap<>();
+		result.put(RESOURCE_TEMPLATES, List.of());
+		result.put(TTL_MS, Long.valueOf(CACHE_MILLIS));
+		result.put(CACHE_SCOPE, CACHE_SCOPE_PRIVATE);
+		return result;
+	}
+
+	/**
+	 * Answers {@code resources/read} of the expression guide ({@link ExpressionGuide#resource}), typed by the
+	 * principal's customer, as Markdown text, in a transaction of the principal's user, as a tool runs.
+	 *
+	 * @param params the request's params; must not be {@code null}
+	 * @param principal the authenticated agent; must not be {@code null}
+	 * @return a new mutable result; never {@code null}
+	 * @throws McpError status 200 with the URI if the request names no resource or one the server does not have:
+	 * 			{@link McpError#INVALID_PARAMS} to a modern request, {@link McpError#RESOURCE_NOT_FOUND} to a legacy one
+	 */
+	private static @Nonnull Map<String, Object> resourcesRead(@Nonnull Map<String, Object> params, @Nonnull AgentPrincipal principal)
+	throws McpError {
+		Object uri = params.get(URI);
+		if (! ExpressionGuide.URI.equals(uri)) {
+			Map<String, Object> data = new LinkedHashMap<>();
+			data.put(URI, uri);
+			// the legacy revisions define their own code; the modern one uses JSON-RPC's
+			int code = (metaVersion(params) == null) ? McpError.RESOURCE_NOT_FOUND : McpError.INVALID_PARAMS;
+			throw new McpError(HttpServletResponse.SC_OK, code, "Resource not found", data);
+		}
+		begin(principal);
+		Map<String, Object> contents = new LinkedHashMap<>();
+		contents.put(URI, ExpressionGuide.URI);
+		contents.put(MIME_TYPE, ExpressionGuide.MIME_TYPE);
+		contents.put(TEXT, ExpressionGuide.resource(ExpressionGate.get(), principal.user().getCustomer()));
+		Map<String, Object> result = new LinkedHashMap<>();
+		result.put(CONTENTS, List.of(contents));
 		return result;
 	}
 

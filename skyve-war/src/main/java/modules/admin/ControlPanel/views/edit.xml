@@ -51,6 +51,18 @@
 					</item>
 				</row>
 			</form>
+			<form border="true" borderTitle="admin.controlPanel.edit.design.expressions.borderTitle">
+				<column />
+				<column pixelWidth="140" />
+				<row>
+					<item showLabel="false">
+						<label value="admin.controlPanel.edit.design.expressions.label" />
+					</item>
+					<item align="centre">
+						<button action="ScanExpressions" pixelWidth="130" />
+					</item>
+				</row>
+			</form>
 			<form border="true" borderTitle="admin.controlPanel.edit.design.sessions.borderTitle">
 				<column pixelWidth="50" />
 				<column />
@@ -372,5 +384,6 @@
 		<download className="DownloadSAILRecording" displayName="admin.controlPanel.actions.downloadSailRecording.actionName" inActionPanel="false" toolTip="admin.controlPanel.actions.downloadSailRecording.toolTip" clientValidation="false" visible="sailRecordingDownloadable" />
 		<action className="GenerateTestData" displayName="admin.controlPanel.actions.generateTestData.actionName" inActionPanel="false" iconStyleClass="fa-solid fa-plus" clientValidation="false"/>
 		<action className="DeleteTestData" displayName="admin.controlPanel.actions.deleteTestData.actionName" inActionPanel="false" iconStyleClass="fa-solid fa-trash-can" clientValidation="false" />
+		<action className="ScanExpressions" displayName="admin.controlPanel.actions.scanExpressions.actionName" inActionPanel="false" toolTip="admin.controlPanel.actions.scanExpressions.toolTip" clientValidation="false" />
 	</actions>
 </view>

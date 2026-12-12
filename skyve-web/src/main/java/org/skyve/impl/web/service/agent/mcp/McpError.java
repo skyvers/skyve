@@ -25,6 +25,11 @@ final class McpError extends Exception {
 	static final int METHOD_NOT_FOUND = -32601;
 	/** JSON-RPC's code for parameters the method does not take, such as an unknown tool. */
 	static final int INVALID_PARAMS = -32602;
+	/**
+	 * MCP's code for a resource the server does not have, in the revisions that start with {@code initialize}; the
+	 * modern revision answers {@link #INVALID_PARAMS}.
+	 */
+	static final int RESOURCE_NOT_FOUND = -32002;
 	/** JSON-RPC's code for a failure in the server. */
 	static final int INTERNAL_ERROR = -32603;
 	/**

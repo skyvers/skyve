@@ -1562,6 +1562,17 @@ flowchart LR
   `TaskContext` whose `call` is one engine call as the caller; it may not call `runTask`, `answer` or the catalogue
   tools.
 
+#### Expressions
+
+Expressions that people and agents type (an agent task's, and the `{el:...}` and `{rtel:...}` parts of text users
+save) pass the expression gate (`org.skyve.impl.bind.gate.ExpressionGate`, skyve-core) before EL runs them: a parser
+and typer for a strict subset of EL, typed from the metadata, that refuses what would run code or give a wrong answer
+(an operator on a Skyve decimal, a decimal literal, a division of whole numbers) with a message that gives the
+replacement. Metadata keeps full EL and gets the gate's wrong-answer warnings in `generateDomain`. Agents learn the
+subset from `describeSystem`'s `expressions` and the MCP resource `skyve://expressions` (`ExpressionGuide`, generated
+from the gate), and `ExpressionScanJob` lists the stored rows the gate refuses. See
+[The Expression Gate](expression-gate.md).
+
 ---
 
 ## 27. Scaffolding & Tooling
