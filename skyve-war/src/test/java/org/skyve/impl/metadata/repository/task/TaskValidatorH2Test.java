@@ -794,9 +794,10 @@ class TaskValidatorH2Test extends AbstractH2Test {
 
 	/**
 	 * The task mode's refusals are expression problems: a decimal literal, a {@code Double} result (a division or a
-	 * remainder of whole numbers), more than its length or its nesting, an input named like a fixed function; and what
-	 * it types is checked: {@code Decimal2(text)} is a decimal, and a row of a grid by index types from the row's
-	 * document.
+	 * remainder of whole numbers), more than its length or its nesting, a name the task does not have, a decimal made
+	 * from text that is not a literal (with its function as the fix), an input named like a fixed function; and what it
+	 * types is checked: {@code newDecimal2FromString(text)} is a decimal, and a row of a grid by index types from the
+	 * row's document.
 	 */
 	@Test
 	void anExpressionTheTaskModeRefusesOrCannotTypeIsAProblem() {
@@ -813,6 +814,7 @@ class TaskValidatorH2Test extends AbstractH2Test {
 									"<set binding=\"name\" expression=\"{el:noSuchName}\" />" +
 									"<add binding=\"rows\" />" +
 									"<set binding=\"amount\" expression=\"{el:Decimal2(label)}\" />" +
+									"<set binding=\"amount\" expression=\"{el:newDecimal2FromString(label)}\" />" +
 									"<zoomOut />" +
 									"<set binding=\"lockRows\" expression=\"{el:bean.rows[0].name}\" />" +
 									"<set binding=\"name\" expression=\"{el:bean.rows[0].name}\" />" +
@@ -825,34 +827,42 @@ class TaskValidatorH2Test extends AbstractH2Test {
 												"steps[3].set@expression [expressionRefused]",
 												"steps[4].set@expression [expressionRefused]",
 												"steps[5].set@expression [expressionRefused]",
-												"steps[6].set@expression [expression]",
-												"steps[10].set@expression [type]"),
+												"steps[6].set@expression [expressionRefused]",
+												"steps[8].set@expression [expressionRefused]",
+												"steps[11].set@expression [type]"),
 										heads(problems)),
-					() -> assertTrue(problems.get(6).message().contains("is a String"), problems.get(6).message()),
+					() -> assertTrue(problems.get(6).message().contains("Write `newDecimal2FromString(label)`"), problems.get(6).message()),
+					() -> assertTrue(problems.get(7).message().contains("is a String"), problems.get(7).message()),
 					// the name is reported at its declaration; its use is the refused newDecimal2 function
 					() -> assertEquals(List.of("inputs[0]@name [reserved]", "steps[1].set@expression [expressionRefused]"), heads(validate(named))));
 	}
 
 	/**
-	 * An exact decimal product of more than 10 places is refused when the task is validated, not on every run: an input
-	 * and a variable that a {@code get} reads from a decimal field are typed at their types' scales, and a division
-	 * keeps its dividend's.
+	 * A decimal operator is refused when the task is validated, not on every run, for an input and for a variable that
+	 * a {@code get} reads from a decimal field, which are typed as Skyve decimals; the decimal's method, with a wider
+	 * argument narrowed explicitly, is not.
 	 */
 	@Test
-	void aDecimalProductOfMoreThanTenPlacesIsAProblem() {
+	void aDecimalOperatorIsAProblemAndItsMethodIsNot() {
 		String inputs = "<inputs><input name=\"rate\" type=\"decimal10\" /><input name=\"amount\" type=\"decimal2\" /></inputs>";
 		TaskMetaData task = task("Products", "effect=\"reads\"", inputs,
 									NEW_GRID +
 									"<add binding=\"rows\" />" +
 									"<set binding=\"amount\" expression=\"{el:rate * amount}\" />" +
-									"<set binding=\"amount\" expression=\"{el:Decimal5(rate) * amount}\" />" +
-									"<set binding=\"amount\" expression=\"{el:rate / 3}\" />" +
+									"<set binding=\"amount\" expression=\"{el:amount / 3}\" />" +
 									"<get binding=\"amount\" variable=\"rowAmount\" />" +
 									"<set binding=\"amount\" expression=\"{el:rowAmount * rate}\" />" +
+									"<set binding=\"amount\" expression=\"{el:amount.multiply(newDecimal2FromDecimal(rate))}\" />" +
+									"<set binding=\"amount\" expression=\"{el:amount.divide(newDecimal2(3))}\" />" +
+									"<set binding=\"amount\" expression=\"{el:rowAmount.multiply(newDecimal2FromDecimal(rate))}\" />" +
 									"<zoomOut />" +
 									"<cancel />");
-		assertEquals(List.of("steps[2].set@expression [expressionRefused]", "steps[6].set@expression [expressionRefused]"),
-						heads(validate(task)));
+		List<TaskProblem> problems = validate(task);
+		assertAll(() -> assertEquals(List.of("steps[2].set@expression [expressionRefused]",
+												"steps[3].set@expression [expressionRefused]",
+												"steps[5].set@expression [expressionRefused]"),
+										heads(problems), problems::toString),
+					() -> assertTrue(problems.get(0).message().contains("Write `rate.multiply(amount)`"), problems.get(0).message()));
 	}
 
 	@Test
@@ -1416,7 +1426,7 @@ class TaskValidatorH2Test extends AbstractH2Test {
 					() -> assertTrue(problems.get(0).message().contains("an expression function"), problems.get(0).message()),
 					() -> assertTrue(problems.get(1).message().contains("reserved for expressions"), problems.get(1).message()),
 					() -> assertEquals(TaskExpressionEvaluator.RESERVED_NAMES, Set.of("bean", "user", "stash")),
-					() -> assertTrue(TaskExpressionEvaluator.FUNCTION_NAMES.contains("newDateOnly"), TaskExpressionEvaluator.FUNCTION_NAMES.toString()));
+					() -> assertTrue(TaskExpressionEvaluator.isFunctionName("newDateOnly"), "newDateOnly"));
 	}
 
 	/**

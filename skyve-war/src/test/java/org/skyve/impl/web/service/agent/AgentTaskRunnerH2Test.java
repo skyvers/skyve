@@ -277,7 +277,7 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 	 */
 	@Test
 	void aDisabledFieldFailsTheRun() {
-		assertStepRefused("<set binding=\"amountTax\" expression=\"{el:Decimal2(1)}\" />", Map.of(), "disabled");
+		assertStepRefused("<set binding=\"amountTax\" expression=\"{el:Decimal2('1')}\" />", Map.of(), "disabled");
 	}
 
 	/**

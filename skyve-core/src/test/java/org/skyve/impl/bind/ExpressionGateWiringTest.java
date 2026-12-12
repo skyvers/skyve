@@ -224,12 +224,16 @@ class ExpressionGateWiringTest {
 					() -> assertNull(contexts.get(4).document(), "no customer, no types"));
 	}
 
+	/**
+	 * An inline condition is checked with a boolean target: the gate refuses text where a boolean is needed.
+	 */
 	@Test
 	void validateConditionDataChecksAnInlineConditionAsABoolean() {
 		String text = BindUtil.validateConditionData("{el:bean.text}", customer, null, document);
 		String negated = BindUtil.validateConditionData("not{el:bean.text}", customer, null, document);
-		assertAll(() -> assertTrue((text != null) && text.contains("Boolean"), text),
-					() -> assertTrue((negated != null) && negated.contains("Boolean"), negated),
+		String needed = "the expression gives text, where boolean is needed";
+		assertAll(() -> assertTrue((text != null) && text.contains(needed), text),
+					() -> assertTrue((negated != null) && negated.contains(needed), negated),
 					() -> assertNull(BindUtil.validateConditionData("{el:bean.text == 'x'}", customer, null, document)));
 	}
 

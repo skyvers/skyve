@@ -26,6 +26,7 @@ import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.SortedMap;
 import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -36,11 +37,17 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
+import org.skyve.domain.Bean;
 import org.skyve.domain.DynamicBean;
+import org.skyve.domain.messages.DomainException;
 import org.skyve.domain.types.DateOnly;
 import org.skyve.domain.types.Decimal10;
 import org.skyve.domain.types.Decimal2;
 import org.skyve.domain.types.Decimal5;
+import org.skyve.impl.bind.gate.ExpressionGate;
+import org.skyve.impl.bind.gate.GateContext;
+import org.skyve.impl.bind.gate.GateResult;
+import org.skyve.impl.bind.gate.GateType;
 import org.skyve.impl.metadata.model.document.CollectionImpl;
 import org.skyve.impl.metadata.model.document.DocumentImpl;
 import org.skyve.impl.metadata.model.document.field.Enumeration;
@@ -51,6 +58,7 @@ import org.locationtech.jts.geom.Geometry;
 import org.locationtech.jts.geom.GeometryFactory;
 import org.skyve.metadata.controller.AllowedMethods;
 import org.skyve.metadata.customer.Customer;
+import org.skyve.metadata.model.Attribute.AttributeType;
 import org.skyve.metadata.module.Module;
 import org.skyve.metadata.user.User;
 
@@ -59,13 +67,32 @@ import jakarta.el.ELException;
 import jakarta.el.ELResolver;
 
 /**
- * Probes the data mode of {@link ELExpressionEvaluator}, which {@link DataELResolver} restricts: each refused form is
- * refused when evaluated and when validated, each allowed form works, and the metadata mode still evaluates what the
- * data mode refuses.
+ * Probes the data mode of {@link ELExpressionEvaluator}: the EL gate refuses each refused form when evaluated and when
+ * validated, and {@link DataELResolver}, the second layer, refuses it too behind a gate that accepts everything; each
+ * allowed form works; the resolver's run-time limits (E6's spatial points, the decimal bound) hold behind the gate; and
+ * the metadata mode still evaluates what the data mode refuses.
  */
 @SuppressWarnings({"static-method", "null"})
 class DataELResolverTest {
 	private static final String REFUSED = "is refused in text from data";
+
+	/** A gate that accepts every text, so that the second layer alone is probed. */
+	private static final ExpressionGate ACCEPTING = new ExpressionGate() {
+		@Override
+		public GateResult check(String text, GateContext context) {
+			return GateResult.accept(GateType.UNKNOWN);
+		}
+
+		@Override
+		public List<String> members(GateType receiver, GateContext context) {
+			return List.of();
+		}
+
+		@Override
+		public Set<String> functions() {
+			return Set.of();
+		}
+	};
 
 	/** The forms the data mode refuses, each with the member or form the refusal names. */
 	private static final String[][] REFUSED_FORMS = {
@@ -111,9 +138,19 @@ class DataELResolverTest {
 		public enum Level { LOW, HIGH }
 
 		DataBean() {
+			this(line(10, 0));
+		}
+
+		/**
+		 * Creates a bean with a shape.
+		 *
+		 * @param shape	the shape
+		 */
+		DataBean(Geometry shape) {
 			super("test", "Data", new HashMap<>(Map.of("text", "hello",
 															"items", new ArrayList<>(List.of("a", "b")),
-															"level", Level.HIGH)));
+															"level", Level.HIGH,
+															"shape", shape)));
 		}
 	}
 
@@ -227,17 +264,23 @@ class DataELResolverTest {
 		ThreadLocalPersistenceTestUtil.clearThreadLocalPersistence();
 	}
 
+	/**
+	 * Behind the gate, which refuses a call on a stash value as untyped, the second layer lets a value's own methods
+	 * run but no reflective value's properties, no static member and no mutator.
+	 */
 	@Test
 	void valuesHaveTheirMethodsButReflectiveValuesNoProperties() {
 		ELExpressionEvaluator evaluator = new ELExpressionEvaluator(true);
 		DataBean bean = new DataBean();
-		assertAll(() -> assertEquals(Boolean.TRUE, evaluator.evaluateDataWithoutPrefixOrSuffix("stash['flag'].booleanValue()", bean)),
-					() -> assertEquals(Character.valueOf('a'), evaluator.evaluateDataWithoutPrefixOrSuffix("stash['letter'].charValue()", bean)),
-					() -> assertEquals(Double.valueOf(5), evaluator.evaluateDataWithoutPrefixOrSuffix("stash['count'].doubleValue()", bean)),
-					() -> assertEquals(Long.valueOf(0), evaluator.evaluateDataWithoutPrefixOrSuffix("stash['date'].getTime()", bean)),
-					() -> assertEquals(Integer.valueOf(2026), evaluator.evaluateDataWithoutPrefixOrSuffix("stash['when'].getYear()", bean)),
-					() -> assertEquals(Boolean.TRUE, evaluator.evaluateDataWithoutPrefixOrSuffix("stash['zone'].getRules().isFixedOffset()", bean)),
-					() -> assertEquals(BigDecimal.valueOf(20), evaluator.evaluateDataWithoutPrefixOrSuffix("stash['big'].add(stash['big'])", bean)));
+		assertAll(() -> assertTrue(assertThrows(RefusedExpressionException.class,
+														() -> evaluator.evaluateDataWithoutPrefixOrSuffix("stash['flag'].booleanValue()", bean)).getReason().contains("is untyped")),
+					() -> assertEquals(Boolean.TRUE, second("stash['flag'].booleanValue()", bean)),
+					() -> assertEquals(Character.valueOf('a'), second("stash['letter'].charValue()", bean)),
+					() -> assertEquals(Double.valueOf(5), second("stash['count'].doubleValue()", bean)),
+					() -> assertEquals(Long.valueOf(0), second("stash['date'].getTime()", bean)),
+					() -> assertEquals(Integer.valueOf(2026), second("stash['when'].getYear()", bean)),
+					() -> assertEquals(Boolean.TRUE, second("stash['zone'].getRules().isFixedOffset()", bean)),
+					() -> assertEquals(BigDecimal.valueOf(20), second("stash['big'].add(stash['big'])", bean)));
 		assertAll(Stream.of(new String[][] {{"stash['type'].name", "the property name of java.lang.Class"},
 												{"stash['loader'].parent", "the property parent of "},
 												{"stash['method'].name", "the property name of java.lang.reflect.Method"},
@@ -248,11 +291,20 @@ class DataELResolverTest {
 												{"stash['big'].valueOf(1)", "the static method valueOf of java.math.BigDecimal"},
 												{"bean.level.name()", "the method name on " + DataBean.Level.class.getName()}})
 						.map(form -> (Executable) () -> {
-							String message = assertThrows(RefusedExpressionException.class,
-															() -> evaluator.evaluateDataWithoutPrefixOrSuffix(form[0], bean),
-															form[0]).getReason();
+							String message = assertThrows(RefusedExpressionException.class, () -> second(form[0], bean), form[0]).getReason();
 							assertTrue(message.contains(form[1]), message);
 						}));
+	}
+
+	/**
+	 * Evaluates an expression in the data mode behind a gate that accepts everything: the second layer alone.
+	 *
+	 * @param expression	the expression
+	 * @param bean	the bean
+	 * @return	the value
+	 */
+	private static Object second(String expression, Bean bean) {
+		return ELExpressionEvaluator.evaluateData(ACCEPTING, expression, bean);
 	}
 
 	@Test
@@ -269,18 +321,25 @@ class DataELResolverTest {
 														() -> resolver.invoke(context, null, "y", null, null)).getReason()));
 	}
 
+	/**
+	 * Each refused form is refused by the gate when evaluated, and by the second layer alone behind a gate that
+	 * accepts everything, which names what it refuses.
+	 */
 	@Test
 	void refusedFormsAreRefusedWhenEvaluated() {
 		ELExpressionEvaluator evaluator = new ELExpressionEvaluator(true);
-		assertAll(Stream.of(REFUSED_FORMS).map(form -> (Executable) () -> {
+		assertAll(Stream.of(REFUSED_FORMS).flatMap(form -> {
 			String expression = form[0];
 			DataBean bean = new DataBean();
-			RefusedExpressionException e = assertThrows(RefusedExpressionException.class,
-															() -> evaluator.evaluateDataWithoutPrefixOrSuffix(expression, bean),
-															expression);
-			String message = e.getReason();
-			assertTrue(message.startsWith("Expression " + expression + ' ' + REFUSED), message);
-			assertTrue(message.contains(form[1]), message);
+			return Stream.of((Executable) () -> {
+				String message = assertThrows(RefusedExpressionException.class,
+												() -> evaluator.evaluateDataWithoutPrefixOrSuffix(expression, bean),
+												expression).getReason();
+				assertTrue(message.startsWith("Expression " + expression + ' ' + REFUSED), message);
+			}, () -> {
+				String message = assertThrows(RefusedExpressionException.class, () -> second(expression, bean), expression).getReason();
+				assertTrue(message.startsWith("Expression " + expression + ' ' + REFUSED) && message.contains(form[1]), message);
+			});
 		}));
 	}
 
@@ -293,10 +352,14 @@ class DataELResolverTest {
 			String expression = form[0];
 			String error = evaluator.validateDataWithoutPrefixOrSuffix(expression, null, customer, null, document);
 			assertNotNull(error, expression);
-			assertTrue(error.contains(REFUSED) && error.contains(form[1]), error);
+			assertTrue(error.contains(REFUSED), error);
 		}));
 	}
 
+	/**
+	 * Without a document, each refused form is refused by the gate when validated, and by the second layer alone,
+	 * which evaluates it against placeholders behind a gate that accepts everything.
+	 */
 	@Test
 	void refusedFormsAreRefusedWhenValidatedWithoutTypes() {
 		ELExpressionEvaluator rtel = new ELExpressionEvaluator(false);
@@ -305,11 +368,15 @@ class DataELResolverTest {
 		assertAll(Stream.of(REFUSED_FORMS)
 							// without a document, the bean's properties are of unknown type, so only calls on them are checked when evaluated
 							.filter(form -> ! form[0].startsWith("bean.items"))
-							.flatMap(form -> Stream.of(rtel, el).map(evaluator -> (Executable) () -> {
+							.flatMap(form -> Stream.of(rtel, el).flatMap(evaluator -> Stream.of((Executable) () -> {
 								String error = evaluator.validateDataWithoutPrefixOrSuffix(form[0], null, customer, null, null);
 								assertNotNull(error, form[0]);
+								assertTrue(error.contains(REFUSED), error);
+							}, () -> {
+								String error = evaluator.validateData(ACCEPTING, form[0], null, customer, null);
+								assertNotNull(error, form[0]);
 								assertTrue(error.contains(REFUSED) && error.contains(form[1]), error);
-							})));
+							}))));
 	}
 
 	@Test
@@ -319,9 +386,11 @@ class DataELResolverTest {
 		assertAll(() -> assertNull(evaluator.validateDataWithoutPrefixOrSuffix("bean.anything.toUpperCase()", null, customer, null, null)),
 					() -> assertNull(evaluator.validateDataWithoutPrefixOrSuffix("bean.level == Level.HIGH", null, customer, null, null)),
 					() -> assertNull(evaluator.validateDataWithoutPrefixOrSuffix("user.name += stash['key']", null, customer, null, null)),
-					() -> assertTrue(evaluator.validateDataWithoutPrefixOrSuffix("bean.(", null, customer, null, null).contains("is malformed")),
+					() -> assertTrue(evaluator.validateDataWithoutPrefixOrSuffix("bean.(", null, customer, null, null).contains(REFUSED)),
+					() -> assertTrue(evaluator.validateData(ACCEPTING, "bean.(", null, customer, null).contains("is malformed")),
+					() -> assertTrue(evaluator.validateDataWithoutPrefixOrSuffix("bean.getBizKey()", null, customer, null, null).contains(REFUSED)),
 					() -> assertEquals(RefusedExpressionException.message("bean.getBizKey()", "the method getBizKey on a bean"),
-										evaluator.validateDataWithoutPrefixOrSuffix("bean.getBizKey()", null, customer, null, null)));
+										evaluator.validateData(ACCEPTING, "bean.getBizKey()", null, customer, null)));
 	}
 
 	@Test
@@ -331,10 +400,12 @@ class DataELResolverTest {
 		Customer customer = customer();
 		DocumentImpl document = document();
 		String loop = "(f -> f(f))(f -> f(f))";
-		String refusal = RefusedExpressionException.message(loop, "a lambda expression");
-		assertAll(() -> assertEquals(refusal, assertThrows(RefusedExpressionException.class, () -> evaluator.evaluateDataWithoutPrefixOrSuffix(loop, bean)).getReason()),
-					() -> assertEquals(refusal, evaluator.validateDataWithoutPrefixOrSuffix(loop, null, customer, null, document)),
-					() -> assertEquals(refusal, evaluator.validateDataWithoutPrefixOrSuffix(loop, null, customer, null, null)),
+		String refusal = "makes a lambda expression, which is not allowed";
+		assertAll(() -> assertTrue(assertThrows(RefusedExpressionException.class, () -> evaluator.evaluateDataWithoutPrefixOrSuffix(loop, bean)).getReason().contains(refusal)),
+					() -> assertTrue(evaluator.validateDataWithoutPrefixOrSuffix(loop, null, customer, null, document).contains(refusal)),
+					() -> assertTrue(evaluator.validateDataWithoutPrefixOrSuffix(loop, null, customer, null, null).contains(refusal)),
+					() -> assertEquals(RefusedExpressionException.message(loop, "a lambda expression"),
+										assertThrows(RefusedExpressionException.class, () -> second(loop, bean)).getReason()),
 					() -> assertEquals("a->b", evaluator.evaluateDataWithoutPrefixOrSuffix("'a->b'", bean)),
 					() -> assertEquals("x->\"y", evaluator.evaluateDataWithoutPrefixOrSuffix("\"x->\\\"y\"", bean)),
 					() -> assertNull(evaluator.validateDataWithoutPrefixOrSuffix("bean.text == 'a->b'", null, customer, null, document)),
@@ -347,8 +418,9 @@ class DataELResolverTest {
 
 	/**
 	 * A <code>}</code> that ends the wrapping <code>${...}</code>, or a nested <code>${</code> or <code>#{</code>,
-	 * would make the rest composite literal text, whose quotes would hide a lambda from the scan: refused on every
-	 * path, before anything runs, so nothing overflows the stack.
+	 * would make the rest composite literal text, whose quotes would hide a lambda from the scan: refused by the gate on
+	 * every path, and by the second layer's scan behind a gate that accepts everything, before anything runs, so nothing
+	 * overflows the stack.
 	 */
 	@Test
 	void textThatLeavesTheExpressionIsRefused() {
@@ -364,19 +436,23 @@ class DataELResolverTest {
 							{"'a' + #{1}", "a nested #{"}};
 		assertAll(Stream.of(forms).flatMap(form -> {
 			String refusal = RefusedExpressionException.message(form[0], form[1]);
-			return Stream.of((Executable) () -> assertEquals(refusal, assertThrows(RefusedExpressionException.class, () -> el.evaluateDataWithoutPrefixOrSuffix(form[0], bean)).getReason()),
-								() -> assertEquals(refusal, el.validateDataWithoutPrefixOrSuffix(form[0], null, customer, null, document)),
-								() -> assertEquals(refusal, el.validateDataWithoutPrefixOrSuffix(form[0], null, customer, null, null)),
-								() -> assertEquals(refusal, rtel.validateDataWithoutPrefixOrSuffix(form[0], null, customer, null, null)));
+			String gated = "Expression " + form[0] + ' ' + REFUSED;
+			return Stream.of((Executable) () -> assertTrue(assertThrows(RefusedExpressionException.class, () -> el.evaluateDataWithoutPrefixOrSuffix(form[0], bean)).getReason().startsWith(gated)),
+								() -> assertTrue(el.validateDataWithoutPrefixOrSuffix(form[0], null, customer, null, document).startsWith(gated)),
+								() -> assertTrue(el.validateDataWithoutPrefixOrSuffix(form[0], null, customer, null, null).startsWith(gated)),
+								() -> assertTrue(rtel.validateDataWithoutPrefixOrSuffix(form[0], null, customer, null, null).startsWith(gated)),
+								() -> assertEquals(refusal, assertThrows(RefusedExpressionException.class, () -> second(form[0], bean)).getReason()),
+								() -> assertEquals(refusal, rtel.validateData(ACCEPTING, form[0], null, customer, null)));
 		}));
-		assertAll(() -> assertEquals(Long.valueOf(1), el.evaluateDataWithoutPrefixOrSuffix("{'a': 1}['a']", bean)),
+		assertAll(() -> assertEquals(Long.valueOf(1), second("{'a': 1}['a']", bean)),
 					() -> assertEquals("}{${#{", el.evaluateDataWithoutPrefixOrSuffix("'}{${#{'", bean)),
 					() -> assertEquals("}", ELExpressionEvaluator.findOutsideStringLiterals("{1}}", "->")));
 	}
 
 	/**
 	 * Completion evaluates the penultimate expression of the typed fragment as data, so a call after a statement
-	 * separator runs nothing and a refusal lists nothing.
+	 * separator runs nothing and a refusal lists nothing; after a dot, text that is not a name, such as an argument,
+	 * commences a new expression.
 	 */
 	@Test
 	void completionEvaluatesThePenultimateExpressionAsData() {
@@ -387,7 +463,9 @@ class DataELResolverTest {
 		String property = "skyve.safeEl.completion";
 		List<String> refused = evaluator.completeWithoutPrefixOrSuffix("bean.text; System.setProperty('" + property + "', 'yes').", customer, module, document);
 		List<String> allowed = evaluator.completeWithoutPrefixOrSuffix("bean.text.", customer, module, document);
+		List<String> argument = evaluator.completeWithoutPrefixOrSuffix("bean.text.substring(be", customer, module, document);
 		assertAll(() -> assertTrue(refused.isEmpty(), refused::toString),
+					() -> assertTrue(argument.contains("bean.text.substring(bean"), "an argument commences a new expression: " + argument),
 					() -> assertNull(System.getProperty(property)),
 					() -> assertTrue(allowed.contains("bean.text.length()"), allowed::toString));
 	}
@@ -401,18 +479,16 @@ class DataELResolverTest {
 					() -> assertEquals(Long.valueOf(7), evaluator.evaluateDataWithoutPrefixOrSuffix("1 + 2 * 3", bean)),
 					() -> assertEquals("yes", evaluator.evaluateDataWithoutPrefixOrSuffix("bean.text == 'hello' ? 'yes' : 'no'", bean)),
 					() -> assertEquals(Boolean.FALSE, evaluator.evaluateDataWithoutPrefixOrSuffix("empty bean.text", bean)),
-					() -> assertInstanceOf(DateOnly.class, evaluator.evaluateDataWithoutPrefixOrSuffix("newDateOnly()", bean)),
-					() -> assertEquals(Boolean.TRUE, evaluator.evaluateDataWithoutPrefixOrSuffix("newDateOnly().getTime() > 0", bean)),
-					() -> assertEquals(new Decimal2(1.5), evaluator.evaluateDataWithoutPrefixOrSuffix("newDecimal2(1.5)", bean)),
+					() -> assertInstanceOf(DateOnly.class, evaluator.evaluateDataWithoutPrefixOrSuffix("today()", bean)),
+					() -> assertEquals(new Decimal2(1.5), evaluator.evaluateDataWithoutPrefixOrSuffix("newDecimal2FromString('1.5')", bean)),
 					() -> assertEquals(new Decimal2("1.5"), evaluator.evaluateDataWithoutPrefixOrSuffix("Decimal2('1.5')", bean)),
 					() -> assertEquals(Decimal2.ONE, evaluator.evaluateDataWithoutPrefixOrSuffix("Decimal2.ONE", bean)),
 					() -> assertEquals(Boolean.TRUE, evaluator.evaluateDataWithoutPrefixOrSuffix("bean.level == Level.HIGH", bean)),
-					() -> assertEquals(Integer.valueOf(2), evaluator.evaluateDataWithoutPrefixOrSuffix("bean.items.size()", bean)),
-					() -> assertEquals(Boolean.TRUE, evaluator.evaluateDataWithoutPrefixOrSuffix("bean.items.contains('a')", bean)),
+					() -> assertEquals(Long.valueOf(2), evaluator.evaluateDataWithoutPrefixOrSuffix("size(bean.items)", bean)),
 					() -> assertEquals("fred", evaluator.evaluateDataWithoutPrefixOrSuffix("user.name", bean)),
 					() -> assertEquals("Fred Smith", evaluator.evaluateDataWithoutPrefixOrSuffix("user.contactName", bean)),
 					() -> assertEquals("value", evaluator.evaluateDataWithoutPrefixOrSuffix("stash['key']", bean)),
-					() -> assertEquals(Boolean.TRUE, evaluator.evaluateDataWithoutPrefixOrSuffix("stash.containsKey('key') and not stash.isEmpty()", bean)));
+					() -> assertEquals(Boolean.TRUE, evaluator.evaluateDataWithoutPrefixOrSuffix("not empty stash['key']", bean)));
 	}
 
 	@Test
@@ -425,11 +501,11 @@ class DataELResolverTest {
 								"1 + 2 * 3",
 								"bean.text == 'hello' ? 'yes' : 'no'",
 								"empty bean.text",
-								"newDecimal2(1.5)",
+								"newDecimal2FromString('1.5')",
 								"Decimal2('1.5')",
 								"Decimal2.ONE",
 								"bean.level == Level.HIGH",
-								"bean.items.size()",
+								"size(bean.items)",
 								"user.name",
 								"user.contactName",
 								"user.attributes['key']",
@@ -466,7 +542,9 @@ class DataELResolverTest {
 		ELExpressionEvaluator evaluator = new ELExpressionEvaluator(true);
 		DataBean bean = new DataBean();
 		String expression = "java.lang.Math.max(1, 2)";
-		Exception data = assertThrows(Exception.class, () -> evaluator.evaluateDataWithoutPrefixOrSuffix(expression, bean));
+		assertTrue(assertThrows(RefusedExpressionException.class,
+								() -> evaluator.evaluateDataWithoutPrefixOrSuffix(expression, bean)).getReason().contains("class names are refused"));
+		Exception data = assertThrows(Exception.class, () -> second(expression, bean));
 		assertFalse(data instanceof RefusedExpressionException, data.getMessage());
 		assertThrows(Exception.class, () -> evaluator.evaluateWithoutPrefixOrSuffix(expression, bean));
 		Customer customer = customer();
@@ -479,12 +557,13 @@ class DataELResolverTest {
 		Customer customer = customer();
 		DocumentImpl document = document();
 		assertAll(() -> assertNull(evaluator.validateDataWithoutPrefixOrSuffix("bean.text", String.class, customer, null, document)),
-					() -> assertTrue(evaluator.validateDataWithoutPrefixOrSuffix("bean.text", Integer.class, customer, null, document).contains("incompatible")));
+					() -> assertNotNull(evaluator.validateDataWithoutPrefixOrSuffix("bean.text", Integer.class, customer, null, document)));
 	}
 
 	/**
-	 * Rule 18: a call the second layer refuses goes through when the application allows every overload EL could pick
-	 * on the receiver's class, when evaluated and when validated; any other method, overload or arity stays refused.
+	 * Rule 18: a call the gate and the second layer refuse goes through when the application allows the method, the
+	 * gate typing it on the document's bean class and the second layer checking every overload EL could pick on the
+	 * bean's own class; any other method, overload or arity stays refused, by the gate or by the second layer.
 	 */
 	@Test
 	void aMethodTheApplicationAllowsIsCalled() {
@@ -495,11 +574,11 @@ class DataELResolverTest {
 					() -> assertEquals("hi Mike", evaluator.evaluateDataWithoutPrefixOrSuffix("bean.greet('Mike')", greeter)),
 					() -> assertEquals("a", evaluator.evaluateDataWithoutPrefixOrSuffix("bean.pick('a')", greeter)),
 					() -> assertEquals("hi", evaluator.evaluateDataWithoutPrefixOrSuffix("bean.greet()", loud), "a subclass inherits the allowance"));
-		assertAll(Stream.of(new Object[][] {{"bean.secret()", greeter, "the method secret on "},
-												{"bean.greet(1, 2)", greeter, "the method greet on "},
+		assertAll(Stream.of(new Object[][] {{"bean.secret()", greeter, "calls no method on a test.Data"},
+												{"bean.greet(1, 2)", greeter, "`greet`"},
 												{"bean.pick('a')", loud, "the method pick on "},
-												{"bean.getBizKey()", greeter, "the method getBizKey on "},
-												{"stash['atomic'].greet()", greeter, "the method greet on java.util.concurrent.atomic.AtomicInteger"}})
+												{"bean.getBizKey()", greeter, "calls no method on a test.Data"},
+												{"stash['atomic'].greet()", greeter, "is untyped"}})
 							.map(form -> (Executable) () -> {
 								String expression = (String) form[0];
 								String message = assertThrows(RefusedExpressionException.class,
@@ -507,11 +586,19 @@ class DataELResolverTest {
 																expression).getReason();
 								assertTrue(message.contains((String) form[2]), expression + ": " + message);
 							}));
+		assertAll(() -> assertEquals(RefusedExpressionException.message("stash['atomic'].greet()", "the method greet on java.util.concurrent.atomic.AtomicInteger"),
+										assertThrows(RefusedExpressionException.class, () -> second("stash['atomic'].greet()", greeter)).getReason()),
+					// an arity no allowed overload takes, which the gate refuses first, the second layer refuses too
+					() -> assertTrue(assertThrows(RefusedExpressionException.class, () -> second("bean.greet(1, 2)", greeter)).getReason().contains("the method greet on ")));
 	}
 
 	/**
-	 * Rule 18 when validated: a document stands for its bean class, a document without a class allows nothing, and
-	 * without a document any receiver may call a method allowed on some class, which evaluation checks precisely.
+	 * Rule 18 when validated: a document stands for its bean class; a document without a class allows nothing, nor,
+	 * now that the gate types the bean, does a bean of no known document; behind a gate that accepts everything, the
+	 * second layer still lets a method allowed on some class through a bean of no known document, which evaluation
+	 * checks precisely.
+	 *
+	 * @throws Exception	never: getBeanClass's checked exception, for the spies
 	 */
 	@Test
 	void aMethodTheApplicationAllowsValidates() throws Exception {
@@ -524,34 +611,47 @@ class DataELResolverTest {
 		doThrow(new ClassNotFoundException("modules.test.domain.Data")).when(classless).getBeanClass(customer);
 		assertAll(() -> assertNull(el.validateDataWithoutPrefixOrSuffix("bean.greet()", null, customer, null, typed)),
 					() -> assertNull(el.validateDataWithoutPrefixOrSuffix("bean.greet('Mike')", String.class, customer, null, typed)),
-					() -> assertTrue(el.validateDataWithoutPrefixOrSuffix("bean.secret()", null, customer, null, typed).contains("the method secret on "), "not allowed"),
-					() -> assertTrue(el.validateDataWithoutPrefixOrSuffix("bean.greet()", null, customer, null, classless).contains("the method greet on "), "no bean class"),
-					() -> assertNull(rtel.validateDataWithoutPrefixOrSuffix("bean.greet()", null, customer, null, null)),
-					() -> assertNull(rtel.validateDataWithoutPrefixOrSuffix("bean.pick('a')", null, customer, null, null)),
-					() -> assertTrue(rtel.validateDataWithoutPrefixOrSuffix("bean.secret()", null, customer, null, null).contains("the method secret on "), "not allowed on any class"));
+					() -> assertTrue(el.validateDataWithoutPrefixOrSuffix("bean.secret()", null, customer, null, typed).contains("calls no method on a test.Data"), "not allowed"),
+					() -> assertTrue(el.validateDataWithoutPrefixOrSuffix("bean.greet()", null, customer, null, classless).contains("calls no method on a test.Data"), "no bean class"),
+					() -> assertTrue(el.validateData(ACCEPTING, "bean.greet()", null, customer, classless).contains("the method greet on "), "no bean class, second layer"),
+					() -> assertTrue(rtel.validateDataWithoutPrefixOrSuffix("bean.greet()", null, customer, null, null).contains("`greet`"), "no document"),
+					() -> assertNull(rtel.validateData(ACCEPTING, "bean.greet()", null, customer, null)),
+					() -> assertNull(rtel.validateData(ACCEPTING, "bean.pick('a')", null, customer, null)),
+					() -> assertTrue(rtel.validateData(ACCEPTING, "bean.secret()", null, customer, null).contains("the method secret on "), "not allowed on any class"));
 	}
 
 	/**
 	 * E6: a constructive spatial operation runs on up to {@link DataELResolver#MAX_SPATIAL_POINTS} input points, the
 	 * receiver's and the geometry arguments' together, and is refused beyond; {@code buffer} takes only its distance;
-	 * geometry mutators are refused, and relations and accessors run.
+	 * geometry mutators are refused, and relations and accessors run. Through the gate, on a geometry attribute, which
+	 * the gate lets call its operations, the limit is the second layer's; on stash values, which the gate refuses as
+	 * untyped, the second layer alone.
 	 */
 	@Test
 	void spatialOperationsAreLimited() {
 		ELExpressionEvaluator evaluator = new ELExpressionEvaluator(true);
+		int over = DataELResolver.MAX_SPATIAL_POINTS + 1;
+		DataBean small = new DataBean(line(10, 0));
+		DataBean large = new DataBean(line(over, 20));
+		assertAll(() -> assertInstanceOf(Geometry.class, evaluator.evaluateDataWithoutPrefixOrSuffix("bean.shape.buffer(1)", small)),
+					() -> assertInstanceOf(Geometry.class, evaluator.evaluateDataWithoutPrefixOrSuffix("bean.shape.convexHull()", small)),
+					() -> assertEquals(Integer.valueOf(over), evaluator.evaluateDataWithoutPrefixOrSuffix("bean.shape.getNumPoints()", large)),
+					() -> assertTrue(assertThrows(RefusedExpressionException.class,
+													() -> evaluator.evaluateDataWithoutPrefixOrSuffix("bean.shape.buffer(1)", large)).getReason()
+										.contains("the spatial operation buffer on " + over + " points"), "the gate accepts, the second layer limits"),
+					() -> assertTrue(assertThrows(RefusedExpressionException.class,
+													() -> evaluator.evaluateDataWithoutPrefixOrSuffix("bean.shape.convexHull()", large)).getReason()
+										.contains("the spatial operation convexHull on " + over + " points")));
 		DataBean bean = new DataBean();
 		assertAll(Stream.of("buffer(1)", "union()", "convexHull()")
-							.map(operation -> (Executable) () -> assertInstanceOf(Geometry.class,
-																					evaluator.evaluateDataWithoutPrefixOrSuffix("stash['small']." + operation, bean),
-																					operation)));
+							.map(operation -> (Executable) () -> assertInstanceOf(Geometry.class, second("stash['small']." + operation, bean), operation)));
 		assertAll(Stream.of("union", "intersection", "difference", "symDifference")
 							.map(operation -> (Executable) () -> assertInstanceOf(Geometry.class,
-																					evaluator.evaluateDataWithoutPrefixOrSuffix("stash['half']." + operation + "(stash['other'])", bean),
+																					second("stash['half']." + operation + "(stash['other'])", bean),
 																					operation + " on the limit")));
-		assertAll(() -> assertEquals(Boolean.FALSE, evaluator.evaluateDataWithoutPrefixOrSuffix("stash['small'].intersects(stash['large'])", bean)),
-					() -> assertEquals(Integer.valueOf(DataELResolver.MAX_SPATIAL_POINTS + 1), evaluator.evaluateDataWithoutPrefixOrSuffix("stash['large'].getNumPoints()", bean)),
-					() -> assertEquals(Boolean.TRUE, evaluator.evaluateDataWithoutPrefixOrSuffix("stash['large'].isValid()", bean)));
-		int over = DataELResolver.MAX_SPATIAL_POINTS + 1;
+		assertAll(() -> assertEquals(Boolean.FALSE, second("stash['small'].intersects(stash['large'])", bean)),
+					() -> assertEquals(Integer.valueOf(over), second("stash['large'].getNumPoints()", bean)),
+					() -> assertEquals(Boolean.TRUE, second("stash['large'].isValid()", bean)));
 		String[][] refused = {{"stash['large'].buffer(1)", "the spatial operation buffer on " + over + " points"},
 								{"stash['large'].convexHull()", "the spatial operation convexHull on " + over + " points"},
 								{"stash['large'].union()", "the spatial operation union on " + over + " points"},
@@ -564,9 +664,7 @@ class DataELResolverTest {
 								{"stash['small'].normalize()", "the method normalize on "},
 								{"stash['small'].geometryChanged()", "the method geometryChanged on "}};
 		assertAll(Stream.of(refused).map(form -> (Executable) () -> {
-			String message = assertThrows(RefusedExpressionException.class,
-											() -> evaluator.evaluateDataWithoutPrefixOrSuffix(form[0], bean),
-											form[0]).getReason();
+			String message = assertThrows(RefusedExpressionException.class, () -> second(form[0], bean), form[0]).getReason();
 			assertTrue(message.contains(form[1]), form[0] + ": " + message);
 		}));
 	}
@@ -574,7 +672,10 @@ class DataELResolverTest {
 	/**
 	 * A Skyve decimal made from data, by a constructor or a decimal function from text or a big decimal, is refused
 	 * beyond {@link DataELResolver#MAX_DECIMAL_DIGITS} digits before or after the point, counted with the exponent
-	 * applied, before it is scaled; when evaluated and when validated. At the bound it is made.
+	 * applied, before it is scaled: the gate refuses a literal so, or in other than plain notation; the second layer
+	 * and the bounded decimal functions ({@link DataDecimalFunctions}) refuse any value so behind a gate that accepts
+	 * everything, when evaluated and when validated. At the bound it is made, and text that is not a number fails
+	 * naming the expression.
 	 */
 	@Test
 	void aDecimalBeyondTheBoundIsRefused() {
@@ -593,22 +694,23 @@ class DataELResolverTest {
 								{"newDecimal10FromBigDecimal('1e999999')", "Decimal10"}};
 		assertAll(Stream.of(refused).flatMap(form -> {
 			String refusal = RefusedExpressionException.message(form[0], "a " + form[1] + " beyond 64 digits before or after the point");
-			return Stream.of((Executable) () -> assertEquals(refusal,
-																assertThrows(RefusedExpressionException.class,
-																				() -> evaluator.evaluateDataWithoutPrefixOrSuffix(form[0], bean),
-																				form[0]).getReason()),
-								() -> assertEquals(refusal, evaluator.validateDataWithoutPrefixOrSuffix(form[0], null, customer, null, document), form[0]));
+			String gated = "Expression " + form[0] + ' ' + REFUSED;
+			return Stream.of((Executable) () -> assertTrue(assertThrows(RefusedExpressionException.class,
+																			() -> evaluator.evaluateDataWithoutPrefixOrSuffix(form[0], bean),
+																			form[0]).getReason().startsWith(gated)),
+								() -> assertTrue(evaluator.validateDataWithoutPrefixOrSuffix(form[0], null, customer, null, document).startsWith(gated)),
+								() -> assertEquals(refusal, assertThrows(RefusedExpressionException.class, () -> second(form[0], bean), form[0]).getReason()),
+								() -> assertEquals(refusal, evaluator.validateData(ACCEPTING, form[0], null, customer, document), form[0]));
 		}));
 		String max = "1" + "0".repeat(63);
-		assertAll(() -> assertEquals(new Decimal2(max), evaluator.evaluateDataWithoutPrefixOrSuffix("Decimal2('1e63')", bean)),
-					() -> assertEquals(new Decimal2(max), evaluator.evaluateDataWithoutPrefixOrSuffix("newDecimal2FromString('1e63')", bean)),
-					() -> assertEquals(new Decimal5("1.5"), evaluator.evaluateDataWithoutPrefixOrSuffix("newDecimal5FromBigDecimal(1.5)", bean)),
+		assertAll(() -> assertEquals(new Decimal2(max), second("Decimal2('1e63')", bean)),
+					() -> assertEquals(new Decimal2(max), evaluator.evaluateDataWithoutPrefixOrSuffix("newDecimal2FromString('" + max + "')", bean)),
+					() -> assertEquals(new Decimal5("1.5"), second("newDecimal5FromBigDecimal(1.5)", bean)),
 					() -> assertEquals(new Decimal10("1.5"), evaluator.evaluateDataWithoutPrefixOrSuffix("newDecimal10FromString('1.5')", bean)),
-					() -> assertEquals(new Decimal2("1e-64"), evaluator.evaluateDataWithoutPrefixOrSuffix("newDecimal2FromString('1e-64')", bean)),
-					() -> assertInstanceOf(NumberFormatException.class,
-											assertThrows(ELException.class, () -> evaluator.evaluateDataWithoutPrefixOrSuffix("newDecimal2FromString('x')", bean)).getCause(),
-											"text that is not a number fails as before"),
-					() -> assertNull(evaluator.validateDataWithoutPrefixOrSuffix("newDecimal2FromString('1e63')", null, customer, null, document)));
+					() -> assertEquals(new Decimal2("1e-64"), second("newDecimal2FromString('1e-64')", bean)),
+					() -> assertTrue(assertThrows(DomainException.class, () -> second("newDecimal2FromString('x')", bean))
+										.getMessage().startsWith("Expression newDecimal2FromString('x') cannot be evaluated: "), "text that is not a number"),
+					() -> assertNull(evaluator.validateDataWithoutPrefixOrSuffix("newDecimal2FromString('" + max + "')", null, customer, null, document)));
 	}
 
 	/**
@@ -626,7 +728,8 @@ class DataELResolverTest {
 	}
 
 	/**
-	 * Builds a customer whose test module holds {@link #document()} and the child document of its collection.
+	 * Builds a customer whose test module holds {@link #document()}, whose bean class is {@link Greeter} (so that the
+	 * gate types the methods the application allows on it), and the child document of its collection.
 	 */
 	private static Customer customer() {
 		Customer customer = mock(Customer.class);
@@ -636,7 +739,13 @@ class DataELResolverTest {
 		child.setName("Child");
 		when(customer.getModule("test")).thenReturn(module);
 		when(module.getDocument(customer, "Child")).thenReturn(child);
-		DocumentImpl document = document();
+		DocumentImpl document = spy(document());
+		try {
+			doReturn(Greeter.class).when(document).getBeanClass(customer);
+		}
+		catch (ClassNotFoundException e) {
+			throw new IllegalStateException(e);
+		}
 		when(module.getDocument(customer, "Data")).thenReturn(document);
 		return customer;
 	}
@@ -657,10 +766,22 @@ class DataELResolverTest {
 		result.putAttribute(items);
 		Enumeration level = mock(Enumeration.class);
 		when(level.getName()).thenReturn("level");
+		when(level.getAttributeType()).thenReturn(AttributeType.enumeration);
 		when(level.toJavaIdentifier()).thenReturn("Level");
+		List<Enumeration.EnumeratedValue> values = new ArrayList<>();
+		for (DataBean.Level constant : DataBean.Level.values()) {
+			Enumeration.EnumeratedValue value = new Enumeration.EnumeratedValue();
+			value.setCode(constant.name());
+			value.setName(constant.name());
+			values.add(value);
+		}
+		when(level.getValues()).thenReturn(values);
 		doReturn(DataBean.Level.class).when(level).getImplementingType();
 		doReturn(DataBean.Level.class).when(level).getImplementingType(any());
 		result.putAttribute(level);
+		org.skyve.impl.metadata.model.document.field.Geometry shape = new org.skyve.impl.metadata.model.document.field.Geometry();
+		shape.setName("shape");
+		result.putAttribute(shape);
 		return result;
 	}
 }

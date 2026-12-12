@@ -14,11 +14,13 @@ import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Assertions;
+import org.skyve.CORE;
 import org.skyve.domain.messages.Message;
 import org.skyve.domain.messages.ValidationException;
 import org.skyve.impl.sail.mock.MockWebContext;
 import org.skyve.metadata.controller.ImplicitActionName;
 import org.skyve.metadata.model.document.Bizlet.DomainValue;
+import org.skyve.persistence.Persistence;
 import org.skyve.util.DataBuilder;
 import org.skyve.util.OWASP;
 import org.skyve.util.test.SkyveFixture.FixtureType;
@@ -310,11 +312,11 @@ class TagBizletH2Test extends AbstractH2Test {
 								() -> assertNull(validate("admin", "User", "created")),
 								() -> assertNull(validate("admin", "User", "{el:bean.userName == 'x'}")),
 								() -> assertNull(validate(null, null, "{el:bean.userName == 'x'}")),
-								() -> Assertions.assertEquals("Expression bean.isPersisted() is refused in text from data: it uses the method isPersisted on a bean of admin.User",
+								() -> Assertions.assertEquals("Expression bean.isPersisted() is refused in text from data: At line 1, column 6: an expression calls no method on a admin.User: read its attributes.",
 																validate("admin", "User", "{el:bean.isPersisted()}")),
-								() -> Assertions.assertEquals("Expression bean.getClass() is refused in text from data: it uses the method getClass",
+								() -> Assertions.assertEquals("Expression bean.getClass() is refused in text from data: At line 1, column 6: `getClass` is on no type&#39;s list of methods.",
 																validate(null, null, "not{el:bean.getClass()}")),
-								() -> Assertions.assertEquals("Expression bean.userName == &#39;&lt;b&gt;&#39; ? (f -&gt; f(f))(f -&gt; f(f)) : 1 is refused in text from data: it uses a lambda expression",
+								() -> Assertions.assertEquals("Expression bean.userName == &#39;&lt;b&gt;&#39; ? (f -&gt; f(f))(f -&gt; f(f)) : 1 is refused in text from data: At line 1, column 29: `-&gt;` makes a lambda expression, which is not allowed.",
 																validate("admin", "User", "{el:bean.userName == '<b>' ? (f -> f(f))(f -> f(f)) : 1}")));
 	}
 
@@ -326,12 +328,12 @@ class TagBizletH2Test extends AbstractH2Test {
 	@Test
 	void validateChecksEveryFormTheActionEvaluates() {
 		String leaves = "1}'${(f -> f(f))(f -> f(f))}'${1";
-		String leavesRefusal = OWASP.escapeHtml("Expression " + leaves + " is refused in text from data: it uses a } that ends the expression");
+		String leavesRefusal = OWASP.escapeHtml("Expression " + leaves + " is refused in text from data: At line 1, column 2: a `}` outside a string would end the expression early.");
 		Assertions.assertAll(() -> assertNull(validate("admin", "User", "true")),
 								() -> assertNull(validate("admin", "User", "false")),
 								() -> assertNull(validate("admin", "User", "notCreated")),
 								() -> assertNull(validate("admin", "User", "activated")),
-								() -> Assertions.assertEquals("Expression bean.getClass() is refused in text from data: it uses the method getClass",
+								() -> Assertions.assertEquals("Expression bean.getClass() is refused in text from data: At line 1, column 6: `getClass` is on no type&#39;s list of methods.",
 																validate("admin", "User", "el:bean.getClass()")),
 								() -> Assertions.assertEquals("Expression class is refused in text from data: it uses the binding segment class",
 																validate("admin", "User", "class")),
@@ -339,6 +341,25 @@ class TagBizletH2Test extends AbstractH2Test {
 								() -> Assertions.assertEquals(leavesRefusal, validate("admin", "User", "not{el:" + leaves + "}")),
 								() -> Assertions.assertEquals(leavesRefusal, validate("admin", "User", "el:" + leaves)),
 								() -> Assertions.assertEquals(leavesRefusal, validate(null, null, "{rtel:" + leaves + "}")));
+	}
+
+	/**
+	 * Saving a tag refuses a method call in its condition, on the condition's binding (safe-el row 19: the dynamic
+	 * domain is not checked on save, so the bizlet's validation is what refuses it).
+	 */
+	@Test
+	void saveRefusesAMethodCallInTheCondition() {
+		bean.setActionModuleName("admin");
+		bean.setActionDocumentName("User");
+		bean.setDocumentCondition("{el:bean.isPersisted()}");
+
+		Persistence persistence = CORE.getPersistence();
+		ValidationException e = Assertions.assertThrows(ValidationException.class, () -> persistence.save(bean));
+
+		Message message = e.getMessages().get(0);
+		Assertions.assertAll(() -> Assertions.assertEquals(Tag.documentConditionPropertyName, message.getBindings().iterator().next()),
+								() -> Assertions.assertEquals("Expression bean.isPersisted() is refused in text from data: At line 1, column 6: an expression calls no method on a admin.User: read its attributes.",
+																message.getText()));
 	}
 
 	/**

@@ -478,12 +478,11 @@ class AgentTaskPathsH2Test extends AbstractSkyveTest {
 	}
 
 	/**
-	 * A {@code where} whose expression is a list ({@code in}) passes each value on, and finds the one that matches.
+	 * A {@code where} whose expression is a list literal ({@code in}) is refused when the task is validated, as the EL
+	 * gate refuses a list literal in every mode, so the task does not run.
 	 */
 	@Test
-	void findWithAListOfValues() {
-		String name = "Listed " + System.nanoTime();
-		String bizId = category(name, AgentFixtureCategory.Kind.travel, true, true).getBizId();
+	void findWithAListLiteralIsInvalid() {
 		tasks.put("InList", task("InList", "reads", null, """
 				<description>Finds a category by one of two names.</description>
 				<inputs><input name="name" type="text" /></inputs>
@@ -495,9 +494,11 @@ class AgentTaskPathsH2Test extends AbstractSkyveTest {
 				</steps>
 				"""));
 
-		Map<String, Object> outputs = outputs(done(run("InList", Map.of(NAME, name))));
+		Map<String, Object> problem = problem(assertRefused(run("InList", Map.of(NAME, "Listed")), DefaultTaskRunner.TASK_INVALID));
 
-		assertEquals(bizId, outputs.get("category"), outputs.toString());
+		assertAll(() -> assertEquals("steps[0].find.where[0]@expression", problem.get(AgentToolNames.PATH_KEY), problem.toString()),
+					() -> assertEquals("expressionRefused", problem.get(CODE), problem.toString()),
+					() -> assertTrue(String.valueOf(problem.get(AgentToolNames.MESSAGE_KEY)).contains("starts a list literal"), problem.toString()));
 	}
 
 	/**

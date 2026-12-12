@@ -135,7 +135,8 @@ class TaskValuesTest {
 
 	/**
 	 * A geometry, which the observation gives as its Well-Known Text, is a JTS geometry for an expression (decision O2),
-	 * text that is not a geometry's fails loudly, and a geometry a task gives back out is its Well-Known Text again.
+	 * a geometry already read is kept, text that is not a geometry's fails loudly, and a geometry a task gives back out
+	 * is its Well-Known Text again.
 	 */
 	@Test
 	void aGeometryIsAGeometryInAndWellKnownTextOut() {
@@ -143,7 +144,9 @@ class TaskValuesTest {
 															List.of(field("where", "geometry", "POLYGON ((0 0, 2 0, 2 2, 0 2, 0 0))"))));
 		Map<String, Object> notGeometry = Map.of(AgentToolNames.FIELDS_KEY, List.of(field("where", "geometry", "POLYGON ((0 0")));
 		Geometry where = assertInstanceOf(Geometry.class, map.get("where"));
+		Map<String, Object> read = TaskValues.viewMap(Map.of(AgentToolNames.FIELDS_KEY, List.of(field("where", "geometry", where))));
 		assertAll(() -> assertEquals(4.0, where.getArea()),
+					() -> assertSame(where, read.get("where")),
 					() -> assertEquals("A geometry value is not Well-Known Text: POLYGON ((0 0",
 										assertThrows(IllegalStateException.class, () -> TaskValues.viewMap(notGeometry)).getMessage()),
 					() -> assertEquals("POLYGON ((0 0, 2 0, 2 2, 0 2, 0 0))", DefaultTaskRunner.wire(AttributeType.geometry, where)),

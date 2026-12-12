@@ -399,8 +399,8 @@ class BinderTest {
 		withThreadLocalUser(user, () -> assertAll(
 			() -> assertThat(Binder.formatMessageData("Hello {bizKey}", bean), is("Hello Record 1")),
 			() -> assertThat(assertThrows(DomainException.class, () -> Binder.formatMessageData("Hello {el:bean.getBizKey()}", bean)).getMessage(),
-								containsString("it uses the method getBizKey on")),
-			() -> assertThat(Binder.validateMessageData("Hello {el:bean.getClass()}"), containsString("it uses the method getClass")),
+								containsString("`getBizKey` is on no type")),
+			() -> assertThat(Binder.validateMessageData("Hello {el:bean.getClass()}"), containsString("`getClass` is on no type's list of methods")),
 			() -> assertNull(Binder.validateMessageData("Hello {bizKey}")),
 			() -> assertThat(Binder.validateMessageData("Hello {class}", document), containsString("it uses the binding segment class")),
 			() -> assertThat(Binder.validateMessageData("Hello {class}", TestDocument.CONTACT), containsString("it uses the binding segment class")),

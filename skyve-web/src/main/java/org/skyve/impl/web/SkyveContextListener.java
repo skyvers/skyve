@@ -36,6 +36,7 @@ import org.skyve.dataaccess.sql.ConnectionCustomiser;
 import org.skyve.dialog.Dialogs;
 import org.skyve.domain.number.NumberGenerator;
 import org.skyve.impl.archive.support.ArchiveLuceneIndexerSingleton;
+import org.skyve.impl.bind.ExpressionSelfTest;
 import org.skyve.impl.content.AbstractContentManager;
 import org.skyve.impl.agent.AgentServiceStaticSingleton;
 import org.skyve.impl.agent.TaskRunnerStaticSingleton;
@@ -84,6 +85,7 @@ import org.slf4j.Logger;
 
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
+import jakarta.el.ELManager;
 import jakarta.servlet.FilterRegistration;
 import jakarta.servlet.ServletContext;
 import jakarta.servlet.ServletContextEvent;
@@ -165,6 +167,8 @@ public class SkyveContextListener implements ServletContextListener {
 	public void contextInitialized(@SuppressWarnings("null") @Nonnull ServletContextEvent evt) {
 		ServletContext ctx = evt.getServletContext();
 		populateUtilImpl(ctx);
+		// the EL gate reads text as Expressly does: check the server's EL implementation agrees, once (FOR-MIKE 5)
+		ExpressionSelfTest.run(ELManager.getExpressionFactory());
 
 		final Caching caching = EXT.getCaching();
 		caching.startup();

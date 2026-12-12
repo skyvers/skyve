@@ -53,7 +53,7 @@ import freemarker.template.TemplateScalarModel;
 @SuppressWarnings({"static-method", "unchecked"})
 class FormatDirectiveTest {
 	private static final String CALL = "<@format bean=bean expression=\"{el:bean.getClass().getSimpleName()}\" />";
-	private static final String REFUSAL = "Expression bean.getClass().getSimpleName() is refused in text from data: it uses the method getClass";
+	private static final String REFUSAL = "Expression bean.getClass().getSimpleName() is refused in text from data: At line 1, column 6: an expression calls no method on a sales.Order: read its attributes. At line 1, column 17: `getSimpleName` is on no type's list of methods.";
 
 	@AfterEach
 	void tearDown() throws Exception {
@@ -196,7 +196,7 @@ class FormatDirectiveTest {
 		Exception call = assertThrows(Exception.class, () -> process("<@format bean=bean expression=\"{el:bean.getClass().getSimpleName()}\" />", model, true));
 
 		assertAll(() -> assertEquals("Expression class.name is refused in text from data: it uses the binding segment class", reason(segment), segment::toString),
-					() -> assertEquals("Expression bean.getClass().getSimpleName() is refused in text from data: it uses the method getClass", reason(call), call::toString));
+					() -> assertEquals(REFUSAL, reason(call), call::toString));
 	}
 
 	@Test

@@ -35,7 +35,7 @@
 			</then>
 		</if>
 		<get binding="amountTax" variable="tax"/>
-		<if condition="{el:tax lt 0}">
+		<if condition="{el:tax.lessThan(0)}">
 			<then>
 				<fail message="The tax of the new claim is negative"/>
 			</then>

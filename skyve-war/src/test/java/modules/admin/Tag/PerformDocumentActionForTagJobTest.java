@@ -90,13 +90,13 @@ class PerformDocumentActionForTagJobTest extends AbstractH2Test {
 					() -> assertThat(run("not{el:bean.userName == 'safe'}", user), containsString(unsatisfied)),
 					() -> assertThat(run("{el:bean.getClass() != null}", user),
 										allOf(containsString(" - Unsuccessful"),
-												containsString("Expression bean.getClass() != null is refused in text from data: it uses the method getClass"))),
+												containsString("Expression bean.getClass() != null is refused in text from data: At line 1, column 6: an expression calls no method on a admin.User: read its attributes."))),
 					() -> assertThat(run("el:bean.getClass()", user),
-										allOf(containsString(" - Unsuccessful"), containsString("it uses the method getClass"))),
+										allOf(containsString(" - Unsuccessful"), containsString("an expression calls no method on a admin.User: read its attributes."))),
 					() -> assertThat(run("{el:1}'${(f -> f(f))(f -> f(f))}'${1}", user),
-										allOf(containsString(" - Unsuccessful"), containsString("it uses a } that ends the expression"))),
+										allOf(containsString(" - Unsuccessful"), containsString("At line 1, column 2: a `}` outside a string would end the expression early."))),
 					() -> assertThat(run("not{el:1}'${(f -> f(f))(f -> f(f))}'${1}", user),
-										allOf(containsString(" - Unsuccessful"), containsString("it uses a } that ends the expression"))));
+										allOf(containsString(" - Unsuccessful"), containsString("At line 1, column 2: a `}` outside a string would end the expression early."))));
 	}
 
 	/**

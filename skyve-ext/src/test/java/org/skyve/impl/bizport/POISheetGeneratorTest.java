@@ -209,7 +209,8 @@ class POISheetGeneratorTest {
 		RefusedExpressionException method = assertThrows(RefusedExpressionException.class, call::getDownload);
 
 		assertAll(() -> assertEquals("Expression class.name is refused in text from data: it uses the binding segment class", segment.getReason()),
-					() -> assertEquals("Expression bean.getClass() is refused in text from data: it uses the method getClass", method.getReason()));
+					() -> assertEquals("Expression bean.getClass() is refused in text from data: At line 1, column 6: an expression calls no method on a null.null: read its attributes.",
+										method.getReason()));
 	}
 
 	private static Customer customer() {

@@ -58,6 +58,10 @@ class ELFunctionsGateTest {
 		DocumentImpl document = new DocumentImpl();
 		document.setOwningModuleName("test");
 		document.setName("Line");
+		// the gate types count's condition against the line's attributes
+		org.skyve.impl.metadata.model.document.field.Integer quantity = new org.skyve.impl.metadata.model.document.field.Integer();
+		quantity.setName("quantity");
+		document.putAttribute(quantity);
 		when(customer.getModule("test")).thenReturn(module);
 		when(module.getDocument(customer, "Line")).thenReturn(document);
 		when(user.getCustomer()).thenReturn(customer);

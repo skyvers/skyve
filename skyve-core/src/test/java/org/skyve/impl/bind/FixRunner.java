@@ -27,7 +27,6 @@ import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.model.Attribute.AttributeType;
 import org.skyve.metadata.user.User;
 
-import jakarta.el.ELProcessor;
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 
@@ -37,11 +36,8 @@ import jakarta.annotation.Nullable;
  * a value of its type. The gate's tests run every whole fix they are offered through it, so that no fix is offered that
  * throws when it runs.
  *
- * <p>Until G4 puts the gate in front of the data and task modes, their evaluators still refuse forms the gate accepts:
- * the data processor a registered method or a geometry's method, and the task evaluator any method and the
- * {@code newDecimal} functions, as well as in a {@code count} condition, which they evaluate. A fix they refuse is run
- * through the full EL processor instead, which must not throw; but a task's {@code count} over its rows evaluates its
- * condition with the task evaluator whatever the processor, so a refusal there waits for G4.
+ * <p>The data and task modes' evaluators check the fix with the gate again and run it under their own rules, with no
+ * fallback to the full EL: a fix the gate offers must run in its own mode.
  */
 public final class FixRunner {
 	private FixRunner() {
@@ -72,22 +68,9 @@ public final class FixRunner {
 			ELExpressionEvaluator evaluator = new ELExpressionEvaluator(true);
 			switch (context.mode()) {
 				case DATA:
-					try {
-						return evaluator.evaluateDataWithoutPrefixOrSuffix(fixed, bean);
-					}
-					catch (RuntimeException e) {
-						rethrowUnlessRefused(e);
-						return evaluator.evaluateWithoutPrefixOrSuffix(fixed, bean);
-					}
+					return evaluator.evaluateDataWithoutPrefixOrSuffix(fixed, bean);
 				case TASK:
-					Map<String, Object> names = names(context.names());
-					try {
-						return ELExpressionEvaluator.evaluateTask(fixed, names);
-					}
-					catch (RuntimeException e) {
-						rethrowUnlessRefused(e);
-						return full(fixed, names);
-					}
+					return ELExpressionEvaluator.evaluateTask(fixed, names(context.names()));
 				default:
 					return evaluator.evaluateWithoutPrefixOrSuffix(fixed, bean);
 			}
@@ -95,44 +78,6 @@ public final class FixRunner {
 		finally {
 			ThreadLocalPersistenceTestUtil.clearThreadLocalPersistence();
 		}
-	}
-
-	/**
-	 * Evaluates a task's fix through the full EL processor, with the task's names as beans and a dotted binding after
-	 * {@code bean} read as the task evaluator reads it.
-	 *
-	 * @param fixed the fixed expression
-	 * @param names the names' values
-	 * @return the value
-	 */
-	private static @Nullable Object full(@Nonnull String fixed, @Nonnull Map<String, Object> names) {
-		ELProcessor processor = ELExpressionEvaluator.newSkyveEvaluationProcessor(null);
-		for (Map.Entry<String, Object> entry : names.entrySet()) {
-			processor.defineBean(entry.getKey(), entry.getValue());
-		}
-		Object bean = names.get("bean");
-		try {
-			return processor.eval((bean instanceof Map<?, ?> fields) ? TaskExpressionText.bracketBeanBindings(fixed, fields) : fixed);
-		}
-		catch (RuntimeException e) {
-			// a count over the task's rows, whose condition the task evaluator refuses until G4
-			rethrowUnlessRefused(e);
-			return null;
-		}
-	}
-
-	/**
-	 * Rethrows an exception unless the evaluator refused a form, here or in a condition it evaluated.
-	 *
-	 * @param e the exception
-	 */
-	private static void rethrowUnlessRefused(@Nonnull RuntimeException e) {
-		for (Throwable cause = e; cause != null; cause = cause.getCause()) {
-			if (cause instanceof RefusedExpressionException) {
-				return;
-			}
-		}
-		throw e;
 	}
 
 	/**

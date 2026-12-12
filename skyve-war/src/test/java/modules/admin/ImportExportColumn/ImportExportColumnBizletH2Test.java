@@ -7,10 +7,12 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 import java.util.List;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.function.Executable;
 import org.skyve.domain.messages.ValidationException;
 import org.skyve.impl.sail.mock.MockWebContext;
 import org.skyve.metadata.controller.ImplicitActionName;
@@ -165,22 +167,27 @@ class ImportExportColumnBizletH2Test extends AbstractH2Test {
 		Assertions.assertEquals("The expression '&lt;b&gt;{nope&lt;/b&gt;' is invalid or can't be processed", expression);
 	}
 
-	/** An export expression is data, so a method call is refused and the message says why. */
+	/**
+	 * An export expression is data, so a method call is refused, with the reason, on OK, on Save and on zoom out
+	 * (safe-el row 16: the column is checked only there, as saving its import/export does not check it again).
+	 */
 	@Test
 	void aMethodCallInAnExportExpressionIsRefusedWithTheReason() throws Exception {
 		parentBean.setMode(ImportExport.Mode.exportData);
 		columnBean.setBindingName(modules.admin.ImportExport.ImportExportUtil.EXPRESSION);
-		columnBean.setBindingExpression("Name {el:bean.getClass().getName()}");
-		String refused = Assertions.assertThrows(ValidationException.class,
-													() -> bizlet.preExecute(ImplicitActionName.OK, columnBean, parentBean, webContext))
-									.getMessages().get(0).getText();
+		String reason = "The expression 'Name {el:bean.getClass().getName()}' is invalid or can't be processed: " +
+							"Expression bean.getClass().getName() is refused in text from data: At line 1, column 6: an expression calls no method on a admin.User: read its attributes. At line 1, column 17: `getName` is on no type&#39;s list of methods; did you mean `getTime`?";
+		Assertions.assertAll(Stream.of(ImplicitActionName.OK, ImplicitActionName.Save, ImplicitActionName.ZoomOut).map(action -> (Executable) () -> {
+			columnBean.setBindingExpression("Name {el:bean.getClass().getName()}");
+			String refused = Assertions.assertThrows(ValidationException.class,
+														() -> bizlet.preExecute(action, columnBean, parentBean, webContext))
+										.getMessages().get(0).getText();
 
-		columnBean.setBindingExpression("Name {el:bean.userName}");
-		ImportExportColumn result = bizlet.preExecute(ImplicitActionName.OK, columnBean, parentBean, webContext);
+			columnBean.setBindingExpression("Name {el:bean.userName}");
+			ImportExportColumn result = bizlet.preExecute(action, columnBean, parentBean, webContext);
 
-		Assertions.assertEquals("The expression 'Name {el:bean.getClass().getName()}' is invalid or can't be processed: " +
-									"Expression bean.getClass().getName() is refused in text from data: it uses the method getClass",
-								refused);
-		assertNotNull(result);
+			Assertions.assertEquals(reason, refused, action.toString());
+			assertNotNull(result, action.toString());
+		}));
 	}
 }
