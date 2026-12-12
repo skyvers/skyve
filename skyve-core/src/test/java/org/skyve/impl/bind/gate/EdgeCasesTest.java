@@ -5,6 +5,7 @@ import static org.skyve.impl.bind.gate.Typing.accepted;
 import static org.skyve.impl.bind.gate.Typing.problems;
 import static org.skyve.impl.bind.gate.Typing.refused;
 
+import java.math.BigDecimal;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -355,8 +356,9 @@ class EdgeCasesTest {
 
 	/**
 	 * A division by a literal 0, whole or decimal, has no answer, and is refused with no fix, whatever a decimal zero's
-	 * exponent (one beyond an int too); a division by anything else, a decimal with an exponent included, is typed as
-	 * before.
+	 * exponent (one beyond an int too), and so is one by a decimal literal too small for a double, which EL reads as 0.
+	 * {@code mod} by 0 throws on whole numbers and Skyve decimals, and gives NaN when EL takes a side as a double. A
+	 * division by anything else, a decimal with an exponent included, is typed as before.
 	 */
 	@Test
 	void divisionByZero() {
@@ -376,7 +378,7 @@ class EdgeCasesTest {
 					problems("7 / 0e99999999999", data,
 								GateRules.OPERAND_TYPE, "At line 1, column 3: `/` by 0 has no answer: EL gives infinity, and a decimal throws.",
 								GateRules.DECIMAL_LITERAL,
-								"At line 1, column 5: a decimal literal is a binary fraction in EL, and this one has more than 64 digits before or after the point, which no decimal takes."),
+								"At line 1, column 5: a decimal literal is a binary fraction in EL, and this one has an exponent beyond an int, which no decimal takes."),
 					problems("7 / 0.00E-3", data,
 								GateRules.OPERAND_TYPE, "At line 1, column 3: `/` by 0 has no answer: EL gives infinity, and a decimal throws.",
 								GateRules.DECIMAL_LITERAL,
@@ -386,6 +388,32 @@ class EdgeCasesTest {
 								"At line 1, column 3: `/` with a `decimal2` side gives a wrong answer in EL, and the method gives null for a null decimal and throws for a null argument, where EL takes null as 0: guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`. Write `newDecimal2(7).divide(newDecimal2FromString('0.5'))`.",
 								GateRules.DECIMAL_LITERAL,
 								"At line 1, column 5: a decimal literal is a binary fraction in EL. Write `newDecimal2(7).divide(newDecimal2FromString('0.5'))`."),
+					problems("bean.quantity / 1e-400", data,
+								GateRules.OPERAND_TYPE,
+								"At line 1, column 15: `/` by 0 has no answer (EL reads 1e-400 as 0, as it is too small for a double): EL gives infinity, and a decimal throws.",
+								GateRules.DECIMAL_LITERAL,
+								"At line 1, column 17: a decimal literal is a binary fraction in EL, and this one has more than 64 digits before or after the point, which no decimal takes."),
+					problems("bean.quantity mod -1.0e-99999999999", data,
+								GateRules.OPERAND_TYPE,
+								"At line 1, column 15: `mod` by 0 has no answer (EL reads 1.0e-99999999999 as 0, as it is too small for a double): EL takes the sides as doubles and gives NaN.",
+								GateRules.DECIMAL_LITERAL,
+								"At line 1, column 20: a decimal literal is a binary fraction in EL, and this one has an exponent beyond an int, which no decimal takes."),
+					problems("bean.quantity % 0.0", data,
+								GateRules.OPERAND_TYPE, "At line 1, column 15: `%` by 0 has no answer: EL takes the sides as doubles and gives NaN.",
+								GateRules.DECIMAL_LITERAL,
+								"At line 1, column 17: a decimal literal is a binary fraction in EL. Write `newDecimal2FromString('0.0')` there."),
+					problems("bean.quantity mod 0e99999999999", data,
+								GateRules.OPERAND_TYPE, "At line 1, column 15: `mod` by 0 has no answer: EL takes the sides as doubles and gives NaN.",
+								GateRules.DECIMAL_LITERAL, "At line 1, column 19: a decimal literal is a binary fraction in EL, and this one has an exponent beyond an int, which no decimal takes."),
+					refused("bean.amount mod 0", data, GateRules.OPERAND_TYPE,
+							"At line 1, column 13: `mod` by 0 has no answer: it throws when it runs."),
+					problems("1.5 mod 0", data,
+								GateRules.DECIMAL_LITERAL, "At line 1, column 1: a decimal literal is a binary fraction in EL. Write `newDecimal2FromString('1.5')` there.",
+								GateRules.OPERAND_TYPE, "At line 1, column 5: `mod` by 0 has no answer: EL takes the sides as doubles and gives NaN."),
+					refused("bean.shape.getArea() mod 0", data, GateRules.OPERAND_TYPE,
+							"At line 1, column 22: `mod` by 0 has no answer: EL takes the sides as doubles and gives NaN."),
+					refused("big mod 0", fixture.task(Map.of("big", GateType.of(BigDecimal.class)), null), GateRules.OPERAND_TYPE,
+							"At line 1, column 5: `mod` by 0 has no answer: EL takes the sides as doubles and gives NaN."),
 					accepted("bean.quantity mod 2", data, GateType.LONG),
 					accepted("bean.quantity mod (1 - 1)", data, GateType.LONG));
 	}
@@ -397,7 +425,7 @@ class EdgeCasesTest {
 	@Test
 	void literalsAndPatterns() {
 		assertAll(refused("1e99999999999", data, GateRules.DECIMAL_LITERAL,
-							"At line 1, column 1: a decimal literal is a binary fraction in EL, and this one has more than 64 digits before or after the point, which no decimal takes."),
+							"At line 1, column 1: a decimal literal is a binary fraction in EL, and this one has an exponent beyond an int, which no decimal takes."),
 					problems("1e-70 + bean.amount", data,
 								GateRules.DECIMAL_LITERAL,
 								"At line 1, column 1: a decimal literal is a binary fraction in EL, and this one has more than 64 digits before or after the point, which no decimal takes.",

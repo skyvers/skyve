@@ -1,5 +1,6 @@
 package org.skyve.impl.bind.gate;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
@@ -88,7 +89,7 @@ final class GateOperators {
 	 */
 	private @Nonnull Typed arithmetic(@Nonnull Node.Binary binary, @Nonnull Typed left, @Nonnull Typed right, @Nullable String spliced) {
 		String operator = binary.operator();
-		if (DIVISIONS.contains(operator) && GateTypes.zeroLiteral(binary.right()) && divisionByZero(binary, operator)) {
+		if (DIVISIONS.contains(operator) && GateTypes.zeroLiteral(binary.right()) && divisionByZero(binary, operator, left)) {
 			return new Typed(GateType.UNKNOWN, spliced, true);
 		}
 		return operandArithmetic(binary, operator, left, right, spliced);
@@ -129,19 +130,49 @@ final class GateOperators {
 	}
 
 	/**
-	 * Refuses a division by a literal 0, which has no answer: {@code mod} and a decimal's {@code divide} throw, and EL's
-	 * {@code /} gives infinity. The refusal has no fix, as only the writer knows what was meant.
+	 * Refuses a division by a literal 0, which has no answer: EL's {@code /} gives infinity and a decimal's
+	 * {@code divide} throws; {@code mod} throws when EL takes both sides as whole numbers, and gives NaN when it takes them
+	 * as doubles, as it does when either is a decimal literal or a double. A decimal literal too small for a double,
+	 * such as {@code 1e-400}, is 0 to EL too, and the message says so. The refusal has no fix, as only the writer knows
+	 * what was meant.
 	 *
 	 * @param binary the division
 	 * @param operator its operator
+	 * @param left the dividend's type
 	 * @return {@code true} when the mode reports it, so that the division is typed no further
 	 */
-	private boolean divisionByZero(@Nonnull Node.Binary binary, @Nonnull String operator) {
-		String what = "`" + operator + "` by 0 has no answer: " + (("/".equals(operator) || "div".equals(operator)) ?
-																		"EL gives infinity, and a decimal throws" :
-																		"it throws when it runs");
+	private boolean divisionByZero(@Nonnull Node.Binary binary, @Nonnull String operator, @Nonnull Typed left) {
+		Node divisor = binary.right();
+		String answer;
+		if ("/".equals(operator) || "div".equals(operator)) {
+			answer = "EL gives infinity, and a decimal throws";
+		}
+		else if (GateTypes.decimalLiteral(divisor) || doubled(binary.left(), left.type())) {
+			answer = "EL takes the sides as doubles and gives NaN";
+		}
+		else {
+			answer = "it throws when it runs";
+		}
+		String underflow = GateTypes.underflowText(divisor);
+		String read = (underflow == null) ? "" : " (EL reads " + underflow + " as 0, as it is too small for a double)";
+		String what = "`" + operator + "` by 0 has no answer" + read + ": " + answer;
 		return typer.report(new ExpressionTyper.Pending(binary.start(), binary.end(), binary.offset(), GateRules.OPERAND_TYPE,
 														"`" + operator + "` by 0", "a divisor other than 0", null, what));
+	}
+
+	/**
+	 * Tells whether EL takes a dividend as a double for {@code mod}: a decimal literal, or a {@code Double},
+	 * {@code Float} or {@code BigDecimal} value.
+	 *
+	 * @param node the dividend
+	 * @param type its type
+	 * @return {@code true} when EL takes it as a double
+	 */
+	private static boolean doubled(@Nonnull Node node, @Nonnull GateType type) {
+		if (GateTypes.decimalLiteral(node) || (GateTypes.kind(type) == Kind.MEASURE)) {
+			return true;
+		}
+		return (type instanceof GateType.Java java) && BigDecimal.class.equals(java.type());
 	}
 
 	/**

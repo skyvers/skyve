@@ -484,7 +484,8 @@ public final class ExpressionTyper {
 
 	/**
 	 * Types a decimal literal, refused with a decimal of its text at the scale it meets (see {@link #decimalText}), or with
-	 * no fix when it has more digits than a decimal takes or more places than a decimal keeps.
+	 * no fix when its exponent is beyond an int, it has more digits than a decimal takes or more places than a decimal
+	 * keeps.
 	 *
 	 * @param literal the literal
 	 * @param scale the scale of the decimal it meets, or 0 when it meets none
@@ -492,13 +493,17 @@ public final class ExpressionTyper {
 	 */
 	private @Nonnull Typed decimalLiteral(@Nonnull Node.DecimalLiteral literal, int scale) {
 		String written = literal.text();
-		BigDecimal value = literalValue(written);
+		BigDecimal number = literalNumber(written);
+		BigDecimal value = (number == null) ? null : literalValue(number);
 		int places = (value == null) ? 0 : Math.max(0, value.scale());
 		int literalScale = ((scale > 0) && (places <= scale)) ? scale : scaleHolding(places);
 		// a literal beyond the decimal digits has no value, and one with more places than a decimal keeps no decimal: no fix
 		String what = "a decimal literal is a binary fraction in EL";
 		String fix = null;
-		if (value == null) {
+		if (number == null) {
+			what += ", and this one has an exponent beyond an int, which no decimal takes";
+		}
+		else if (value == null) {
 			what += ", and this one has more than " + MAX_DECIMAL_DIGITS + " digits before or after the point, which no decimal takes";
 		}
 		else if (places > MAX_SCALE) {
@@ -2761,25 +2766,34 @@ public final class ExpressionTyper {
 	}
 
 	/**
-	 * Reads a decimal literal exactly, when it has at most {@value #MAX_DECIMAL_DIGITS} digits before the point and after
-	 * it, as the decimal constructors take, the bound they keep to when they run.
+	 * Reads a decimal literal's number.
 	 *
-	 * @param written the literal as written
-	 * @return its value, or {@code null} when it does not read or is beyond the bound
+	 * @param written the literal as written, in the syntax {@code new BigDecimal(String)} reads, as the parser keeps it
+	 * @return its number, or {@code null} when its exponent is beyond an int, the one way such text does not read
 	 */
-	private static @Nullable BigDecimal literalValue(@Nonnull String written) {
+	private static @Nullable BigDecimal literalNumber(@Nonnull String written) {
 		try {
-			BigDecimal result = new BigDecimal(written);
-			// decided on the unscaled form, as expanding an exponent such as 1e999999999 would take minutes and the heap
-			long scale = result.scale();
-			if ((result.precision() - scale > MAX_DECIMAL_DIGITS) || (scale > MAX_DECIMAL_DIGITS)) {
-				return null;
-			}
-			return (scale < 0) ? result.setScale(0) : result;
+			return new BigDecimal(written);
 		}
 		catch (@SuppressWarnings("unused") NumberFormatException e) {
 			return null;
 		}
+	}
+
+	/**
+	 * Returns a decimal literal's value exactly, when it has at most {@value #MAX_DECIMAL_DIGITS} digits before the point
+	 * and after it, as the decimal constructors take, the bound they keep to when they run.
+	 *
+	 * @param number the literal's number
+	 * @return its value, or {@code null} when it is beyond the bound
+	 */
+	private static @Nullable BigDecimal literalValue(@Nonnull BigDecimal number) {
+		// decided on the unscaled form, as expanding an exponent such as 1e999999999 would take minutes and the heap
+		long scale = number.scale();
+		if ((number.precision() - scale > MAX_DECIMAL_DIGITS) || (scale > MAX_DECIMAL_DIGITS)) {
+			return null;
+		}
+		return (scale < 0) ? number.setScale(0) : number;
 	}
 
 	/**
