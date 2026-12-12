@@ -1683,8 +1683,9 @@ Java. Report templates supplied by the project (files under `/modules` and `/tem
   cannot change this with `<#setting>` or its `#ftl` header.
 - A project template can no longer include or import a stored template. A stored row still replaces a project template
   of the same name when that name is looked up as a report, and is then rendered as a stored template.
-- A row's key is read one name at a time: `row['total']` works, and a key holding `.`, `[` or `(`, such as
-  `row['text.bytes']` or `row['lines[0]']`, is refused with a message naming the key (the scan reports a literal one).
+- A row's key is read one name at a time: `row['total']` and `row.get('total')` work, and a key holding `.`, `[` or
+  `(`, such as `row['text.bytes']`, `row.get('text.bytes')` or `row['lines[0]']`, is refused with a message naming the
+  key (the scan reports a literal one in either form).
 
 **What a template author sees.** A refused member fails the report with FreeMarker's message, which names it and its
 position, followed by advice:
