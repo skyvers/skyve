@@ -16,7 +16,7 @@ import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 
 /**
- * Checks expressions with the typer, on trees {@link TreeParser} builds, for the gate's tests.
+ * Checks expressions with the typer, on trees {@link ExpressionParser} builds, for the gate's tests.
  */
 final class Typing {
 	/** The whole corrected expression at the end of a message. */
@@ -34,7 +34,7 @@ final class Typing {
 	 * @return the result
 	 */
 	static @Nonnull GateResult check(@Nonnull String text, @Nonnull GateContext context) {
-		return ExpressionTyper.type(text, TreeParser.parse(text), context);
+		return ExpressionTyper.type(text, ExpressionParser.parse(text), context);
 	}
 
 	/**
@@ -122,9 +122,8 @@ final class Typing {
 		if (problems.isEmpty()) {
 			return;
 		}
-		Matcher matcher = WHOLE.matcher(problems.get(0).message());
-		if (matcher.find()) {
-			String fixed = matcher.group(1);
+		String fixed = ExpressionTyper.typeOffering(text, ExpressionParser.parse(text), context, true).fixed();
+		if (fixed != null) {
 			GateResult again = check(fixed, context);
 			assertEquals(List.of(), messages(again), text + " fixed as " + fixed);
 		}

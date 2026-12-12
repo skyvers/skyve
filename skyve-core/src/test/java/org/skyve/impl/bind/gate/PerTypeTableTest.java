@@ -2,7 +2,6 @@ package org.skyve.impl.bind.gate;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.skyve.impl.bind.gate.Typing.accepted;
-import static org.skyve.impl.bind.gate.Typing.problems;
 import static org.skyve.impl.bind.gate.Typing.refused;
 
 import java.time.LocalDate;

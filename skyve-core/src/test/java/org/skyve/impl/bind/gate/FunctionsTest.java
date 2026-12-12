@@ -6,7 +6,9 @@ import static org.skyve.impl.bind.gate.Typing.accepted;
 import static org.skyve.impl.bind.gate.Typing.refused;
 
 import java.time.LocalDate;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 import org.skyve.metadata.model.Attribute.AttributeType;
@@ -103,7 +105,7 @@ class FunctionsTest {
 	@Test
 	void nestedAggregate() {
 		String text = "sum(bean.lines, 'amount')";
-		ExpressionTyper.Nested nested = ExpressionTyper.nested(text, TreeParser.parse(text), fixture.data(GateType.BOOLEAN));
+		ExpressionTyper.Nested nested = ExpressionTyper.nested(text, ExpressionParser.parse(text), fixture.data(GateType.BOOLEAN));
 		assertEquals(List.of(GateRules.NESTED_AGGREGATE + ": At line 1, column 1: a list function's condition or attribute may not call `sum`."),
 						Typing.messages(nested.result()));
 	}
@@ -114,5 +116,41 @@ class FunctionsTest {
 		assertAll(() -> assertEquals(GateFunctions.names(), ExpressionGate.get().functions()),
 					accepted("newDateTimeFromLocalDateTime(bean.due.toLocalDate().atStartOfDay())", data, GateFixture.value(AttributeType.dateTime)),
 					accepted("bean.due.toLocalDate().plusDays(1)", data, GateType.of(LocalDate.class)));
+	}
+
+	/**
+	 * A {@code count} condition is checked as the gate checks it at run time (data mode for beans, task mode for rows);
+	 * its problems are put at the literal, with the inner column, and its fix (a parser's replacement included) is quoted
+	 * back into the literal.
+	 */
+	@Test
+	void countConditions() {
+		Map<String, GateType> fields = new LinkedHashMap<>();
+		fields.put("name", GateType.STRING);
+		fields.put("amount", GateFixture.value(AttributeType.decimal2));
+		GateContext task = fixture.task(Map.of("rows", new GateType.Fields(fields, fixture.order, true)), null);
+		GateFixture reserved = new GateFixture();
+		org.skyve.impl.metadata.model.document.field.Boolean empty = new org.skyve.impl.metadata.model.document.field.Boolean();
+		empty.setName("empty");
+		reserved.line.putAttribute(empty);
+		assertAll(accepted("count(bean.lines, 'bean.quantity > 5')", data, null),
+					refused("count(bean.lines, 'bean.empty')", reserved.data(null), GateRules.RESERVED_WORD,
+							"At line 1, column 19: in the count argument, at its column 5: `empty` is a reserved word in EL, so it cannot follow a dot; brackets read the property. Write `count(bean.lines, 'bean[\\'empty\\']')`."),
+					refused("count(bean.lines, 'bean.amount > 0')", data, GateRules.DECIMAL_OPERATOR,
+							"At line 1, column 19: in the count argument, at its column 13: `>` with a `decimal2` side truncates in EL. Write `count(bean.lines, 'bean.amount.greaterThan(0)')`."),
+					refused("count(bean.lines, 'bean.qty > 5')", data, GateRules.UNKNOWN_ATTRIBUTE,
+							"At line 1, column 19: in the count argument, at its column 6: test.Line has no attribute `qty`."),
+					refused("count(bean.lines, 'bean.quantity')", data, GateRules.RESULT_TYPE,
+							"At line 1, column 19: in the count argument, at its column 6: the expression gives integer, where boolean is needed."),
+					refused("count(bean.lines, '')", data, GateRules.FUNCTION_LITERAL,
+							"At line 1, column 19: `count` needs a condition."),
+					refused("count(bean.lines, 'bean.quantity >')", data, GateRules.SYNTAX,
+							"At line 1, column 19: in the count argument, at its column 16: the expression ends where a value was expected."),
+					refused("count(bean.lines, 'bean.description == \\'x\\' and bean.amount > 0')", data, GateRules.DECIMAL_OPERATOR,
+							"At line 1, column 19: in the count argument, at its column 41: `>` with a `decimal2` side truncates in EL. Write `count(bean.lines, 'bean.description == \\'x\\' and bean.amount.greaterThan(0)')`."),
+					refused("count(rows, 'bean.amount > 0')", task, GateRules.DECIMAL_OPERATOR,
+							"At line 1, column 13: in the count argument, at its column 13: `>` with a `decimal2` side truncates in EL. Write `count(rows, 'bean.amount.greaterThan(0)')`."),
+					refused("count(rows, 'bean.nme == null')", task, GateRules.UNKNOWN_ATTRIBUTE,
+							"At line 1, column 13: in the count argument, at its column 6: test.Order has no attribute `nme`; did you mean `name`? Write `count(rows, 'bean.name == null')`."));
 	}
 }

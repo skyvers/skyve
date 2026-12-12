@@ -54,6 +54,7 @@ public final class GateFunctions {
 	private static final String SAME_TYPE = "a value of the same type as from";
 	private static final String WHOLE_NUMBER = "a whole number (Long)";
 	private static final String LIST = "a list (a collection, or a task's rows)";
+	private static final String NEW_DECIMAL = "newDecimal";
 
 	/** Every function, in the order of the plan's lists. */
 	private static final List<Function> FUNCTIONS = functions(new ArrayList<>());
@@ -143,9 +144,9 @@ public final class GateFunctions {
 								WHOLE_NUMBER));
 		for (String scale : List.of("2", "5", "10")) {
 			String type = "decimal" + scale;
-			result.add(new Function("newDecimal" + scale, List.of("a whole number, or a geometry's measure"), type));
-			result.add(new Function("newDecimal" + scale + "FromString", List.of("text in plain decimal notation"), type));
-			result.add(new Function("newDecimal" + scale + "FromDecimal", List.of("a decimal"), type + ", rounded half up"));
+			result.add(new Function(NEW_DECIMAL + scale, List.of("a whole number, or a geometry's measure"), type));
+			result.add(new Function(NEW_DECIMAL + scale + "FromString", List.of("text in plain decimal notation"), type));
+			result.add(new Function(NEW_DECIMAL + scale + "FromDecimal", List.of("a decimal"), type + ", rounded half up"));
 		}
 		for (String type : List.of("DateOnly", "DateTime", "Timestamp")) {
 			String attributeType = "DateOnly".equals(type) ? "date" : Character.toLowerCase(type.charAt(0)) + type.substring(1);

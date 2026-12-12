@@ -21,7 +21,7 @@ import org.skyve.impl.bind.gate.ExpressionTyper;
 import org.skyve.impl.bind.gate.GateContext;
 import org.skyve.impl.bind.gate.GateProblem;
 import org.skyve.impl.bind.gate.GateResult;
-import org.skyve.impl.bind.gate.TreeParser;
+import org.skyve.impl.bind.gate.ExpressionParser;
 import org.skyve.impl.metadata.model.document.DocumentImpl;
 import org.skyve.impl.metadata.model.document.field.Enumeration;
 import org.skyve.impl.metadata.model.document.field.Enumeration.EnumeratedValue;
@@ -76,6 +76,7 @@ class GateRightAnswerTest {
 	}
 
 	@AfterEach
+	@SuppressWarnings("static-method") // JUnit calls instance methods
 	void unbindPersistence() throws Exception {
 		ThreadLocalPersistenceTestUtil.clearThreadLocalPersistence();
 	}
@@ -99,7 +100,7 @@ class GateRightAnswerTest {
 	 * @return the corrected expression
 	 */
 	private @Nonnull String fix(@Nonnull String text) {
-		GateResult result = ExpressionTyper.type(text, TreeParser.parse(text), GateContext.data(customer, document, null));
+		GateResult result = ExpressionTyper.type(text, ExpressionParser.parse(text), GateContext.data(customer, document, null));
 		List<GateProblem> problems = result.problems();
 		String message = problems.get(0).message();
 		int write = message.lastIndexOf("Write `");

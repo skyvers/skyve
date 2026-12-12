@@ -22,10 +22,11 @@ class MetadataModeTest {
 
 	/** The wrong-answer rules are the five the plan names. */
 	@Test
+	@SuppressWarnings("static-method") // JUnit runs instance methods
 	void wrongAnswerRules() {
-		assertEquals(Set.of(GateRules.DECIMAL_OPERATOR, GateRules.DECIMAL_LITERAL, GateRules.WHOLE_DIVISION, GateRules.ENUM_STRING,
-							GateRules.NARROWING_SCALE),
-						GateRules.WRONG_ANSWER);
+		assertEquals(GateRules.WRONG_ANSWER,
+						Set.of(GateRules.DECIMAL_OPERATOR, GateRules.DECIMAL_LITERAL, GateRules.WHOLE_DIVISION, GateRules.ENUM_STRING,
+								GateRules.NARROWING_SCALE));
 	}
 
 	/** Each wrong-answer rule warns, with the fix and the type EL gives. */
@@ -82,5 +83,22 @@ class MetadataModeTest {
 		assertAll(accepted("bean.name", condition, null),
 					refused("bean.amount > 0", condition, GateRules.DECIMAL_OPERATOR,
 							"At line 1, column 13: `>` with a `decimal2` side truncates in EL. Write `bean.amount.greaterThan(0)`."));
+	}
+
+	/**
+	 * A {@code count} condition over beans runs through the gate, so in the metadata mode every rule is reported for it
+	 * (decision D17); with an unknown list it stays the metadata mode, and a list function's attribute keeps to the
+	 * wrong-answer rules.
+	 */
+	@Test
+	void countConditions() {
+		assertAll(refused("count(bean.lines, 'bean.amount > 0')", metadata, GateRules.DECIMAL_OPERATOR,
+							"At line 1, column 19: in the count argument, at its column 13: `>` with a `decimal2` side truncates in EL. Write `count(bean.lines, 'bean.amount.greaterThan(0)')`."),
+					refused("count(bean.lines, 'bean.qty > 5')", metadata, GateRules.UNKNOWN_ATTRIBUTE,
+							"At line 1, column 19: in the count argument, at its column 6: test.Line has no attribute `qty`."),
+					refused("count(bean.lines, 'bean.quantity >')", metadata, GateRules.SYNTAX,
+							"At line 1, column 19: in the count argument, at its column 16: the expression ends where a value was expected."),
+					accepted("count(bean.zzz, 'bean.qty > 5')", metadata, null),
+					accepted("sum(bean.lines, 'qty')", metadata, null));
 	}
 }

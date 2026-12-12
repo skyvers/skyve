@@ -49,6 +49,7 @@ import jakarta.annotation.Nullable;
  * <p>Threading: not thread-safe; one instance belongs to one typer.
  */
 final class RegisteredMethods {
+	private static final String TAKES = "` takes ";
 	private static final String NEW_DECIMAL = "newDecimal";
 
 	/** An argument EL cannot pass to the parameter, or converts with loss. */
@@ -92,9 +93,12 @@ final class RegisteredMethods {
 	}
 
 	/**
-	 * Lists the public methods of a name that {@link AllowedMethods} allows on a class, one per parameter list.
+	 * Lists the public methods of a name that {@link AllowedMethods} allows on a class, one per parameter list: of an
+	 * interface's methods inherited from two interfaces with the same parameters, the one with the more specific return
+	 * type, which is what the call gives.
 	 *
-	 * <p>Complexity: O(m) in the class's public methods. The caller checks first that the name is registered at all.
+	 * <p>Complexity: O(m &times; k) in the class's public methods and those of the name. The caller checks first that
+	 * the name is registered at all.
 	 *
 	 * @param receiverClass the receiver's class
 	 * @param name the method's name
@@ -103,9 +107,8 @@ final class RegisteredMethods {
 	static @Nonnull List<Method> allowed(@Nonnull Class<?> receiverClass, @Nonnull String name) {
 		List<Method> result = new ArrayList<>();
 		for (Method method : receiverClass.getMethods()) {
-			if ((! method.isBridge()) && name.equals(method.getName()) && AllowedMethods.isAllowed(receiverClass, method)
-					&& (! declared(result, method))) {
-				result.add(method);
+			if ((! method.isBridge()) && name.equals(method.getName()) && AllowedMethods.isAllowed(receiverClass, method)) {
+				add(result, method);
 			}
 		}
 		return result;
@@ -144,22 +147,10 @@ final class RegisteredMethods {
 		Node targetNode = call.target();
 		List<Node> arguments = call.arguments();
 		int arity = arguments.size();
-		List<Method> sameArity = new ArrayList<>();
-		for (Method method : methods) {
-			if ((! method.isVarArgs()) && (method.getParameterCount() == arity)) {
-				sameArity.add(method);
-			}
-		}
+		List<Method> sameArity = sameArity(methods, arity);
 		List<Typed> checked = new ArrayList<>(typed);
 		if (sameArity.size() == 1) {
-			// a decimal literal meets the scale of a decimal parameter
-			Class<?>[] parameters = sameArity.get(0).getParameterTypes();
-			for (int i = 0; i < arity; i++) {
-				int scale = GateTypes.decimalScale(parameters[i]);
-				if ((scale > 0) && (arguments.get(i) instanceof Node.DecimalLiteral literal)) {
-					checked.set(i, typer.meet(literal, scale));
-				}
-			}
+			meetLiterals(sameArity.get(0), arguments, checked);
 		}
 		String spliced = splice(call, targetNode, target, arguments, checked);
 		String described = GateTypes.describe(target.type());
@@ -169,18 +160,7 @@ final class RegisteredMethods {
 									" (a method that takes a variable number of arguments is refused)",
 								null, false, GateType.UNKNOWN, GateType.UNKNOWN, spliced);
 		}
-		List<Method> fitting = new ArrayList<>();
-		List<Method> exact = new ArrayList<>();
-		for (Method method : sameArity) {
-			int fit = fit(method, arguments, checked);
-			if (fit >= CONVERTED) {
-				fitting.add(method);
-			}
-			if (fit == EXACT) {
-				exact.add(method);
-			}
-		}
-		List<Method> pool = exact.isEmpty() ? fitting : exact;
+		List<Method> pool = pool(sameArity, arguments, checked);
 		Method chosen = mostSpecific(pool);
 		if (chosen != null) {
 			return new Typed(result(chosen), spliced, false);
@@ -194,6 +174,64 @@ final class RegisteredMethods {
 							": convert the arguments so that one overload fits them exactly";
 		return typer.refuse(call, call.offset(), GateRules.ARGUMENT_TYPE, describe(checked), "the arguments of one overload of " + name,
 							what, null, false, GateType.UNKNOWN, GateType.UNKNOWN, spliced);
+	}
+
+	/**
+	 * Lists the overloads of an arity, leaving out those that take a variable number of arguments.
+	 *
+	 * @param methods the overloads
+	 * @param arity the arity
+	 * @return those of the arity
+	 */
+	private static @Nonnull List<Method> sameArity(@Nonnull List<Method> methods, int arity) {
+		List<Method> result = new ArrayList<>();
+		for (Method method : methods) {
+			if ((! method.isVarArgs()) && (method.getParameterCount() == arity)) {
+				result.add(method);
+			}
+		}
+		return result;
+	}
+
+	/**
+	 * Makes each decimal literal argument meet the scale of its decimal parameter.
+	 *
+	 * @param method the one overload of the call's arity
+	 * @param arguments the arguments
+	 * @param checked their types, each literal's replaced with its met type
+	 */
+	private void meetLiterals(@Nonnull Method method, @Nonnull List<Node> arguments, @Nonnull List<Typed> checked) {
+		Class<?>[] parameters = method.getParameterTypes();
+		for (int i = 0; i < parameters.length; i++) {
+			int scale = GateTypes.decimalScale(parameters[i]);
+			if ((scale > 0) && (arguments.get(i) instanceof Node.DecimalLiteral literal)) {
+				checked.set(i, typer.meet(literal, scale));
+			}
+		}
+	}
+
+	/**
+	 * Lists the overloads EL would choose among, as Expressly does: those the arguments fit exactly, or when there are
+	 * none, those they fit with conversion.
+	 *
+	 * @param sameArity the overloads of the call's arity
+	 * @param arguments the arguments
+	 * @param checked their types
+	 * @return the overloads
+	 */
+	private @Nonnull List<Method> pool(@Nonnull List<Method> sameArity, @Nonnull List<Node> arguments, @Nonnull List<Typed> checked) {
+		List<Method> fitting = new ArrayList<>();
+		List<Method> exact = new ArrayList<>();
+		for (Method method : sameArity) {
+			int fit = fit(method, arguments, checked);
+			if (fit >= CONVERTED) {
+				fitting.add(method);
+			}
+			if (fit == EXACT) {
+				exact.add(method);
+			}
+		}
+		return exact.isEmpty() ? fitting : exact;
 	}
 
 	/**
@@ -243,7 +281,7 @@ final class RegisteredMethods {
 		String expected = describe(parameter);
 		String found = GateTypes.describe(type);
 		String rule = GateRules.ARGUMENT_TYPE;
-		String what = "`" + name + "` takes " + expected + ", not " + found;
+		String what = "`" + name + TAKES + expected + ", not " + found;
 		String fix = null;
 		if (kind == Kind.UNTYPED) {
 			rule = GateRules.UNTYPED_VALUE;
@@ -251,22 +289,13 @@ final class RegisteredMethods {
 			what = typer.untyped(node, fix);
 		}
 		else if (kind == Kind.NULL) {
-			what = "`" + name + "` takes " + expected + ", which EL would pass as zero or false for a null value";
+			what = "`" + name + TAKES + expected + ", which EL would pass as zero or false for a null value";
 		}
 		else if (scale > 0) {
-			if (kind == Kind.DECIMAL) {
-				int own = GateTypes.decimalScale(type);
-				fix = NEW_DECIMAL + scale + "FromDecimal(" + text + ')';
-				if (own > scale) {
-					rule = GateRules.NARROWING_SCALE;
-					what = "`" + name + "` takes " + expected + ": narrow the " + found + " explicitly";
-				}
-			}
-			else if ((kind == Kind.WHOLE) || (kind == Kind.MEASURE)) {
-				fix = NEW_DECIMAL + scale + '(' + text + ')';
-			}
-			else if (kind == Kind.TEXT) {
-				fix = NEW_DECIMAL + scale + "FromString(" + text + ')';
+			fix = decimalArgument(kind, scale, text);
+			if ((kind == Kind.DECIMAL) && (GateTypes.decimalScale(type) > scale)) {
+				rule = GateRules.NARROWING_SCALE;
+				what = "`" + name + TAKES + expected + ": narrow the " + found + " explicitly";
 			}
 		}
 		else if ((kind == Kind.DECIMAL) && EL_NUMBERS.contains(wrap(parameter))) {
@@ -274,6 +303,24 @@ final class RegisteredMethods {
 		}
 		GateType fixedType = (fix == null) ? GateType.UNKNOWN : ExpressionTyper.decimalType(scale);
 		return typer.refuse(node, node.offset(), rule, found, expected, what, fix, false, fixedType, GateType.UNKNOWN, null);
+	}
+
+	/**
+	 * Writes an argument as a decimal of a parameter's scale.
+	 *
+	 * @param kind the argument's kind
+	 * @param scale the parameter's scale
+	 * @param text the argument's text
+	 * @return the conversion, or {@code null} when the argument has none
+	 */
+	private static @Nullable String decimalArgument(@Nonnull Kind kind, int scale, @Nonnull String text) {
+		if (kind == Kind.DECIMAL) {
+			return NEW_DECIMAL + scale + "FromDecimal(" + text + ')';
+		}
+		if ((kind == Kind.WHOLE) || (kind == Kind.MEASURE)) {
+			return NEW_DECIMAL + scale + '(' + text + ')';
+		}
+		return (kind == Kind.TEXT) ? NEW_DECIMAL + scale + "FromString(" + text + ')' : null;
 	}
 
 	/**
@@ -315,24 +362,45 @@ final class RegisteredMethods {
 		if (boxed.isAssignableFrom(argument) || (Enum.class.equals(argument) && boxed.isEnum())) {
 			return EXACT;
 		}
+		return converted(boxed, argument, kind, node);
+	}
+
+	/**
+	 * Tells whether EL converts an argument that is not of a parameter's class to it: a whole number, boolean,
+	 * enumeration or untyped value to text, a whole number to a number, a binary fraction to another, and a string
+	 * literal naming a constant to an enumeration.
+	 *
+	 * @param boxed the parameter's class, a primitive boxed
+	 * @param argument the argument's class
+	 * @param kind the argument's kind
+	 * @param node the argument
+	 * @return {@link #NONE} or {@link #CONVERTED}
+	 */
+	private static int converted(@Nonnull Class<?> boxed, @Nonnull Class<?> argument, @Nonnull Kind kind, @Nonnull Node node) {
 		if (String.class.equals(boxed)) {
 			return ((kind == Kind.WHOLE) || (kind == Kind.BOOL) || (kind == Kind.ENUM) || (kind == Kind.UNTYPED)) ? CONVERTED : NONE;
 		}
 		if (EL_NUMBERS.contains(boxed)) {
-			if (WHOLE_NUMBERS.contains(argument)) {
-				return CONVERTED;
-			}
 			boolean binary = Double.class.equals(argument) || Float.class.equals(argument);
-			return (binary && (Double.class.equals(boxed) || Float.class.equals(boxed))) ? CONVERTED : NONE;
+			return (WHOLE_NUMBERS.contains(argument) || (binary && (Double.class.equals(boxed) || Float.class.equals(boxed)))) ? CONVERTED : NONE;
 		}
-		if (boxed.isEnum() && (node instanceof Node.StringLiteral literal)) {
-			for (Object constant : boxed.getEnumConstants()) {
-				if (((Enum<?>) constant).name().equals(literal.value())) {
-					return CONVERTED;
-				}
+		return (boxed.isEnum() && (node instanceof Node.StringLiteral literal) && names(boxed, literal.value())) ? CONVERTED : NONE;
+	}
+
+	/**
+	 * Tells whether a string names a constant of an enumeration, as EL coerces it.
+	 *
+	 * @param enumeration the enumeration's class
+	 * @param value the string
+	 * @return {@code true} when a constant has the name
+	 */
+	private static boolean names(@Nonnull Class<?> enumeration, @Nonnull String value) {
+		for (Object constant : enumeration.getEnumConstants()) {
+			if (((Enum<?>) constant).name().equals(value)) {
+				return true;
 			}
 		}
-		return NONE;
+		return false;
 	}
 
 	/**
@@ -486,8 +554,7 @@ final class RegisteredMethods {
 				case bool -> Boolean.class;
 				case enumeration -> Enum.class;
 				case geometry -> Geometry.class;
-				case association, inverseOne -> Bean.class;
-				case collection, inverseMany -> List.class;
+				// text of every kind; a relation is typed as beans, never as a value
 				default -> String.class;
 			};
 		}
@@ -591,20 +658,24 @@ final class RegisteredMethods {
 	}
 
 	/**
-	 * Tells whether a list already has a method of the same parameter types.
+	 * Adds a method to a list, unless the list has one of the same parameter types; then the one with the more
+	 * specific return type is kept.
 	 *
 	 * @param methods the list
 	 * @param method the method
-	 * @return {@code true} when it has
 	 */
-	private static boolean declared(@Nonnull List<Method> methods, @Nonnull Method method) {
+	private static void add(@Nonnull List<Method> methods, @Nonnull Method method) {
 		Class<?>[] parameters = method.getParameterTypes();
-		for (Method other : methods) {
+		for (int i = 0, l = methods.size(); i < l; i++) {
+			Method other = methods.get(i);
 			if (Arrays.equals(parameters, other.getParameterTypes())) {
-				return true;
+				if (other.getReturnType().isAssignableFrom(method.getReturnType())) {
+					methods.set(i, method);
+				}
+				return;
 			}
 		}
-		return false;
+		methods.add(method);
 	}
 
 	/**

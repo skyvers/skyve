@@ -90,6 +90,7 @@ class NamesTest {
 
 	/** With no document or customer, {@code bean} is unknown and only the allowed forms are checked (seam rule 3). */
 	@Test
+	@SuppressWarnings("static-method") // JUnit runs instance methods
 	void noDocument() {
 		GateContext bare = GateContext.data(null, null, null);
 		assertAll(accepted("bean.anything + 1", bare, GateType.UNKNOWN),
@@ -136,7 +137,7 @@ class NamesTest {
 		List<String> user = ExpressionTyper.members(GateType.of(User.class), data);
 		List<String> fields = ExpressionTyper.members(new GateType.Fields(Map.of("contact.name", GateType.STRING), fixture.line, false), data);
 		assertAll(() -> assertTrue(order.containsAll(List.of("amount", "bizKey", "contact", "lines", "overdue")), order.toString()),
-					() -> assertEquals(order.indexOf("amount"), 0, order.toString()),
+					() -> assertEquals(0, order.indexOf("amount"), order.toString()),
 					() -> assertTrue(decimal.containsAll(List.of("add(", "negate()", "greaterThan(")), decimal.toString()),
 					() -> assertTrue(decimal.indexOf("abs()") < decimal.indexOf("add("), decimal.toString()),
 					() -> assertTrue(statics.containsAll(List.of("ONE", "ZERO")), statics.toString()),
@@ -153,6 +154,23 @@ class NamesTest {
 		assertAll(() -> assertEquals(2, problem.line()),
 					() -> assertEquals(8, problem.column()),
 					problems("bean.name ==\n  bean.nmae", data, GateRules.UNKNOWN_ATTRIBUTE,
-								"At line 2, column 8: test.Order has no attribute `nmae`; did you mean `name`? Write `bean.name ==\n  bean.name`."));
+								"At line 2, column 8: test.Order has no attribute `nmae`; did you mean `name`? Write `bean.name ==<U+000A>  bean.name`."));
+	}
+
+	/**
+	 * Contexts the fixture's helpers do not make: a subtype's inherited relation, a bean named with no customer, and a
+	 * task's fields read with no customer.
+	 */
+	@Test
+	void otherContexts() {
+		GateContext subtype = new GateContext(GateContext.Mode.DATA, fixture.customer, fixture.specialOrder, Map.of(), null);
+		GateContext noCustomer = new GateContext(GateContext.Mode.DATA, null, null, Map.of("b", new GateType.Beans(fixture.order, false)),
+													null);
+		GateContext taskNoCustomer = new GateContext(GateContext.Mode.TASK, null, null,
+														Map.of("bean", new GateType.Fields(Map.of("name", GateType.STRING), fixture.order, false)), null);
+		assertAll(accepted("bean.contact.name", subtype, GateFixture.value(AttributeType.text)),
+					accepted("bean.extra", subtype, GateFixture.value(AttributeType.text)),
+					accepted("b.name", noCustomer, GateType.UNKNOWN),
+					refused("bean.zzz", taskNoCustomer, GateRules.UNKNOWN_ATTRIBUTE, "At line 1, column 6: test.Order has no attribute `zzz`."));
 	}
 }

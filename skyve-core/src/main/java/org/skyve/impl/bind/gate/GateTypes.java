@@ -320,12 +320,7 @@ final class GateTypes {
 	 */
 	static @Nonnull String describe(@Nonnull GateType type) {
 		if (type instanceof GateType.Value value) {
-			AttributeType attributeType = value.type();
-			if (attributeType == AttributeType.enumeration) {
-				String name = enumName(type);
-				return name.isEmpty() ? "enumeration" : "enumeration " + name;
-			}
-			return attributeType.name();
+			return describeValue(value);
 		}
 		if (type instanceof GateType.Java java) {
 			return describe(java.type());
@@ -345,6 +340,21 @@ final class GateTypes {
 			return "an untyped value";
 		}
 		return (type instanceof GateType.Unknown) ? "an unknown value" : "null";
+	}
+
+	/**
+	 * Names an attribute value's type for a message, such as {@code decimal2} or {@code enumeration Status}.
+	 *
+	 * @param value the type
+	 * @return the name
+	 */
+	private static @Nonnull String describeValue(@Nonnull GateType.Value value) {
+		AttributeType attributeType = value.type();
+		if (attributeType == AttributeType.enumeration) {
+			String name = enumName(value);
+			return name.isEmpty() ? "enumeration" : "enumeration " + name;
+		}
+		return attributeType.name();
 	}
 
 	/**

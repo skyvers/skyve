@@ -16,6 +16,7 @@ import java.time.DateTimeException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.Month;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -66,6 +67,7 @@ class ELFunctionsGateTest {
 	}
 
 	@AfterEach
+	@SuppressWarnings("static-method") // JUnit calls instance methods
 	void unbindPersistence() throws Exception {
 		ThreadLocalPersistenceTestUtil.clearThreadLocalPersistence();
 	}
@@ -95,20 +97,22 @@ class ELFunctionsGateTest {
 	@Test
 	void format() {
 		when(user.getLocale()).thenReturn(Locale.GERMANY);
+		Double binary = Double.valueOf(1.5);
+		LocalDate leapDay = LocalDate.of(2024, Month.FEBRUARY, 29);
 		assertAll(() -> assertEquals("", ELFunctions.format(null, "yyyy")),
-					() -> assertEquals("2024-02-29", ELFunctions.format(new DateOnly(LocalDate.of(2024, 2, 29)), "yyyy-MM-dd")),
-					() -> assertEquals("Feb.", ELFunctions.format(LocalDate.of(2024, 2, 29), "MMM")),
+					() -> assertEquals("2024-02-29", ELFunctions.format(new DateOnly(LocalDate.of(2024, Month.FEBRUARY, 29)), "yyyy-MM-dd")),
+					() -> assertEquals("Feb.", ELFunctions.format(LocalDate.of(2024, Month.FEBRUARY, 29), "MMM")),
 					() -> assertEquals("13:45", ELFunctions.format(new TimeOnly(13, 45, 0), "HH:mm")),
-					() -> assertEquals("29.02.2024 13:45", ELFunctions.format(new DateTime(LocalDateTime.of(2024, 2, 29, 13, 45)), "dd.MM.yyyy HH:mm")),
-					() -> assertEquals("2024", ELFunctions.format(new Timestamp(LocalDateTime.of(2024, 2, 29, 13, 45)), "yyyy")),
+					() -> assertEquals("29.02.2024 13:45", ELFunctions.format(new DateTime(LocalDateTime.of(2024, Month.FEBRUARY, 29, 13, 45)), "dd.MM.yyyy HH:mm")),
+					() -> assertEquals("2024", ELFunctions.format(new Timestamp(LocalDateTime.of(2024, Month.FEBRUARY, 29, 13, 45)), "yyyy")),
 					() -> assertEquals("13", ELFunctions.format(LocalTime.of(13, 0), "HH")),
 					() -> assertEquals("1.234,57", ELFunctions.format(new Decimal5("1234.565"), "#,##0.00")),
 					() -> assertEquals("0,13", ELFunctions.format(new BigDecimal("0.125"), "0.00")),
 					() -> assertEquals("1.234", ELFunctions.format(Integer.valueOf(1234), "#,##0")),
 					() -> assertEquals("12", ELFunctions.format(BigInteger.valueOf(12), "0")),
 					() -> assertThrows(IllegalArgumentException.class, () -> ELFunctions.format("x", "0")),
-					() -> assertThrows(IllegalArgumentException.class, () -> ELFunctions.format(Double.valueOf(1.5), "0")),
-					() -> assertThrows(DateTimeException.class, () -> ELFunctions.format(LocalDate.of(2024, 2, 29), "HH")));
+					() -> assertThrows(IllegalArgumentException.class, () -> ELFunctions.format(binary, "0")),
+					() -> assertThrows(DateTimeException.class, () -> ELFunctions.format(leapDay, "HH")));
 	}
 
 	/** With no user locale, the default locale. */
@@ -124,10 +128,12 @@ class ELFunctionsGateTest {
 	@Test
 	@SuppressWarnings("static-method")
 	void between() {
-		DateOnly first = new DateOnly(LocalDate.of(2024, 1, 31));
-		DateOnly second = new DateOnly(LocalDate.of(2025, 3, 1));
-		DateTime morning = new DateTime(LocalDateTime.of(2024, 1, 1, 8, 0));
-		DateTime evening = new DateTime(LocalDateTime.of(2024, 1, 2, 20, 30));
+		DateOnly first = new DateOnly(LocalDate.of(2024, Month.JANUARY, 31));
+		DateOnly second = new DateOnly(LocalDate.of(2025, Month.MARCH, 1));
+		DateTime morning = new DateTime(LocalDateTime.of(2024, Month.JANUARY, 1, 8, 0));
+		DateTime evening = new DateTime(LocalDateTime.of(2024, Month.JANUARY, 2, 20, 30));
+		TimeOnly one = new TimeOnly(1, 0, 0);
+		TimeOnly two = new TimeOnly(2, 0, 0);
 		assertAll(() -> assertEquals(395, ELFunctions.daysBetween(first, second)),
 					() -> assertEquals(-395, ELFunctions.daysBetween(second, first)),
 					() -> assertEquals(56, ELFunctions.weeksBetween(first, second)),
@@ -137,14 +143,14 @@ class ELFunctionsGateTest {
 					() -> assertEquals(2190, ELFunctions.minutesBetween(morning, evening)),
 					() -> assertEquals(1, ELFunctions.daysBetween(morning, evening)),
 					() -> assertEquals(90, ELFunctions.minutesBetween(new TimeOnly(8, 0, 0), new TimeOnly(9, 30, 0))),
-					() -> assertEquals(36, ELFunctions.hoursBetween(new Timestamp(LocalDateTime.of(2024, 1, 1, 8, 0)), new Timestamp(LocalDateTime.of(2024, 1, 2, 20, 0)))),
-					() -> assertEquals(2, ELFunctions.daysBetween(LocalDate.of(2024, 1, 1), LocalDate.of(2024, 1, 3))),
+					() -> assertEquals(36, ELFunctions.hoursBetween(new Timestamp(LocalDateTime.of(2024, Month.JANUARY, 1, 8, 0)), new Timestamp(LocalDateTime.of(2024, Month.JANUARY, 2, 20, 0)))),
+					() -> assertEquals(2, ELFunctions.daysBetween(LocalDate.of(2024, Month.JANUARY, 1), LocalDate.of(2024, Month.JANUARY, 3))),
 					() -> assertEquals(3, ELFunctions.hoursBetween(LocalTime.of(1, 0), LocalTime.of(4, 0))),
 					() -> assertThrows(IllegalArgumentException.class, () -> ELFunctions.daysBetween(null, second)),
 					() -> assertThrows(IllegalArgumentException.class, () -> ELFunctions.daysBetween(first, null)),
 					() -> assertThrows(IllegalArgumentException.class, () -> ELFunctions.daysBetween(first, morning)),
 					() -> assertThrows(IllegalArgumentException.class, () -> ELFunctions.hoursBetween(first, second)),
-					() -> assertThrows(IllegalArgumentException.class, () -> ELFunctions.daysBetween(new TimeOnly(1, 0, 0), new TimeOnly(2, 0, 0))),
+					() -> assertThrows(IllegalArgumentException.class, () -> ELFunctions.daysBetween(one, two)),
 					() -> assertThrows(IllegalArgumentException.class, () -> ELFunctions.daysBetween("a", "b")));
 	}
 
@@ -158,35 +164,41 @@ class ELFunctionsGateTest {
 
 	/** {@code sum}: decimals with {@code add} in the first value's type, whole numbers as a {@code Long}, nulls skipped. */
 	@Test
+	@SuppressWarnings("static-method") // JUnit runs instance methods
 	void sum() {
 		List<Bean> lines = Arrays.asList(line(new Decimal2("0.10"), Integer.valueOf(2)), null, line(null, Integer.valueOf(3)),
 											line(new Decimal2("0.20"), null));
 		List<Map<String, Object>> rows = List.of(row(new BigDecimal("1.5")), row(new BigDecimal("2.25")));
+		List<Bean> overflowing = List.of(line(null, Long.valueOf(Long.MAX_VALUE)), line(null, Integer.valueOf(1)));
+		List<Map<String, Object>> text = List.of(row("1"));
+		List<Map<String, Object>> letters = List.of(row("x"));
+		List<Map<String, Object>> mixed = List.of(row(Integer.valueOf(1)), row(new BigDecimal("1")));
 		assertAll(() -> assertEquals(new Decimal2("0.30"), ELFunctions.sum(lines, "amount")),
 					() -> assertEquals(Long.valueOf(5), ELFunctions.sum(lines.subList(0, 3), "quantity")),
-					() -> assertThrows(ArithmeticException.class, () -> ELFunctions.sum(List.of(line(null, Long.valueOf(Long.MAX_VALUE)), line(null, Integer.valueOf(1))), "quantity")),
+					() -> assertThrows(ArithmeticException.class, () -> ELFunctions.sum(overflowing, "quantity")),
 					() -> assertEquals(new BigDecimal("3.75"), ELFunctions.sum(rows, "amount")),
 					() -> assertNull(ELFunctions.sum(null, "amount")),
 					() -> assertNull(ELFunctions.sum(List.of(), "amount")),
 					() -> assertNull(ELFunctions.sum(List.of(line(null, null)), "amount")),
 					() -> assertThrows(IllegalArgumentException.class, () -> ELFunctions.sum(lines, " ")),
-					() -> assertThrows(IllegalArgumentException.class, () -> ELFunctions.sum(List.of(row("1")), "missing")),
-					() -> assertThrows(IllegalArgumentException.class, () -> ELFunctions.sum(List.of(row("x")), "amount")),
-					() -> assertThrows(IllegalArgumentException.class, () -> ELFunctions.sum(List.of(row(Integer.valueOf(1)), row(new BigDecimal("1"))), "amount")));
+					() -> assertThrows(IllegalArgumentException.class, () -> ELFunctions.sum(text, "missing")),
+					() -> assertThrows(IllegalArgumentException.class, () -> ELFunctions.sum(letters, "amount")),
+					() -> assertThrows(IllegalArgumentException.class, () -> ELFunctions.sum(mixed, "amount")));
 	}
 
 	/** {@code min} and {@code max} in the attribute's own type, nulls skipped. */
 	@Test
+	@SuppressWarnings("static-method") // JUnit runs instance methods
 	void minAndMax() {
 		List<Bean> lines = Arrays.asList(line(new Decimal2("0.50"), Integer.valueOf(2)), line(null, null), line(new Decimal2("0.20"), Integer.valueOf(7)));
-		List<Map<String, Object>> rows = List.of(row(LocalDate.of(2024, 1, 2)), row(LocalDate.of(2023, 5, 1)));
+		List<Map<String, Object>> rows = List.of(row(LocalDate.of(2024, Month.JANUARY, 2)), row(LocalDate.of(2023, Month.MAY, 1)));
 		List<Object> unordered = new ArrayList<>();
 		unordered.add(row(new Object()));
 		unordered.add(row(new Object()));
 		assertAll(() -> assertEquals(new Decimal2("0.20"), ELFunctions.min(lines, "amount")),
 					() -> assertEquals(new Decimal2("0.50"), ELFunctions.max(lines, "amount")),
 					() -> assertEquals(Integer.valueOf(7), ELFunctions.max(lines, "quantity")),
-					() -> assertEquals(LocalDate.of(2023, 5, 1), ELFunctions.min(rows, "amount")),
+					() -> assertEquals(LocalDate.of(2023, Month.MAY, 1), ELFunctions.min(rows, "amount")),
 					() -> assertNull(ELFunctions.max(List.of(), "amount")),
 					() -> assertThrows(IllegalArgumentException.class, () -> ELFunctions.min(unordered, "amount")),
 					() -> assertThrows(IllegalArgumentException.class, () -> ELFunctions.max(lines, "")));
@@ -194,14 +206,16 @@ class ELFunctionsGateTest {
 
 	/** {@code count}: the condition in the data mode for beans and the task mode for rows. */
 	@Test
+	@SuppressWarnings("static-method") // JUnit runs instance methods
 	void count() {
 		List<Bean> lines = Arrays.asList(line(null, Integer.valueOf(2)), null, line(null, Integer.valueOf(7)), line(null, null));
 		List<Map<String, Object>> rows = List.of(row(Long.valueOf(1)), row(Long.valueOf(5)));
+		List<String> strings = List.of("x");
 		assertAll(() -> assertEquals(1, ELFunctions.count(lines, "bean.quantity > 5")),
 					() -> assertEquals(1, ELFunctions.count(rows, "bean.amount > 2")),
 					() -> assertEquals(0, ELFunctions.count(null, "true")),
 					() -> assertThrows(IllegalArgumentException.class, () -> ELFunctions.count(lines, " ")),
 					() -> assertThrows(IllegalArgumentException.class, () -> ELFunctions.count(lines, "bean.quantity")),
-					() -> assertThrows(IllegalArgumentException.class, () -> ELFunctions.count(List.of("x"), "true")));
+					() -> assertThrows(IllegalArgumentException.class, () -> ELFunctions.count(strings, "true")));
 	}
 }

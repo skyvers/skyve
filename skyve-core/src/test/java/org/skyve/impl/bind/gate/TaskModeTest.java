@@ -86,7 +86,7 @@ class TaskModeTest {
 	@Test
 	void beanBindings() {
 		String text = "bean.contact.name += bean.name += bean.contact.since += bean.lines[0].amount";
-		List<ExpressionTyper.BeanBinding> bindings = ExpressionTyper.beanBindings(text, TreeParser.parse(text), task);
+		List<ExpressionTyper.BeanBinding> bindings = ExpressionTyper.beanBindings(text, ExpressionParser.parse(text), task);
 		assertEquals(List.of(new ExpressionTyper.BeanBinding(4, 17, "contact.name"),
 								new ExpressionTyper.BeanBinding(38, 52, "contact.since")),
 						bindings);

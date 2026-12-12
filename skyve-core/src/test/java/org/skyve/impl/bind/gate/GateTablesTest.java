@@ -57,6 +57,7 @@ class GateTablesTest {
 
 	/** Every allowed method is a public, non-static method of its receiver's classes with as many parameters. */
 	@Test
+	@SuppressWarnings("static-method") // JUnit runs instance methods
 	void allowedMethodsExist() {
 		List<Executable> checks = new ArrayList<>();
 		for (Entry entry : MethodAllowList.entries()) {
@@ -69,6 +70,7 @@ class GateTablesTest {
 
 	/** Refused methods and mutators are real methods, never on the list. */
 	@Test
+	@SuppressWarnings("static-method") // JUnit runs instance methods
 	void refusalsAndMutators() {
 		Map<Receiver, List<String>> refused = Map.of(Receiver.TEXT, List.of("repeat"),
 														Receiver.DECIMAL, List.of("pow", "approximately", "bigDecimalValue"));
@@ -92,6 +94,7 @@ class GateTablesTest {
 
 	/** The receiver of each type, and the names, sorted. */
 	@Test
+	@SuppressWarnings("static-method") // JUnit runs instance methods
 	void receivers() {
 		Set<String> text = MethodAllowList.names(Receiver.TEXT);
 		assertAll(() -> assertEquals(Receiver.TEXT, MethodAllowList.receiver(GateType.STRING)),
@@ -108,6 +111,7 @@ class GateTablesTest {
 
 	/** Every function of the gate's list is a public static method of {@link ELFunctions} with as many parameters. */
 	@Test
+	@SuppressWarnings("static-method") // JUnit runs instance methods
 	void functionsExist() {
 		List<Executable> checks = new ArrayList<>();
 		List<GateFunctions.Function> all = new ArrayList<>(GateFunctions.functions());
@@ -126,6 +130,7 @@ class GateTablesTest {
 
 	/** "Did you mean": within two edits, ties sorted, a difference of case closest. */
 	@Test
+	@SuppressWarnings("static-method") // JUnit runs instance methods
 	void suggestions() {
 		assertAll(() -> assertEquals(List.of("name"), Suggestions.closest("nmae", List.of("name", "notes", "amount"))),
 					() -> assertEquals(List.of("Name"), Suggestions.closest("name", List.of("nam", "Name"))),
@@ -138,6 +143,7 @@ class GateTablesTest {
 
 	/** Each subclass of the sealed {@link GateType} has a kind and a description. */
 	@Test
+	@SuppressWarnings("static-method") // JUnit runs instance methods
 	void everyGateTypeIsHandled() {
 		GateFixture fixture = new GateFixture();
 		Map<Class<?>, GateType> samples = new LinkedHashMap<>();
@@ -165,6 +171,7 @@ class GateTablesTest {
 
 	/** Each subclass of the sealed {@link Node} is typed. */
 	@Test
+	@SuppressWarnings("static-method") // JUnit runs instance methods
 	void everyNodeIsHandled() {
 		GateContext data = new GateFixture().data(null);
 		Map<Class<?>, String> samples = new LinkedHashMap<>();
@@ -183,7 +190,7 @@ class GateTablesTest {
 		samples.put(Node.Conditional.class, "true ? 1 : 2");
 		List<Executable> checks = new ArrayList<>();
 		checks.add(() -> assertEquals(Set.of(Node.class.getPermittedSubclasses()), samples.keySet()));
-		checks.add(() -> assertTrue(TreeParser.parse("1.5") instanceof Node.DecimalLiteral));
+		checks.add(() -> assertTrue(ExpressionParser.parse("1.5") instanceof Node.DecimalLiteral));
 		samples.forEach((type, text) -> checks.add(() -> {
 			GateResult result = Typing.check(text, data);
 			assertAll(text, () -> assertEquals(List.of(), Typing.messages(result)), () -> assertNotNull(result.type()));
@@ -193,6 +200,7 @@ class GateTablesTest {
 
 	/** The gate lists the functions and members it types. */
 	@Test
+	@SuppressWarnings("static-method") // JUnit runs instance methods
 	void gate() {
 		GateContext data = new GateFixture().data(null);
 		ExpressionGate gate = ExpressionGate.get();

@@ -33,10 +33,12 @@ class RegisteredMethodsTest {
 	@BeforeAll
 	static void register() {
 		for (String name : List.of("grandTotal", "mainContact", "openLines", "someLines", "caption", "pair", "sized", "tally",
-									"touch", "scaled", "level", "whole")) {
+									"touch", "scaled", "level", "whole", "boxed", "anyBean", "decimalOf", "labelled", "captioned")) {
 			AllowedMethods.allow(OrderBean.class, name);
 		}
 		AllowedMethods.allow(LocalDate.class, "withDayOfYear");
+		AllowedMethods.allow(GateFixture.Labelled.class, "label");
+		AllowedMethods.allow(GateFixture.Captioned.class, "label");
 	}
 
 	/** The result is typed from the generic return type. */
@@ -112,15 +114,76 @@ class RegisteredMethodsTest {
 							"At line 1, column 5: `withDayOfYear` is not on the list of methods of LocalDate."));
 	}
 
-	/** Completion lists the registered methods of a bean beside its attributes. */
+	/**
+	 * Completion lists the registered methods of a bean beside its attributes; not in the task mode, nor with no customer
+	 * to load the bean's class for.
+	 */
 	@Test
 	void members() {
 		List<String> members = ExpressionTyper.members(new GateType.Beans(fixture.order, false), data);
 		List<String> task = ExpressionTyper.members(new GateType.Beans(fixture.order, false),
 													fixture.task(Map.of(), null));
+		List<String> noCustomer = ExpressionTyper.members(new GateType.Beans(fixture.order, false),
+															GateContext.data(null, fixture.order, null));
 		assertAll(() -> assertTrue(members.containsAll(List.of("grandTotal()", "grandTotal(", "caption(", "touch()")), members.toString()),
 					() -> assertFalse(members.contains("notAllowed()"), members.toString()),
 					() -> assertTrue(members.indexOf("amount") < members.indexOf("caption("), members.toString()),
-					() -> assertFalse(task.contains("caption("), task.toString()));
+					() -> assertFalse(task.contains("caption("), task.toString()),
+					() -> assertFalse(noCustomer.contains("caption("), noCustomer.toString()));
+	}
+
+	/**
+	 * Each kind of argument, as EL would pass it to an {@code Object} parameter; no overload that fits; a decimal
+	 * parameter given text; and two equally specific overloads ({@code int} and {@code Integer}).
+	 */
+	@Test
+	void argumentKinds() {
+		assertAll(accepted("bean.caption(bean.due)", data, null),
+					accepted("bean.caption(bean.startTime)", data, null),
+					accepted("bean.caption(bean.at)", data, null),
+					accepted("bean.caption(bean.stamp)", data, null),
+					accepted("bean.caption(bean.total)", data, null),
+					accepted("bean.caption(bean.factor)", data, null),
+					accepted("bean.caption(bean.paid)", data, null),
+					accepted("bean.caption(bean.status)", data, null),
+					accepted("bean.caption(bean.shape)", data, null),
+					accepted("bean.caption(bean.contact)", data, null),
+					accepted("bean.caption(bean.lines)", data, null),
+					refused("bean.caption(bean.zzz)", data, GateRules.UNKNOWN_ATTRIBUTE,
+							"At line 1, column 19: test.Order has no attribute `zzz`."),
+					accepted("bean.caption(stash['x'])", data, null),
+					refused("bean.pair(bean.contact, bean.contact)", data, GateRules.ARGUMENT_TYPE,
+							"At line 1, column 6: no overload of `pair` on a test.Order takes (a test.Contact, a test.Contact)."),
+					refused("bean.scaled('1.5')", data, GateRules.ARGUMENT_TYPE,
+							"At line 1, column 13: `scaled` takes decimal2, not text. Write `bean.scaled(newDecimal2FromString('1.5'))`."),
+					refused("bean.scaled(bean.paid)", data, GateRules.ARGUMENT_TYPE,
+							"At line 1, column 18: `scaled` takes decimal2, not bool."),
+					refused("bean.boxed(1)", data, GateRules.ARGUMENT_TYPE,
+							"At line 1, column 6: EL could call more than one overload of `boxed` with (whole number): convert the arguments so that one overload fits them exactly."));
+	}
+
+	/**
+	 * Receivers and arguments whose class the gate reads differently: a bean class with no document constants, a
+	 * document whose class cannot be loaded, no customer, a text argument to an {@code Object} parameter, the view's
+	 * fields as an argument, a parameter of any Skyve decimal, and an interface that inherits a method twice (the more
+	 * specific return type is the call's, whichever comes first).
+	 */
+	@Test
+	void classesAndDocuments() {
+		GateContext rows = new GateContext(GateContext.Mode.DATA, fixture.customer, fixture.order,
+											Map.of("row", new GateType.Fields(Map.of(), fixture.order, false)), null);
+		GateContext noCustomer = GateContext.data(null, fixture.order, null);
+		GateContext ghost = GateContext.data(fixture.customer, fixture.ghost, null);
+		assertAll(accepted("bean.caption(bean.name)", data, GateType.STRING),
+					accepted("bean.caption(row)", rows, GateType.STRING),
+					accepted("bean.anyBean()", data, null),
+					refused("bean.grandTotal()", noCustomer, GateRules.UNKNOWN_METHOD,
+							"At line 1, column 6: `grandTotal` is on no type's list of methods."),
+					refused("bean.grandTotal()", ghost, GateRules.BEAN_METHOD,
+							"At line 1, column 6: an expression calls no method on a test.Ghost: read its attributes."),
+					accepted("bean.labelled().label()", data, GateType.STRING),
+					accepted("bean.captioned().label()", data, GateType.STRING),
+					refused("bean.decimalOf('1')", data, GateRules.ARGUMENT_TYPE,
+							"At line 1, column 16: `decimalOf` takes a decimal, not text."));
 	}
 }

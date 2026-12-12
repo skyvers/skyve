@@ -17,8 +17,9 @@ import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.module.Module;
 
 /**
- * Measures the cost of typing a typical template expression (checklist 15: under 50 µs per check) on a warmed loop,
- * and writes the number to {@code target/gate-cost.txt}. The bound asserted is far above the target, so that only a
+ * Measures the cost of typing a typical template expression, and of the whole check (parse, type, and re-check of
+ * an offered fix), against checklist 15's target of under 50 µs per check, on a warmed loop, and writes the numbers
+ * to {@code target/gate-cost.txt}. The bound asserted is far above the target, so that only a
  * real regression fails it, under load too.
  */
 class GateCostTest {
@@ -47,7 +48,7 @@ class GateCostTest {
 		GateContext data = GateContext.data(customer, fixture.order, null);
 		List<Node> trees = new ArrayList<>();
 		for (String text : TYPICAL) {
-			trees.add(TreeParser.parse(text));
+			trees.add(ExpressionParser.parse(text));
 		}
 		int size = TYPICAL.size();
 		for (int i = 0; i < WARM; i++) {
@@ -68,9 +69,27 @@ class GateCostTest {
 			report.append(String.format("%8.2f us  %d problems  %s%n", Double.valueOf(elapsed / 1000.0 / TIMED), Integer.valueOf(problems), text));
 		}
 		double micros = all / 1000.0 / TIMED / size;
-		report.append(String.format("%8.2f us  mean per check, %d checks of each expression after %d warm-up checks%n",
+		report.append(String.format("%8.2f us  mean per typing, %d typings of each expression after %d warm-up typings%n",
 									Double.valueOf(micros), Integer.valueOf(TIMED), Integer.valueOf(WARM)));
+		// the whole check: parse, type, and re-check an offered fix
+		ExpressionGate gate = ExpressionGate.get();
+		for (int i = 0; i < WARM; i++) {
+			gate.check(TYPICAL.get(i % size), data);
+		}
+		long checks = 0;
+		for (String text : TYPICAL) {
+			long start = System.nanoTime();
+			for (int i = 0; i < TIMED; i++) {
+				gate.check(text, data);
+			}
+			long elapsed = System.nanoTime() - start;
+			checks += elapsed;
+			report.append(String.format("%8.2f us  whole check  %s%n", Double.valueOf(elapsed / 1000.0 / TIMED), text));
+		}
+		double checkMicros = checks / 1000.0 / TIMED / size;
+		report.append(String.format("%8.2f us  mean per whole check (parse, type, fix re-check)%n", Double.valueOf(checkMicros)));
 		Files.writeString(Path.of("target", "gate-cost.txt"), report.toString(), StandardCharsets.UTF_8);
-		assertTrue(micros < 500, micros + " microseconds per check");
+		assertTrue(micros < 500, micros + " microseconds per typing");
+		assertTrue(checkMicros < 500, checkMicros + " microseconds per check");
 	}
 }

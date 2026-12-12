@@ -130,6 +130,10 @@ public final class ExpressionTyper {
 		// a record
 	}
 
+	private static final String DECIMAL_CLASS = "Decimal";
+	private static final String THE_PROPERTY = "the property ";
+	private static final String A_DECIMAL = "a decimal";
+	private static final String PLACES = " places";
 	private static final String BEAN = "bean";
 	private static final String USER = "user";
 	private static final String STASH = "stash";
@@ -288,44 +292,65 @@ public final class ExpressionTyper {
 	 */
 	static @Nonnull List<String> members(@Nonnull GateType receiver, @Nonnull GateContext context) {
 		ExpressionTyper typer = new ExpressionTyper("", context, false);
-		Set<String> names = new TreeSet<>();
+		List<String> result = new ArrayList<>(typer.memberNames(receiver));
+		result.addAll(typer.methodNames(receiver));
+		return result;
+	}
+
+	/**
+	 * Lists the attribute names, enumeration constants and condition names of a type, for completion.
+	 *
+	 * @param receiver the type
+	 * @return the names, sorted
+	 */
+	private @Nonnull Set<String> memberNames(@Nonnull GateType receiver) {
+		Set<String> result = new TreeSet<>();
 		Kind kind = GateTypes.kind(receiver);
 		if (kind == Kind.BEAN) {
-			names.addAll(typer.attributeNames(((GateType.Beans) receiver).document(), true));
+			result.addAll(attributeNames(((GateType.Beans) receiver).document(), true));
 		}
 		else if (kind == Kind.ROW) {
 			GateType.Fields fields = (GateType.Fields) receiver;
-			names.addAll(fields.fields().keySet());
+			result.addAll(fields.fields().keySet());
 			Document document = fields.document();
 			if (document != null) {
-				names.addAll(typer.attributeNames(document, false));
+				result.addAll(attributeNames(document, false));
 			}
 		}
 		else if (receiver instanceof GateType.Statics statics) {
-			names.addAll(constantNames(statics));
+			result.addAll(constantNames(statics));
 		}
 		else if ((receiver instanceof GateType.Java java) && User.class.equals(java.type())) {
-			names.addAll(USER_PROPERTIES);
-			names.add(USER_ATTRIBUTES);
+			result.addAll(USER_PROPERTIES);
+			result.add(USER_ATTRIBUTES);
 		}
-		List<String> result = new ArrayList<>(names);
-		Set<String> calls = new TreeSet<>();
+		return result;
+	}
+
+	/**
+	 * Lists the methods of a type for completion: those of its list, and, but in the task mode, those the application
+	 * registered for a bean or Java value.
+	 *
+	 * @param receiver the type
+	 * @return the methods, sorted, each as {@code name(} when it takes arguments and {@code name()} when it takes none
+	 */
+	private @Nonnull Set<String> methodNames(@Nonnull GateType receiver) {
+		Set<String> result = new TreeSet<>();
 		Receiver methods = MethodAllowList.receiver(receiver);
 		if (methods != null) {
 			for (Entry entry : MethodAllowList.entries()) {
 				if (entry.receiver() == methods) {
 					String name = entry.name();
-					calls.add(entry.parameters().isEmpty() ? name + "()" : name + '(');
+					result.add(entry.parameters().isEmpty() ? name + "()" : name + '(');
 				}
 			}
 		}
-		if ((context.mode() != GateContext.Mode.TASK) && (! AllowedMethods.allowedMethodNames().isEmpty())) {
-			Class<?> receiverClass = RegisteredMethods.receiverClass(receiver, typer.customer);
+		if ((mode != GateContext.Mode.TASK) && (! AllowedMethods.allowedMethodNames().isEmpty())) {
+			Class<?> receiverClass = RegisteredMethods.receiverClass(receiver, customer);
 			if (receiverClass != null) {
-				calls.addAll(RegisteredMethods.members(receiverClass));
+				result.addAll(RegisteredMethods.members(receiverClass));
 			}
 		}
-		result.addAll(calls);
 		return result;
 	}
 
@@ -440,7 +465,9 @@ public final class ExpressionTyper {
 		BigDecimal value = literalValue(written);
 		int places = (value == null) ? 0 : Math.max(0, value.scale());
 		int literalScale = ((scale > 0) && (places <= scale)) ? scale : scaleHolding(places);
-		String fix = "Decimal" + literalScale + "('" + ((value == null) ? written : value.toPlainString()) + "')";
+		// a literal too large or too small to write in plain notation (as the decimal constructors take it) has no fix
+		String plain = (value == null) ? null : value.toPlainString();
+		String fix = ((plain == null) || (! plainDecimal(plain))) ? null : DECIMAL_CLASS + literalScale + "('" + plain + "')";
 		Integer previous = literalProblems.get(literal);
 		Pending pending = new Pending(literal.start(), literal.end(), literal.offset(), GateRules.DECIMAL_LITERAL,
 										"the decimal literal " + written, "a Decimal" + literalScale + " constructor",
@@ -468,25 +495,15 @@ public final class ExpressionTyper {
 	 */
 	private @Nonnull Typed identifier(@Nonnull Node.Identifier identifier) {
 		String name = identifier.name();
-		GateType named = context.names().get(name);
+		Map<String, GateType> names = context.names();
+		GateType named = names.get(name);
 		if (named != null) {
 			return plain(named);
 		}
 		Document document = context.document();
-		if (mode == GateContext.Mode.TASK) {
-			if (BEAN.equals(name) || USER.equals(name) || STASH.equals(name)) {
-				String why = BEAN.equals(name) ? "no record is open, so a task has no `bean`" : "a task has no `" + name + '`';
-				return unknownName(identifier, why, List.of());
-			}
-		}
-		else if (BEAN.equals(name)) {
-			return plain(((document == null) || (customer == null)) ? GateType.UNKNOWN : new GateType.Beans(document, false));
-		}
-		else if (USER.equals(name)) {
-			return plain(GateType.of(User.class));
-		}
-		else if (STASH.equals(name)) {
-			return plain(GateType.of(Map.class));
+		Typed special = specialName(identifier, document);
+		if (special != null) {
+			return special;
 		}
 		Class<?> decimal = DECIMAL_CLASSES.get(name);
 		if (decimal != null) {
@@ -501,18 +518,39 @@ public final class ExpressionTyper {
 		if ((mode == GateContext.Mode.METADATA) || ((mode == GateContext.Mode.DATA) && ((document == null) || (customer == null)))) {
 			return plain(GateType.UNKNOWN);
 		}
-		List<String> candidates = new ArrayList<>(context.names().keySet());
+		List<String> candidates = new ArrayList<>(names.keySet());
 		if (mode == GateContext.Mode.DATA) {
+			// the data mode has a document and a customer here
 			candidates.addAll(List.of(BEAN, USER, STASH));
-			Customer c = customer;
-			if ((document != null) && (c != null)) {
-				for (Enumeration local : ELExpressionEvaluator.staticEnumerations(c, document)) {
-					candidates.add(local.toJavaIdentifier());
-				}
+			for (Enumeration local : ELExpressionEvaluator.staticEnumerations(Objects.requireNonNull(customer), Objects.requireNonNull(document))) {
+				candidates.add(local.toJavaIdentifier());
 			}
 		}
 		candidates.addAll(DECIMAL_CLASSES.keySet());
 		return unknownName(identifier, "`" + name + "` names nothing the expression has (class names are refused)", candidates);
+	}
+
+	/**
+	 * Types {@code bean}, {@code user} and {@code stash}, which a task does not have.
+	 *
+	 * @param identifier the name
+	 * @param document the document that types {@code bean}, or {@code null}
+	 * @return the type, or {@code null} for another name
+	 */
+	private @Nullable Typed specialName(@Nonnull Node.Identifier identifier, @Nullable Document document) {
+		String name = identifier.name();
+		boolean bean = BEAN.equals(name);
+		if ((! bean) && (! USER.equals(name)) && (! STASH.equals(name))) {
+			return null;
+		}
+		if (mode == GateContext.Mode.TASK) {
+			String why = bean ? "no record is open, so a task has no `bean`" : "a task has no `" + name + '`';
+			return unknownName(identifier, why, List.of());
+		}
+		if (bean) {
+			return plain(((document == null) || (customer == null)) ? GateType.UNKNOWN : new GateType.Beans(document, false));
+		}
+		return plain(GateType.of(USER.equals(name) ? User.class : Map.class));
 	}
 
 	/**
@@ -635,30 +673,31 @@ public final class ExpressionTyper {
 		Document document = fields.document();
 		Node.Property first = chain.get(from);
 		if (document == null) {
-			List<String> close = Suggestions.closest(first.name(), map.keySet());
-			return new Read(1, refuseName(first, GateRules.UNKNOWN_ATTRIBUTE, "the field " + first.name(), "a field the view shows",
-											"the view does not show `" + first.name() + '`' + didYouMean(close), close, edits, map::get).type());
+			String firstName = first.name();
+			List<String> close = Suggestions.closest(firstName, map.keySet());
+			return new Read(1, refuseName(first, GateRules.UNKNOWN_ATTRIBUTE, "the field " + firstName, "a field the view shows",
+											"the view does not show `" + firstName + '`' + didYouMean(close), new Close(close, map::get), edits).type());
 		}
 		// walk the document's references, a task reading each value
 		Document current = document;
 		GateType type = GateType.UNKNOWN;
 		int k = 0;
-		while (from + k < length) {
+		boolean walking = true;
+		while (walking && (from + k < length)) {
 			Node.Property step = chain.get(from + k);
 			String name = step.name();
 			Attribute attribute = (customer == null) ? null : current.getPolymorphicAttribute(customer, name);
 			k++;
 			if (attribute == null) {
 				type = taskImplicit(current, step, edits);
-				break;
+				walking = false;
 			}
-			boolean more = (from + k < length);
-			if (more && (attribute instanceof Relation relation) && (! isMany(attribute))) {
+			else if ((from + k < length) && (attribute instanceof Relation relation) && (! isMany(attribute))) {
 				current = target(current, name, relation);
 			}
 			else {
 				type = taskType(current, name, attribute);
-				break;
+				walking = false;
 			}
 		}
 		binding(target, chain.get(from + k - 1), join(chain, from, from + k), k);
@@ -728,9 +767,9 @@ public final class ExpressionTyper {
 			case BEAN:
 				return beanProperty(((GateType.Beans) target).document(), step, edits);
 			case BEANS, ROWS:
-				return refuseName(step, GateRules.COLLECTION_OPERATOR, "the property " + name + " of " + GateTypes.describe(target), "an element",
+				return refuseName(step, GateRules.COLLECTION_OPERATOR, THE_PROPERTY + name + " of " + GateTypes.describe(target), "an element",
 									"a list has no `" + name + "`: read one element, as in `list[0]." + name + "`, or use `sum`, `min`, `max` or `count`",
-									List.of(), edits, null).type();
+									Close.NONE, edits).type();
 			case STATICS:
 				return constant((GateType.Statics) target, step, edits);
 			case UNTYPED:
@@ -749,9 +788,9 @@ public final class ExpressionTyper {
 					List<String> candidates = new ArrayList<>(USER_PROPERTIES);
 					candidates.add(USER_ATTRIBUTES);
 					List<String> close = Suggestions.closest(name, candidates);
-					return refuseName(step, GateRules.UNKNOWN_ATTRIBUTE, "the property " + name + " of the user", "a property of the user",
-										"the user has no `" + name + "` an expression may read" + didYouMean(close), close, edits,
-										suggestion -> USER_ATTRIBUTES.equals(suggestion) ? GateType.of(Map.class) : GateType.STRING).type();
+					return refuseName(step, GateRules.UNKNOWN_ATTRIBUTE, THE_PROPERTY + name + " of the user", "a property of the user",
+										"the user has no `" + name + "` an expression may read" + didYouMean(close), new Close(close,
+										suggestion -> USER_ATTRIBUTES.equals(suggestion) ? GateType.of(Map.class) : GateType.STRING), edits).type();
 				}
 				if (Map.class.equals(java)) {
 					return GateType.UNTYPED;
@@ -786,8 +825,8 @@ public final class ExpressionTyper {
 		}
 		List<String> close = new ArrayList<>(results.keySet());
 		String described = GateTypes.describe(target);
-		return refuseName(step, GateRules.VALUE_PROPERTY, "the property " + name + " of " + described, "a method of its list",
-							described + " has no properties in an expression" + didYouMean(close), close, edits, results::get).type();
+		return refuseName(step, GateRules.VALUE_PROPERTY, THE_PROPERTY + name + " of " + described, "a method of its list",
+							described + " has no properties in an expression" + didYouMean(close), new Close(close, results::get), edits).type();
 	}
 
 	/**
@@ -843,13 +882,13 @@ public final class ExpressionTyper {
 			return refuseName(step, GateRules.SUBTYPE_ATTRIBUTE, "the attribute " + name + " of " + subtype,
 								"an attribute of " + documentName,
 								"`" + name + "` is an attribute of the subtype " + subtype + ", not of " + documentName + ", which types the value",
-								List.of(), edits, null).type();
+								Close.NONE, edits).type();
 		}
 		List<String> close = Suggestions.closest(name, attributeNames(document, conditions));
 		// a task reads the suggestion through its fields' walk, which is not repeated here
 		Function<String, GateType> typeOf = conditions ? suggestion -> beanProperty(document, renamed(step, suggestion), new ArrayList<>()) : null;
 		return refuseName(step, GateRules.UNKNOWN_ATTRIBUTE, "the name " + name, "an attribute of " + documentName,
-							documentName + " has no attribute `" + name + '`' + didYouMean(close), close, edits, typeOf).type();
+							documentName + " has no attribute `" + name + '`' + didYouMean(close), new Close(close, typeOf), edits).type();
 	}
 
 	/**
@@ -861,9 +900,8 @@ public final class ExpressionTyper {
 	 * @param found what was found
 	 * @param expected what was expected
 	 * @param what the message's middle
-	 * @param close the suggestions, closest first
+	 * @param candidates the suggestions and how to type them
 	 * @param edits the edits of the chain, to add the fix to
-	 * @param typeOf types a suggestion, or {@code null} when the suggestion's type is not known here
 	 * @return the suggestion's type when the fix is made and its type is known, else the unknown type
 	 */
 	private @Nonnull Typed refuseName(@Nonnull Node.Property step,
@@ -871,11 +909,12 @@ public final class ExpressionTyper {
 										@Nonnull String found,
 										@Nonnull String expected,
 										@Nonnull String what,
-										@Nonnull List<String> close,
-										@Nonnull List<Edit> edits,
-										@Nullable Function<String, GateType> typeOf) {
+										@Nonnull Close candidates,
+										@Nonnull List<Edit> edits) {
 		int start = step.offset();
 		int end = step.end();
+		List<String> close = candidates.names();
+		Function<String, GateType> typeOf = candidates.typeOf();
 		String fix = null;
 		String suggestion = null;
 		if (! close.isEmpty()) {
@@ -893,6 +932,17 @@ public final class ExpressionTyper {
 			}
 		}
 		return new Typed(type, null, false);
+	}
+
+	/**
+	 * The names close to a wrong one, and how to type each.
+	 *
+	 * @param names the names, closest first
+	 * @param typeOf types a name, or {@code null} when the names' types are not known here
+	 */
+	private record Close(@Nonnull List<String> names, @Nullable Function<String, GateType> typeOf) {
+		/** No suggestions. */
+		static final Close NONE = new Close(List.of(), null);
 	}
 
 	/**
@@ -927,8 +977,8 @@ public final class ExpressionTyper {
 		List<String> close = closestConstants(name, enumeration, constants);
 		String what = GateTypes.describe(statics) + " has no constant `" + name + '`' + didYouMean(close);
 		String rule = (enumeration == null) ? GateRules.STATIC_ACCESS : GateRules.ENUM_CONSTANT;
-		return refuseName(step, rule, "the static member " + name, "a constant of " + GateTypes.describe(statics), what, close, edits,
-							suggestion -> constant(statics, renamed(step, suggestion), new ArrayList<>())).type();
+		return refuseName(step, rule, "the static member " + name, "a constant of " + GateTypes.describe(statics), what,
+							new Close(close, suggestion -> constant(statics, renamed(step, suggestion), new ArrayList<>())), edits).type();
 	}
 
 	/**
@@ -977,34 +1027,63 @@ public final class ExpressionTyper {
 	 * @return the type
 	 */
 	private @Nonnull Typed method(@Nonnull Node.MethodCall call) {
-		Node targetNode = call.target();
 		// a class name is refused as a static method's receiver below, not as a bare name
-		Typed target = type(targetNode);
+		Typed target = type(call.target());
 		List<Node> arguments = call.arguments();
 		List<Typed> typed = new ArrayList<>(arguments.size());
 		for (Node argument : arguments) {
 			typed.add(value(argument));
 		}
-		String name = call.name();
-		GateType type = target.type();
-		Kind kind = GateTypes.kind(type);
-		Receiver receiver = MethodAllowList.receiver(type);
-		String rule = null;
-		String what = "";
-		boolean listed = (receiver != null) && ((! MethodAllowList.lookup(receiver, name).isEmpty()) ||
-												(MethodAllowList.refusal(receiver, name) != null) ||
-												MethodAllowList.isMutator(receiver, name));
-		if ((mode != GateContext.Mode.TASK) && (! listed) && AllowedMethods.allowedMethodNames().contains(name)) {
-			// seam rule 18: a method the application registered
-			Class<?> receiverClass = RegisteredMethods.receiverClass(type, customer);
-			List<Method> registered = (receiverClass == null) ? List.of() : RegisteredMethods.allowed(receiverClass, name);
-			if (! registered.isEmpty()) {
-				return new RegisteredMethods(this).call(call, target, typed, registered);
-			}
+		Receiver receiver = MethodAllowList.receiver(target.type());
+		Typed registered = registered(call, target, typed, receiver);
+		if (registered != null) {
+			return registered;
 		}
 		if (receiver != null) {
 			return allowedMethod(call, target, typed, receiver);
 		}
+		return noMethods(call, target, typed);
+	}
+
+	/**
+	 * Types a call of a method the application registered (seam rule 18), but in the task mode, when the receiver's
+	 * list does not name it.
+	 *
+	 * @param call the call
+	 * @param target the receiver
+	 * @param typed the arguments
+	 * @param receiver the receiver's list, or {@code null} when it has none
+	 * @return the type, or {@code null} when no registered method of the name is allowed on the receiver
+	 */
+	private @Nullable Typed registered(@Nonnull Node.MethodCall call, @Nonnull Typed target, @Nonnull List<Typed> typed, @Nullable Receiver receiver) {
+		String name = call.name();
+		boolean listed = (receiver != null) && ((! MethodAllowList.lookup(receiver, name).isEmpty()) ||
+												(MethodAllowList.refusal(receiver, name) != null) ||
+												MethodAllowList.isMutator(receiver, name));
+		if ((mode == GateContext.Mode.TASK) || listed || (! AllowedMethods.allowedMethodNames().contains(name))) {
+			return null;
+		}
+		Class<?> receiverClass = RegisteredMethods.receiverClass(target.type(), customer);
+		List<Method> methods = (receiverClass == null) ? List.of() : RegisteredMethods.allowed(receiverClass, name);
+		return methods.isEmpty() ? null : new RegisteredMethods(this).call(call, target, typed, methods);
+	}
+
+	/**
+	 * Refuses a call on a receiver type that has no methods; on an unknown receiver, a method on some type's list is
+	 * let through, and in the metadata mode every method.
+	 *
+	 * @param call the call
+	 * @param target the receiver
+	 * @param typed the arguments
+	 * @return the unknown type
+	 */
+	private @Nonnull Typed noMethods(@Nonnull Node.MethodCall call, @Nonnull Typed target, @Nonnull List<Typed> typed) {
+		Node targetNode = call.target();
+		String name = call.name();
+		GateType type = target.type();
+		Kind kind = GateTypes.kind(type);
+		String rule = null;
+		String what = "";
 		if (kind == Kind.UNKNOWN) {
 			if ((mode != GateContext.Mode.METADATA) && (! MethodAllowList.names().contains(name))) {
 				rule = GateRules.UNKNOWN_METHOD;
@@ -1035,7 +1114,7 @@ public final class ExpressionTyper {
 			rule = GateRules.UNKNOWN_METHOD;
 			what = GateTypes.describe(type) + " has no methods in an expression";
 		}
-		String fix = splice(call, targetNode, target, arguments, typed);
+		String fix = splice(call, targetNode, target, call.arguments(), typed);
 		if (rule == null) {
 			return new Typed(GateType.UNKNOWN, fix, false);
 		}
@@ -1131,13 +1210,53 @@ public final class ExpressionTyper {
 		if (kind == Kind.UNTYPED) {
 			String fix = (scale > 0) ? NEW_DECIMAL + scale + FROM_STRING + written + ')' : null;
 			return refuse(node, node.offset(), GateRules.UNTYPED_VALUE, GateTypes.describe(type), expected, untyped(node, fix),
-							fix, false, (fix == null) ? GateType.UNKNOWN : decimalType(scale), GateType.UNKNOWN, null);
+							fix, false, decimalOrUnknown(fix, scale), GateType.UNKNOWN, null);
 		}
 		if (kind == Kind.NULL) {
 			return refuse(node, node.offset(), GateRules.ARGUMENT_TYPE, "null", expected,
 							"`" + name + "` throws for a null argument:" + GUARD, null, false, GateType.UNKNOWN, GateType.UNKNOWN, null);
 		}
-		boolean fits = switch (parameter) {
+		boolean fits = fits(parameter, kind, type, receiverType);
+		int argumentScale = GateTypes.decimalScale(type);
+		if (fits && (parameter == Parameter.DECIMAL) && (argumentScale > scale)) {
+			String fix = NEW_DECIMAL + scale + FROM_DECIMAL + written + ')';
+			return refuse(node, node.offset(), GateRules.NARROWING_SCALE, A_DECIMAL + argumentScale + " argument",
+							"a decimal of at most " + scale + PLACES,
+							"`" + name + "` on a decimal" + scale + " rounds its decimal" + argumentScale +
+								" argument to " + scale + " places silently: narrow it explicitly",
+							fix, false, decimalType(scale), receiverType, null);
+		}
+		if (fits || (mode == GateContext.Mode.METADATA)) {
+			return argument;
+		}
+		String fix = (parameter == Parameter.DECIMAL) ? decimalArgument(kind, scale, written) : null;
+		String found = GateTypes.describe(type);
+		return refuse(node, node.offset(), GateRules.ARGUMENT_TYPE, found, expected, "`" + name + "` takes " + expected + ", not " + found,
+						fix, false, decimalOrUnknown(fix, scale), GateType.UNKNOWN, null);
+	}
+
+	/**
+	 * Returns the type a fix to a decimal of a scale gives.
+	 *
+	 * @param fix the fix, or {@code null}
+	 * @param scale the scale
+	 * @return the decimal type, or unknown with no fix
+	 */
+	private static @Nonnull GateType decimalOrUnknown(@Nullable String fix, int scale) {
+		return (fix == null) ? GateType.UNKNOWN : decimalType(scale);
+	}
+
+	/**
+	 * Tells whether an argument fits a parameter of an allowed method.
+	 *
+	 * @param parameter the parameter
+	 * @param kind the argument's kind
+	 * @param type the argument's type
+	 * @param receiverType the receiver's type
+	 * @return {@code true} when it fits
+	 */
+	private static boolean fits(@Nonnull Parameter parameter, @Nonnull Kind kind, @Nonnull GateType type, @Nonnull GateType receiverType) {
+		return switch (parameter) {
 			case TEXT -> kind == Kind.TEXT;
 			case WHOLE -> kind == Kind.WHOLE;
 			case DECIMAL -> kind == Kind.DECIMAL;
@@ -1145,32 +1264,21 @@ public final class ExpressionTyper {
 			case SAME -> (kind == GateTypes.kind(receiverType)) && GateTypes.same(type, receiverType);
 			case GEOMETRY -> kind == Kind.GEOMETRY;
 		};
-		if (fits && (parameter == Parameter.DECIMAL)) {
-			int argumentScale = GateTypes.decimalScale(type);
-			if (argumentScale > scale) {
-				String fix = NEW_DECIMAL + scale + FROM_DECIMAL + written + ')';
-				return refuse(node, node.offset(), GateRules.NARROWING_SCALE, "a decimal" + argumentScale + " argument",
-								"a decimal of at most " + scale + " places",
-								"`" + name + "` on a decimal" + scale + " rounds its decimal" + argumentScale +
-									" argument to " + scale + " places silently: narrow it explicitly",
-								fix, false, decimalType(scale), receiverType, null);
-			}
+	}
+
+	/**
+	 * Writes a whole number, measure or text argument as a decimal of a scale.
+	 *
+	 * @param kind the argument's kind
+	 * @param scale the scale (only a Skyve decimal's methods take a decimal parameter, so it is never 0)
+	 * @param written the argument's text
+	 * @return the conversion, or {@code null} for another kind
+	 */
+	private static @Nullable String decimalArgument(@Nonnull Kind kind, int scale, @Nonnull String written) {
+		if ((kind == Kind.WHOLE) || (kind == Kind.MEASURE)) {
+			return NEW_DECIMAL + scale + '(' + written + ')';
 		}
-		if (fits || (mode == GateContext.Mode.METADATA)) {
-			return argument;
-		}
-		String fix = null;
-		if ((parameter == Parameter.DECIMAL) && (scale > 0)) {
-			if ((kind == Kind.WHOLE) || (kind == Kind.MEASURE)) {
-				fix = NEW_DECIMAL + scale + '(' + written + ')';
-			}
-			else if (kind == Kind.TEXT) {
-				fix = NEW_DECIMAL + scale + FROM_STRING + written + ')';
-			}
-		}
-		return refuse(node, node.offset(), GateRules.ARGUMENT_TYPE, GateTypes.describe(type), expected,
-						"`" + name + "` takes " + expected + ", not " + GateTypes.describe(type),
-						fix, false, (fix == null) ? GateType.UNKNOWN : decimalType(scale), GateType.UNKNOWN, null);
+		return (kind == Kind.TEXT) ? NEW_DECIMAL + scale + FROM_STRING + written + ')' : null;
 	}
 
 	/**
@@ -1184,7 +1292,7 @@ public final class ExpressionTyper {
 		return switch (parameter) {
 			case TEXT -> "text";
 			case WHOLE -> "a whole number";
-			case DECIMAL -> "a decimal";
+			case DECIMAL -> A_DECIMAL;
 			case NUMBER -> "a whole number, a decimal or a measure";
 			case DISTANCE -> "a distance";
 			case SAME -> GateTypes.describe(receiver);
@@ -1287,8 +1395,8 @@ public final class ExpressionTyper {
 			}
 			if (places > scale) {
 				int wider = scaleHolding(places);
-				String fix = "Decimal" + wider + "('" + value + "')";
-				return refuse(call, call.offset(), GateRules.LITERAL_SCALE, "'" + value + "' with " + places + " places", "at most " + scale + " places",
+				String fix = DECIMAL_CLASS + wider + "('" + value + "')";
+				return refuse(call, call.offset(), GateRules.LITERAL_SCALE, "'" + value + "' with " + places + PLACES, "at most " + scale + PLACES,
 								"`" + name + "` keeps " + scale + " places, so '" + value + "' would be rounded", fix, false,
 								decimalType(wider), type, spliced);
 			}
@@ -1493,20 +1601,38 @@ public final class ExpressionTyper {
 		if (display) {
 			return new Typed(GateType.UNKNOWN, spliced, true);
 		}
+		return branchRefusal(conditional, condition, a, b, spliced);
+	}
+
+	/**
+	 * Refuses branches of two types, widening a decimal or whole-number branch to the other's decimal.
+	 *
+	 * @param conditional the conditional
+	 * @param condition the condition's type
+	 * @param a the first branch's type
+	 * @param b the second branch's type
+	 * @param spliced the conditional's text with its operands' fixes
+	 * @return the type
+	 */
+	private @Nonnull Typed branchRefusal(@Nonnull Node.Conditional conditional, @Nonnull Typed condition, @Nonnull Typed a, @Nonnull Typed b,
+											@Nullable String spliced) {
+		GateType aType = a.type();
+		GateType bType = b.type();
+		Kind aKind = GateTypes.kind(aType);
+		Kind bKind = GateTypes.kind(bType);
 		// a decimal and a whole number, or two decimals: widen one branch
 		String fix = null;
 		GateType fixed = GateType.UNKNOWN;
 		if (((aKind == Kind.DECIMAL) || (aKind == Kind.WHOLE)) && ((bKind == Kind.DECIMAL) || (bKind == Kind.WHOLE))) {
 			int scale = Math.max(GateTypes.decimalScale(aType), GateTypes.decimalScale(bType));
 			fixed = decimalType(scale);
-			String aText = widen(whenTrue, a, scale);
-			String bText = widen(whenFalse, b, scale);
-			fix = text(conditionNode, condition) + " ? " + aText + " : " + bText;
+			String aText = widen(conditional.whenTrue(), a, scale);
+			String bText = widen(conditional.whenFalse(), b, scale);
+			fix = text(conditional.condition(), condition) + " ? " + aText + " : " + bText;
 		}
-		return refuse(conditional, conditional.offset(), GateRules.BRANCH_TYPES,
-						GateTypes.describe(aType) + " and " + GateTypes.describe(bType), "one type",
-						"the branches of `?` give " + GateTypes.describe(aType) + " and " + GateTypes.describe(bType) + ": make them one type",
-						fix, true, fixed, GateType.UNKNOWN, spliced);
+		String types = GateTypes.describe(aType) + " and " + GateTypes.describe(bType);
+		return refuse(conditional, conditional.offset(), GateRules.BRANCH_TYPES, types, "one type",
+						"the branches of `?` give " + types + ": make them one type", fix, true, fixed, GateType.UNKNOWN, spliced);
 	}
 
 	/**
@@ -1547,7 +1673,7 @@ public final class ExpressionTyper {
 		if (kind == Kind.MEASURE) {
 			int scale = (targetScale > 0) ? targetScale : 2;
 			String fix = NEW_DECIMAL + scale + '(' + text(root, result) + ')';
-			return refuse(root, root.offset(), GateRules.MEASURE_OPERATOR, "a double", "a decimal",
+			return refuse(root, root.offset(), GateRules.MEASURE_OPERATOR, "a double", A_DECIMAL,
 							"a geometry's measure is a binary double: convert it with `newDecimal" + scale + "(...)`",
 							fix, false, decimalType(scale), type, result.fix());
 		}
@@ -1557,7 +1683,7 @@ public final class ExpressionTyper {
 		String fix = null;
 		GateType fixed = type;
 		if ((targetScale > 0) && (root instanceof Node.StringLiteral literal) && PLAIN_DECIMAL.matcher(literal.value()).matches()) {
-			fix = "Decimal" + targetScale + "('" + literal.value() + "')";
+			fix = DECIMAL_CLASS + targetScale + "('" + literal.value() + "')";
 			fixed = target;
 		}
 		return refuse(root, root.offset(), GateRules.RESULT_TYPE, GateTypes.describe(type), GateTypes.describe(target),
@@ -1746,15 +1872,15 @@ public final class ExpressionTyper {
 			int line = GateProblem.line(text, token);
 			int column = GateProblem.column(text, token);
 			StringBuilder builder = new StringBuilder(128);
-			builder.append("At line ").append(line).append(", column ").append(column).append(": ").append(what);
+			builder.append("At line ").append(line).append(", column ").append(column).append(": ").append(GateSyntaxException.escaped(what));
 			if (! what.endsWith("?")) {
 				builder.append('.');
 			}
 			if (allFixed) {
-				builder.append(WRITE).append(whole).append("`.");
+				builder.append(WRITE).append(GateSyntaxException.escaped(String.valueOf(whole))).append("`.");
 			}
 			else if (replacement != null) {
-				builder.append(WRITE).append(replacement).append("` there.");
+				builder.append(WRITE).append(GateSyntaxException.escaped(replacement)).append("` there.");
 			}
 			String message = builder.toString();
 			result.add(new GateProblem(pending.start(), pending.end() - pending.start(), line, column, pending.rule(),
@@ -1985,11 +2111,8 @@ public final class ExpressionTyper {
 		Customer c = Objects.requireNonNull(customer);
 		Document declaring = document;
 		while (declaring.getAttribute(name) == null) {
-			Document base = base(c, declaring);
-			if (base == null) {
-				break;
-			}
-			declaring = base;
+			// the relation was read from this document or a base, so a base declares it
+			declaring = Objects.requireNonNull(base(c, declaring), name);
 		}
 		return c.getModule(declaring.getOwningModuleName()).getDocument(c, relation.getDocumentName());
 	}
@@ -2074,19 +2197,41 @@ public final class ExpressionTyper {
 		Set<String> visited = new TreeSet<>();
 		while (! level.isEmpty()) {
 			List<Document> next = new ArrayList<>();
-			for (Document current : level) {
-				for (String derived : impl.getDerivedDocuments(current)) {
-					if (visited.add(derived)) {
-						int dot = derived.indexOf('.');
-						Document subtype = impl.getModule(derived.substring(0, dot)).getDocument(impl, derived.substring(dot + 1));
-						if (subtype.getAttribute(name) != null) {
-							return derived;
-						}
-						next.add(subtype);
-					}
-				}
+			String found = subtypeWith(impl, level, name, visited, next);
+			if (found != null) {
+				return found;
 			}
 			level = next;
+		}
+		return null;
+	}
+
+	/**
+	 * Looks for an attribute in the direct subtypes of one level of documents.
+	 *
+	 * @param impl the customer
+	 * @param level the documents
+	 * @param name the attribute's name
+	 * @param visited the subtypes already looked at, as {@code module.document}, added to
+	 * @param next the next level, the subtypes without the attribute added to
+	 * @return the subtype with the attribute as {@code module.document}, or {@code null} when none at this level has it
+	 */
+	private static @Nullable String subtypeWith(@Nonnull CustomerImpl impl,
+												@Nonnull List<Document> level,
+												@Nonnull String name,
+												@Nonnull Set<String> visited,
+												@Nonnull List<Document> next) {
+		for (Document current : level) {
+			for (String derived : impl.getDerivedDocuments(current)) {
+				if (visited.add(derived)) {
+					int dot = derived.indexOf('.');
+					Document subtype = impl.getModule(derived.substring(0, dot)).getDocument(impl, derived.substring(dot + 1));
+					if (subtype.getAttribute(name) != null) {
+						return derived;
+					}
+					next.add(subtype);
+				}
+			}
 		}
 		return null;
 	}

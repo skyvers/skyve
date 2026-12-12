@@ -53,7 +53,7 @@ class RuleCoverageTest {
 	 *
 	 * @return the expressions
 	 */
-	private Map<String, String> refusals() {
+	private static Map<String, String> refusals() {
 		Map<String, String> result = new LinkedHashMap<>();
 		result.put(GateRules.DECIMAL_OPERATOR, "bean.amount + 1");
 		result.put(GateRules.DECIMAL_LITERAL, "0.1");
@@ -92,11 +92,46 @@ class RuleCoverageTest {
 		return result;
 	}
 
-	/** Every rule code has a refusal, and each refusal gives its rule. */
+	/**
+	 * An expression the parser refuses for each syntax rule, by the rule's code; the parser's own tests pin their
+	 * messages.
+	 *
+	 * @return the expressions
+	 */
+	private static Map<String, String> syntaxRefusals() {
+		Map<String, String> result = new LinkedHashMap<>();
+		result.put(GateRules.SYNTAX, "1 +");
+		result.put(GateRules.TRAILING_TEXT, "1 2");
+		result.put(GateRules.ILLEGAL_CHARACTER, "1 @ 2");
+		result.put(GateRules.STRING_ESCAPE, "'a\\qb'");
+		result.put(GateRules.UNTERMINATED_STRING, "'abc");
+		result.put(GateRules.WHOLE_LITERAL_RANGE, "99999999999999999999");
+		result.put(GateRules.RESERVED_WORD, "bean.empty");
+		result.put(GateRules.INSTANCEOF, "bean instanceof x");
+		result.put(GateRules.SEMICOLON, "1; 2");
+		result.put(GateRules.ASSIGNMENT, "x = 1");
+		result.put(GateRules.LAMBDA, "x -> x");
+		result.put(GateRules.COLLECTION_LITERAL, "{1, 2}");
+		result.put(GateRules.NAMESPACED_FUNCTION, "fn:length(x)");
+		result.put(GateRules.REPEATED_CALL, "f(1)(2)");
+		result.put(GateRules.BRACKET_CALL, "a['b'](c)");
+		result.put(GateRules.NESTED_EXPRESSION, "${x}");
+		result.put(GateRules.STRAY_BRACE, "1 }");
+		result.put(GateRules.TOO_LONG, "1" + " ".repeat(4096));
+		result.put(GateRules.TOO_DEEP, "(".repeat(70) + '1' + ")".repeat(70));
+		return result;
+	}
+
+	/**
+	 * Every rule code has a refusal, and each refusal gives its rule: the typer's through the typer, the parser's
+	 * through the gate.
+	 */
 	@Test
 	void everyRuleHasARefusal() {
 		Map<String, String> refusals = refusals();
+		Map<String, String> syntax = syntaxRefusals();
 		Set<String> covered = new TreeSet<>(refusals.keySet());
+		covered.addAll(syntax.keySet());
 		covered.add(GateRules.NESTED_AGGREGATE);
 		covered.add(GateRules.STACK_OVERFLOW);
 		GateContext data = fixture.data(null);
@@ -115,6 +150,14 @@ class RuleCoverageTest {
 				assertTrue(rules.contains(rule), rule + " for " + text + " but " + rules);
 			});
 		}
+		for (Map.Entry<String, String> entry : syntax.entrySet()) {
+			String rule = entry.getKey();
+			String text = entry.getValue();
+			checks.add(() -> {
+				List<GateProblem> problems = ExpressionGate.get().check(text, data).problems();
+				assertEquals(rule, problems.isEmpty() ? "accepted" : problems.get(0).rule(), text);
+			});
+		}
 		assertAll(checks);
 	}
 
@@ -122,7 +165,7 @@ class RuleCoverageTest {
 	@Test
 	void nestedAggregate() {
 		String text = "count(bean.lines, 'x')";
-		GateResult result = ExpressionTyper.nested(text, TreeParser.parse(text), fixture.data(GateType.BOOLEAN)).result();
+		GateResult result = ExpressionTyper.nested(text, ExpressionParser.parse(text), fixture.data(GateType.BOOLEAN)).result();
 		assertEquals(GateRules.NESTED_AGGREGATE, result.problems().get(0).rule());
 	}
 
@@ -179,7 +222,7 @@ class RuleCoverageTest {
 	@Test
 	void highChain() throws InterruptedException {
 		String chain = "bean" + ".lines[0].parent".repeat(84) + ".name.trim()";
-		Node root = TreeParser.parse(chain);
+		Node root = ExpressionParser.parse(chain);
 		AtomicReference<GateResult> result = new AtomicReference<>();
 		Thread thread = new Thread(null, () -> result.set(ExpressionTyper.type(chain, root, fixture.data(null))), "high", 512 * 1024);
 		thread.start();

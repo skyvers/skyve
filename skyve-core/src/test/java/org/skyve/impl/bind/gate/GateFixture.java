@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 
 import org.skyve.domain.Bean;
+import org.skyve.domain.types.Decimal;
 import org.skyve.domain.types.Decimal2;
 import org.skyve.impl.domain.AbstractTransientBean;
 import org.skyve.impl.metadata.customer.CustomerImpl;
@@ -75,7 +76,38 @@ public final class GateFixture {
 		}
 	}
 
+	/** A method with a general return type. */
+	public interface Named {
+		/**
+		 * The label.
+		 *
+		 * @return the label
+		 */
+		Object label();
+	}
+
+	/** The same method with a specific return type. */
+	public interface Titled {
+		/**
+		 * The label.
+		 *
+		 * @return the label
+		 */
+		String label();
+	}
+
+	/** Inherits both {@code label()} methods, the general one first. */
+	public interface Labelled extends Named, Titled {
+		// both methods
+	}
+
+	/** Inherits both {@code label()} methods, the specific one first. */
+	public interface Captioned extends Titled, Named {
+		// both methods
+	}
+
 	/** The domain class of {@code test.Order}. */
+	@SuppressWarnings("static-method") // stand-ins for a domain class's instance methods, which EL calls on the bean
 	public static class OrderBean extends FixtureBean {
 		private static final long serialVersionUID = 1L;
 		/** The module's name, as a generated class declares it. */
@@ -238,6 +270,63 @@ public final class GateFixture {
 		}
 
 		/**
+		 * A value of an interface that inherits two {@code label()} methods.
+		 *
+		 * @return none: the stand-in is never called
+		 */
+		public Labelled labelled() {
+			return null;
+		}
+
+		/**
+		 * A value of an interface that inherits two {@code label()} methods, in the other order.
+		 *
+		 * @return none: the stand-in is never called
+		 */
+		public Captioned captioned() {
+			return null;
+		}
+
+		/**
+		 * A bean of a class with no module or document constants, which is typed as its class.
+		 *
+		 * @return this
+		 */
+		public FixtureBean anyBean() {
+			return this;
+		}
+
+		/**
+		 * A parameter of any Skyve decimal.
+		 *
+		 * @param value a decimal
+		 * @return the decimal as text
+		 */
+		public String decimalOf(Decimal value) {
+			return value.toString();
+		}
+
+		/**
+		 * An {@code int} overload beside an {@code Integer} one: equally specific, so EL cannot choose between them.
+		 *
+		 * @param n a number
+		 * @return the number as text
+		 */
+		public String boxed(int n) {
+			return String.valueOf(n);
+		}
+
+		/**
+		 * A {@code java.lang.Integer} overload beside an {@code int} one (the fixture imports Skyve's {@code Integer} field class).
+		 *
+		 * @param n a number
+		 * @return the number as text
+		 */
+		public String boxed(java.lang.Integer n) {
+			return String.valueOf(n);
+		}
+
+		/**
 		 * A method no test registers.
 		 *
 		 * @return nothing
@@ -290,6 +379,8 @@ public final class GateFixture {
 	public final DocumentImpl line;
 	/** {@code test.SpecialOrder}, which extends {@code Order}. */
 	public final DocumentImpl specialOrder;
+	/** {@code test.Ghost}: {@code name} (text), and a domain class that cannot be loaded. */
+	public final DocumentImpl ghost;
 	/** The {@code status} enumeration of {@code Order}. */
 	public final Enumeration status;
 
@@ -326,6 +417,9 @@ public final class GateFixture {
 		when(customer.getDerivedDocuments(contact)).thenReturn(List.of());
 		when(customer.getDerivedDocuments(line)).thenReturn(List.of());
 		when(customer.getDerivedDocuments(specialOrder)).thenReturn(List.of());
+		ghost = document("Ghost", null);
+		put(ghost, field(new Text(), "name"));
+		when(customer.getDerivedDocuments(ghost)).thenReturn(List.of());
 	}
 
 	/**
@@ -369,7 +463,7 @@ public final class GateFixture {
 		return new GateType.Value(type, null);
 	}
 
-	private DocumentImpl document(String name, Class<? extends FixtureBean> beanClass) {
+	private DocumentImpl document(String name, @Nullable Class<? extends FixtureBean> beanClass) {
 		DocumentImpl result = new FixtureDocument(beanClass);
 		result.setOwningModuleName(MODULE);
 		result.setName(name);
@@ -377,7 +471,7 @@ public final class GateFixture {
 		return result;
 	}
 
-	/** A document whose domain class is a stand-in, with no repository to load it from. */
+	/** A document whose domain class is a stand-in, with no repository to load it from (none: it cannot be loaded). */
 	private static final class FixtureDocument extends DocumentImpl {
 		private static final long serialVersionUID = 1L;
 
@@ -389,7 +483,10 @@ public final class GateFixture {
 
 		@Override
 		@SuppressWarnings("unchecked")
-		public <T extends Bean> Class<T> getBeanClass(Customer c) {
+		public <T extends Bean> Class<T> getBeanClass(Customer c) throws ClassNotFoundException {
+			if (beanClass == null) {
+				throw new ClassNotFoundException("test." + getName() + " has no domain class");
+			}
 			return (Class<T>) beanClass;
 		}
 	}

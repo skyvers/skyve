@@ -686,14 +686,26 @@ public class ELFunctions {
 			else {
 				throw new IllegalArgumentException("count takes beans or task rows, not a " + element.getClass().getName());
 			}
-			if (Boolean.TRUE.equals(holds)) {
+			if (holds(holds, condition)) {
 				result++;
-			}
-			else if ((holds != null) && (! Boolean.FALSE.equals(holds))) {
-				throw new IllegalArgumentException("count's condition '" + condition + "' gave a " + holds.getClass().getName() + ", not a boolean");
 			}
 		}
 		return result;
+	}
+
+	/**
+	 * Tells whether a {@code count} condition's value holds.
+	 *
+	 * @param value the condition's value
+	 * @param condition the condition, for the message
+	 * @return {@code true} for {@code true}; {@code false} for {@code false} or null
+	 * @throws IllegalArgumentException when the value is not a boolean
+	 */
+	private static boolean holds(@Nullable Object value, @Nonnull String condition) {
+		if ((value == null) || (value instanceof Boolean)) {
+			return Boolean.TRUE.equals(value);
+		}
+		throw new IllegalArgumentException("count's condition '" + condition + "' gave a " + value.getClass().getName() + ", not a boolean");
 	}
 
 	/**

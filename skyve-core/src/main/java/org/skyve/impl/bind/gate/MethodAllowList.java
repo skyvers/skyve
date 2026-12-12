@@ -121,6 +121,7 @@ public final class MethodAllowList {
 	}
 
 	/** The receivers that are Skyve temporal types. */
+	private static final String MINUS = "minus";
 	private static final Set<Receiver> SKYVE_TEMPORALS = Set.of(Receiver.DATE, Receiver.TIME, Receiver.DATE_TIME, Receiver.TIMESTAMP);
 
 	/** Every entry, in the order of the plan's lists. */
@@ -368,7 +369,7 @@ public final class MethodAllowList {
 		javaTimeComparisons(result, r, true);
 		for (String unit : List.of("Days", "Weeks", "Months", "Years")) {
 			add(result, r, "plus" + unit, Result.SAME, Parameter.WHOLE);
-			add(result, r, "minus" + unit, Result.SAME, Parameter.WHOLE);
+			add(result, r, MINUS + unit, Result.SAME, Parameter.WHOLE);
 		}
 		dateParts(result, r);
 		add(result, r, "lengthOfMonth", Result.INTEGER);
@@ -386,7 +387,7 @@ public final class MethodAllowList {
 		javaTimeComparisons(result, r, true);
 		for (String unit : List.of("Days", "Weeks", "Months", "Years", "Hours", "Minutes")) {
 			add(result, r, "plus" + unit, Result.SAME, Parameter.WHOLE);
-			add(result, r, "minus" + unit, Result.SAME, Parameter.WHOLE);
+			add(result, r, MINUS + unit, Result.SAME, Parameter.WHOLE);
 		}
 		dateParts(result, r);
 		add(result, r, "getHour", Result.INTEGER);
@@ -405,7 +406,7 @@ public final class MethodAllowList {
 		javaTimeComparisons(result, r, false);
 		for (String unit : List.of("Hours", "Minutes")) {
 			add(result, r, "plus" + unit, Result.SAME, Parameter.WHOLE);
-			add(result, r, "minus" + unit, Result.SAME, Parameter.WHOLE);
+			add(result, r, MINUS + unit, Result.SAME, Parameter.WHOLE);
 		}
 		add(result, r, "getHour", Result.INTEGER);
 		add(result, r, "getMinute", Result.INTEGER);

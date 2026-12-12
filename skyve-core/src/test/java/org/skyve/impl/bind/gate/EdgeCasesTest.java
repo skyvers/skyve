@@ -10,10 +10,13 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.logging.Level;
 
 import org.junit.jupiter.api.Test;
+import org.skyve.impl.metadata.model.document.DocumentImpl;
+import org.skyve.impl.metadata.model.document.field.Enumeration;
 import org.skyve.metadata.model.Attribute.AttributeType;
 
 /**
@@ -73,7 +76,10 @@ class EdgeCasesTest {
 							"At line 1, column 31: `newDateOnlyFromLocalDate` takes a LocalDate, not text."));
 	}
 
-	/** The functions refuse untyped and unsuitable arguments; an unknown or null value is left to the name's own refusal. */
+	/**
+	 * The functions refuse untyped and unsuitable arguments; an unknown or null value is left to the name's own
+	 * refusal.
+	 */
 	@Test
 	void functionArguments() {
 		assertAll(refused("format(stash['x'], '#')", data, GateRules.UNTYPED_VALUE,
@@ -181,7 +187,9 @@ class EdgeCasesTest {
 					accepted("bean.quantity mod 2", data, null));
 	}
 
-	/** Conditionals and condition targets: decimal literals meet the other branch, and a condition must be a boolean. */
+	/**
+	 * Conditionals and condition targets: decimal literals meet the other branch, and a condition must be a boolean.
+	 */
 	@Test
 	void conditionals() {
 		assertAll(refused("bean.paid ? 1.5 : bean.amount", data, GateRules.DECIMAL_LITERAL,
@@ -202,7 +210,10 @@ class EdgeCasesTest {
 							"At line 1, column 10: `not` needs a boolean, not text."));
 	}
 
-	/** Names after a list, an untyped value, a bean without a parent, an enumeration, a {@code Decimal} class and the user. */
+	/**
+	 * Names after a list, an untyped value, a bean without a parent, an enumeration, a {@code Decimal} class and the
+	 * user.
+	 */
 	@Test
 	void names() {
 		assertAll(refused("bean.lines[bean.name]", data, GateRules.INDEX_TYPE,
@@ -226,7 +237,10 @@ class EdgeCasesTest {
 					accepted("bean.lines[0]", data, null));
 	}
 
-	/** Method arguments: untyped values, text, decimal literals (meeting the receiver's scale), null and the wrong temporal type. */
+	/**
+	 * Method arguments: untyped values, text, decimal literals (meeting the receiver's scale), null and the wrong
+	 * temporal type.
+	 */
 	@Test
 	void methodArguments() {
 		assertAll(refused("bean.amount.scal()", data, GateRules.UNKNOWN_METHOD,
@@ -278,7 +292,10 @@ class EdgeCasesTest {
 							"At line 1, column 11: `+` on text: text has no arithmetic: `+=` joins text, and the text methods change it. Write `bean.name += 'it\\'s'`."));
 	}
 
-	/** In the metadata mode the whole corrected expression comes from a second pass that goes on with each fix's type, so it is complete: it is accepted when checked again. */
+	/**
+	 * In the metadata mode the whole corrected expression comes from a second pass that goes on with each fix's type,
+	 * so it is complete: it is accepted when checked again.
+	 */
 	@Test
 	void metadataFixes() {
 		assertAll(problems("0.1 + 0.2 + bean.amount", metadata,
@@ -297,5 +314,104 @@ class EdgeCasesTest {
 							"At line 1, column 17: a decimal literal is a binary fraction in EL. Write `bean.amount.add(Decimal2('0.5'))`."),
 					refused("bean.amount * 2 > 1", metadata, GateRules.DECIMAL_OPERATOR,
 							"At line 1, column 13: `*` with a `decimal2` side gives a wrong answer in EL. Write `bean.amount.multiply(newDecimal2(2)).greaterThan(1)`."));
+	}
+
+	/**
+	 * Untyped and unknown values read, indexed, branched on and compared: no false refusal, and an operator fix is
+	 * given only where it is sure.
+	 */
+	@Test
+	void untypedAndUnknown() {
+		assertAll(accepted("stash['x'].y", data, null),
+					accepted("stash['x'][0]", data, null),
+					refused("bean.zzz[0]", data, GateRules.UNKNOWN_ATTRIBUTE,
+							"At line 1, column 6: test.Order has no attribute `zzz`."),
+					refused("bean.paid ? bean.zzz : 1", data, GateRules.UNKNOWN_ATTRIBUTE,
+							"At line 1, column 18: test.Order has no attribute `zzz`."),
+					problems("bean.amount + bean.zzz", data,
+								GateRules.DECIMAL_OPERATOR,
+								"At line 1, column 13: `+` with a `decimal2` side gives a wrong answer in EL. Write `bean.amount.add(bean.zzz)` there.",
+								GateRules.UNKNOWN_ATTRIBUTE,
+								"At line 1, column 20: test.Order has no attribute `zzz`."),
+					refused("bean.zzz < 1", data, GateRules.UNKNOWN_ATTRIBUTE,
+							"At line 1, column 6: test.Order has no attribute `zzz`."),
+					refused("stash['x'] < 1", data, GateRules.UNTYPED_VALUE,
+							"At line 1, column 12: `<` on an untyped value: `stash['x']` is untyped, so it may only be compared with null, tested with `empty` or joined as text: convert first, as in `newDecimal2FromString(stash['x'])`."),
+					accepted("foo(1)", metadata, null));
+	}
+
+	/** Operators on kinds that have none, and a property of a {@code java.time} value. */
+	@Test
+	void operandKinds() {
+		assertAll(refused("bean.status + 1", data, GateRules.OPERAND_TYPE,
+							"At line 1, column 13: `+` on enumeration Status: the values are of types that do not go together."),
+					refused("level + 1", task, GateRules.OPERAND_TYPE,
+							"At line 1, column 7: `+` on Level: the values are of types that do not go together."),
+					refused("bean.amount + bean.paid", data, GateRules.DECIMAL_OPERATOR,
+							"At line 1, column 13: `+` with a `decimal2` side gives a wrong answer in EL."),
+					refused("bean.due.toLocalDate().year", data, GateRules.VALUE_PROPERTY,
+							"At line 1, column 24: LocalDate has no properties in an expression; did you mean `getYear()`? Write `bean.due.toLocalDate().getYear()`."));
+	}
+
+	/**
+	 * A decimal literal too large or too small to write plainly has no fix; a pattern is checked whatever the value's
+	 * type.
+	 */
+	@Test
+	void literalsAndPatterns() {
+		assertAll(refused("1e99999999999", data, GateRules.DECIMAL_LITERAL,
+							"At line 1, column 1: a decimal literal is a binary fraction in EL."),
+					problems("1e-70 + bean.amount", data,
+								GateRules.DECIMAL_LITERAL,
+								"At line 1, column 1: a decimal literal is a binary fraction in EL.",
+								GateRules.DECIMAL_OPERATOR,
+								"At line 1, column 7: `+` with a `decimal10` side gives a wrong answer in EL."),
+					accepted("format(null, 'd MMM yyyy')", data, null),
+					problems("format(bean.zzz, '#.#.#')", data,
+								GateRules.UNKNOWN_ATTRIBUTE,
+								"At line 1, column 13: test.Order has no attribute `zzz`.",
+								GateRules.FUNCTION_LITERAL,
+								"At line 1, column 18: '#.#.#' is not a pattern: Pattern includes reserved character: '#'."));
+	}
+
+	/**
+	 * A misspelt attribute and an enumeration string fixed together; with no suggestion for the string, only the name's
+	 * fix is given.
+	 */
+	@Test
+	void enumerationFixes() {
+		assertAll(problems("bean.statsu == 'Open'", data,
+								GateRules.UNKNOWN_ATTRIBUTE,
+								"At line 1, column 6: test.Order has no attribute `statsu`; did you mean `status`? Write `bean.status == 'open'`.",
+								GateRules.ENUM_STRING,
+								"At line 1, column 16: 'Open' is no constant of enumeration Status, and EL compares an enumeration with its constants' names; did you mean `open`? Write `bean.status == 'open'`."),
+					problems("'Opne' == bean.statsu", data,
+								GateRules.ENUM_STRING,
+								"At line 1, column 1: 'Opne' is no constant of enumeration Status, and EL compares an enumeration with its constants' names.",
+								GateRules.UNKNOWN_ATTRIBUTE,
+								"At line 1, column 16: test.Order has no attribute `statsu`; did you mean `status`? Write `status` there."));
+	}
+
+	/**
+	 * An enumeration name two related documents declare, a property of a Java value with no special handling, a listed
+	 * method on an attribute that does not exist, and a control character in what a message echoes, escaped.
+	 */
+	@Test
+	void otherPaths() {
+		GateFixture ambiguous = new GateFixture();
+		for (DocumentImpl document : List.of(ambiguous.contact, ambiguous.line)) {
+			Enumeration kind = new Enumeration();
+			kind.setName("kind");
+			kind.setOwningDocument(document);
+			document.putAttribute(kind);
+		}
+		assertAll(refused("Kind", ambiguous.data(null), GateRules.STATIC_ACCESS,
+							"At line 1, column 1: Enumeration Kind is ambiguous for document test.Order as it is declared by both test.Contact and test.Line, which are equally closely related to it."),
+					refused("level.name", task, GateRules.VALUE_PROPERTY,
+							"At line 1, column 7: Level has no properties in an expression."),
+					refused("bean.zzz.trim()", data, GateRules.UNKNOWN_ATTRIBUTE,
+							"At line 1, column 6: test.Order has no attribute `zzz`."),
+					refused("bean.status == 'Op\ten'", data, GateRules.ENUM_STRING,
+							"At line 1, column 16: 'Op<U+0009>en' is no constant of enumeration Status, and EL compares an enumeration with its constants' names; did you mean `open`? Write `bean.status == 'open'`."));
 	}
 }

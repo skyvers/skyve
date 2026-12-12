@@ -26,6 +26,9 @@ import jakarta.annotation.Nullable;
  * <p>Threading: not thread-safe; one instance belongs to one typer.
  */
 final class GateCalls {
+	private static final String COUNT = "count";
+	private static final String TAKES = "` takes ";
+	private static final String NOT = ", not ";
 	private static final String ATTRIBUTE = "attribute";
 	private static final String A_STRING_LITERAL = "a string literal";
 	private static final String NEW_DECIMAL = "newDecimal";
@@ -56,7 +59,7 @@ final class GateCalls {
 		String spliced = typer.splice(call, arguments, typed);
 		if (arguments.size() != arity) {
 			return typer.refuse(call, call.offset(), GateRules.ARGUMENT_TYPE, arguments.size() + " arguments", arity + " arguments",
-								"`" + name + "` takes " + arity + " arguments, not " + arguments.size(), null, false,
+								"`" + name + TAKES + arity + " arguments, not " + arguments.size(), null, false,
 								GateType.UNKNOWN, GateType.UNKNOWN, spliced);
 		}
 		if ("today".equals(name)) {
@@ -75,7 +78,7 @@ final class GateCalls {
 			list(call, 0, typed.get(0));
 			return new Typed(GateType.LONG, spliced, false);
 		}
-		if ("count".equals(name)) {
+		if (COUNT.equals(name)) {
 			return count(call, typed);
 		}
 		if (GateFunctions.AGGREGATES.contains(name)) {
@@ -97,8 +100,9 @@ final class GateCalls {
 	 * @return the text type
 	 */
 	private @Nonnull Typed format(@Nonnull Node.FunctionCall call, @Nonnull List<Typed> typed, @Nullable String spliced) {
-		Node valueNode = call.arguments().get(0);
-		Node patternNode = call.arguments().get(1);
+		List<Node> arguments = call.arguments();
+		Node valueNode = arguments.get(0);
+		Node patternNode = arguments.get(1);
 		GateType type = typed.get(0).type();
 		Kind kind = GateTypes.kind(type);
 		boolean temporal = (kind == Kind.TEMPORAL) || (kind == Kind.JAVA_TIME);
@@ -156,7 +160,7 @@ final class GateCalls {
 		}
 		String what = same ?
 						"`" + name + "` does not take " + GateTypes.describe(from) + " values" :
-						"`" + name + "` takes " + expected + ", not " + GateTypes.describe(from) + " and " + GateTypes.describe(to);
+						"`" + name + TAKES + expected + NOT + GateTypes.describe(from) + " and " + GateTypes.describe(to);
 		return typer.refuse(call, call.offset(), GateRules.ARGUMENT_TYPE, GateTypes.describe(from) + " and " + GateTypes.describe(to), expected,
 							what, null, false, GateType.LONG, GateType.LONG, spliced);
 	}
@@ -218,37 +222,58 @@ final class GateCalls {
 	 * @return the type
 	 */
 	private @Nonnull Typed aggregate(@Nonnull Node.FunctionCall call, @Nonnull List<Typed> typed) {
+		List<Node> arguments = call.arguments();
 		String name = call.name();
 		GateType element = list(call, 0, typed.get(0));
-		Node attributeNode = call.arguments().get(1);
+		Node attributeNode = arguments.get(1);
 		List<Typed> checked = new ArrayList<>(typed);
 		GateType result = GateType.UNKNOWN;
 		if (! (attributeNode instanceof Node.StringLiteral literal)) {
 			notLiteral(attributeNode, name, ATTRIBUTE);
 		}
-		else if (literal.value().isEmpty()) {
-			typer.refuse(literal, literal.offset(), GateRules.FUNCTION_LITERAL, "''", "an attribute's name",
-							"`" + name + "` needs the name of an attribute of the list's elements", null, false, GateType.UNKNOWN, GateType.UNKNOWN, null);
-		}
-		else if (element != null) {
+		else {
 			String binding = literal.value();
-			String innerText = "bean." + binding;
-			Node root = new Node.Identifier(0, 4, 0, "bean");
-			int at = 5;
-			for (String step : binding.split("\\.", -1)) {
-				int end = at + step.length();
-				root = new Node.Property(0, end, at, root, step, false);
-				at = end + 1;
+			if (binding.isEmpty()) {
+				typer.refuse(literal, literal.offset(), GateRules.FUNCTION_LITERAL, "''", "an attribute's name",
+								"`" + name + "` needs the name of an attribute of the list's elements", null, false, GateType.UNKNOWN, GateType.UNKNOWN, null);
 			}
-			ExpressionTyper.Nested inner = ExpressionTyper.nested(innerText, root, nestedContext(element, null, false));
-			String fix = typer.nestedProblems(literal, name, inner, innerText, 5, false);
-			if (fix != null) {
-				checked.set(1, new Typed(GateType.STRING, fix, false));
+			else if (element != null) {
+				result = aggregateAttribute(call, literal, binding, element, checked);
 			}
-			GateType type = inner.result().type();
-			result = aggregateType(call, literal, (type == null) ? GateType.UNKNOWN : type);
 		}
-		return new Typed(result, typer.splice(call, call.arguments(), checked), false);
+		return new Typed(result, typer.splice(call, arguments, checked), false);
+	}
+
+	/**
+	 * Types an aggregate's attribute as {@code bean.<binding>} on an element, and returns the aggregate's type.
+	 *
+	 * @param call the call
+	 * @param literal the attribute's literal
+	 * @param binding the attribute's binding, not empty
+	 * @param element the elements' type
+	 * @param checked the arguments' types, whose second is set to the literal's fix when it has one
+	 * @return the aggregate's type
+	 */
+	private @Nonnull GateType aggregateAttribute(@Nonnull Node.FunctionCall call,
+													@Nonnull Node.StringLiteral literal,
+													@Nonnull String binding,
+													@Nonnull GateType element,
+													@Nonnull List<Typed> checked) {
+		String innerText = "bean." + binding;
+		Node root = new Node.Identifier(0, 4, 0, "bean");
+		int at = 5;
+		for (String step : binding.split("\\.", -1)) {
+			int end = at + step.length();
+			root = new Node.Property(0, end, at, root, step, false);
+			at = end + 1;
+		}
+		ExpressionTyper.Nested inner = ExpressionTyper.nested(innerText, root, nestedContext(element, null, false));
+		String fix = typer.nestedProblems(literal, call.name(), inner, innerText, 5, false);
+		if (fix != null) {
+			checked.set(1, new Typed(GateType.STRING, fix, false));
+		}
+		GateType type = inner.result().type();
+		return aggregateType(call, literal, (type == null) ? GateType.UNKNOWN : type);
 	}
 
 	/**
@@ -271,7 +296,7 @@ final class GateCalls {
 		}
 		String expected = sum ? "a number attribute" : "a number, text or temporal attribute";
 		typer.refuse(literal, literal.offset(), GateRules.ARGUMENT_TYPE, "the attribute '" + literal.value() + "' of " + GateTypes.describe(type),
-						expected, "`" + name + "` takes " + expected + ", not " + GateTypes.describe(type), null, false,
+						expected, "`" + name + TAKES + expected + NOT + GateTypes.describe(type), null, false,
 						GateType.UNKNOWN, GateType.UNKNOWN, null);
 		return GateType.UNKNOWN;
 	}
@@ -285,37 +310,66 @@ final class GateCalls {
 	 * @return the whole-number type
 	 */
 	private @Nonnull Typed count(@Nonnull Node.FunctionCall call, @Nonnull List<Typed> typed) {
+		List<Node> arguments = call.arguments();
 		GateType element = list(call, 0, typed.get(0));
-		Node conditionNode = call.arguments().get(1);
+		Node conditionNode = arguments.get(1);
 		List<Typed> checked = new ArrayList<>(typed);
 		if (! (conditionNode instanceof Node.StringLiteral literal)) {
-			notLiteral(conditionNode, "count", "condition");
+			notLiteral(conditionNode, COUNT, "condition");
 		}
 		else {
 			String condition = literal.value();
-			ExpressionTyper.Nested inner;
 			if (condition.isBlank()) {
-				inner = null;
 				typer.refuse(literal, literal.offset(), GateRules.FUNCTION_LITERAL, "''", "a condition",
 								"`count` needs a condition", null, false, GateType.UNKNOWN, GateType.UNKNOWN, null);
 			}
 			else {
-				try {
-					inner = ExpressionTyper.nested(condition, ExpressionParser.parse(condition), nestedContext(element, GateType.BOOLEAN, true));
-				}
-				catch (GateSyntaxException e) {
-					GateProblem problem = e.getProblem();
-					inner = new ExpressionTyper.Nested(GateResult.refuse(List.of(problem)), null, List.of(problem.message()));
-				}
-			}
-			if (inner != null) {
-				String fix = typer.nestedProblems(literal, "count", inner, condition, 0, gated(element));
+				String fix = typer.nestedProblems(literal, COUNT, condition(condition, element), condition, 0, gated(element));
 				if (fix != null) {
 					checked.set(1, new Typed(GateType.STRING, fix, false));
 				}
 			}
 		}
-		return new Typed(GateType.LONG, typer.splice(call, call.arguments(), checked), false);
+		return new Typed(GateType.LONG, typer.splice(call, arguments, checked), false);
+	}
+
+	/**
+	 * Types a {@code count} condition in the context it runs in; a syntax problem is given with the parser's
+	 * replacement, if any, made in the condition as its fix.
+	 *
+	 * @param condition the condition, not blank
+	 * @param element the elements' type, or {@code null} when it is not known
+	 * @return the condition's result
+	 */
+	private @Nonnull ExpressionTyper.Nested condition(@Nonnull String condition, @Nullable GateType element) {
+		try {
+			return ExpressionTyper.nested(condition, ExpressionParser.parse(condition), nestedContext(element, GateType.BOOLEAN, true));
+		}
+		catch (GateSyntaxException e) {
+			GateProblem problem = e.getProblem();
+			String replacement = problem.replacement();
+			int offset = problem.offset();
+			String fixed = (replacement == null) ? null
+								: condition.substring(0, offset) + replacement + condition.substring(offset + problem.length());
+			return new ExpressionTyper.Nested(GateResult.refuse(List.of(problem)), fixed, List.of(syntaxWhat(problem)));
+		}
+	}
+
+	/**
+	 * Returns what a syntax problem's message says is wrong, without its position, the whole corrected text or the
+	 * full stop, to put after the outer literal's position.
+	 *
+	 * @param problem the parser's problem
+	 * @return the message's middle
+	 */
+	private static @Nonnull String syntaxWhat(@Nonnull GateProblem problem) {
+		String message = problem.message();
+		String what = message.substring(message.indexOf(": ") + 2);
+		int write = (problem.replacement() == null) ? -1 : what.lastIndexOf(" Write `");
+		if (write >= 0) {
+			what = what.substring(0, write);
+		}
+		return what.endsWith(".") ? what.substring(0, what.length() - 1) : what;
 	}
 
 	/**
@@ -376,27 +430,18 @@ final class GateCalls {
 		if ((kind == Kind.UNKNOWN) || (typer.mode() == GateContext.Mode.METADATA)) {
 			return new Typed(result, spliced, false);
 		}
+		Typed accepted;
 		if (suffix.isEmpty()) {
-			if (argument instanceof Node.DecimalLiteral literal) {
-				Typed met = typer.meet(literal, scale);
-				return new Typed(result, met.fix(), false);
-			}
-			if ((kind == Kind.WHOLE) || (kind == Kind.MEASURE)) {
-				return new Typed(result, spliced, false);
-			}
+			accepted = fromNumber(argument, kind, scale, result, spliced);
 		}
 		else if ("FromString".equals(suffix)) {
-			if ((kind == Kind.TEXT) || (kind == Kind.UNTYPED)) {
-				if ((argument instanceof Node.StringLiteral literal) && (! ExpressionTyper.plainDecimal(literal.value()))) {
-					return typer.refuse(literal, literal.offset(), GateRules.FUNCTION_LITERAL, "'" + literal.value() + '\'', "a decimal in plain notation",
-										"`" + name + "` needs a decimal in plain notation with at most 64 digits before and after the point, such as '1.50'",
-										null, false, result, result, spliced);
-				}
-				return new Typed(result, spliced, false);
-			}
+			accepted = fromString(name, argument, kind, result, spliced);
 		}
-		else if (kind == Kind.DECIMAL) {
-			return new Typed(result, spliced, false);
+		else {
+			accepted = (kind == Kind.DECIMAL) ? new Typed(result, spliced, false) : null;
+		}
+		if (accepted != null) {
+			return accepted;
 		}
 		String fix = null;
 		if (kind == Kind.DECIMAL) {
@@ -410,8 +455,53 @@ final class GateCalls {
 		}
 		String rule = (kind == Kind.UNTYPED) ? GateRules.UNTYPED_VALUE : GateRules.ARGUMENT_TYPE;
 		String expected = Objects.requireNonNull(GateFunctions.get(name)).parameters().get(0);
-		return typer.refuse(call, argument.offset(), rule, GateTypes.describe(argumentType.type()), expected,
-							"`" + name + "` takes " + expected + ", not " + GateTypes.describe(argumentType.type()), fix, false, result, result, spliced);
+		String found = GateTypes.describe(argumentType.type());
+		return typer.refuse(call, argument.offset(), rule, found, expected, "`" + name + TAKES + expected + NOT + found, fix, false, result, result,
+							spliced);
+	}
+
+	/**
+	 * Types the argument of {@code newDecimalN(number)}: a decimal literal is met at the scale, and a whole number or
+	 * measure is accepted.
+	 *
+	 * @param argument the argument
+	 * @param kind its kind
+	 * @param scale the scale
+	 * @param result the decimal type
+	 * @param spliced the call's text with its arguments' fixes
+	 * @return the type, or {@code null} when the argument is refused
+	 */
+	private @Nullable Typed fromNumber(@Nonnull Node argument, @Nonnull Kind kind, int scale, @Nonnull GateType result, @Nullable String spliced) {
+		if (argument instanceof Node.DecimalLiteral literal) {
+			Typed met = typer.meet(literal, scale);
+			return new Typed(result, met.fix(), false);
+		}
+		return ((kind == Kind.WHOLE) || (kind == Kind.MEASURE)) ? new Typed(result, spliced, false) : null;
+	}
+
+	/**
+	 * Types the argument of {@code newDecimalNFromString(text)}: text, and a string literal in plain decimal notation.
+	 *
+	 * @param name the function's name
+	 * @param argument the argument
+	 * @param kind its kind
+	 * @param result the decimal type
+	 * @param spliced the call's text with its arguments' fixes
+	 * @return the type, or {@code null} when the argument is refused
+	 */
+	private @Nullable Typed fromString(@Nonnull String name, @Nonnull Node argument, @Nonnull Kind kind, @Nonnull GateType result, @Nullable String spliced) {
+		if ((kind != Kind.TEXT) && (kind != Kind.UNTYPED)) {
+			return null;
+		}
+		if (argument instanceof Node.StringLiteral literal) {
+			String value = literal.value();
+			if (! ExpressionTyper.plainDecimal(value)) {
+				return typer.refuse(literal, literal.offset(), GateRules.FUNCTION_LITERAL, "'" + value + '\'', "a decimal in plain notation",
+									"`" + name + "` needs a decimal in plain notation with at most 64 digits before and after the point, such as '1.50'",
+									null, false, result, result, spliced);
+			}
+		}
+		return new Typed(result, spliced, false);
 	}
 
 	/**
@@ -452,7 +542,7 @@ final class GateCalls {
 			return new Typed(result, spliced, false);
 		}
 		return typer.refuse(call, argument.offset(), GateRules.ARGUMENT_TYPE, GateTypes.describe(argumentType), "a " + source,
-							"`" + name + "` takes a " + source + ", not " + GateTypes.describe(argumentType), null, false, result, result, spliced);
+							"`" + name + "` takes a " + source + NOT + GateTypes.describe(argumentType), null, false, result, result, spliced);
 	}
 
 	/**

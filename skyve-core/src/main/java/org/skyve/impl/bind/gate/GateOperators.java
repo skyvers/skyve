@@ -30,14 +30,18 @@ final class GateOperators {
 
 	/** The {@code Decimal} method of each arithmetic operator; {@code %} and {@code mod} have none. */
 	private static final Map<String, String> DECIMAL_METHODS = Map.of("+", "add", "-", "subtract", "*", "multiply", "/", "divide", "div", "divide");
+	private static final String LESS_THAN = "lessThan";
+	private static final String GREATER_THAN = "greaterThan";
+	private static final String LESS_THAN_OR_EQUAL = "lessThanOrEqual";
+	private static final String GREATER_THAN_OR_EQUAL = "greaterThanOrEqual";
 	/** The {@code Decimal} method of each ordering comparison. */
-	private static final Map<String, String> COMPARISON_METHODS = Map.of("<", "lessThan", "lt", "lessThan",
-																			">", "greaterThan", "gt", "greaterThan",
-																			"<=", "lessThanOrEqual", "le", "lessThanOrEqual",
-																			">=", "greaterThanOrEqual", "ge", "greaterThanOrEqual");
+	private static final Map<String, String> COMPARISON_METHODS = Map.of("<", LESS_THAN, "lt", LESS_THAN,
+																			">", GREATER_THAN, "gt", GREATER_THAN,
+																			"<=", LESS_THAN_OR_EQUAL, "le", LESS_THAN_OR_EQUAL,
+																			">=", GREATER_THAN_OR_EQUAL, "ge", GREATER_THAN_OR_EQUAL);
 	/** The comparison method that compares the other way round. */
-	private static final Map<String, String> FLIPPED = Map.of("lessThan", "greaterThan", "greaterThan", "lessThan",
-																"lessThanOrEqual", "greaterThanOrEqual", "greaterThanOrEqual", "lessThanOrEqual");
+	private static final Map<String, String> FLIPPED = Map.of(LESS_THAN, GREATER_THAN, GREATER_THAN, LESS_THAN,
+																LESS_THAN_OR_EQUAL, GREATER_THAN_OR_EQUAL, GREATER_THAN_OR_EQUAL, LESS_THAN_OR_EQUAL);
 	private static final String NEW_DECIMAL = "newDecimal";
 	private static final String WITH_A = "` with a `";
 
@@ -96,20 +100,63 @@ final class GateOperators {
 		boolean leftWhole = (leftKind == Kind.WHOLE) || (leftKind == Kind.UNKNOWN);
 		boolean rightWhole = (rightKind == Kind.WHOLE) || (rightKind == Kind.UNKNOWN);
 		if (leftWhole && rightWhole) {
-			boolean both = (leftKind == Kind.WHOLE) && (rightKind == Kind.WHOLE);
-			if (both && ("/".equals(operator) || "div".equals(operator))) {
-				String fix = NEW_DECIMAL + "2(" + text(binary.left(), left) + ").divide(" + NEW_DECIMAL + "2(" + text(binary.right(), right) + "))";
-				return typer.refuse(binary, binary.offset(), GateRules.WHOLE_DIVISION, "`" + operator + "` of two whole numbers", "a decimal division",
-									"`" + operator + "` of two whole numbers gives a binary double in EL: divide decimals, or use `mod` for the remainder",
-									fix, false, ExpressionTyper.decimalType(2), GateType.of(Double.class), spliced);
-			}
-			return new Typed(both ? GateType.LONG : GateType.UNKNOWN, spliced, true);
+			return wholeArithmetic(binary, left, right, spliced, (leftKind == Kind.WHOLE) && (rightKind == Kind.WHOLE));
 		}
 		if (((leftKind == Kind.MEASURE) || leftWhole) && ((rightKind == Kind.MEASURE) || rightWhole)) {
 			String fix = decimalForm(binary, left, right, 2);
-			return typer.operandRefusal(binary, operator, Kind.MEASURE, GateType.of(Double.class), fix, spliced,
-										(fix == null) ? GateType.UNKNOWN : ExpressionTyper.decimalType(2));
+			return typer.operandRefusal(binary, operator, Kind.MEASURE, GateType.of(Double.class), fix, spliced, decimalOrUnknown(fix));
 		}
+		return otherArithmetic(binary, left, right, spliced, leftWhole);
+	}
+
+	/**
+	 * Types arithmetic of whole numbers (or values of unknown type): a division of two whole numbers is refused.
+	 *
+	 * @param binary the operation
+	 * @param left the left operand's type
+	 * @param right the right operand's type
+	 * @param spliced the operation's text with its operands' fixes
+	 * @param both {@code true} when both operands are known to be whole numbers
+	 * @return the type
+	 */
+	private @Nonnull Typed wholeArithmetic(@Nonnull Node.Binary binary, @Nonnull Typed left, @Nonnull Typed right, @Nullable String spliced, boolean both) {
+		String operator = binary.operator();
+		if (both && ("/".equals(operator) || "div".equals(operator))) {
+			String fix = NEW_DECIMAL + "2(" + text(binary.left(), left) + ").divide(" + NEW_DECIMAL + "2(" + text(binary.right(), right) + "))";
+			return typer.refuse(binary, binary.offset(), GateRules.WHOLE_DIVISION, "`" + operator + "` of two whole numbers", "a decimal division",
+								"`" + operator + "` of two whole numbers gives a binary double in EL: divide decimals, or use `mod` for the remainder",
+								fix, false, ExpressionTyper.decimalType(2), GateType.of(Double.class), spliced);
+		}
+		return new Typed(both ? GateType.LONG : GateType.UNKNOWN, spliced, true);
+	}
+
+	/**
+	 * Returns the type a fix to a decimal of scale 2 gives.
+	 *
+	 * @param fix the fix, or {@code null}
+	 * @return {@code decimal2}, or unknown with no fix
+	 */
+	private static @Nonnull GateType decimalOrUnknown(@Nullable String fix) {
+		return (fix == null) ? GateType.UNKNOWN : ExpressionTyper.decimalType(2);
+	}
+
+	/**
+	 * Refuses arithmetic on a value that has none (text, temporal values, booleans and the rest), with the way of
+	 * joining text or of date arithmetic.
+	 *
+	 * @param binary the operation
+	 * @param left the left operand's type
+	 * @param right the right operand's type
+	 * @param spliced the operation's text with its operands' fixes
+	 * @param leftWhole {@code true} when the left operand is a whole number, so the right one is refused
+	 * @return the type
+	 */
+	private @Nonnull Typed otherArithmetic(@Nonnull Node.Binary binary, @Nonnull Typed left, @Nonnull Typed right, @Nullable String spliced, boolean leftWhole) {
+		String operator = binary.operator();
+		GateType leftType = left.type();
+		GateType rightType = right.type();
+		Kind leftKind = GateTypes.kind(leftType);
+		Kind rightKind = GateTypes.kind(rightType);
 		Kind kind = leftWhole ? rightKind : leftKind;
 		GateType type = leftWhole ? rightType : leftType;
 		String fix = null;
@@ -204,9 +251,13 @@ final class GateOperators {
 	 * @param scale the scale
 	 * @param receiver {@code true} for the receiver, which a narrower decimal is widened for, so that no argument is
 	 * 			narrowed
-	 * @return the text, or {@code null} when the operand cannot be made a decimal
+	 * @return the text, or {@code null} when the operand cannot be made a decimal (as a decimal literal too large or
+	 * 			too small to write in plain notation cannot)
 	 */
 	private @Nullable String decimal(@Nonnull Node node, @Nonnull Typed typed, int scale, boolean receiver) {
+		if ((node instanceof Node.DecimalLiteral) && (typed.fix() == null)) {
+			return null;
+		}
 		Kind kind = GateTypes.kind(typed.type());
 		String text = text(node, typed);
 		switch (kind) {
@@ -285,18 +336,27 @@ final class GateOperators {
 		if ((rightKind == Kind.ENUM) && (leftKind == Kind.TEXT)) {
 			return enumString(binary, rightType, binary.left(), spliced);
 		}
-		boolean same = (leftKind == rightKind) && GateTypes.same(leftType, rightType);
-		boolean allowed = switch (leftKind) {
-			case WHOLE, MEASURE -> (rightKind == Kind.WHOLE) || (rightKind == Kind.MEASURE);
-			case TEXT -> (rightKind == Kind.TEXT) || (rightKind == Kind.CONTENT);
-			case CONTENT -> (rightKind == Kind.TEXT) || (rightKind == Kind.CONTENT);
-			case BOOL, ENUM, TEMPORAL, JAVA_TIME -> same;
-			default -> false;
-		};
-		if (allowed) {
+		if (equatable(leftKind, rightKind, (leftKind == rightKind) && GateTypes.same(leftType, rightType))) {
 			return new Typed(GateType.BOOLEAN, spliced, true);
 		}
 		return comparisonRefusal(binary, left, right, spliced);
+	}
+
+	/**
+	 * Tells whether values of two kinds may be compared for equality.
+	 *
+	 * @param leftKind the left operand's kind
+	 * @param rightKind the right operand's kind
+	 * @param same {@code true} when the operands are of the same type
+	 * @return {@code true} when they may
+	 */
+	private static boolean equatable(@Nonnull Kind leftKind, @Nonnull Kind rightKind, boolean same) {
+		return switch (leftKind) {
+			case WHOLE, MEASURE -> (rightKind == Kind.WHOLE) || (rightKind == Kind.MEASURE);
+			case TEXT, CONTENT -> (rightKind == Kind.TEXT) || (rightKind == Kind.CONTENT);
+			case BOOL, ENUM, TEMPORAL, JAVA_TIME -> same;
+			default -> false;
+		};
 	}
 
 	/**
@@ -310,35 +370,24 @@ final class GateOperators {
 	 */
 	private @Nonnull Typed comparisonRefusal(@Nonnull Node.Binary binary, @Nonnull Typed left, @Nonnull Typed right, @Nullable String spliced) {
 		String operator = binary.operator();
-		boolean equality = ! ORDERING.contains(operator);
 		GateType leftType = left.type();
 		GateType rightType = right.type();
 		Kind leftKind = GateTypes.kind(leftType);
 		Kind rightKind = GateTypes.kind(rightType);
-		Node leftNode = binary.left();
-		Node rightNode = binary.right();
 		if ((leftKind == Kind.BEAN) || (rightKind == Kind.BEAN)) {
-			String fix = null;
-			if (equality && (leftKind == Kind.BEAN) && ((rightKind == Kind.BEAN) || (rightKind == Kind.TEXT))) {
-				fix = bizId(leftNode, left) + ' ' + operator + ' ' + ((rightKind == Kind.BEAN) ? bizId(rightNode, right) : text(rightNode, right));
-			}
-			return typer.operandRefusal(binary, operator, Kind.BEAN, (leftKind == Kind.BEAN) ? leftType : rightType, fix, spliced, GateType.BOOLEAN);
+			return beanComparison(binary, left, right, spliced);
 		}
 		for (Kind kind : new Kind[] {leftKind, rightKind}) {
-			if ((kind == Kind.BEANS) || (kind == Kind.ROWS) || (kind == Kind.ROW) || (kind == Kind.CONTENT) || (kind == Kind.TEMPORAL) || (kind == Kind.JAVA_TIME)) {
+			if (incomparable(kind)) {
 				return typer.operandRefusal(binary, operator, kind, (kind == leftKind) ? leftType : rightType, null, spliced, GateType.BOOLEAN);
 			}
 		}
 		if ((leftKind == Kind.GEOMETRY) || (rightKind == Kind.GEOMETRY)) {
-			String fix = null;
-			if (equality && (leftKind == Kind.GEOMETRY) && (rightKind == Kind.GEOMETRY)) {
-				String call = typer.receiver(leftNode, left) + ".equalsTopo(" + text(rightNode, right) + ')';
-				fix = ("==".equals(operator) || "eq".equals(operator)) ? call : "not " + call;
-			}
-			return typer.operandRefusal(binary, operator, Kind.GEOMETRY, (leftKind == Kind.GEOMETRY) ? leftType : rightType, fix, spliced, GateType.BOOLEAN);
+			return geometryComparison(binary, left, right, spliced);
 		}
 		String leftName = GateTypes.describe(leftType);
 		String rightName = GateTypes.describe(rightType);
+		boolean equality = ! ORDERING.contains(operator);
 		String what = "`" + operator + "` cannot compare " + leftName + " with " + rightName;
 		if ((! equality) && ((leftKind == Kind.ENUM) || (rightKind == Kind.ENUM))) {
 			what = "an enumeration has no order in an expression: compare it with `==` or `!=`";
@@ -348,6 +397,63 @@ final class GateOperators {
 		}
 		return typer.refuse(binary, binary.offset(), GateRules.OPERAND_TYPE, leftName + ' ' + operator + ' ' + rightName, "values that compare",
 							what, null, false, GateType.BOOLEAN, GateType.BOOLEAN, spliced);
+	}
+
+	/**
+	 * Tells whether a kind of value cannot be compared at all: lists, rows, content, and the temporal values (which
+	 * compare only with their own type, so reach here only when the other side is of another).
+	 *
+	 * @param kind the kind
+	 * @return {@code true} when it cannot
+	 */
+	private static boolean incomparable(@Nonnull Kind kind) {
+		return (kind == Kind.BEANS) || (kind == Kind.ROWS) || (kind == Kind.ROW) || (kind == Kind.CONTENT) || (kind == Kind.TEMPORAL) ||
+				(kind == Kind.JAVA_TIME);
+	}
+
+	/**
+	 * Refuses a comparison with a bean side, with the comparison of the beans' ids for equality.
+	 *
+	 * @param binary the operation
+	 * @param left the left operand's type
+	 * @param right the right operand's type
+	 * @param spliced the operation's text with its operands' fixes
+	 * @return the boolean type
+	 */
+	private @Nonnull Typed beanComparison(@Nonnull Node.Binary binary, @Nonnull Typed left, @Nonnull Typed right, @Nullable String spliced) {
+		String operator = binary.operator();
+		GateType leftType = left.type();
+		Kind leftKind = GateTypes.kind(leftType);
+		GateType rightType = right.type();
+		Kind rightKind = GateTypes.kind(rightType);
+		String fix = null;
+		if ((! ORDERING.contains(operator)) && (leftKind == Kind.BEAN) && ((rightKind == Kind.BEAN) || (rightKind == Kind.TEXT))) {
+			Node rightNode = binary.right();
+			fix = bizId(binary.left(), left) + ' ' + operator + ' ' + ((rightKind == Kind.BEAN) ? bizId(rightNode, right) : text(rightNode, right));
+		}
+		return typer.operandRefusal(binary, operator, Kind.BEAN, (leftKind == Kind.BEAN) ? leftType : rightType, fix, spliced, GateType.BOOLEAN);
+	}
+
+	/**
+	 * Refuses a comparison with a geometry side, with {@code equalsTopo} for the equality of two geometries.
+	 *
+	 * @param binary the operation
+	 * @param left the left operand's type
+	 * @param right the right operand's type
+	 * @param spliced the operation's text with its operands' fixes
+	 * @return the boolean type
+	 */
+	private @Nonnull Typed geometryComparison(@Nonnull Node.Binary binary, @Nonnull Typed left, @Nonnull Typed right, @Nullable String spliced) {
+		String operator = binary.operator();
+		GateType leftType = left.type();
+		GateType rightType = right.type();
+		Kind leftKind = GateTypes.kind(leftType);
+		String fix = null;
+		if ((! ORDERING.contains(operator)) && (leftKind == Kind.GEOMETRY) && (GateTypes.kind(rightType) == Kind.GEOMETRY)) {
+			String call = typer.receiver(binary.left(), left) + ".equalsTopo(" + text(binary.right(), right) + ')';
+			fix = ("==".equals(operator) || "eq".equals(operator)) ? call : "not " + call;
+		}
+		return typer.operandRefusal(binary, operator, Kind.GEOMETRY, (leftKind == Kind.GEOMETRY) ? leftType : rightType, fix, spliced, GateType.BOOLEAN);
 	}
 
 	/**
