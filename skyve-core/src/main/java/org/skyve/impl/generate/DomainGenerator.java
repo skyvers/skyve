@@ -258,7 +258,7 @@ public abstract class DomainGenerator {
 			validateCustomerMetaData(customerName);
 		}
 		finally {
-			MetadataExpressionWarnings.stop();
+			warnings.stop();
 		}
 		for (String line : warnings.lines()) {
 			System.out.println(line);

@@ -29,8 +29,9 @@ import jakarta.annotation.Nullable;
  * <p>Comparison: implements {@link Comparable}{@code <Number>}. {@link #compareTo} and the
  * {@link #lessThan} family accept a {@link Decimal} or {@link BigDecimal}; an {@link Integer},
  * {@link Long}, {@link Short}, {@link Byte} or {@link BigInteger}, compared exactly; and a
- * {@link Double} or {@link Float}, compared as the shortest decimal that is that value (so
- * {@code 0.1} and {@code 0.1f} are 0.1). NaN, an infinity, or any other {@link Number} subtype
+ * {@link Double} or {@link Float}, compared as the decimal {@link Double#toString(double)} or
+ * {@link Float#toString(float)} writes for it (so {@code 0.1} and {@code 0.1f} are 0.1; the shortest
+ * decimal for a double on JDK 19 and later). NaN, an infinity, or any other {@link Number} subtype
  * (a mutable one such as {@code AtomicInteger} among them) throws {@link IllegalArgumentException}.
  * {@link #equals} and {@link #hashCode} are unchanged by this: they still need a {@link Decimal}
  * or {@link BigDecimal} of the same scale.
@@ -231,9 +232,11 @@ public abstract class Decimal extends Number implements Comparable<Number> {
 	 * Compares this value with {@code o}, by value: the scales may differ.
 	 *
 	 * <p>A {@link Decimal} or {@link BigDecimal} is compared as it is; an {@link Integer}, {@link Long}, {@link Short},
-	 * {@link Byte} or {@link BigInteger} exactly; a {@link Double} as {@link BigDecimal#valueOf(double)}, the shortest
-	 * decimal that is that double (so {@code 0.1} is 0.1, and {@code 0.1 + 0.2} is 0.30000000000000004); a {@link Float}
-	 * as the decimal of {@link Float#toString(float)} (so {@code 0.1f} is 0.1).
+	 * {@link Byte} or {@link BigInteger} exactly; a {@link Double} as {@link BigDecimal#valueOf(double)}, the decimal
+	 * {@link Double#toString(double)} writes for it (so {@code 0.1} is 0.1, and {@code 0.1 + 0.2} is
+	 * 0.30000000000000004; the shortest decimal on JDK 19 and later, where JDK 17 can write a longer one for a few
+	 * doubles beyond about 1e22, such as 1.0E23); a {@link Float} as the decimal of {@link Float#toString(float)} (so
+	 * {@code 0.1f} is 0.1).
 	 *
 	 * @param o the value to compare with
 	 * @return negative, zero, or positive as defined by {@link BigDecimal#compareTo}
@@ -265,19 +268,13 @@ public abstract class Decimal extends Number implements Comparable<Number> {
 		if (o instanceof BigInteger bigInteger) {
 			return new BigDecimal(bigInteger);
 		}
-		if (o instanceof Double d) {
-			double number = d.doubleValue();
-			if (Double.isNaN(number) || Double.isInfinite(number)) {
+		if ((o instanceof Double) || (o instanceof Float)) {
+			// a float widens to a double exactly, so it is NaN or infinite when its double is
+			double number = o.doubleValue();
+			if (! Double.isFinite(number)) {
 				throw new IllegalArgumentException(o + " cannot be compared with a Decimal");
 			}
-			return BigDecimal.valueOf(number);
-		}
-		if (o instanceof Float f) {
-			float number = f.floatValue();
-			if (Float.isNaN(number) || Float.isInfinite(number)) {
-				throw new IllegalArgumentException(o + " cannot be compared with a Decimal");
-			}
-			return new BigDecimal(Float.toString(number));
+			return (o instanceof Float f) ? new BigDecimal(Float.toString(f.floatValue())) : BigDecimal.valueOf(number);
 		}
 		throw new IllegalArgumentException(o + " is a " + o.getClass().getName() +
 											", which needs to be a Decimal, BigDecimal, Integer, Long, Short, Byte, BigInteger, Double or Float");

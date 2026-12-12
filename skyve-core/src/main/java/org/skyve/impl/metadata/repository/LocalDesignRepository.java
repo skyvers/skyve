@@ -1124,7 +1124,8 @@ public class LocalDesignRepository extends FileSystemRepository {
 				// Check the default value expressions, if defined
 				String defaultValue = field.getDefaultValue();
 				if (defaultValue != null) {
-					String where = DOCUMENT_WHERE + documentIdentifier + ", attribute " + field.getName() + " default value";
+					String attributeName = field.getName();
+					String where = DOCUMENT_WHERE + documentIdentifier + ", attribute " + attributeName + " default value";
 					// We can get a MetaDataException out of this when an enumeration that have not been generated previously is asked for its type
 					// In this case, we can only validate so far as we don;t have the Java type
 					Class<?> type = null;
@@ -1142,7 +1143,7 @@ public class LocalDesignRepository extends FileSystemRepository {
 							String error = BindUtil.validateMessageExpressions(defaultValue, customer, document);
 							if (error != null) {
 								throw new MetaDataException(DEFAULT_VALUE_PREFIX + defaultValue + " is not a valid expression for attribute " +
-																module.getName() + '.' + document.getName() + '.' + attribute.getName() + ": " + error);
+																module.getName() + '.' + document.getName() + '.' + attributeName + ": " + error);
 							}
 							MetadataExpressionWarnings.checkMessage(where, defaultValue, customer, document);
 						}
@@ -1153,7 +1154,7 @@ public class LocalDesignRepository extends FileSystemRepository {
 							String error = ExpressionEvaluator.validate(defaultValue, type, customer, module, document);
 							if (error != null) {
 								throw new MetaDataException(DEFAULT_VALUE_PREFIX + defaultValue + " is not a valid expression for attribute " +
-																module.getName() + '.' + document.getName() + '.' + attribute.getName() + ": " + error);
+																module.getName() + '.' + document.getName() + '.' + attributeName + ": " + error);
 							}
 							MetadataExpressionWarnings.checkExpression(where, defaultValue, customer, document, (type == null) ? null : GateType.of(type));
 						}
@@ -1166,7 +1167,7 @@ public class LocalDesignRepository extends FileSystemRepository {
 								}
 								catch (Exception e) {
 									throw new MetaDataException(DEFAULT_VALUE_PREFIX + defaultValue + " for attribute " +
-																	module.getName() + '.' + document.getName() + '.' + attribute.getName() + " is not coercible to type " + type +
+																	module.getName() + '.' + document.getName() + '.' + attributeName + " is not coercible to type " + type +
 																	".  Date based types should be expressed as a standard XML date format - YYYY-MM-DD or YYYY-MM-DDTHH24:MM:SS", e);
 								}
 							}

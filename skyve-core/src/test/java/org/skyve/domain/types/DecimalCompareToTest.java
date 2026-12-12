@@ -139,8 +139,8 @@ class DecimalCompareToTest {
 	}
 
 	/**
-	 * A double is its shortest decimal and a float the decimal of its {@code toString}: 0.10 equals {@code 0.1} and
-	 * {@code 0.1f}, where the exact binary values (0.1000000000000000055... and 0.100000001490116...) would not.
+	 * A double or a float is the decimal its {@code toString} writes: 0.10 equals {@code 0.1} and {@code 0.1f}, where
+	 * the exact binary values (0.1000000000000000055... and 0.100000001490116...) would not.
 	 */
 	@Test
 	void doublesAndFloatsCompareAsTheirShortestDecimal() {
@@ -156,6 +156,26 @@ class DecimalCompareToTest {
 					() -> assertEquals(0, Decimal2.ZERO.compareTo(Double.valueOf(-0.0)), "0.00 compareTo -0.0"),
 					() -> assertTrue(new Decimal2("-2.50").lessThan(Double.valueOf(-2.4)), "-2.50 < -2.4"),
 					() -> assertTrue(new Decimal2("123456.79").greaterThan(Float.valueOf(123456.78F)), "123456.79 > 123456.78f"));
+	}
+
+	/**
+	 * The largest and smallest doubles and floats compare exactly, with no overflow to an infinity or underflow to zero,
+	 * as a path through {@code long} or {@code float} would give.
+	 */
+	@Test
+	void doubleAndFloatExtremesCompareWithoutOverflow() {
+		Decimal10 tiny = new Decimal10("0.0000000001");
+		assertAll(() -> assertExact(new BigDecimal(Double.toString(Double.MAX_VALUE)).toPlainString(), Double.valueOf(Double.MAX_VALUE), "Double.MAX_VALUE"),
+					() -> assertExact(new BigDecimal(Double.toString(-Double.MAX_VALUE)).toPlainString(), Double.valueOf(-Double.MAX_VALUE), "-Double.MAX_VALUE"),
+					() -> assertExact(new BigDecimal("1E308").toPlainString(), Double.valueOf(1e308), "1e308"),
+					() -> assertExact(new BigDecimal(Float.toString(Float.MAX_VALUE)).toPlainString(), Float.valueOf(Float.MAX_VALUE), "Float.MAX_VALUE"),
+					() -> assertTrue(tiny.lessThan(Double.valueOf(Double.MAX_VALUE)), "1E-10 < Double.MAX_VALUE"),
+					() -> assertTrue(Decimal2.ZERO.lessThan(Double.valueOf(Double.MIN_VALUE)), "0 < Double.MIN_VALUE"),
+					() -> assertTrue(Decimal2.ZERO.greaterThan(Double.valueOf(-Double.MIN_VALUE)), "0 > -Double.MIN_VALUE"),
+					() -> assertTrue(tiny.greaterThan(Double.valueOf(Double.MIN_VALUE)), "1E-10 > Double.MIN_VALUE"),
+					() -> assertTrue(Decimal2.ZERO.lessThan(Float.valueOf(Float.MIN_VALUE)), "0 < Float.MIN_VALUE"),
+					() -> assertTrue(Decimal2.ZERO.greaterThan(Float.valueOf(-Float.MIN_VALUE)), "0 > -Float.MIN_VALUE"),
+					() -> assertTrue(tiny.greaterThan(Float.valueOf(Float.MIN_VALUE)), "1E-10 > Float.MIN_VALUE"));
 	}
 
 	/**

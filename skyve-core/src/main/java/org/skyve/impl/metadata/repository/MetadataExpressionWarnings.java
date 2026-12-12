@@ -37,8 +37,10 @@ import jakarta.annotation.Nullable;
  *
  * <p>{@code DomainGenerator.validateCustomer} starts a collection for a customer on its thread and stops it in a
  * {@code finally}, as the repository's validation methods have no parameter to pass it through. A check made on that
- * thread in between adds to it; a check made with no collection started does nothing. A warning found more than once,
- * such as in a view that serves several UX/UIs, is reported and counted once.
+ * thread in between adds to it; a check made with no collection started does nothing. Collections nest: a validation
+ * inside another on the same thread, such as a dev-mode reload's, collects its own, and stopping it puts the outer
+ * collection back. A warning found more than once, such as in a view that serves several UX/UIs, is reported and
+ * counted once.
  *
  * <p>Threading: a collection is used by the thread that started it.
  */
@@ -61,6 +63,8 @@ public final class MetadataExpressionWarnings {
 	private final Set<String> checked = new HashSet<>();
 	/** The behaviour action file whose expressions are checked, or {@code null}. */
 	private @Nullable String file;
+	/** The collection started on this thread before this one, which {@link #stop()} puts back, or {@code null}. */
+	private @Nullable MetadataExpressionWarnings outer;
 
 	/**
 	 * Creates a collection that checks with a gate.
@@ -84,16 +88,34 @@ public final class MetadataExpressionWarnings {
 
 	/**
 	 * Starts this collection on the current thread: the checks made on it add to this collection until {@link #stop()}.
+	 * A collection already started on the thread is remembered, and collects again once this one stops.
 	 */
 	public void start() {
+		outer = CURRENT.get();
 		CURRENT.set(this);
 	}
 
 	/**
-	 * Stops the collection started on the current thread.
+	 * Stops this collection, which must be the one last started on the current thread, and puts back the collection
+	 * started before it, if any. Call it in a {@code finally}, so that a validation that throws leaves nothing collecting.
 	 */
-	public static void stop() {
-		CURRENT.remove();
+	public void stop() {
+		if (outer == null) {
+			CURRENT.remove();
+		}
+		else {
+			CURRENT.set(outer);
+			outer = null;
+		}
+	}
+
+	/**
+	 * Returns the collection started on the current thread.
+	 *
+	 * @return the collection, or {@code null} when none is started
+	 */
+	static @Nullable MetadataExpressionWarnings current() {
+		return CURRENT.get();
 	}
 
 	/**
@@ -103,7 +125,7 @@ public final class MetadataExpressionWarnings {
 	 * 			its validation is over
 	 */
 	static void file(@Nullable String file) {
-		MetadataExpressionWarnings current = CURRENT.get();
+		MetadataExpressionWarnings current = current();
 		if (current != null) {
 			current.file = file;
 		}
@@ -124,9 +146,9 @@ public final class MetadataExpressionWarnings {
 									@Nonnull Customer customer,
 									@Nonnull Document document,
 									@Nullable GateType target) {
-		MetadataExpressionWarnings current = CURRENT.get();
+		MetadataExpressionWarnings current = current();
 		if (current != null) {
-			current.check(where, expression, new GateContext(Mode.METADATA, customer, document, Map.of(), target));
+			current.check(where, expression, GateContext.metadata(customer, document, target));
 		}
 	}
 
@@ -143,7 +165,7 @@ public final class MetadataExpressionWarnings {
 								@Nonnull String message,
 								@Nonnull Customer customer,
 								@Nonnull Document document) {
-		MetadataExpressionWarnings current = CURRENT.get();
+		MetadataExpressionWarnings current = current();
 		if (current != null) {
 			GateContext context = GateContext.metadata(customer, document, null);
 			for (String part : messageParts(message)) {
@@ -169,7 +191,7 @@ public final class MetadataExpressionWarnings {
 										@Nonnull Document document,
 										@Nonnull Map<String, Document> variables,
 										@Nullable Class<?> returnType) {
-		MetadataExpressionWarnings current = CURRENT.get();
+		MetadataExpressionWarnings current = current();
 		if (current != null) {
 			Map<String, GateType> names = new LinkedHashMap<>();
 			variables.forEach((name, element) -> names.put(name, new GateType.Beans(element, false)));

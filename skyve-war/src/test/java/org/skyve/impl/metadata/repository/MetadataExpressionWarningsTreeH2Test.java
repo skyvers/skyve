@@ -20,6 +20,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.BeforeAll;
@@ -143,6 +145,91 @@ class MetadataExpressionWarningsTreeH2Test extends AbstractH2Test {
 		Document amounts = elwarn.getDocument(customer, "Amounts");
 		Document line = elwarn.getDocument(customer, "AmountLine");
 		Document clean = customer.getModule("elclean").getDocument(customer, "Clean");
+		Map<String, String> expected = fixturePlaces();
+		String prefix = "EL gate warning [" + RECORDED + "] in customer " + CUSTOMER_NAME + ", ";
+		// the customer's other modules (the application's admin) may have expressions too: only the fixture's are known
+		List<String> fixtureLines = lines.stream().filter(warning -> isInTheFixture(warning, prefix)).toList();
+		int warned = lines.size() - 1;
+
+		List<Executable> checks = new ArrayList<>();
+		for (Map.Entry<String, String> entry : expected.entrySet()) {
+			String where = entry.getKey();
+			String body = entry.getValue();
+			checks.add(() -> assertTrue(fixtureLines.contains(prefix + where + ": Recorded " + body), where + " is not warned about in " + lines));
+		}
+		Map<String, List<GateContext>> checked = gate.checks;
+		for (String body : expected.values()) {
+			checks.add(() -> assertTrue(checked.containsKey(body), body + " was not checked: " + checked.keySet()));
+		}
+		checks.add(() -> assertEquals(expected.size(), fixtureLines.size(), "one warning a fixture expression: " + fixtureLines));
+		checks.add(() -> assertEquals("EL gate warnings in customer " + CUSTOMER_NAME + ": " + warned + " (" + RECORDED + ' ' +
+										warned + ") in " + warned + " metadata expressions checked",
+										lines.get(lines.size() - 1),
+										"the last line counts the warnings by rule"));
+		for (List<GateContext> contexts : checked.values()) {
+			for (GateContext context : contexts) {
+				checks.add(() -> assertEquals(Mode.METADATA, context.mode(), "the mode"));
+				checks.add(() -> assertEquals(customer, context.customer(), "the customer"));
+			}
+		}
+		checks.add(() -> assertContext(checked, "bean.total > 0", amounts, Map.of(), GateType.BOOLEAN));
+		checks.add(() -> assertContext(checked, "bean.total lt 1", amounts, Map.of(), GateType.BOOLEAN));
+		checks.add(() -> assertContext(checked, "newDecimal2(bean.count / 2)", amounts, Map.of(), GateType.of(Decimal2.class)));
+		checks.add(() -> assertContext(checked, "bean.total * 2", amounts, Map.of(), null));
+		checks.add(() -> assertContext(checked, "bean.total - 1", amounts, Map.of(), null));
+		checks.add(() -> assertContext(checked, "bean.total ge 10", amounts, Map.of(), GateType.BOOLEAN));
+		checks.add(() -> assertContext(checked, "bean.count / 4", amounts, Map.of(), null));
+		checks.add(() -> assertContext(checked, "line.amount lt 0", line, Map.of("line", new GateType.Beans(line, false)), GateType.BOOLEAN));
+		checks.add(() -> assertContext(checked, "bean.count mod 2 == 0", clean, Map.of(), GateType.BOOLEAN));
+		assertAll(checks);
+	}
+
+	/**
+	 * {@code generateDomain}'s validation of the fixture customer, with the gate, succeeds, and writes the gate's
+	 * warnings and then a line counting them by rule, after the validation's other output: a warning never fails it.
+	 */
+	@Test
+	void theValidationGoesOnAndPrintsTheWarningsThenTheCount() {
+		List<String> output = validateTheCustomer();
+		List<String> gate = output.stream().filter(line -> line.startsWith("EL gate warning")).toList();
+		String count = gate.get(gate.size() - 1);
+		Matcher checked = Pattern.compile(" in (\\d+) metadata expressions checked$").matcher(count);
+		// at least the fixture modules' expressions; the application's admin module may add its own
+		int fixture = fixturePlaces().size();
+		assertAll(() -> assertTrue(count.startsWith("EL gate warnings in customer " + CUSTOMER_NAME + ": "), count),
+					() -> assertTrue(checked.find() && (Integer.parseInt(checked.group(1)) >= fixture), count + " checks fewer than the fixture's " + fixture),
+					() -> assertEquals(1, gate.stream().filter(line -> line.startsWith("EL gate warnings in customer ")).count(), "one count: " + gate),
+					() -> assertEquals(count, output.get(output.size() - 2), "the count is the validation's last line but its time: " + output),
+					() -> assertTrue(output.get(output.size() - 1).startsWith("Customer " + CUSTOMER_NAME + " validated in "), output.get(output.size() - 1)));
+	}
+
+	/**
+	 * Runs {@code generateDomain}'s validation of the fixture customer over the tree, as the startup validation does.
+	 *
+	 * @return what it wrote to standard output, a line each
+	 */
+	private static @Nonnull List<String> validateTheCustomer() {
+		ProvidedRepository original = ProvidedRepositoryFactory.get();
+		PrintStream out = System.out;
+		ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+		ProvidedRepositoryFactory.set(tree);
+		System.setOut(new PrintStream(buffer, true, StandardCharsets.UTF_8));
+		try {
+			DomainGenerator.validate(CUSTOMER_NAME);
+		}
+		finally {
+			System.setOut(out);
+			ProvidedRepositoryFactory.set(original);
+		}
+		return buffer.toString(StandardCharsets.UTF_8).lines().toList();
+	}
+
+	/**
+	 * Returns the fixture modules' expressions, each with where it is, as a warning names it.
+	 *
+	 * @return the expressions' bodies by where they are and the expression, sorted
+	 */
+	private static @Nonnull Map<String, String> fixturePlaces() {
 		Map<String, String> expected = new TreeMap<>();
 		expected.put(AMOUNTS + "condition positive: {el:bean.total > 0}", "bean.total > 0");
 		expected.put(AMOUNTS + "condition halfCount: {el:bean.count / 2 gt 1}", "bean.count / 2 gt 1");
@@ -175,80 +262,23 @@ class MetadataExpressionWarningsTreeH2Test extends AbstractH2Test {
 		expected.put(CLEAN + "view edit, A Blurb (markup): {el:bean.count gt 5}", "bean.count gt 5");
 		expected.put("Action elclean.Clean.Tidy, statements[0].if@condition: {el:bean.total.greaterThanOrEqual(10)}", "bean.total.greaterThanOrEqual(10)");
 		expected.put("Action elclean.Clean.Tidy, statements[0].if.then[0].set@expression: {el:'tidy'}", "'tidy'");
-		// the customer's admin module has one behaviour action file with an expression, validated with the customer's
-		expected.put("Action admin.Communication.BatchSelected, statements[0].set@expression: {el:false}", "false");
+		return expected;
+	}
 
-		List<Executable> checks = new ArrayList<>();
-		String prefix = "EL gate warning [" + RECORDED + "] in customer " + CUSTOMER_NAME + ", ";
-		for (Map.Entry<String, String> entry : expected.entrySet()) {
-			String where = entry.getKey();
-			String body = entry.getValue();
-			checks.add(() -> assertTrue(lines.contains(prefix + where + ": Recorded " + body), where + " is not warned about in " + lines));
-		}
-		Map<String, List<GateContext>> checked = gate.checks;
-		for (String body : expected.values()) {
-			checks.add(() -> assertTrue(checked.containsKey(body), body + " was not checked: " + checked.keySet()));
-		}
-		checks.add(() -> assertEquals(expected.size(), lines.size() - 1, "one warning a fixture expression, then the count: " + lines));
-		checks.add(() -> assertEquals("EL gate warnings in customer " + CUSTOMER_NAME + ": " + expected.size() + " (" + RECORDED + ' ' +
-										expected.size() + ") in " + expected.size() + " metadata expressions checked",
-										lines.get(lines.size() - 1),
-										"the last line counts the warnings by rule"));
-		for (List<GateContext> contexts : checked.values()) {
-			for (GateContext context : contexts) {
-				checks.add(() -> assertEquals(Mode.METADATA, context.mode(), "the mode"));
-				checks.add(() -> assertEquals(customer, context.customer(), "the customer"));
+	/**
+	 * Whether a warning is about an expression of the fixture modules, {@code elwarn} and {@code elclean}.
+	 *
+	 * @param warning the warning
+	 * @param prefix how every warning starts, up to where the expression is
+	 * @return whether it is
+	 */
+	private static boolean isInTheFixture(@Nonnull String warning, @Nonnull String prefix) {
+		for (String module : List.of("elwarn.", "elclean.")) {
+			if (warning.startsWith(prefix + "document " + module) || warning.startsWith(prefix + "Action " + module)) {
+				return true;
 			}
 		}
-		checks.add(() -> assertContext(checked, "bean.total > 0", amounts, Map.of(), GateType.BOOLEAN));
-		checks.add(() -> assertContext(checked, "bean.total lt 1", amounts, Map.of(), GateType.BOOLEAN));
-		checks.add(() -> assertContext(checked, "newDecimal2(bean.count / 2)", amounts, Map.of(), GateType.of(Decimal2.class)));
-		checks.add(() -> assertContext(checked, "bean.total * 2", amounts, Map.of(), null));
-		checks.add(() -> assertContext(checked, "bean.total - 1", amounts, Map.of(), null));
-		checks.add(() -> assertContext(checked, "bean.total ge 10", amounts, Map.of(), GateType.BOOLEAN));
-		checks.add(() -> assertContext(checked, "bean.count / 4", amounts, Map.of(), null));
-		checks.add(() -> assertContext(checked, "line.amount lt 0", line, Map.of("line", new GateType.Beans(line, false)), GateType.BOOLEAN));
-		checks.add(() -> assertContext(checked, "bean.count mod 2 == 0", clean, Map.of(), GateType.BOOLEAN));
-		assertAll(checks);
-	}
-
-	/**
-	 * {@code generateDomain}'s validation of the fixture customer, with the gate, succeeds, and writes the gate's
-	 * warnings and then a line counting them by rule, after the validation's other output: a warning never fails it.
-	 */
-	@Test
-	void theValidationGoesOnAndPrintsTheWarningsThenTheCount() {
-		List<String> output = validateTheCustomer();
-		List<String> gate = output.stream().filter(line -> line.startsWith("EL gate warning")).toList();
-		String count = gate.get(gate.size() - 1);
-		// the fixture modules' 31, and the admin module's blurbs in SelfRegistration (two of one text, one place) and
-		// UserLoginRecord, and its behaviour action file
-		assertAll(() -> assertTrue(count.startsWith("EL gate warnings in customer " + CUSTOMER_NAME + ": "), count),
-					() -> assertTrue(count.endsWith(" in 34 metadata expressions checked"), count),
-					() -> assertEquals(1, gate.stream().filter(line -> line.startsWith("EL gate warnings in customer ")).count(), "one count: " + gate),
-					() -> assertEquals(count, output.get(output.size() - 2), "the count is the validation's last line but its time: " + output),
-					() -> assertTrue(output.get(output.size() - 1).startsWith("Customer " + CUSTOMER_NAME + " validated in "), output.get(output.size() - 1)));
-	}
-
-	/**
-	 * Runs {@code generateDomain}'s validation of the fixture customer over the tree, as the startup validation does.
-	 *
-	 * @return what it wrote to standard output, a line each
-	 */
-	private static @Nonnull List<String> validateTheCustomer() {
-		ProvidedRepository original = ProvidedRepositoryFactory.get();
-		PrintStream out = System.out;
-		ByteArrayOutputStream buffer = new ByteArrayOutputStream();
-		ProvidedRepositoryFactory.set(tree);
-		System.setOut(new PrintStream(buffer, true, StandardCharsets.UTF_8));
-		try {
-			DomainGenerator.validate(CUSTOMER_NAME);
-		}
-		finally {
-			System.setOut(out);
-			ProvidedRepositoryFactory.set(original);
-		}
-		return buffer.toString(StandardCharsets.UTF_8).lines().toList();
+		return false;
 	}
 
 	/**
@@ -300,7 +330,7 @@ class MetadataExpressionWarningsTreeH2Test extends AbstractH2Test {
 			tree.validateTasksForGenerateDomain(customer);
 		}
 		finally {
-			MetadataExpressionWarnings.stop();
+			warnings.stop();
 		}
 		return warnings.lines();
 	}

@@ -3,6 +3,7 @@ package org.skyve.impl.metadata.repository;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 
@@ -22,16 +23,19 @@ import org.skyve.impl.bind.gate.GateProblem;
 import org.skyve.impl.bind.gate.GateResult;
 import org.skyve.impl.bind.gate.GateRules;
 import org.skyve.impl.bind.gate.GateType;
+import org.skyve.impl.generate.DomainGenerator;
+import org.skyve.metadata.MetaDataException;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.model.document.Document;
+import org.skyve.metadata.repository.ProvidedRepository;
 
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 
 /**
  * The EL gate's metadata warnings, with a gate the test gives the answers of: which expressions are checked, in what
- * context, how each warning and the count read, that a warning is counted once, and that nothing is checked with no
- * collection started.
+ * context, how each warning and the count read, that a warning is counted once, that nothing is checked with no
+ * collection started, that collections nest, and that a validation that throws stops its collection.
  */
 @SuppressWarnings("static-method")
 class MetadataExpressionWarningsTest {
@@ -92,9 +96,12 @@ class MetadataExpressionWarningsTest {
 		return new GateProblem(offset, length, 1, offset + 1, rule, "found", "expected", replacement, message);
 	}
 
+	/**
+	 * Each test stops every collection it starts.
+	 */
 	@AfterEach
-	void stopCollecting() {
-		MetadataExpressionWarnings.stop();
+	void nothingIsLeftCollecting() {
+		assertNull(MetadataExpressionWarnings.current(), "a collection is left started");
 	}
 
 	/**
@@ -175,12 +182,16 @@ class MetadataExpressionWarningsTest {
 															GateResult.accept(GateType.UNKNOWN));
 		MetadataExpressionWarnings warnings = new MetadataExpressionWarnings("c", gate);
 		warnings.start();
-		MetadataExpressionWarnings.checkExpression("condition a", "{el:bad / 2}", customer, document, GateType.BOOLEAN);
-		MetadataExpressionWarnings.checkExpression("condition a", "{el:bad / 2}", customer, document, GateType.BOOLEAN);
-		MetadataExpressionWarnings.checkExpression("condition b", "{el:good}", customer, document, GateType.BOOLEAN);
-		MetadataExpressionWarnings.checkExpression("condition c", "{bean.binding}", customer, document, GateType.BOOLEAN);
-		MetadataExpressionWarnings.checkMessage("label", "{rtel:bad + 1} and {i18n:key} and {el:good}", customer, document);
-		MetadataExpressionWarnings.stop();
+		try {
+			MetadataExpressionWarnings.checkExpression("condition a", "{el:bad / 2}", customer, document, GateType.BOOLEAN);
+			MetadataExpressionWarnings.checkExpression("condition a", "{el:bad / 2}", customer, document, GateType.BOOLEAN);
+			MetadataExpressionWarnings.checkExpression("condition b", "{el:good}", customer, document, GateType.BOOLEAN);
+			MetadataExpressionWarnings.checkExpression("condition c", "{bean.binding}", customer, document, GateType.BOOLEAN);
+			MetadataExpressionWarnings.checkMessage("label", "{rtel:bad + 1} and {i18n:key} and {el:good}", customer, document);
+		}
+		finally {
+			warnings.stop();
+		}
 		MetadataExpressionWarnings.checkExpression("condition d", "{el:bad after stop}", customer, document, null);
 
 		GateContext condition = new GateContext(Mode.METADATA, customer, document, Map.of(), GateType.BOOLEAN);
@@ -204,10 +215,15 @@ class MetadataExpressionWarningsTest {
 		Document element = mock(Document.class);
 		MetadataExpressionWarnings warnings = new MetadataExpressionWarnings("c", gate);
 		warnings.start();
-		MetadataExpressionWarnings.file("Action m.D.A");
-		MetadataExpressionWarnings.checkBehaviour("statements[0].forEach[0].if@condition", "{el:line.amount lt 0}", customer, element, Map.of("line", element), Boolean.class);
-		MetadataExpressionWarnings.file(null);
-		MetadataExpressionWarnings.checkBehaviour("statements[1].set@expression", "{el:bean.count / 4}", customer, document, Map.of(), null);
+		try {
+			MetadataExpressionWarnings.file("Action m.D.A");
+			MetadataExpressionWarnings.checkBehaviour("statements[0].forEach[0].if@condition", "{el:line.amount lt 0}", customer, element, Map.of("line", element), Boolean.class);
+			MetadataExpressionWarnings.file(null);
+			MetadataExpressionWarnings.checkBehaviour("statements[1].set@expression", "{el:bean.count / 4}", customer, document, Map.of(), null);
+		}
+		finally {
+			warnings.stop();
+		}
 
 		assertAll(() -> assertEquals(List.of(new GateContext(Mode.METADATA, customer, element, Map.of("line", new GateType.Beans(element, false)), GateType.BOOLEAN),
 												new GateContext(Mode.METADATA, customer, document, Map.of(), null)),
@@ -246,11 +262,82 @@ class MetadataExpressionWarningsTest {
 		});
 		MetadataExpressionWarnings warnings = new MetadataExpressionWarnings("c", gate);
 		warnings.start();
-		MetadataExpressionWarnings.checkExpression("condition a", "{el:a > 0}", customer, document, GateType.BOOLEAN);
+		try {
+			MetadataExpressionWarnings.checkExpression("condition a", "{el:a > 0}", customer, document, GateType.BOOLEAN);
+		}
+		finally {
+			warnings.stop();
+		}
 		List<String> lines = warnings.lines();
 		assertAll(() -> assertEquals("EL gate warning [gateFailure] in customer c, condition a: {el:a > 0}: The EL gate could not check this expression: java.lang.IllegalStateException: broken",
 										lines.get(0),
 										"the warning"),
 					() -> assertTrue(lines.get(1).startsWith("EL gate warnings in customer c: 1 (gateFailure 1)"), lines.get(1)));
+	}
+
+	/**
+	 * A collection started inside another on the same thread, as a dev-mode reload's validation inside a validation,
+	 * collects its own checks, and once it stops the outer one collects again, so the outer count stays whole.
+	 */
+	@Test
+	void anInnerCollectionPutsTheOuterOneBackWhenItStops() {
+		AnsweringGate gate = new AnsweringGate(text -> GateResult.refuse(List.of(problem(0, 1, GateRules.WHOLE_DIVISION, null, "Divides"))));
+		MetadataExpressionWarnings outer = new MetadataExpressionWarnings("outer", gate);
+		MetadataExpressionWarnings inner = new MetadataExpressionWarnings("inner", gate);
+		outer.start();
+		try {
+			MetadataExpressionWarnings.checkExpression("condition a", "{el:a / 2}", customer, document, GateType.BOOLEAN);
+			inner.start();
+			try {
+				MetadataExpressionWarnings.checkExpression("condition b", "{el:b / 2}", customer, document, GateType.BOOLEAN);
+			}
+			finally {
+				inner.stop();
+			}
+			MetadataExpressionWarnings.checkExpression("condition c", "{el:c / 2}", customer, document, GateType.BOOLEAN);
+		}
+		finally {
+			outer.stop();
+		}
+		MetadataExpressionWarnings.checkExpression("condition d", "{el:d / 2}", customer, document, GateType.BOOLEAN);
+
+		assertAll(() -> assertEquals(List.of("EL gate warning [wholeDivision] in customer outer, condition a: {el:a / 2}: Divides",
+												"EL gate warning [wholeDivision] in customer outer, condition c: {el:c / 2}: Divides",
+												"EL gate warnings in customer outer: 2 (wholeDivision 2) in 2 metadata expressions checked"),
+										outer.lines(),
+										"the outer collection, before and after the inner one"),
+					() -> assertEquals(List.of("EL gate warning [wholeDivision] in customer inner, condition b: {el:b / 2}: Divides",
+												"EL gate warnings in customer inner: 1 (wholeDivision 1) in 1 metadata expressions checked"),
+										inner.lines(),
+										"the inner collection"),
+					() -> assertEquals(List.of("a / 2", "b / 2", "c / 2"), gate.texts, "nothing checked once both stopped"));
+	}
+
+	/**
+	 * A validation that throws, such as one for a customer that does not exist, stops its collection: with none started
+	 * before, nothing is left collecting, and with one started before, that one collects again.
+	 */
+	@Test
+	void aValidationThatThrowsStopsItsCollection() {
+		ProvidedRepository original = ProvidedRepositoryFactory.get();
+		ProvidedRepositoryFactory.set(mock(ProvidedRepository.class));
+		try {
+			assertThrows(MetaDataException.class, () -> DomainGenerator.validate("missing"), "no such customer");
+			assertNull(MetadataExpressionWarnings.current(), "nothing left collecting");
+
+			AnsweringGate gate = new AnsweringGate(text -> GateResult.accept(GateType.UNKNOWN));
+			MetadataExpressionWarnings outer = new MetadataExpressionWarnings("outer", gate);
+			outer.start();
+			try {
+				assertThrows(MetaDataException.class, () -> DomainGenerator.validate("missing"), "no such customer");
+				assertEquals(outer, MetadataExpressionWarnings.current(), "the outer collection is back");
+			}
+			finally {
+				outer.stop();
+			}
+		}
+		finally {
+			ProvidedRepositoryFactory.set(original);
+		}
 	}
 }
