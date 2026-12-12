@@ -140,7 +140,7 @@ class ConfigurationBizletTest extends AbstractH2Test {
 
 		assertEquals(2, e.getMessages().size());
 		for (org.skyve.domain.messages.Message message : e.getMessages()) {
-			assertEquals("Expression bean.getClass().getName() is refused in text from data: At line 1, column 6: an expression calls no method on a admin.User: read its attributes. At line 1, column 17: `getName` is on no type&#39;s list of methods; did you mean `getTime`?", message.getText());
+			assertEquals("Expression bean.getClass().getName() is refused in text from data: [beanMethod] At line 1, column 6: an expression calls no method on a admin.User: read its attributes. [unknownMethod] At line 1, column 17: `getName` is on no type&#39;s list of methods; did you mean `getTime`?", message.getText());
 		}
 
 		configuration.setPasswordResetEmailSubject("Reset for {el:bean.userName}");
@@ -162,7 +162,7 @@ class ConfigurationBizletTest extends AbstractH2Test {
 
 		List<org.skyve.domain.messages.Message> messages = assertThrows(ValidationException.class, () -> persistence.save(configuration)).getMessages();
 
-		String reason = "Expression bean.getClass() is refused in text from data: At line 1, column 6: an expression calls no method on a admin.User: read its attributes.";
+		String reason = "Expression bean.getClass() is refused in text from data: [beanMethod] At line 1, column 6: an expression calls no method on a admin.User: read its attributes.";
 		assertAll(() -> assertEquals(List.of(Configuration.passwordResetEmailSubjectPropertyName, Configuration.passwordResetEmailBodyPropertyName),
 										messages.stream().map(message -> message.getBindings().iterator().next()).toList()),
 					() -> assertEquals(List.of(reason, reason), messages.stream().map(org.skyve.domain.messages.Message::getText).toList()));

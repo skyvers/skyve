@@ -176,7 +176,7 @@ class ImportExportColumnBizletH2Test extends AbstractH2Test {
 		parentBean.setMode(ImportExport.Mode.exportData);
 		columnBean.setBindingName(modules.admin.ImportExport.ImportExportUtil.EXPRESSION);
 		String reason = "The expression 'Name {el:bean.getClass().getName()}' is invalid or can't be processed: " +
-							"Expression bean.getClass().getName() is refused in text from data: At line 1, column 6: an expression calls no method on a admin.User: read its attributes. At line 1, column 17: `getName` is on no type&#39;s list of methods; did you mean `getTime`?";
+							"Expression bean.getClass().getName() is refused in text from data: [beanMethod] At line 1, column 6: an expression calls no method on a admin.User: read its attributes. [unknownMethod] At line 1, column 17: `getName` is on no type&#39;s list of methods; did you mean `getTime`?";
 		Assertions.assertAll(Stream.of(ImplicitActionName.OK, ImplicitActionName.Save, ImplicitActionName.ZoomOut).map(action -> (Executable) () -> {
 			columnBean.setBindingExpression("Name {el:bean.getClass().getName()}");
 			String refused = Assertions.assertThrows(ValidationException.class,

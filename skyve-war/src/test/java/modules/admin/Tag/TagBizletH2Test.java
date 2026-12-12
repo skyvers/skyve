@@ -312,11 +312,11 @@ class TagBizletH2Test extends AbstractH2Test {
 								() -> assertNull(validate("admin", "User", "created")),
 								() -> assertNull(validate("admin", "User", "{el:bean.userName == 'x'}")),
 								() -> assertNull(validate(null, null, "{el:bean.userName == 'x'}")),
-								() -> Assertions.assertEquals("Expression bean.isPersisted() is refused in text from data: At line 1, column 6: an expression calls no method on a admin.User: read its attributes.",
+								() -> Assertions.assertEquals("Expression bean.isPersisted() is refused in text from data: [beanMethod] At line 1, column 6: an expression calls no method on a admin.User: read its attributes.",
 																validate("admin", "User", "{el:bean.isPersisted()}")),
-								() -> Assertions.assertEquals("Expression bean.getClass() is refused in text from data: At line 1, column 6: `getClass` is on no type&#39;s list of methods.",
+								() -> Assertions.assertEquals("Expression bean.getClass() is refused in text from data: [unknownMethod] At line 1, column 6: `getClass` is on no type&#39;s list of methods.",
 																validate(null, null, "not{el:bean.getClass()}")),
-								() -> Assertions.assertEquals("Expression bean.userName == &#39;&lt;b&gt;&#39; ? (f -&gt; f(f))(f -&gt; f(f)) : 1 is refused in text from data: At line 1, column 29: `-&gt;` makes a lambda expression, which is not allowed.",
+								() -> Assertions.assertEquals("Expression bean.userName == &#39;&lt;b&gt;&#39; ? (f -&gt; f(f))(f -&gt; f(f)) : 1 is refused in text from data: [lambda] At line 1, column 29: `-&gt;` makes a lambda expression, which is not allowed.",
 																validate("admin", "User", "{el:bean.userName == '<b>' ? (f -> f(f))(f -> f(f)) : 1}")));
 	}
 
@@ -328,12 +328,12 @@ class TagBizletH2Test extends AbstractH2Test {
 	@Test
 	void validateChecksEveryFormTheActionEvaluates() {
 		String leaves = "1}'${(f -> f(f))(f -> f(f))}'${1";
-		String leavesRefusal = OWASP.escapeHtml("Expression " + leaves + " is refused in text from data: At line 1, column 2: a `}` outside a string would end the expression early.");
+		String leavesRefusal = OWASP.escapeHtml("Expression " + leaves + " is refused in text from data: [strayBrace] At line 1, column 2: a `}` outside a string would end the expression early.");
 		Assertions.assertAll(() -> assertNull(validate("admin", "User", "true")),
 								() -> assertNull(validate("admin", "User", "false")),
 								() -> assertNull(validate("admin", "User", "notCreated")),
 								() -> assertNull(validate("admin", "User", "activated")),
-								() -> Assertions.assertEquals("Expression bean.getClass() is refused in text from data: At line 1, column 6: `getClass` is on no type&#39;s list of methods.",
+								() -> Assertions.assertEquals("Expression bean.getClass() is refused in text from data: [unknownMethod] At line 1, column 6: `getClass` is on no type&#39;s list of methods.",
 																validate("admin", "User", "el:bean.getClass()")),
 								() -> Assertions.assertEquals("Expression class is refused in text from data: it uses the binding segment class",
 																validate("admin", "User", "class")),
@@ -358,7 +358,7 @@ class TagBizletH2Test extends AbstractH2Test {
 
 		Message message = e.getMessages().get(0);
 		Assertions.assertAll(() -> Assertions.assertEquals(Tag.documentConditionPropertyName, message.getBindings().iterator().next()),
-								() -> Assertions.assertEquals("Expression bean.isPersisted() is refused in text from data: At line 1, column 6: an expression calls no method on a admin.User: read its attributes.",
+								() -> Assertions.assertEquals("Expression bean.isPersisted() is refused in text from data: [beanMethod] At line 1, column 6: an expression calls no method on a admin.User: read its attributes.",
 																message.getText()));
 	}
 
