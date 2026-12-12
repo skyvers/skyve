@@ -58,7 +58,9 @@ decimal side is refused, comparisons included, with the method to use in its pla
 and scale, rounding half up, and an argument with more places than its receiver is refused: narrow it first with
 `newDecimal2FromDecimal(rate)`. `/` and `div` of two whole numbers are refused too:
 `newDecimal2(quantity).divide(newDecimal2(3))`. A decimal passed where a whole number is taken loses its places, so
-that is refused too (`lossyArgument`).
+that is refused too (`lossyArgument`). A `Decimal2` result keeps two places, rounded half up:
+`bean.amount.multiply(newDecimal2FromString('0.1'))` is 5.00 when the amount is 49.95. To keep more, work in
+`Decimal5`: `newDecimal5FromDecimal(bean.amount).multiply(newDecimal5FromString('0.1'))` is 4.99500.
 
 **Formats.** `format(value, pattern)` takes a pattern of at most 100 characters that suits the value's type: a number
 pattern for a number, which may carry text (`'#,##0.00 kg'`), and a date pattern for a date, which must also suit the
@@ -125,7 +127,9 @@ with the rows scanned of each document and the number refused. Nothing is change
   `<@format>` expressions are checked untyped, as a template's beans are known only when it runs, and each stored
   template's Java member accesses are checked without rendering it (`FreemarkerReportUtil.refusedMembers`). Both are
   read from the tree FreeMarker's parser builds (`FreemarkerReportUtil.formatExpressions`), so a directive in a comment
-  or in `#noparse`, or in square brackets, which the stored configuration reads as text, is not checked.
+  or in `#noparse`, or in square brackets, which the stored configuration reads as text, is not checked. The text a
+  `?interpret` runs is checked the same way when it is a string literal without interpolations; other `?interpret`
+  text, `?eval` and a key made by an expression (`row.get("${a.b}")`) are checked when the report runs.
 
 ## The guide for agents
 
@@ -149,11 +153,13 @@ metadata warning's rule, a list literal, a method off the list and arithmetic on
 
 A `GateProblem` gives the offset and length of the span, its line and column (from 1), the `rule` (the codes are in
 `GateRules`), what was `found` and `expected`, a `replacement` for the span where one fix applies, and the whole
-`message` for a person. Metadata reports the wrong-answer rules (`GateRules.WRONG_ANSWER`: an operator on a decimal,
-a decimal literal, a division of whole numbers, an enumeration compared with a string that is not one of its
-constants, a decimal argument with more places than its receiver, and an argument converted with a loss).
-`GateRules.METADATA_WARNINGS` also holds the rule for a form that always fails (`ALWAYS_FAILS`: a `Decimal`
-constructor beside a function call), which a warning reaches only if the metadata validation stops running the
-expressions it validates: today the validation fails on it first, with the gate's message and fix added.
+`message` for a person. A refusal's text (`RefusedExpressionException`) gives each problem as `[rule] message`, the rule
+in brackets before it, as the metadata warnings do: `Expression bean.amount * 0.1 is refused in text from data:
+[decimalOperator] At line 1, column 13: ...`. Metadata reports the wrong-answer rules (`GateRules.WRONG_ANSWER`: an
+operator on a decimal, a decimal literal, a division of whole numbers, an enumeration compared with a string that is not
+one of its constants, a decimal argument with more places than its receiver, and an argument converted with a loss).
+`GateRules.METADATA_WARNINGS` also holds the rule for a form that always fails (`ALWAYS_FAILS`: a `Decimal` constructor
+beside a function call), which a warning reaches only if the metadata validation stops running the expressions it
+validates: today the validation fails on it first, with the gate's message and fix added.
 `generateDomain` prints the warnings on standard output; at startup and on a dev-mode reload they go to the server
 log, at WARN, with the count line at INFO.

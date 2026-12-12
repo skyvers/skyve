@@ -1429,13 +1429,13 @@ named `class` is refused. Prefixes that your application registers keep working 
 - lambdas, such as `bean.items.stream().map(x -> x.name)`: compute the value in a bean attribute;
 - `user.passwordHash`, `user.sessionId` and the other properties of `user` outside the list above.
 
-A refusal names the expression, then where each problem is and what to write instead, for example
-``Expression bean.getClass().getName() is refused in text from data: At line 1, column 6: an expression calls no method
-on a admin.User: read its attributes. At line 1, column 17: `getName` is on no type's list of methods; did you mean
-`getTime`?``. Saving such a text fails validation with that message, and sending or
-running it fails with it. A refusal is not logged as an error. A communication's templates are checked when it is
-saved for refusals and syntax only, as the beans it is sent with are known only when it is sent. Values that users
-type into fields are still shown as they are, never evaluated.
+A refusal names the expression, then each problem's rule in brackets, as the metadata warnings do, where it is and what
+to write instead, for example ``Expression bean.getClass().getName() is refused in text from data: [beanMethod] At line
+1, column 6: an expression calls no method on a admin.User: read its attributes. [unknownMethod] At line 1, column 17:
+`getName` is on no type's list of methods; did you mean `getTime`?``. Saving such a text fails validation with that
+message, and sending or running it fails with it. A refusal is not logged as an error. A communication's templates are
+checked when it is saved for refusals and syntax only, as the beans it is sent with are known only when it is sent.
+Values that users type into fields are still shown as they are, never evaluated.
 
 A stored template can read the current user's attributes (`{user:key}` and `user.attributes`), so do not keep secrets
 in user attributes.
@@ -1494,11 +1494,12 @@ Skyve 12 checks the expressions that people and agents type before EL runs them:
 parts of the texts in [Expressions in stored templates](#expressions-in-stored-templates), and an agent task's
 expressions. The gate is a parser and typer for a strict subset of EL, typed from the metadata: every binding gets its
 Skyve type from its document. What it accepts is handed to EL unchanged, so it means exactly what it means in EL. What
-it refuses throws `RefusedExpressionException`, whose message names the expression and gives each problem: where it is
-(line and column), what was found, what was expected, and how to write it instead, for example
+it refuses throws `RefusedExpressionException`, whose message names the expression and gives each problem: its rule in
+brackets, as the metadata warnings do, where it is (line and column), what was found, what was expected, and how to
+write it instead, for example
 
 ```
-Expression bean.total * 0.1 is refused in text from data: At line 1, column 12: ...
+Expression bean.total * 0.1 is refused in text from data: [decimalOperator] At line 1, column 12: ...
 ```
 
 Saving a refused text fails validation with that message, and sending or running it fails with it. Metadata keeps full
@@ -1548,7 +1549,10 @@ decimal side is refused, comparisons and `==` included, with the method to use i
 | `bean.quantity / 3` | `newDecimal2(bean.quantity).divide(newDecimal2(3))` |
 
 The receiver decides the result's type and scale, rounding half up, and an argument with more places than its receiver
-is refused, as it would be rounded silently: narrow it first, `bean.total.add(newDecimal2FromDecimal(bean.rate))`. `/`
+is refused, as it would be rounded silently: narrow it first, `bean.total.add(newDecimal2FromDecimal(bean.rate))`. A
+`Decimal2` result keeps two places, rounded half up: `bean.amount.multiply(newDecimal2FromString('0.1'))` is 5.00
+when the amount is 49.95. To keep more, work in `Decimal5`:
+`newDecimal5FromDecimal(bean.amount).multiply(newDecimal5FromString('0.1'))` is 4.99500. `/`
 and `div` of two whole numbers are refused, as EL gives a binary fraction; `mod` of whole numbers is exact. Whole
 numbers wrap silently past 9223372036854775807; a decimal does not. A decimal passed where a whole number is taken
 (`bean.name.substring(bean.total)`) loses its places, and a literal beyond an `int`'s range wraps, so both are refused.
@@ -1666,10 +1670,10 @@ document, as the evaluator reads such a bean, and is checked untyped.
 - It covers a communication's sender, recipients, CC, subject, body and calendar title and description (typed against
   the document the communication names), the password reset email's subject and body (typed against `admin.User`), each
   `<@format expression="...">` of a stored report template (untyped, as a template's beans are known only when it runs,
-  and read as FreeMarker's parser reads the template, so not in a comment or `#noparse`) and the template's Java member
-  accesses (see below), an export column's expression (typed against its import's document), and a tag's condition
-  (typed as a condition against the tag action's document). A text with an opening brace and no closing one, and a row
-  that names a document the customer does not have, are listed too.
+  and read as FreeMarker's parser reads the template, so not in a comment or `#noparse`, but in the literal text a
+  `?interpret` runs) and the template's Java member accesses (see below), an export column's expression (typed against
+  its import's document), and a tag's condition (typed as a condition against the tag action's document). A text with
+  an opening brace and no closing one, and a row that names a document the customer does not have, are listed too.
 - It reads every row of the customer, whoever runs it.
 - It runs once at startup after an upgrade: each run's display name ends with `(Skyve <version>)`, and at startup
   every customer with no complete run of the running version in its job history is scanned, as a super user named
@@ -1714,14 +1718,19 @@ AllowedMethods.allow() in Customisations.registerAllowedMethods().
 ```
 
 **Checking stored templates.** The expression scan job lists every stored report template that does not parse, or
-calls a method that cannot be allowed (`x.name(...)` that is not a getter or an allowed name, or a method called
-through `x[key](...)`), or uses `?new` or `?api`, with the template, line and column. Calling a function of a library
-the template imports (`<#import "lib.ftlh" as f>${f.money(1)}`) is fine and not reported. It does not render the templates,
-so it cannot tell the type of a value: a getter-named call on an object that is not a bean, a property read on such an
-object, a method taken as a value without a call, a method called through parentheses (`(row.summary)()`), a
-getter-named method called with arguments, and text run with `?interpret` or `?eval` are found only when the report
-runs, with the message above. Run the job after upgrading, then run each stored report once. Allow a method a template
-needs as [Allowing an application's methods](#allowing-an-applications-methods) says.
+calls a method that cannot be allowed (`x.name(...)` or `(x.name)(...)` that is not a getter or an allowed name, or a
+method called through `x[key](...)`), or reads a row's key holding `.`, `[` or `(` written as plain text
+(`row['a.b']`, `row.get('a.b')`, `(row.get)('a.b')`, or `g('a.b')` after `<#assign g = row.get>`), or uses `?new` or
+`?api`, with the template, line and column. It checks the text `?interpret` runs in the same way, and lists its
+`<@format>` expressions, when that text is a string literal without interpolations; a problem there names the template
+and says where the `?interpret` is (`<name> (the text ?interpret runs at line L, column C) at line ...`), and a text
+that does not parse is listed too. Calling a function of a library the template imports
+(`<#import "lib.ftlh" as f>${f.money(1)}`, or `${f.get('a.b')}`) is fine and not reported. It does not render the
+templates, so it cannot tell the type of a value: a getter-named call on an object that is not a bean, a property read
+on such an object, a method taken as a value without a call, a getter-named method called with arguments, a key made
+by an expression (`row.get("${a.b}")`), and text made when the report runs for `?interpret`, or run with `?eval`, are
+found only when the report runs, with the message above. Run the job after upgrading, then run each stored report
+once. Allow a method a template needs as [Allowing an application's methods](#allowing-an-applications-methods) says.
 
 #### Allowing an application's methods
 

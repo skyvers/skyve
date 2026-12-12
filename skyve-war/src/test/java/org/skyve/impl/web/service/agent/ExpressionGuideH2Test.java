@@ -32,6 +32,7 @@ import org.skyve.agent.AgentAnswer;
 import org.skyve.agent.AgentPrincipal;
 import org.skyve.agent.AgentTool;
 import org.skyve.domain.types.Decimal2;
+import org.skyve.domain.types.Decimal5;
 import org.skyve.impl.bind.ELFunctions;
 import org.skyve.impl.bind.TaskExpressionEvaluator;
 import org.skyve.impl.bind.gate.ExpressionGate;
@@ -229,6 +230,26 @@ class ExpressionGuideH2Test extends AbstractH2TestTruncate {
 					() -> assertThrows(RuntimeException.class, () -> evaluate("bean.amount.add(bean.total)", noTotal), "a null argument throws"));
 	}
 
+	/**
+	 * The core's two forms of a product on the real gate and in a task: a decimal2 result keeps two places, and the same
+	 * product in decimal5 keeps more.
+	 */
+	@Test
+	void theCoresDecimalPlacesAreWhatATaskGives() {
+		ExpressionGate gate = ExpressionGate.get();
+		GateContext task = task();
+		Map<String, Object> bean = new HashMap<>();
+		bean.put("amount", new Decimal2("49.95"));
+		String core = ExpressionGuide.core(new FakeGate(everyExample()), CORE.getCustomer());
+
+		assertAll(() -> assertTrue(gate.check(ExpressionGuide.CENTS_EXAMPLE, task).accepted(), "the decimal2 form"),
+					() -> assertTrue(gate.check(ExpressionGuide.MORE_PLACES_EXAMPLE, task).accepted(), "the decimal5 form"),
+					() -> assertEquals(new Decimal2("5.00"), evaluate(ExpressionGuide.CENTS_EXAMPLE, bean), "two places, rounded half up"),
+					() -> assertEquals(new Decimal5("4.99500"), evaluate(ExpressionGuide.MORE_PLACES_EXAMPLE, bean), "five places"),
+					() -> assertTrue(core.contains(ExpressionGuide.CENTS_EXAMPLE + " is 5.00 when bean.amount is 49.95"), core),
+					() -> assertTrue(core.contains(ExpressionGuide.MORE_PLACES_EXAMPLE + " is 4.99500"), core));
+	}
+
 	@Test
 	void theCoreNamesOnlyDecimalMethodsAndFunctionsThatExist() {
 		Set<String> decimalMethods = new TreeSet<>();
@@ -298,6 +319,7 @@ class ExpressionGuideH2Test extends AbstractH2TestTruncate {
 						GateLimits.MAX_HEIGHT + " nodes high";
 
 		assertAll(() -> assertTrue(core.contains("For example"), core),
+					() -> assertTrue(core.contains("A refusal gives each problem's rule in brackets"), "a refusal's shape, as RefusedExpressionException writes it: " + core),
 					() -> assertTrue(core.contains("- bean.total * 0.1 (in task)\n  - decimalOperator: Refused bean.total * 0.1 (replace with the replacement)"), core),
 					() -> assertTrue(core.contains("in a task an enumeration is its code, so == 'code' is right there"), core),
 					() -> assertTrue(core.contains(limits), core),
@@ -469,6 +491,7 @@ class ExpressionGuideH2Test extends AbstractH2TestTruncate {
 	 */
 	private static GateContext task() {
 		Map<String, GateType> fields = Map.of("total", new GateType.Value(AttributeType.decimal2, null),
+												"amount", new GateType.Value(AttributeType.decimal2, null),
 												"quantity", new GateType.Value(AttributeType.integer, null),
 												"name", new GateType.Value(AttributeType.text, null));
 		return GateContext.task(CORE.getCustomer(), Map.of("bean", new GateType.Fields(fields, null, false)), null);
