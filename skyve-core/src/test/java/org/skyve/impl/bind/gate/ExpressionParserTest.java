@@ -3,6 +3,7 @@ package org.skyve.impl.bind.gate;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -53,6 +54,9 @@ class ExpressionParserTest {
 
 	/** A stack well under the JVM's default of 1 MB, on which the deepest text the gate accepts must still run. */
 	private static final long SMALL_STACK = 512L * 1024L;
+
+	/** Half of {@link #SMALL_STACK}, on which the records' methods must work on a tree of any height. */
+	private static final long HALF_SMALL_STACK = SMALL_STACK / 2L;
 
 	/**
 	 * Parses an expression the gate must accept.
@@ -339,8 +343,8 @@ class ExpressionParserTest {
 											new Refusal(" \t\r\n", GateRules.SYNTAX, 4, 0, null, false),
 											new Refusal("a".repeat(4097), GateRules.TOO_LONG, 0, 4097, null, true),
 											new Refusal("(".repeat(65) + 'a' + ")".repeat(65), GateRules.TOO_DEEP, 64, 1, null, true),
-											new Refusal("1" + "+1".repeat(256), GateRules.TOO_DEEP, 511, 1, null, true),
-											new Refusal("a" + ".a".repeat(256), GateRules.TOO_DEEP, 512, 1, null, true));
+											new Refusal("1" + "+1".repeat(128), GateRules.TOO_DEEP, 255, 1, null, true),
+											new Refusal("a" + ".a".repeat(128), GateRules.TOO_DEEP, 256, 1, null, true));
 		List<Executable> checks = new ArrayList<>(refusals.size() + 1);
 		Set<String> rules = new HashSet<>();
 		for (Refusal refusal : refusals) {
@@ -511,19 +515,146 @@ class ExpressionParserTest {
 				GateProblem problem = refuse(over);
 				String message = problem.message();
 				assertAll(() -> assertEquals(GateRules.TOO_DEEP, problem.rule(), name),
-							() -> assertTrue(message.contains("more than 256 levels deep at `"), message));
+							() -> assertTrue(message.contains("more than 128 levels deep at `"), message));
 			});
 		});
-		// the first node too high, in the order the parser builds them: the 256th `+` of a chain, wherever the chain ends
+		// the first node too high, in the order the parser builds them: the 128th `+` of a chain, wherever the chain ends
 		String chain = "1" + "+1".repeat(300);
-		checks.add(() -> assertEquals(1 + 2 * 255, refuse(chain).offset()));
-		checks.add(() -> assertEquals("At line 1, column 512: the expression is more than 256 levels deep at `+`: each operator, `.name`, call, " +
+		checks.add(() -> assertEquals(1 + 2 * 127, refuse(chain).offset()));
+		checks.add(() -> assertEquals("At line 1, column 256: the expression is more than 128 levels deep at `+`: each operator, `.name`, call, " +
 										"`[...]`, prefix operator and `?:` adds a level to what it applies to.",
 										refuse(chain).message()));
 		// siblings do not add up: a chain on each side of `?:`
 		String half = "1" + "+1".repeat(ExpressionParser.MAX_HEIGHT - 2);
 		checks.add(() -> assertNotNull(parse("true ? " + half + " : " + half)));
 		assertAll(checks);
+	}
+
+	@Test
+	void computesTheRecordMethodsAsRecordsDo() {
+		Node tree = parse("f(a.b['c'][0].m(1, -x), y ? 'p' : null) + 2.5 == true");
+		Node again = parse("f(a.b['c'][0].m(1, -x), y ? 'p' : null) + 2.5 == true");
+		Node deepChange = parse("f(a.b['c'][0].m(1, -z), y ? 'p' : null) + 2.5 == true");
+		Node.Identifier a = new Node.Identifier(0, 1, 0, "a");
+		Node.Property dotted = new Node.Property(0, 3, 2, a, "b", false);
+		Node.FunctionCall one = new Node.FunctionCall(0, 4, 0, "f", List.of(a));
+		Node.FunctionCall two = new Node.FunctionCall(0, 4, 0, "f", List.of(a, a));
+		Node.Index index = new Node.Index(0, 3, 2, a, a);
+		String small = "Unary[start=0, end=4, offset=0, operator=-, operand=Property[start=1, end=4, offset=3, target=Identifier[start=1, end=2, " +
+						"offset=1, name=a], name=b, bracketed=false]]";
+		assertAll(() -> assertEquals(recordText(tree), tree.toString()),
+					() -> assertEquals(small, parse("-a.b").toString()),
+					() -> assertEquals("FunctionCall[start=0, end=4, offset=0, name=f, arguments=[Identifier[start=0, end=1, offset=0, name=a], " +
+										"Identifier[start=0, end=1, offset=0, name=a]]]",
+										two.toString()),
+					() -> assertEquals("FunctionCall[start=0, end=3, offset=0, name=f, arguments=[]]",
+										new Node.FunctionCall(0, 3, 0, "f", List.of()).toString()),
+					() -> assertEquals(tree, again),
+					() -> assertEquals(tree.hashCode(), again.hashCode()),
+					() -> assertEquals(tree, tree),
+					() -> assertNotEquals(tree, deepChange),
+					() -> assertNotEquals(dotted, new Node.Property(0, 3, 2, a, "b", true)),
+					() -> assertNotEquals(dotted, new Node.Property(0, 3, 2, a, "c", false)),
+					() -> assertNotEquals(dotted, new Node.Property(1, 3, 2, a, "b", false)),
+					() -> assertNotEquals(one, two),
+					() -> assertNotEquals(two, one),
+					() -> assertNotEquals(index, new Node.Index(0, 3, 2, a, new Node.Identifier(0, 1, 0, "b"))),
+					() -> assertNotEquals(index, new Node.Binary(0, 3, 2, "+", a, a)),
+					() -> assertNotEquals(dotted, null),
+					() -> assertNotEquals(dotted, "a.b"),
+					() -> assertEquals(new java.util.HashSet<>(List.of(tree)), new java.util.HashSet<>(List.of(again))));
+	}
+
+	/**
+	 * Returns an object's text as a record's own {@code toString} gives it, by recursion over the components.
+	 *
+	 * @param value a record, a list or a value
+	 * @return the text
+	 */
+	private static String recordText(Object value) {
+		if (value instanceof Record record) {
+			StringBuilder result = new StringBuilder(record.getClass().getSimpleName()).append('[');
+			java.lang.reflect.RecordComponent[] components = record.getClass().getRecordComponents();
+			for (int i = 0; i < components.length; i++) {
+				java.lang.reflect.RecordComponent component = components[i];
+				try {
+					result.append((i == 0) ? "" : ", ").append(component.getName()).append('=').append(recordText(component.getAccessor().invoke(record)));
+				}
+				catch (ReflectiveOperationException e) {
+					throw new IllegalStateException(e);
+				}
+			}
+			return result.append(']').toString();
+		}
+		if (value instanceof List<?> list) {
+			StringBuilder result = new StringBuilder("[");
+			for (int i = 0; i < list.size(); i++) {
+				result.append((i == 0) ? "" : ", ").append(recordText(list.get(i)));
+			}
+			return result.append(']').toString();
+		}
+		return String.valueOf(value);
+	}
+
+	@Test
+	void printsComparesAndHashesATreeOfAnyHeightOnHalfTheSmallStack() throws InterruptedException {
+		// far higher than the parser allows: the records' methods must not depend on the height
+		int height = 100_000;
+		Node.Identifier leaf = new Node.Identifier(0, 1, 0, "a");
+		Node first = tree(height, leaf);
+		Node second = tree(height, leaf);
+		Node different = tree(height, new Node.Identifier(0, 1, 0, "b"));
+		String[] outcome = new String[1];
+		Thread thread = new Thread(null, () -> {
+			try {
+				String text = first.toString();
+				boolean right = first.equals(second) && (first.hashCode() == second.hashCode()) && text.equals(second.toString()) &&
+									(! first.equals(different)) && text.startsWith(first.getClass().getSimpleName() + "[") && text.endsWith("name=a]]]");
+				outcome[0] = right ? "ok" : "wrong";
+			}
+			catch (StackOverflowError e) {
+				outcome[0] = e.toString();
+			}
+		}, "half small stack", HALF_SMALL_STACK);
+		thread.start();
+		thread.join();
+		assertEquals("ok", outcome[0]);
+	}
+
+	/**
+	 * Builds a tree of a given height from every kind of node that holds others, in turn.
+	 *
+	 * @param height the height
+	 * @param leaf the deepest node
+	 * @return the tree
+	 */
+	private static Node tree(int height, Node leaf) {
+		Node result = leaf;
+		for (int i = 1; i < height; i++) {
+			int kind = i % 7;
+			if (kind == 0) {
+				result = new Node.Binary(0, 1, 0, "+", result, leaf);
+			}
+			else if (kind == 1) {
+				result = new Node.Unary(0, 1, 0, "-", result);
+			}
+			else if (kind == 2) {
+				result = new Node.Property(0, 1, 0, result, "p", (i % 2) == 0);
+			}
+			else if (kind == 3) {
+				result = new Node.Index(0, 1, 0, result, leaf);
+			}
+			else if (kind == 4) {
+				result = new Node.MethodCall(0, 1, 0, result, "m", List.of(leaf));
+			}
+			else if (kind == 5) {
+				result = new Node.FunctionCall(0, 1, 0, "f", List.of(result));
+			}
+			else {
+				result = new Node.Conditional(0, 1, 0, leaf, result, leaf);
+			}
+		}
+		return result;
 	}
 
 	@Test
@@ -550,7 +681,7 @@ class ExpressionParserTest {
 	@Test
 	void runsTheDeepestAcceptedTextOnHalfTheDefaultStack() throws InterruptedException {
 		// Expressly parses and evaluates by recursion and throws StackOverflowError on deep text (step 0: about 800
-		// parentheses on an 8 MB main thread), and the tree's records recurse in toString, equals and hashCode. What the gate
+		// parentheses on an 8 MB main thread), and the typer recurses on the tree. What the gate
 		// accepts must run on a 512 KB thread: the deepest text of each nesting shape and the highest of each chain parse in
 		// the gate and in Expressly and evaluate in EL, and the highest trees print, compare and hash.
 		Map<String, String> texts = new java.util.TreeMap<>();
