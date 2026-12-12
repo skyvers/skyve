@@ -543,16 +543,20 @@ public final class FreemarkerReportUtil {
 	 * <p>It finds, by FreeMarker's own parse of the text:
 	 * <ul>
 	 * <li>a template that does not parse;</li>
-	 * <li>every method called directly after a dot, <code>x.name(...)</code>, whose name cannot be allowed on any
-	 * class: not a getter name (<code>getX</code>, <code>isX</code>, or the dyna bean's <code>get</code>) and not a name
-	 * allowed with {@link AllowedMethods#allow(Class, String)}; except a call on a namespace the template binds with
-	 * <code>#import</code>, <code>&lt;#import "lib.ftlh" as f&gt;${f.money(1)}</code>, which calls a library function
-	 * (if the template also assigns that name a value, a call on it is still refused when the report runs);</li>
+	 * <li>every method called after a dot, <code>x.name(...)</code> or <code>(x.name)(...)</code>, whose name cannot
+	 * be allowed on any class: not a getter name (<code>getX</code>, <code>isX</code>, or the dyna bean's
+	 * <code>get</code>) and not a name allowed with {@link AllowedMethods#allow(Class, String)}; except a call on a
+	 * namespace the template binds with <code>#import</code>, <code>&lt;#import "lib.ftlh" as f&gt;${f.money(1)}</code>
+	 * or <code>${f.get('a.b')}</code>, which calls a library function (if the template also assigns that name a value,
+	 * a call on it is still refused when the report runs);</li>
 	 * <li>every method called through a key, <code>x[key](...)</code>, which cannot be checked;</li>
-	 * <li>a key holding <code>.</code>, <code>[</code> or <code>(</code> written as text and read with brackets or
-	 * passed to <code>get</code>, <code>x['a.b']</code> or <code>x.get('a.b')</code>, which a row refuses (the check
-	 * cannot tell a row from a map, so a map's key is reported too, although a map reads it);</li>
-	 * <li>every use of <code>?new</code> and <code>?api</code>.</li>
+	 * <li>a key holding <code>.</code>, <code>[</code> or <code>(</code>, written as a string literal without
+	 * interpolations, read with brackets or passed to <code>get</code>: <code>x['a.b']</code>, <code>x.get('a.b')</code>,
+	 * <code>(x.get)('a.b')</code>, or <code>g('a.b')</code> after <code>&lt;#assign g = x.get&gt;</code>; a row refuses
+	 * such a key (the check cannot tell a row from a map, so a map's key is reported too, although a map reads it);</li>
+	 * <li>every use of <code>?new</code> and <code>?api</code>;</li>
+	 * <li>all of these in the text <code>?interpret</code> runs, when that text is a string literal without
+	 * interpolations, and a parse error in it.</li>
 	 * </ul>
 	 *
 	 * <p>It cannot find what depends on the type of a value at run time, because FreeMarker resolves members when it
@@ -562,11 +566,12 @@ public final class FreemarkerReportUtil {
 	 * such as <code>bean.geometry.getArea()</code>;</li>
 	 * <li>a property read, <code>x.name</code>, on an object that is not a Skyve bean or a dyna bean (it may name a
 	 * method, as in <code>&lt;#assign m = bean.save&gt;</code>, which is refused as well);</li>
-	 * <li>a method called through parentheses, <code>(row.summary)()</code>;</li>
 	 * <li>a getter-named method called with arguments, <code>row.getText(1)</code> (only a dyna bean's
 	 * <code>get(String)</code> takes one);</li>
-	 * <li>text run with <code>?interpret</code> or <code>?eval</code>, which is made at run time (it renders with the
-	 * same restrictions).</li>
+	 * <li>a key made by an expression, <code>row.get("${a.b}")</code>, or a <code>get</code> reached other than after a
+	 * dot or through a variable assigned it;</li>
+	 * <li>text run with <code>?eval</code>, or with <code>?interpret</code> when the text is not a string literal without
+	 * interpolations, which is made at run time (it renders with the same restrictions).</li>
 	 * </ul>
 	 * It also reports a library function called on a namespace reached other than through an <code>#import</code>
 	 * name, such as <code>.namespace.f()</code>, <code>.main.f()</code> or <code>.get_optional_template(...).import()</code>,
@@ -590,7 +595,9 @@ public final class FreemarkerReportUtil {
 	 * Returns the <code>expression</code> parameter of each <code>&lt;@format&gt;</code> directive of a template stored
 	 * as data, given as a string literal, as the template has it (between its quotes, a FreeMarker escape in it not
 	 * undone), read from the tree FreeMarker's parser builds, so that a directive in a comment or in
-	 * <code>#noparse</code> is not one.
+	 * <code>#noparse</code> is not one. A directive in the text <code>?interpret</code> runs is included when that text
+	 * is a string literal without interpolations, as that text has it; in text made when the report runs it cannot be
+	 * found here, and the format directive refuses its expression then.
 	 *
 	 * @param templateName	The template's name, which picks its template configuration.
 	 * @param templateText	The template's markup.
