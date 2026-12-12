@@ -1722,8 +1722,9 @@ AllowedMethods.allow() in Customisations.registerAllowedMethods().
 calls a method that cannot be allowed (`x.name(...)` or `(x.name)(...)` that is not a getter or an allowed name, or a
 method called through `x[key](...)`), or reads a row's key holding `.`, `[` or `(` written as plain text
 (`row['a.b']`, `row.get('a.b')`, `(row.get)('a.b')`, or `g('a.b')` after `<#assign g = row.get>`), or uses `?new` or
-`?api`, with the template, line and column. It checks the text `?interpret` runs in the same way, and lists its
-`<@format>` expressions, when that text is a string literal without interpolations; a problem there names the template
+`?api`, with the template, line and column. It checks the text `?interpret` runs in the same way, parsed with the
+output format in effect there and knowing the template's imports and get variables, and lists its `<@format>`
+expressions, when that text is a string literal without interpolations; a problem there names the template
 and says where the `?interpret` is (`<name> (the text ?interpret runs at line L, column C) at line ...`), and a text
 that does not parse is listed too. Calling a function of a library the template imports
 (`<#import "lib.ftlh" as f>${f.money(1)}`, or `${f.get('a.b')}`) is fine and not reported. It does not render the
