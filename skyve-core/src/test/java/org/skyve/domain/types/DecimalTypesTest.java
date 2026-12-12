@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.math.BigDecimal;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
 
@@ -398,10 +399,14 @@ class DecimalTypesTest {
 		assertEquals(0, d.compareTo(new BigDecimal("3.00")));
 	}
 
+	/**
+	 * A mutable {@link Number} is not a type {@code compareTo} accepts (a whole number now is: see
+	 * {@link DecimalCompareToTest}).
+	 */
 	@Test
 	void decimal2CompareToIllegalTypeThrows() {
 		Decimal2 d = new Decimal2(1.0);
-		Integer other = Integer.valueOf(1);
+		AtomicInteger other = new AtomicInteger(1);
 		assertThrows(IllegalArgumentException.class, () -> d.compareTo(other));
 	}
 

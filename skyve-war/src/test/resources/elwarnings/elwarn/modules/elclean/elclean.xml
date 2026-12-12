@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<module name="elclean" title="EL Clean"
+			xmlns="http://www.skyve.org/xml/module"
+			xsi:schemaLocation="http://www.skyve.org/xml/module ../../../../schemas/module.xsd"
+			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<homeRef>list</homeRef>
+	<homeDocument>Clean</homeDocument>
+	<documents>
+		<document ref="Clean" />
+	</documents>
+	<roles>
+		<role name="CleanUser">
+			<description>Keeps clean records</description>
+			<privileges>
+				<document name="Clean" permission="CRUDC" />
+			</privileges>
+		</role>
+	</roles>
+	<menu />
+</module>

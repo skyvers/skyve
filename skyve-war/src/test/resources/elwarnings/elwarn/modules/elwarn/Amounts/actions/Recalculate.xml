@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!-- A behaviour action file whose expressions break wrong-answer rules of the EL gate, one with a forEach variable -->
+<action name="Recalculate"
+		xmlns="http://www.skyve.org/xml/behaviour"
+		xsi:schemaLocation="http://www.skyve.org/xml/behaviour ../../../../../../schemas/behaviour.xsd"
+		xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<if condition="{el:bean.total ge 10}">
+		<then>
+			<set binding="name" expression="{el:bean.count / 4}" />
+		</then>
+	</if>
+	<forEach binding="lines" var="line">
+		<if condition="{el:line.amount lt 0}">
+			<then>
+				<set binding="amount" expression="{el:newDecimal2(0)}" />
+			</then>
+		</if>
+	</forEach>
+</action>

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<module name="elwarn" title="EL Warnings"
+			xmlns="http://www.skyve.org/xml/module"
+			xsi:schemaLocation="http://www.skyve.org/xml/module ../../../../schemas/module.xsd"
+			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<homeRef>list</homeRef>
+	<homeDocument>Amounts</homeDocument>
+	<documents>
+		<document ref="Amounts" />
+		<document ref="AmountLine" />
+	</documents>
+	<roles>
+		<role name="AmountsUser">
+			<description>Keeps amounts</description>
+			<privileges>
+				<document name="Amounts" permission="CRUDC" />
+				<document name="AmountLine" permission="CRUDC" />
+			</privileges>
+		</role>
+	</roles>
+	<menu />
+</module>
