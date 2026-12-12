@@ -128,8 +128,9 @@ public class McpServlet extends HttpServlet {
 	static final String SERVER_NAME = "Skyve";
 
 	/**
-	 * How long, in milliseconds, a client may keep a {@code server/discover} or {@code tools/list} result before it
-	 * fetches it again (MCP's {@code ttlMs} caching hint): both change only with a new version of the application.
+	 * How long, in milliseconds, a client may keep a {@code server/discover}, {@code tools/list} or resources result
+	 * before it fetches it again (MCP's {@code ttlMs} caching hint): each changes only with a new version of the
+	 * application.
 	 */
 	static final long CACHE_MILLIS = 5L * 60L * 1000L;
 
@@ -621,7 +622,8 @@ public class McpServlet extends HttpServlet {
 
 	/**
 	 * Answers {@code resources/read} of the expression guide ({@link ExpressionGuide#resource}), typed by the
-	 * principal's customer, as Markdown text, in a transaction of the principal's user, as a tool runs.
+	 * principal's customer, as Markdown text, in a transaction of the principal's user, as a tool runs, with MCP's
+	 * caching hints. The guide follows the token's customer, so its cache scope is private.
 	 *
 	 * @param params the request's params; must not be {@code null}
 	 * @param principal the authenticated agent; must not be {@code null}
@@ -646,6 +648,8 @@ public class McpServlet extends HttpServlet {
 		contents.put(TEXT, ExpressionGuide.resource(ExpressionGate.get(), principal.user().getCustomer()));
 		Map<String, Object> result = new LinkedHashMap<>();
 		result.put(CONTENTS, List.of(contents));
+		result.put(TTL_MS, Long.valueOf(CACHE_MILLIS));
+		result.put(CACHE_SCOPE, CACHE_SCOPE_PRIVATE);
 		return result;
 	}
 
@@ -1320,8 +1324,8 @@ public class McpServlet extends HttpServlet {
 
 	/**
 	 * Stops the answer being cached by a browser or proxy: answers carry the token's user's data. This is HTTP's cache,
-	 * which a client's MCP layer does not use: the {@code ttlMs} hint of {@code server/discover} and {@code tools/list}
-	 * is how long that layer may keep the result it read.
+	 * which a client's MCP layer does not use: the {@code ttlMs} hint of a result that carries one is how long that
+	 * layer may keep the result it read.
 	 *
 	 * @param response the response; must not be {@code null}
 	 */
