@@ -1,5 +1,6 @@
 package org.skyve.impl.bind;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -113,12 +114,23 @@ import jakarta.el.ELProcessor;
 	}
 
 	@Test
-	void completeReturnsCompletesWithPrefixForUnrecognisedCompoundFragmentWithEmptyTail() {
+	void completeReturnsNothingAfterTheDotOfAnUnknownName() {
 		ELExpressionEvaluator evaluator = new ELExpressionEvaluator(false);
-		// "x." → delimiter = dot, no commencing token → newExpression("x.") → lastChar='.' (not ] or )) → match="" → adds all with prefix "x."
+		// "x." → the gate types x, a name the expression does not have, as unknown, which has no members: completion is the
+		// gate's, so it no longer offers every commencing complete after the dot, such as "x.bean"
 		List<String> result = evaluator.completeWithoutPrefixOrSuffix("x.", null, null, null);
-		assertTrue(result.size() > 10, "Should return all completes prefixed with 'x.'");
-		assertTrue(result.contains("x.bean"), "Should contain 'x.bean'");
+		assertTrue(result.isEmpty(), result::toString);
+	}
+
+	/**
+	 * A failure is described by a null anywhere in its causes, else by its first message in its causes, else by the
+	 * kind of the last cause.
+	 */
+	@Test
+	void aFailureIsDescribedByItsCauses() {
+		assertAll(() -> assertEquals("a value it uses is null", ELExpressionEvaluator.describe(new IllegalStateException("outer", new NullPointerException()))),
+					() -> assertEquals("inner", ELExpressionEvaluator.describe(new IllegalStateException(null, new IllegalArgumentException("inner")))),
+					() -> assertEquals("a IllegalArgumentException", ELExpressionEvaluator.describe(new IllegalStateException(null, new IllegalArgumentException()))));
 	}
 
 	// ---- prefixBindingWithoutPrefixOrSuffix ----

@@ -1,8 +1,10 @@
 package org.skyve.impl.bind;
 
+import java.util.List;
 import java.util.Objects;
 
 import org.skyve.domain.messages.DomainException;
+import org.skyve.impl.bind.gate.GateProblem;
 import org.skyve.util.OWASP;
 
 import jakarta.annotation.Nonnull;
@@ -10,7 +12,8 @@ import jakarta.annotation.Nonnull;
 /**
  * Signals that an expression whose text comes from data uses a form that the data mode refuses,
  * such as a method call on a bean, a static member or an assignment, or that an expression of an agent's task uses a
- * form that the task mode refuses ({@link #inTask(String, String)}).
+ * form that the task mode refuses ({@link #inTask(String, String)}), or that the EL gate refuses an expression of either
+ * ({@link #byGate(String, List, boolean)}).
  *
  * <p>The message names the expression and the refused member or form, and is not looked up as an
  * i18n key, as it quotes text that a user of the application wrote. That text is escaped in the message,
@@ -46,6 +49,25 @@ public final class RefusedExpressionException extends DomainException {
 	 */
 	static @Nonnull RefusedExpressionException inTask(@Nonnull String expression, @Nonnull String refused) {
 		return new RefusedExpressionException("Expression " + expression + " is refused in a task expression: it uses " + refused);
+	}
+
+	/**
+	 * Creates the exception for an expression that the EL gate refuses, in the data mode or the task mode. The reason
+	 * names the expression, which says which part of a longer text is refused, and gives each problem's message, which
+	 * gives the line and column within that expression, what was found and expected, and how to write it instead.
+	 *
+	 * @param expression	the expression as written, without its prefix or braces
+	 * @param problems	the gate's problems, at least one, in the order of their position
+	 * @param task	{@code true} for an expression of an agent's task, {@code false} for text from data
+	 * @return	the exception
+	 */
+	static @Nonnull RefusedExpressionException byGate(@Nonnull String expression, @Nonnull List<GateProblem> problems, boolean task) {
+		StringBuilder reason = new StringBuilder(128).append("Expression ").append(expression)
+														.append(task ? " is refused in a task expression:" : " is refused in text from data:");
+		for (GateProblem problem : problems) {
+			reason.append(' ').append(problem.message());
+		}
+		return new RefusedExpressionException(reason.toString());
 	}
 
 	/**

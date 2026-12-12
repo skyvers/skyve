@@ -25,6 +25,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.skyve.domain.Bean;
 import org.skyve.domain.messages.DomainException;
+import org.skyve.domain.types.Decimal2;
 import org.skyve.impl.bind.RefusedExpressionException;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
@@ -77,8 +78,8 @@ class TaskExpressionsH2Test extends AbstractSkyveTest {
 	}
 
 	/**
-	 * A claim's fields are the view's, typed for EL: its decimals compute exactly (22.00 at 10 percent is 2.00 tax on
-	 * 20.00), its kind is its code and its category the bizId; text with parts is display text.
+	 * A claim's fields are the view's, typed for EL: its decimals compute exactly by their methods (22.00 at 10 percent
+	 * is 2.00 tax on 20.00), its kind is its code and its category the bizId; text with parts is display text.
 	 */
 	@Test
 	void theViewsFieldsAreTypedForExpressions() {
@@ -88,16 +89,16 @@ class TaskExpressionsH2Test extends AbstractSkyveTest {
 		conversation = client.setOk(conversation, AgentFixture.referencePropertyName, "R-1");
 		Map<String, Object> taxed = ok(client.set(conversation, AMOUNT, new BigDecimal("22.00")));
 		Map<String, Object> bean = TaskValues.viewMap(taxed);
-		Map<String, Object> rate = Map.of("rate", new BigDecimal("10"));
-		assertAll(() -> assertEquals(new BigDecimal("22.00"), bean.get(AMOUNT)),
+		Map<String, Object> rate = Map.of("rate", new Decimal2("10"));
+		assertAll(() -> assertEquals(new Decimal2("22.00"), assertInstanceOf(Decimal2.class, bean.get(AMOUNT))),
 					() -> assertEquals(TRAVEL, bean.get(AgentFixture.kindPropertyName)),
 					() -> assertEquals(fares, bean.get(AgentFixture.categoryPropertyName)),
 					() -> assertEquals(Integer.valueOf(0), bean.get(AgentFixture.reviewedCountPropertyName)),
 					() -> assertEquals(Boolean.FALSE, bean.get(AgentFixture.approvedPropertyName)),
-					() -> assertEquals(new BigDecimal("2.00"),
-										TaskExpressions.evaluate("{el:bean.amountExTax * rate / 100}", rate, taxed)),
+					() -> assertEquals(new Decimal2("2.00"),
+										TaskExpressions.evaluate("{el:bean.amountExTax.multiply(rate).divide(newDecimal2(100))}", rate, taxed)),
 					() -> assertEquals(Boolean.TRUE,
-										TaskExpressions.evaluate("{el:bean.amountExTax + bean.amountTax == bean.amount}", Map.of(), taxed)),
+										TaskExpressions.evaluate("{el:bean.amountExTax.add(bean.amountTax).compareTo(bean.amount) == 0}", Map.of(), taxed)),
 					() -> assertEquals(Boolean.TRUE, TaskExpressions.evaluate("{el:bean.kind == 'Travel' and not empty bean.category}", Map.of(), taxed)),
 					() -> assertEquals("Claim R-1 of 22.00", TaskExpressions.evaluate("Claim {reference} of {el:bean.amount}", Map.of(), taxed)),
 					() -> assertEquals(fares, TaskExpressions.evaluate("{bean:category}", Map.of(), taxed)));
@@ -105,7 +106,7 @@ class TaskExpressionsH2Test extends AbstractSkyveTest {
 
 	/**
 	 * A field the view hides is not in {@code bean}, though the record holds its value, as a field the view does not
-	 * have is not: neither {@code bean} nor a binding reads the record.
+	 * have is not: neither {@code bean} nor a binding reads the record. The gate refuses {@code bean} reading it.
 	 */
 	@Test
 	void aHiddenFieldIsNotThereThoughTheRecordHoldsIt() {
@@ -116,20 +117,20 @@ class TaskExpressionsH2Test extends AbstractSkyveTest {
 		assertAll(() -> assertEquals(TAXI, TaskExpressions.evaluate("{notes}", Map.of(), shown)),
 					() -> assertFalse(TaskValues.viewMap(hidden).containsKey(NOTES)),
 					() -> assertNotShown(() -> TaskExpressions.evaluate("{notes}", Map.of(), hidden)),
-					() -> assertNotShown(() -> TaskExpressions.evaluate("{el:empty bean.notes}", Map.of(), hidden)),
+					() -> assertRefusedAsNotShown(() -> TaskExpressions.evaluate("{el:empty bean.notes}", Map.of(), hidden), NOTES),
 					() -> assertNotShown(() -> TaskExpressions.evaluate("{internalCode}", Map.of(), hidden)),
 					() -> assertEquals(TAXI, value(reshown, NOTES), "the record held it all along"));
 	}
 
 	/**
-	 * A secret field is not in {@code bean}, even where the view shows it to the person.
+	 * A secret field is not in {@code bean}, even where the view shows it to the person, so the gate refuses reading it.
 	 */
 	@Test
 	void aSecretFieldIsNotThere() {
 		AgentConversationClient changer = new AgentConversationClient(u, agentUser(AGENT_USER, AgentFixtures.BASIC_USER));
 		Map<String, Object> opened = ok(changer.open(open("admin", "ChangePassword", null)));
 		assertAll(() -> assertFalse(TaskValues.viewMap(opened).containsKey("newPassword")),
-					() -> assertNotShown(() -> TaskExpressions.evaluate("{el:bean.newPassword}", Map.of(), opened)),
+					() -> assertRefusedAsNotShown(() -> TaskExpressions.evaluate("{el:bean.newPassword}", Map.of(), opened), "newPassword"),
 					() -> assertNotShown(() -> TaskExpressions.evaluate("{newPassword}", Map.of(), opened)));
 	}
 
@@ -149,7 +150,8 @@ class TaskExpressionsH2Test extends AbstractSkyveTest {
 																			AgentToolNames.VALUE_KEY, new BigDecimal("2.25"))));
 		assertAll(() -> assertEquals(Boolean.TRUE, TaskExpressions.evaluate("{el:empty bean.lines}", Map.of(), none)),
 					() -> assertEquals(Boolean.FALSE, TaskExpressions.evaluate("{el:empty bean.lines}", Map.of(), amounted)),
-					() -> assertEquals(new BigDecimal("4.50"), TaskExpressions.evaluate("{el:bean.lines[0].amount * 2}", Map.of(), amounted)),
+					() -> assertEquals(new Decimal2("4.50"),
+										TaskExpressions.evaluate("{el:bean.lines[0].amount.multiply(newDecimal2(2))}", Map.of(), amounted)),
 					() -> assertEquals(List.of(), TaskValues.viewMap(none).get(lines)));
 	}
 
@@ -164,8 +166,19 @@ class TaskExpressionsH2Test extends AbstractSkyveTest {
 									() -> TaskExpressions.evaluate("{el:bean.getClass().getName()}", Map.of(), observed)).getReason();
 		String user = assertThrows(RefusedExpressionException.class,
 									() -> TaskExpressions.evaluate("{el:user.name}", Map.of(), observed)).getReason();
-		assertAll(() -> assertTrue(call.contains("the method getClass on java.util.LinkedHashMap"), call),
-					() -> assertTrue(user.contains("user, which a task does not have"), user));
+		assertAll(() -> assertTrue(call.contains("an expression calls no method on the view's fields"), call),
+					() -> assertTrue(user.contains("a task has no `user`"), user));
+	}
+
+	/**
+	 * Asserts that what is run is refused by the gate, before it runs, as reading a field the view does not show.
+	 *
+	 * @param executable what is refused
+	 * @param name the field's name
+	 */
+	private static void assertRefusedAsNotShown(org.junit.jupiter.api.function.Executable executable, String name) {
+		String reason = assertThrows(RefusedExpressionException.class, executable).getReason();
+		assertTrue(reason.contains("the view does not show `" + name + "`"), reason);
 	}
 
 	/**

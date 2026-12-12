@@ -195,7 +195,7 @@ class CommunicationUtilTest {
 		RefusedExpressionException call = assertThrows(RefusedExpressionException.class, () -> CommunicationUtil.formatCommunicationMessage(null, "Dear {el:bean.getClass()}", bean));
 
 		assertAll(() -> assertThat(segment.getReason(), is("Expression class.name is refused in text from data: it uses the binding segment class")),
-					() -> assertThat(call.getReason(), is("Expression bean.getClass() is refused in text from data: it uses the method getClass")));
+					() -> assertThat(call.getReason(), is("Expression bean.getClass() is refused in text from data: At line 1, column 6: `getClass` is on no type's list of methods.")));
 	}
 
 	@SuppressWarnings("static-method")

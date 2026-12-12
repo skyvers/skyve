@@ -386,7 +386,7 @@ public final class DefaultTaskRunner implements TaskRunner {
 		if (type == AttributeType.collection) {
 			return items(customer, input, shape, value, label);
 		}
-		return TaskValues.forExpression(AgentValues.decode(shape.attribute(), label, value));
+		return AgentValues.decode(shape.attribute(), label, value);
 	}
 
 	/**

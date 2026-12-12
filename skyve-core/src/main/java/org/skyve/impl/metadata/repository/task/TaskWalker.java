@@ -1900,7 +1900,7 @@ final class TaskWalker implements TaskStatementVisitor {
 	/**
 	 * Says why an input, output or variable may not have a name: the expression context's own
 	 * ({@link TaskExpressionEvaluator#RESERVED_NAMES}), or a fixed function's
-	 * ({@link TaskExpressionEvaluator#FUNCTION_NAMES}), which it would hide. Reported once, at the declaration;
+	 * ({@link TaskExpressionEvaluator#isFunctionName(String)}), which it would hide. Reported once, at the declaration;
 	 * expressions are typed without it.
 	 *
 	 * @param name the name; never {@code null}
@@ -1910,7 +1910,7 @@ final class TaskWalker implements TaskStatementVisitor {
 		if (TaskExpressionEvaluator.RESERVED_NAMES.contains(name)) {
 			return name + " is reserved for expressions";
 		}
-		if (TaskExpressionEvaluator.FUNCTION_NAMES.contains(name)) {
+		if (TaskExpressionEvaluator.isFunctionName(name)) {
 			return name + " is the name of an expression function, which it would hide";
 		}
 		return null;

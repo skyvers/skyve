@@ -260,7 +260,7 @@ final class GateOperators {
 	 * 			too small to write in plain notation cannot)
 	 */
 	private @Nullable String decimal(@Nonnull Node node, @Nonnull Typed typed, int scale, boolean receiver) {
-		if ((node instanceof Node.DecimalLiteral) && (typed.fix() == null)) {
+		if (unfixedLiteral(node, typed)) {
 			return null;
 		}
 		GateType type = typed.type();
@@ -279,6 +279,20 @@ final class GateOperators {
 			default:
 				return null;
 		}
+	}
+
+	/**
+	 * Tells whether an operand is a decimal literal, or a negated one, that has no fix, as one too large or too small to
+	 * write in plain notation has none (decision D21): it is not spliced into an operator's fix.
+	 *
+	 * @param node the operand
+	 * @param typed its type
+	 * @return {@code true} for a decimal literal with no fix
+	 */
+	private static boolean unfixedLiteral(@Nonnull Node node, @Nonnull Typed typed) {
+		boolean literal = (node instanceof Node.DecimalLiteral) ||
+							((node instanceof Node.Unary unary) && "-".equals(unary.operator()) && (unary.operand() instanceof Node.DecimalLiteral));
+		return literal && (typed.fix() == null);
 	}
 
 	/**
@@ -497,25 +511,27 @@ final class GateOperators {
 		Kind argumentKind = GateTypes.kind(argument.type());
 		boolean number = (argumentKind == Kind.WHOLE) || (argumentKind == Kind.DECIMAL) || (argumentKind == Kind.MEASURE) || (argumentKind == Kind.UNKNOWN);
 		String side = GateTypes.describe(receiver.type());
+		// a decimal literal with no fix is not spliced into the fix (decision D21)
+		boolean written = (! unfixedLiteral(receiverNode, receiver)) && (! unfixedLiteral(argumentNode, argument));
 		String fix = null;
 		boolean compound = false;
 		String what;
 		String method = COMPARISON_METHODS.get(operator);
 		if (method != null) {
-			if (number) {
+			if (number && written) {
 				fix = typer.receiver(receiverNode, receiver) + '.' + (leftDecimal ? method : FLIPPED.get(method)) + '(' + text(argumentNode, argument) + ')';
 			}
 			what = "`" + operator + WITH_A + side + "` side truncates in EL";
 		}
 		else {
-			if (number) {
+			if (number && written) {
 				fix = typer.receiver(receiverNode, receiver) + ".compareTo(" + text(argumentNode, argument) + ") " + operator + " 0";
 				compound = true;
 			}
 			what = "`" + operator + WITH_A + side + "` side compares wrongly in EL, as a whole number or by scale";
 		}
 		if (fix != null) {
-			what += ExpressionTyper.NULL_GUARD;
+			what += ExpressionTyper.COMPARISON_NULL_GUARD;
 		}
 		return typer.refuse(binary, binary.offset(), GateRules.DECIMAL_OPERATOR, "`" + operator + WITH_A + side + "` side",
 							(method == null) ? "compareTo" : method, what, fix, compound, GateType.BOOLEAN, GateType.BOOLEAN, spliced);

@@ -223,6 +223,16 @@ public final class GateFixture {
 		}
 
 		/**
+		 * A boxed whole parameter, with no other overload.
+		 *
+		 * @param n a number
+		 * @return its text
+		 */
+		public String counted(java.lang.Integer n) {
+			return String.valueOf(n);
+		}
+
+		/**
 		 * A variable number of arguments, refused.
 		 *
 		 * @param names names

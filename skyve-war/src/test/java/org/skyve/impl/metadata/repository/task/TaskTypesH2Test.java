@@ -137,8 +137,8 @@ class TaskTypesH2Test extends AbstractH2Test {
 					() -> assertEquals(Integer.class, inputs.get("otherModule")),
 					() -> assertEquals(List.of("rowName", "needed"), TaskTypes.requiredInputs(c, kitchenSink, task)),
 					() -> assertEquals(Integer.class, outputs.get("quantity")),
-					// an output is the callee's variable as it is, of no known scale
-					() -> assertEquals(BigDecimal.class, outputs.get("total")),
+					// a decimal output keeps its Skyve type, as a variable set from an expression does (gap D33)
+					() -> assertEquals(Decimal2.class, outputs.get("total")),
 					() -> assertEquals(List.class, outputs.get("rows")),
 					() -> assertEquals(Object.class, outputs.get("unresolved")),
 					() -> assertEquals(Object.class, outputs.get("untyped")));
