@@ -660,15 +660,16 @@ Rework Mike asked for on 13 December, merged and gated:
   has no separate rule field (one refusal can break several rules), and the resolver's second-layer refusals have no
   rule code.
 - **Division by zero says what EL does:** a decimal literal EL reads as 0 (`1e-400`) is refused as "by 0" with the
-  reason; an exponent beyond an int is named; `%` and `mod` by zero say EL gives NaN where it takes the sides as
-  doubles and that it throws otherwise.
+  reason; a literal whose exponent or scale no decimal takes is named as that; `%` and `mod` by zero follow what EL
+  computes for the whole dividend: NaN where EL takes a side as a double, a throw for whole numbers, and both where
+  that cannot be told (a stash value, conditional branches that differ).
 - **The stored-template scan's edge forms:** it lists `(x.get)('a.b')`, a `get` assigned to a variable first,
   `(x.m)()`, and the problems and `<@format>` expressions in a literal `?interpret` text, parsed with the output
   format bound there (read by reflection from FreeMarker's `OutputFormatBoundBuiltIn`; the check fails loudly if a
-  FreeMarker upgrade removes the fields) and knowing the template's imports and get variables, tracked in order; it no
-  longer lists an imported library's `get` or an interpolated key, which the run-time wrapper still refuses.
-- **`%` and `mod` by zero** follow what EL computes for the whole dividend; where that cannot be told (a stash value,
-  conditional branches that differ) the message says both.
+  FreeMarker upgrade removes the fields) and knowing the template's imports and get variables, tracked in text order.
+  It no longer lists a `get` on an imported library, which is fine, or an interpolated key, which the run-time wrapper
+  refuses. Assignments in a macro called later, in `<#if>` branches, in an included template or inside the interpreted
+  text are not followed; the wrapper refuses what they hide when the report runs.
 
 Taken by the streams within the plan (their decision logs are under `~/skyve-sail-work/el-gate/`):
 
