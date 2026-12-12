@@ -118,6 +118,40 @@ class AllowedMethodsTest {
 	}
 
 	/**
+	 * A class with an allowed name that has a static and an instance overload.
+	 */
+	public static class Mixed {
+		/**
+		 * @param from	from
+		 * @return	a value
+		 */
+		public static String mixedForAllowedMethodsTest(int from) {
+			return String.valueOf(from);
+		}
+
+		/**
+		 * @param from	from
+		 * @return	a value
+		 */
+		public String mixedForAllowedMethodsTest(String from) {
+			return from;
+		}
+	}
+
+	/**
+	 * When an allowed name has a static and an instance overload, only the instance one is allowed.
+	 */
+	@Test
+	void theStaticOverloadOfAnAllowedNameIsRefused() throws Exception {
+		AllowedMethods.allow(Mixed.class, "mixedForAllowedMethodsTest");
+		Method staticOverload = Mixed.class.getMethod("mixedForAllowedMethodsTest", int.class);
+		Method instanceOverload = Mixed.class.getMethod("mixedForAllowedMethodsTest", String.class);
+
+		assertAll(() -> assertFalse(AllowedMethods.isAllowed(Mixed.class, staticOverload)),
+					() -> assertTrue(AllowedMethods.isAllowed(Mixed.class, instanceOverload)));
+	}
+
+	/**
 	 * A static method is never allowed, and a name the class does not declare is refused with the reason.
 	 */
 	@Test

@@ -950,6 +950,53 @@ class PrimeFacesSelenideTest {
 	}
 
 	/**
+	 * A data table's typed filter waits until the table has answered a filter request carrying the typed text (no text,
+	 * when the filter is deleted), however many other requests it answers first; it does not stop at the first request
+	 * sent. A table that never answers one fails, naming the text and the filter.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void aDataTableTypedFilterWaitsForTheRequestCarryingItsText() {
+		List<Object> asked = new ArrayList<>();
+		List<Object> askedDeleted = new ArrayList<>();
+		String answered = "(window.sailFiltersAnswered || []).some(";
+		Page typed = new Page();
+		WebElement input = typed.element("c:filter");
+		when(input.getTagName()).thenReturn("input");
+		when(input.getDomProperty("value")).thenReturn("old");
+		when(input.getDomAttribute("id")).thenReturn("c:filter");
+		typed.script(answered, arguments -> {
+			asked.add(arguments[1]);
+			return Boolean.valueOf(asked.size() == 3);
+		});
+		Page deleted = new Page();
+		WebElement deleting = deleted.element("c:filter");
+		when(deleting.getTagName()).thenReturn("input");
+		when(deleting.getDomProperty("value")).thenReturn("old");
+		deleted.script(answered, arguments -> {
+			askedDeleted.add(arguments[1]);
+			return Boolean.valueOf(askedDeleted.size() == 2);
+		});
+		Page never = new Page().timesOutAfter(1); // the wait for the request is expected to time out
+		WebElement unanswered = never.element("c:filter");
+		when(unanswered.getTagName()).thenReturn("input");
+		when(unanswered.getDomAttribute("id")).thenReturn("c:filter");
+		never.script(answered, Boolean.FALSE);
+
+		typed.use().facesListGridFilter("c", null, "new");
+		deleted.use().facesListGridFilter("c", null, null);
+
+		assertAll(() -> assertEquals(List.of("new", "new", "new"), asked, "the text each poll asked for"),
+					() -> verify(input).sendKeys("new"),
+					() -> assertEquals(0, typed.ran("(window.sailUnloading === true);"), "a request sent does not end the wait"),
+					() -> verify(deleting).sendKeys(org.openqa.selenium.Keys.BACK_SPACE.toString()),
+					() -> assertEquals(List.of("", ""), askedDeleted, "the text each poll of the deleted filter asked for"),
+					() -> assertTrue(assertThrows(org.openqa.selenium.TimeoutException.class, () -> never.use().facesListGridFilter("c", null, "new"))
+										.getMessage().contains("waiting for the data table to answer a filter request carrying 'new' in filter c:filter"),
+										"the timeout names the text and the filter"));
+	}
+
+	/**
 	 * A data table's sort fails when its column is not on the page, or does not show the sort, alone, after three clicks
 	 * on its title.
 	 */
@@ -1538,7 +1585,7 @@ class PrimeFacesSelenideTest {
 		WebElement filter = faces.element("c:filter");
 		when(filter.getTagName()).thenReturn("input");
 		faces.script("if (s) return ['combo',", List.of("text", "c"))
-				.script("(window.sailUnloading === true);", Boolean.TRUE);
+				.script("(window.sailFiltersAnswered || []).some(", Boolean.TRUE);
 
 		assertAll(() -> assertMessage("Could not set slider s to 5 (range 0.0 to 10.0, step 1.0): it shows 0.0", () -> slider.use().slider("s", "5")),
 					() -> verify(handle, times(1000)).sendKeys(org.openqa.selenium.Keys.ARROW_RIGHT),

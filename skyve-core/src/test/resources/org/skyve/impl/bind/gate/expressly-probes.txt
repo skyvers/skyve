@@ -1,0 +1,518 @@
+bean.a.b
+bean . a . b
+bean.empty
+bean.class
+bean.not
+bean.and
+bean.true
+bean.null
+bean.div
+bean.instanceof
+bean['empty']
+empty
+empty bean
+empty.x
+and
+a and b
+a.and
+andy
+a && b
+a || b
+a ltx
+a lt b
+lt
+ge
+bean.nonempty
+instanceof
+a instanceof b
+true.x
+null.x
+1.e2
+1.E+2
+1e2
+1e
+.5
+.5e1
+5.
+1.
+00
+007
+1_000
+1_
+9223372036854775807
+9223372036854775808
+99999999999999999999999999999999
+0x10
+1L
+1.5f
+1.5d
+-1
+- 1
+-1.5
+--1
+- -1
+-(1)
+-a
+-a.b
+a - 1
+a-1
+a -1
+a- -1
+1-1
+a.-1
+a.1
+a.1b
+a[1]
+a[1].b
+a [ 1 ] . b
+a[-1]
+a['x']
+a["x"]
+a['x'].b
+a.b['c']
+a.b(1)
+a.b()
+a.b(1,2)
+a.b(c.d(e))
+a[b](c)
+a['b'](c)
+a.b(c)(d)
+a.b(c).d
+f(1)
+f()
+f(1)(2)
+a:f(1)
+a : f(1)
+a:f
+a:b:c(1)
+fn:f(1).x
+f(1).x
+f.x(1)
+(a)
+(a).b
+(a)(b)
+((a))
+(a)[0]
+a ? b : c
+a ? b : c ? d : e
+a ? b ? c : d : e
+a?b:c
+a ? b
+a ? : c
+a ? b :
+a ? 'x':'y'
+a?.b
+a : b
+a ; b
+a;
+; a
+a = b
+a == b
+a = = b
+a === b
+a != b
+a ! = b
+!a
+! a
+!!a
+not a
+not not a
+!not a
+!empty a
+empty !a
+not empty a
+a not b
+a eq b
+a == b == c
+a < b < c
+a <= b
+a =< b
+a<b
+a<-b
+a < -b
+a->b
+a -> b
+(a)->b
+(a,b)->a+b
+a->b->c
+()->1
+(a)->(b)->c
+x->x(1)
+(x->x+1)(2)
+(x->x+1)(2)(3)
+a+b
+a+=b
+a += b
+a + = b
+a+=b+=c
+a+b+=c
+a+=b+c
+a+=
+a + + b
+a+-b
+a*b
+a**b
+a/b
+a div b
+a mod b
+a%b
+a%%b
+a div
+div
+a & b
+a | b
+a * b + c * d
+a + b * c
+-a * b
+-a + b
+a - -b
+a - - b
+! a.b
+{}
+{1}
+{1,2}
+{'a':1}
+{'a':1,'b':2}
+{'a':1,}
+{a:b}
+{ }
+{'a'}
+{'a':}
+{{}}
+{1:{2:3}}
+[]
+[1]
+[1,2]
+[1,]
+[[1],[2]]
+[a][0]
+[1,2][0]
+[1,2].size()
+{1,2}.size()
+{'a':1}.get('a')
+{'a':1}['a']
+'a'
+"a"
+'a"b'
+"a'b"
+'a\'b'
+"a\"b"
+'a\\b'
+'a\\'
+'a\n'
+'a\$b'
+'a\#b'
+'aA'
+'a\x'
+"a\x"
+'a
+"a
+''
+""
+'a''b'
+'a' 'b'
+'${x}'
+'#{x}'
+'${'
+'}'
+'a}b'
+'{'
+"{"
+'\'
+'a'.length()
+'a'.b
+'a'[0]
+"a"+'b'
+'a' += 'b'
+true
+false
+null
+TRUE
+Null
+true && false
+true.false
+null == null
+a.null
+bean.true.false
+$a
+_a
+a$
+a_1
+a1
+1a
+a1b2
+#a
+#
+##
+#a#b
+a#b
+a.#b
+# a
+$
+$$
+é
+éa
+aé
+日本
+a日
+٣
+a٣
+٣a
+a٣b
+a.٣
+€
+a€
+ǅ
+ª
+a-b
+a.b-c
+a.b -c
+a\b
+a@b
+a`b
+a~b
+a^b
+a'b
+~a
+@a
+a.@b
+a.
+.a
+a..b
+a.(b)
+a.[b]
+a[]
+a[b
+a b
+a  b
+a<NL>b
+a<NL>.b
+a<TAB>.<TAB>b
+a . b . c
+a .b
+a. b
+bean.a.b.c.d
+f(a)(b)(c)
+(((a)))
+(a+b)*c
+(a
+a)
+()
+(,)
+f(,)
+f(a,)
+f(,a)
+f(a b)
+f(a;b)
+f(a=b)
+f((a))
+f(a ? b : c)
+f(a, b ? c : d, e)
+f({1:2})
+f([1])
+[f(1)]
+f(f(f(1)))
+abc
+abc ${a} def
+abc ${a}${b} def
+${a}#{b}
+#{a}
+#{a}${b}
+${
+#{
+${a
+${}
+${ }
+#{}
+}
+}}
+{
+\
+\\
+\$
+\#
+\${a}
+\#{a}
+\\${a}
+\\\${a}
+a\\b
+a\$b
+a\#b
+a\'b
+a\"b
+a\nb
+$${a}
+$#{a}
+#${a}
+##{a}
+$ {a}
+${a}}
+${a}{
+${'}'}
+${'}'
+${{}}
+${{1:2}}
+${a}${
+x${a}y${b}z
+${a} ${b}
+${a${b}}
+${'${a}'}
+${a}\${b}
+${f(${a})}
+${a + }
+${'a' + #{b}}
+
+<NL>
+${a}<NL>
+'a\u0041'
+'a\u0027+b'
+a\u0041
+\u0061
+${a}
+aA
+a ? b : c(1)
+a ? b : c(1) : d
+a ? b : (c(1))
+a ? (b) : c(1)
+a ? 'x' : f(1)
+a ? b.c : d.e(1)
+a ? b : c.d(1)
+a ? x : f(1) ? y : z
+a=b=c
+a=b?c:d
+a?b:c=d
+a;b;c
+!a && b
+not a == b
+empty a + b
+empty a == b
+a == b ? c : d
+a -> b ? c : d
+a.b -> c
+a[x->x]
+a+=b==c
+a == b + c
+a < b == c < d
+a || b && c
+a && b || c
+a + b - c
+a - b - c
+a / b * c
+a * b / c
+a mod b div c
+-a mod b
+- a . b ( 1 )
+a ? b : c ? d : e ? f : g
+a['b'].c['d']
+a[b[c]]
+a[b.c]
+a['b' + 'c']
+a[1 + 1]
+a[b ? c : d]
+a[b ; c]
+a[b = c]
+a["x"]["y"]
+x -> y
+x->x.a
+(x,y)->x
+(x)(y)
+f(x -> x)
+f((x) -> x)
+a.b(x->x)
+a.b(x -> x ).c
+f(1) . g
+f (1)
+f
+f ()
+a . b (1)
+a.b (1)
+a.b
+a: f(1)
+a:f (1)
+a.b:c(1)
+a ? b:c(1) : d
+1 ? 2 : 3
+1 + 2 + 3
+'a'+'b'
+'a' eq 'b'
+1 lt 2
+1 <= 2
+1 ge 2
+a ne b
+not true
+empty ''
+empty []
+empty {}
+empty empty a
+- - - 1
+! ! ! a
+a && ! b
+a || not b
+a eq not b
+a eq -b
+a - not b
+a * -b
+a * - b
+a * !b
+a + empty b
+1 -1
+1 - 1
+1 -a
+1-a
+a-- b
+a+ +b
+true ? 1 : 2
+(true) ? 1 : 2
+a.b.c(d).e[f]
+a.b[c].d(e)
+a['b']['c']
+a[0][1]
+a[0].b[1]
+a [0]
+a[ 0 ]
+a.b ['c']
+a.b.
+a.b(
+a.b(1
+a.b(1,
+a.b(1,)
+a.b(,1)
+a.b(1 2)
+a.b((1))
+a.b((1),(2))
+bean.a.b.c.d.e.f.g.h
+bean.getA()
+bean.a.getB().c
+bean.a.b.c()
+bean.a['b.c']
+bean['a.b']
+bean["a.b"]
+bean['a'].b
+bean['']
+bean[""]
+bean[ 'a' ]
+${a}${b}
+${"}"}
+${'\''}
+${'\\'}
+${'\'}
+${"\""}
+${'a\\'}
+x
+\\\\${a}
+'a\"b'
+"a\'b"
+'a\
+'a\\\'
+'a<NL>b'
+'a#{b'
+a<0x0c>b
+1.eq 2
+1 .eq 2
+a and(b)
+aand b
+a + #{b}
+#{b}
+a #
+a < b+=c
+a==b<c

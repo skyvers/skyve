@@ -1744,12 +1744,15 @@ public class PrimeFacesSelenide extends Selenide<
 	/**
 	 * Filters a column of a PrimeFaces data table as a user does: shows the filters with the table's filter toggle if
 	 * they are hidden, then types the value into the column's filter, replacing its text. With no value, the filter's
-	 * text is deleted. Waits for the table's filter request (sent after its filter delay) and its response.
+	 * text is deleted. Waits until the table has answered a filter request carrying the value (or no text, for a
+	 * deleted filter), and for the page to be idle: an answer to a request carrying other text does not end the step.
 	 *
 	 * @param columnId	the column's client id (its header cell)
 	 * @param toggleId	the client id of the table's filter toggle, or null if it has none
 	 * @param value	the value, or null to clear the column's filter
 	 * @throws IllegalStateException	if the column has no text filter, or it is hidden and cannot be shown
+	 * @throws org.openqa.selenium.TimeoutException	if the table does not answer a filter request carrying the value in
+	 * 													time; the message names the text and the filter
 	 */
 	public void facesListGridFilter(@Nonnull String columnId, @Nullable String toggleId, @Nullable String value) {
 		waitForAjaxResponse();
@@ -1830,11 +1833,15 @@ public class PrimeFacesSelenide extends Selenide<
 	/**
 	 * Clears every column filter of a PrimeFaces data table as a user does: deletes the text of each filter that has
 	 * some, chooses the empty option of each combo filter and unsets each check box filter, showing the filters with
-	 * the table's filter toggle first if they are hidden. Waits for each filter request.
+	 * the table's filter toggle first if they are hidden. After deleting a text filter, waits until the table has
+	 * answered a filter request carrying no text in that filter; after a combo or check box filter, waits for the
+	 * request its change sends.
 	 *
 	 * @param gridId	the data table's client id
 	 * @param toggleId	the client id of the table's filter toggle, or null if it has none
 	 * @return the number of filters cleared
+	 * @throws org.openqa.selenium.TimeoutException	if the table does not answer a filter request carrying no text in a
+	 * 													deleted text filter in time; the message names the filter
 	 */
 	public int facesListGridClearFilters(@Nonnull String gridId, @Nullable String toggleId) {
 		int result = 0;
@@ -1954,7 +1961,8 @@ public class PrimeFacesSelenide extends Selenide<
 
 	/**
 	 * Replaces the text of a data table's column filter (or deletes it, for a null value) with key presses, so that
-	 * the table's key up handler filters, then waits for the filter request and its response.
+	 * the table's key up handler filters, then waits for the table to answer the filter request carrying the text (or
+	 * carrying no text, for a deleted filter), and for the page to be idle.
 	 *
 	 * @param input	the filter's input
 	 * @param value	the text to filter by, or null to delete the filter's text
@@ -1968,8 +1976,13 @@ public class PrimeFacesSelenide extends Selenide<
 		click($(input));
 		input.sendKeys(Keys.chord(selectAllKey(), "a"));
 		input.sendKeys((value == null) ? Keys.BACK_SPACE.toString() : value);
-		// Wait for the filter request, which the data table sends after its filter delay, then for its response
-		waitFor(d -> requestSent() ? Boolean.TRUE : null);
+		// Wait for the table to answer the filter request carrying the text, which it sends after its filter delay from
+		// the last key up. Not just any request: PrimeFaces counts the select-all chord's key up as a filter key, so when
+		// the delay passes before the text is typed (a slow machine), a request carrying the old text goes out first, and
+		// its answer shows the old text's rows
+		String text = (value == null) ? "" : value;
+		waitFor(String.format("the data table to answer a filter request carrying '%s' in filter %s", text, input.getDomAttribute("id")),
+				d -> filterAnswered(input, text) ? Boolean.TRUE : null);
 		waitForAjaxResponse();
 	}
 
@@ -2929,9 +2942,15 @@ public class PrimeFacesSelenide extends Selenide<
 	}
 
 	/**
-	 * Counts ajax requests and notes page unloads from now on, and marks the error messages already shown, so
-	 * {@link #responseArrived()}, {@link #requestSent()} and {@link #newErrorsShown()} can tell what the next click did,
-	 * and returns the view state, before a click.
+	 * Counts ajax requests and notes page unloads from now on, records the data table filter requests answered from now
+	 * on, and marks the error messages already shown, so {@link #responseArrived()}, {@link #requestSent()},
+	 * {@link #filterAnswered(WebElement, String)} and {@link #newErrorsShown()} can tell what the next gesture did, and
+	 * returns the view state, before a gesture.
+	 * <p>
+	 * A data table filter request is one whose data has a {@code <table id>_filtering} parameter. The page keeps the
+	 * data of each one answered since the mark in {@code window.sailFiltersAnswered}: the data is taken from
+	 * {@code pfAjaxSend}'s settings, as the request was sent, and kept when {@code pfAjaxComplete} says it was answered.
+	 * A multipart request's data is not text, so it is not kept.
 	 *
 	 * @return the view state
 	 */
@@ -2940,9 +2959,13 @@ public class PrimeFacesSelenide extends Selenide<
 				"  window.addEventListener('error', function(e) {window.sailScriptErrors.push(String(e.message));});" +
 				"  window.addEventListener('beforeunload', function() {window.sailUnloading = true;});" +
 				"  if (window.jQuery) {" +
-				"    jQuery(document).on('pfAjaxComplete', function() {window.sailAjax++;});" +
+				"    jQuery(document).on('pfAjaxSend', function(e, xhr, settings) {" +
+				"      if (xhr && settings && (typeof settings.data === 'string') && /_filtering=/.test(settings.data)) xhr.sailFilter = settings.data;});" +
+				"    jQuery(document).on('pfAjaxComplete', function(e, xhr) {window.sailAjax++;" +
+				"      if (xhr && (xhr.sailFilter !== undefined)) window.sailFiltersAnswered.push(xhr.sailFilter);});" +
 				"    jQuery(document).on('pfAjaxStart', function() {window.sailAjaxStarts++;});}}" +
 				"window.sailAjaxMark = window.sailAjax; window.sailAjaxStartMark = window.sailAjaxStarts; window.sailUnloading = false;" +
+				"window.sailFiltersAnswered = [];" +
 				// the error messages shown now are an earlier step's: the response to the next click brings its own
 				// (a message counts as new when it is a new element, or its content has been rendered again)
 				"document.querySelectorAll(arguments[0]).forEach(function(e) {e.sailSeen = e.firstChild || true;});",
@@ -2957,6 +2980,21 @@ public class PrimeFacesSelenide extends Selenide<
 	 */
 	private boolean responseArrived() {
 		return Boolean.TRUE.equals(js("return (window.sailAjaxMark === undefined) || (window.sailAjax > window.sailAjaxMark);"));
+	}
+
+	/**
+	 * Indicates if the data table of a column filter has answered a filter request, since {@link #markPage()}, that
+	 * carried a text in the filter: a request with the table's {@code <table id>_filtering} parameter and the filter's own.
+	 *
+	 * @param input	the data table column's text filter
+	 * @param text	the text, empty for a deleted filter
+	 * @return true if such a request has been answered
+	 */
+	private boolean filterAnswered(@Nonnull WebElement input, @Nonnull String text) {
+		return Boolean.TRUE.equals(js("var i = arguments[0]; var t = i.closest('.ui-datatable'); var text = arguments[1];" +
+										"return !! t && (window.sailFiltersAnswered || []).some(function(data) {var p = new URLSearchParams(data);" +
+										"  return (p.get(t.id + '_filtering') === 'true') && (p.get(i.name) === text);});",
+										input, text));
 	}
 
 	/**

@@ -79,6 +79,9 @@ public final class AllowedMethods {
 	/**
 	 * Determines whether stored report templates and gated EL expressions may call a method on an object of a class.
 	 *
+	 * <p>Complexity: O(n) in the number of allowed methods, with one reflective lookup on each entry whose name
+	 * matches; callers check once per method invocation.
+	 *
 	 * @param receiverClass	The class of the object the method is called on.
 	 * @param method	The public method, as that class exposes it.
 	 * @return	{@code true} when an allowed class is the receiver's class or one of its supertypes, and declares a
