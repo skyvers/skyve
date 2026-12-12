@@ -2,6 +2,7 @@ package org.skyve.impl.bind;
 
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -152,6 +153,13 @@ public final class ExpressionSelfTest {
 
 	/** Whether the self-test has run in this JVM, so that one that never ran is not read as passed. */
 	private static volatile boolean ran;
+
+	/** The function the probes call: {@link String#valueOf(Object)}, found once among String's public methods. */
+	private static final Method FUNCTION = Arrays.stream(String.class.getMethods())
+													.filter(m -> "valueOf".equals(m.getName()) &&
+																	Arrays.equals(m.getParameterTypes(), new Class<?>[] {Object.class}))
+													.findFirst()
+													.orElseThrow();
 
 	/** How many errors the self-test has logged, one per failing run. */
 	private static final AtomicInteger ERRORS_LOGGED = new AtomicInteger();
@@ -308,24 +316,10 @@ public final class ExpressionSelfTest {
 		variables.setVariable("t", factory.createValueExpression(Boolean.TRUE, Boolean.class));
 		variables.setVariable("x", factory.createValueExpression("x", String.class));
 		FunctionMapper functions = result.getFunctionMapper();
-		Method function = function();
-		functions.mapFunction("", "f", function);
-		functions.mapFunction("", "c", function);
-		functions.mapFunction("a", "f", function);
+		functions.mapFunction("", "f", FUNCTION);
+		functions.mapFunction("", "c", FUNCTION);
+		functions.mapFunction("a", "f", FUNCTION);
 		return result;
 	}
 
-	/**
-	 * Returns the function the probes call: {@link String#valueOf(Object)}.
-	 *
-	 * @return the method
-	 */
-	private static @Nonnull Method function() {
-		try {
-			return String.class.getMethod("valueOf", Object.class);
-		}
-		catch (NoSuchMethodException e) {
-			throw new IllegalStateException(e);
-		}
-	}
 }

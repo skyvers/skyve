@@ -879,6 +879,7 @@ class DataELResolverTest {
 		String atTheBound = "''.replace('', '" + "x".repeat(1000) + "').replace('x', '" + "y".repeat(1000) + "')";
 		String overTheBound = "''.replace('', '" + "x".repeat(1000) + "').replace('x', '" + "y".repeat(1001) + "')";
 		String nine = "a".repeat(999);
+		String emptyTargetOverTheBound = "'" + nine + "'.replace('', '" + "x".repeat(1000) + "')";
 		DataBean large = new DataBean();
 		large.putDynamic("text", "a".repeat(2 * DataELResolver.MAX_TEXT_LENGTH));
 		assertAll(() -> assertEquals(313, replaceChain(46).length()),
@@ -895,7 +896,7 @@ class DataELResolverTest {
 					() -> assertEquals(999 + (1000 * 999),
 										((String) evaluator.evaluateDataWithoutPrefixOrSuffix("'" + nine + "'.replace('', '" + "x".repeat(999) + "')", bean)).length()),
 					() -> assertTrue(assertThrows(RefusedExpressionException.class,
-													() -> evaluator.evaluateDataWithoutPrefixOrSuffix("'" + nine + "'.replace('', '" + "x".repeat(1000) + "')", bean))
+													() -> evaluator.evaluateDataWithoutPrefixOrSuffix(emptyTargetOverTheBound, bean))
 										.getReason().contains(grows + "999 characters, which would make text of 1000999 characters"), "an empty target"),
 					() -> assertEquals("bbb", evaluator.evaluateDataWithoutPrefixOrSuffix("'aaaaaa'.replace('aa', 'b')", bean)),
 					() -> assertEquals(2 * DataELResolver.MAX_TEXT_LENGTH,
