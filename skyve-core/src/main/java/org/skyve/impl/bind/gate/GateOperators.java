@@ -88,16 +88,30 @@ final class GateOperators {
 	 */
 	private @Nonnull Typed arithmetic(@Nonnull Node.Binary binary, @Nonnull Typed left, @Nonnull Typed right, @Nullable String spliced) {
 		String operator = binary.operator();
-		Node rightNode = binary.right();
-		if (DIVISIONS.contains(operator) && GateTypes.zeroLiteral(rightNode) && divisionByZero(binary, operator)) {
+		if (DIVISIONS.contains(operator) && GateTypes.zeroLiteral(binary.right()) && divisionByZero(binary, operator)) {
 			return new Typed(GateType.UNKNOWN, spliced, true);
 		}
+		return operandArithmetic(binary, operator, left, right, spliced);
+	}
+
+	/**
+	 * Types an arithmetic operation by its operands' kinds, once a division by 0 is ruled out.
+	 *
+	 * @param binary the operation
+	 * @param operator its operator
+	 * @param left the left operand's type
+	 * @param right the right operand's type
+	 * @param spliced the operation's text with its operands' fixes
+	 * @return the type
+	 */
+	private @Nonnull Typed operandArithmetic(@Nonnull Node.Binary binary, @Nonnull String operator, @Nonnull Typed left, @Nonnull Typed right,
+												@Nullable String spliced) {
 		GateType leftType = left.type();
 		GateType rightType = right.type();
 		Kind leftKind = GateTypes.kind(leftType);
 		Kind rightKind = GateTypes.kind(rightType);
 		if ((leftKind == Kind.UNTYPED) || (rightKind == Kind.UNTYPED)) {
-			return typer.untypedOperand(binary, (leftKind == Kind.UNTYPED) ? binary.left() : rightNode, spliced, GateType.UNKNOWN);
+			return typer.untypedOperand(binary, (leftKind == Kind.UNTYPED) ? binary.left() : binary.right(), spliced, GateType.UNKNOWN);
 		}
 		if ((leftKind == Kind.DECIMAL) || (rightKind == Kind.DECIMAL)) {
 			return decimalArithmetic(binary, left, right, spliced);
@@ -536,9 +550,12 @@ final class GateOperators {
 		if (comparable(receiverNode, receiver, argumentNode, argument)) {
 			String called = typer.receiver(receiverNode, receiver);
 			String compared = text(argumentNode, argument);
-			fix = (method == null) ?
-					called + ".compareTo(" + compared + ") " + operator + " 0" :
-					called + '.' + (leftDecimal ? method : FLIPPED.get(method)) + '(' + compared + ')';
+			if (method == null) {
+				fix = called + ".compareTo(" + compared + ") " + operator + " 0";
+			}
+			else {
+				fix = called + '.' + (leftDecimal ? method : FLIPPED.get(method)) + '(' + compared + ')';
+			}
 		}
 		boolean compound = (method == null) && (fix != null);
 		String what = "`" + operator + WITH_A + side + ((method == null) ?
