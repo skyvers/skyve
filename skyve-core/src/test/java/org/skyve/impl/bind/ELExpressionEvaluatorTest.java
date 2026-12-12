@@ -137,9 +137,9 @@ import jakarta.el.ELProcessor;
 	}
 
 	/**
-	 * A failure is described by a null that EL itself met anywhere in its causes, else by its first message in its
-	 * causes, else by the kind of the last cause; a {@code NullPointerException} from anywhere else, such as a method
-	 * the expression calls, is described as itself.
+	 * A failure is described by a null that EL, a Skyve value type or JTS met anywhere in its causes (judged by the first
+	 * frame outside the JDK), else by its first message in its causes, else by the kind of the last cause; a
+	 * {@code NullPointerException} from anywhere else, such as a project's method, is described as itself.
 	 */
 	@Test
 	void aFailureIsDescribedByItsCauses() {
@@ -150,11 +150,23 @@ import jakarta.el.ELProcessor;
 		NullPointerException inProject = new NullPointerException("the project's own");
 		NullPointerException noStack = new NullPointerException("no stack");
 		noStack.setStackTrace(new StackTraceElement[0]);
+		NullPointerException inValue = new NullPointerException("Cannot invoke \"bigDecimalValue()\"");
+		inValue.setStackTrace(new StackTraceElement[] {new StackTraceElement("java.util.Objects", "requireNonNull", "Objects.java", 1),
+														new StackTraceElement("org.skyve.domain.types.Decimal2", "add", "Decimal2.java", 1)});
+		NullPointerException inJts = new NullPointerException();
+		inJts.setStackTrace(new StackTraceElement[] {new StackTraceElement("org.locationtech.jts.geom.Geometry", "union", "Geometry.java", 1)});
+		NullPointerException belowProject = new NullPointerException("required");
+		belowProject.setStackTrace(new StackTraceElement[] {new StackTraceElement("java.util.Objects", "requireNonNull", "Objects.java", 1),
+															new StackTraceElement("com.example.Project", "run", "Project.java", 1),
+															new StackTraceElement("jakarta.el.BeanELResolver", "invoke", "BeanELResolver.java", 1)});
 		assertAll(() -> assertEquals("a value it uses is null", ELExpressionEvaluator.describe(new IllegalStateException("outer", inEL))),
 					() -> assertEquals("a value it uses is null", ELExpressionEvaluator.describe(inApi)),
 					() -> assertEquals("outer", ELExpressionEvaluator.describe(new IllegalStateException("outer", inProject))),
 					() -> assertEquals("the project's own", ELExpressionEvaluator.describe(new IllegalStateException(null, inProject))),
 					() -> assertEquals("no stack", ELExpressionEvaluator.describe(noStack)),
+					() -> assertEquals("a value it uses is null", ELExpressionEvaluator.describe(inValue)),
+					() -> assertEquals("a value it uses is null", ELExpressionEvaluator.describe(inJts)),
+					() -> assertEquals("required", ELExpressionEvaluator.describe(belowProject)),
 					() -> assertEquals("inner", ELExpressionEvaluator.describe(new IllegalStateException(null, new IllegalArgumentException("inner")))),
 					() -> assertEquals("an IllegalArgumentException", ELExpressionEvaluator.describe(new IllegalStateException(null, new IllegalArgumentException()))),
 					() -> assertEquals("a NumberFormatException", ELExpressionEvaluator.describe(new NumberFormatException())));

@@ -164,27 +164,54 @@ class AgentTaskPathsH2Test extends AbstractSkyveTest {
 	}
 
 	/**
-	 * A variable a {@code get} reads from a date field holds a date, as the validator types it, not its text on the
-	 * wire: the task validates and runs a date method on it.
+	 * A variable a {@code get} reads from a date, time, date-time, timestamp or geometry field holds a value of that
+	 * type, as the validator types it, not its text on the wire: the task validates and runs a method of each type on
+	 * it.
 	 */
 	@Test
-	void aDateReadByAGetIsADate() {
-		tasks.put("NextDay", task("NextDay", "reads", null, """
-				<description>Reads a date and the month of the day after it.</description>
-				<outputs><output name="month" type="integer" /></outputs>
+	void aValueReadByAGetHasItsFieldsType() {
+		tasks.put("ReadTypes", task("ReadTypes", "reads", null, """
+				<description>Reads a value of each type and a part of each.</description>
+				<outputs>
+					<output name="month" type="integer" />
+					<output name="timeHour" type="integer" />
+					<output name="dateTimeHour" type="integer" />
+					<output name="timestampMinute" type="integer" />
+					<output name="points" type="integer" />
+				</outputs>
 				<steps>
 					<new document="KitchenSink" />
 					<set binding="date" expression="2026-01-31" />
+					<set binding="time" expression="13:45:00" />
+					<set binding="dateTime" expression="2026-01-31T23:15:00" />
+					<set binding="timestamp" expression="2026-01-31T08:20:00" />
+					<set binding="geometry" expression="LINESTRING (0 0, 1 1, 2 2)" />
 					<get binding="date" variable="day" />
+					<get binding="time" variable="clock" />
+					<get binding="dateTime" variable="moment" />
+					<get binding="timestamp" variable="stamp" />
+					<get binding="geometry" variable="shape" />
 					<set binding="normalInteger" expression="{el:day.toLocalDate().plusDays(1).getMonthValue()}" />
 					<get binding="normalInteger" variable="month" />
+					<set binding="normalInteger" expression="{el:clock.toLocalTime().getHour()}" />
+					<get binding="normalInteger" variable="timeHour" />
+					<set binding="normalInteger" expression="{el:moment.toLocalDateTime().plusHours(1).getHour()}" />
+					<get binding="normalInteger" variable="dateTimeHour" />
+					<set binding="normalInteger" expression="{el:stamp.toLocalDateTime().getMinute()}" />
+					<get binding="normalInteger" variable="timestampMinute" />
+					<set binding="normalInteger" expression="{el:shape.getNumPoints()}" />
+					<get binding="normalInteger" variable="points" />
 					<cancel />
 				</steps>
 				"""));
 
-		Map<String, Object> outputs = outputs(done(run("NextDay", Map.of())));
+		Map<String, Object> outputs = outputs(done(run("ReadTypes", Map.of())));
 
-		assertEquals(Long.valueOf(2), outputs.get("month"), outputs.toString());
+		assertAll(() -> assertEquals(Long.valueOf(2), outputs.get("month"), outputs.toString()),
+					() -> assertEquals(Long.valueOf(13), outputs.get("timeHour"), outputs.toString()),
+					() -> assertEquals(Long.valueOf(0), outputs.get("dateTimeHour"), outputs.toString()),
+					() -> assertEquals(Long.valueOf(20), outputs.get("timestampMinute"), outputs.toString()),
+					() -> assertEquals(Long.valueOf(3), outputs.get("points"), outputs.toString()));
 	}
 
 	/**

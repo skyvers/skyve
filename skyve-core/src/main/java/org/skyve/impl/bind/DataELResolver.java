@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import org.apache.commons.lang3.ClassUtils;
 import org.locationtech.jts.geom.Geometry;
 import org.skyve.domain.Bean;
 import org.skyve.domain.messages.DomainException;
@@ -539,9 +540,14 @@ final class DataELResolver extends ELResolver {
 	/**
 	 * Refuses an argument that EL would narrow to another value: one beyond the range of an {@code int}, {@code short},
 	 * {@code byte} or {@code char} parameter (or its box, or the component of such a variable arity parameter), or not a
-	 * whole number, in its place. EL picks among the methods of the name that take that many arguments (fixed, or
-	 * variable arity), so the argument is refused only when none of them takes it, at each such place, by a parameter
-	 * that does not narrow a whole number ({@link #WIDE_PARAMETERS}); otherwise EL calls the one that takes it whole.
+	 * whole number, in its place. EL picks among the methods of the name that take that many arguments in tiers: those
+	 * every argument matches exactly, then those every argument is assignable to, then those it can coerce every
+	 * argument to, then those of variable arity. A method that narrows a number takes it by coercion, so EL never prefers
+	 * it to a fixed arity method that every argument is assignable to. The argument is therefore let through only when
+	 * such a method exists and takes it, at each narrowing place, by a parameter that does not narrow a whole number
+	 * ({@link #WIDE_PARAMETERS}): EL calls that one, or another of its tier, or fails as ambiguous. Whatever the
+	 * overloads, anything else is refused, so the guard can refuse a call EL would make safely, but never lets a
+	 * narrowing through.
 	 *
 	 * @param base	the receiver
 	 * @param name	the method name
@@ -580,7 +586,7 @@ final class DataELResolver extends ELResolver {
 			return;
 		}
 		for (Method candidate : candidates) {
-			if (takesWidely(candidate, narrowed)) {
+			if (takesWidely(candidate, params, narrowed)) {
 				return;
 			}
 		}
@@ -618,16 +624,28 @@ final class DataELResolver extends ELResolver {
 	}
 
 	/**
-	 * Determines whether a method takes the arguments at each of some places by a parameter that does not narrow a whole
-	 * number ({@link #WIDE_PARAMETERS}).
+	 * Determines whether EL would rather call a method than any that narrows a number, and the method takes each
+	 * narrowed number whole: it is of fixed arity, every argument is assignable to its parameter (a {@code null} to any,
+	 * a primitive parameter as its box), and its parameter at each narrowing place does not narrow a whole number
+	 * ({@link #WIDE_PARAMETERS}).
 	 *
-	 * @param method	the method
-	 * @param places	whether each argument, by index, is at such a place
-	 * @return	{@code true} if it does at every place
+	 * @param method	the method, of the name and number of arguments
+	 * @param arguments	the arguments
+	 * @param places	whether each argument, by index, is at a narrowing place
+	 * @return	{@code true} if it does
 	 */
-	private static boolean takesWidely(@Nonnull Method method, @Nonnull boolean[] places) {
-		for (int i = 0; i < places.length; i++) {
-			if (places[i] && (! WIDE_PARAMETERS.contains(parameterAt(method, i)))) {
+	private static boolean takesWidely(@Nonnull Method method, @Nonnull Object[] arguments, @Nonnull boolean[] places) {
+		if (method.isVarArgs()) {
+			return false;
+		}
+		Class<?>[] parameters = method.getParameterTypes();
+		for (int i = 0; i < arguments.length; i++) {
+			Class<?> parameter = parameters[i];
+			Object argument = arguments[i];
+			if ((argument != null) && (! ClassUtils.primitiveToWrapper(parameter).isAssignableFrom(argument.getClass()))) {
+				return false;
+			}
+			if (places[i] && (! WIDE_PARAMETERS.contains(parameter))) {
 				return false;
 			}
 		}

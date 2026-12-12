@@ -229,7 +229,10 @@ class DataELResolverTest {
 		private static final long serialVersionUID = 1L;
 
 		Ranges() {
-			super("test", "Data", new HashMap<>(Map.of("items", new ArrayList<>(List.of("a", "b")))));
+			super("test", "Data", new HashMap<>(Map.of("items", new ArrayList<>(List.of("a", "b")),
+															"amount", new Decimal2("1.50"),
+															"day", LocalDate.of(2026, Month.JANUARY, 31),
+															"text", "hello")));
 		}
 
 		/**
@@ -317,6 +320,61 @@ class DataELResolverTest {
 		}
 
 		/**
+		 * Takes an int and text, beside {@link #mixed(long, Integer)}, which takes a long but not text.
+		 *
+		 * @param value	the value
+		 * @param text	the text
+		 * @return	{@code int}, the value and the text
+		 */
+		public String mixed(int value, String text) {
+			return "int " + value + ' ' + text;
+		}
+
+		/**
+		 * Takes a long and an Integer, beside {@link #mixed(int, String)}.
+		 *
+		 * @param value	the value
+		 * @param other	the other value
+		 * @return	{@code long} and both values
+		 */
+		public String mixed(long value, Integer other) {
+			return "long " + value + ' ' + other;
+		}
+
+		/**
+		 * Takes an int, beside {@link #fixvar(long...)}, which EL calls only when this does not take the arguments.
+		 *
+		 * @param value	the value
+		 * @return	{@code int} and the value
+		 */
+		public String fixvar(int value) {
+			return "int " + value;
+		}
+
+		/**
+		 * Takes any number of longs, beside {@link #fixvar(int)}.
+		 *
+		 * @param numbers	the numbers
+		 * @return	{@code longs} and each number
+		 */
+		public String fixvar(long... numbers) {
+			StringBuilder result = new StringBuilder("longs");
+			for (long value : numbers) {
+				result.append(' ').append(value);
+			}
+			return result.toString();
+		}
+
+		/**
+		 * A project's method that fails with a {@code NullPointerException} of its own.
+		 *
+		 * @return	never
+		 */
+		public String broken() {
+			throw new NullPointerException("the project's own null");
+		}
+
+		/**
 		 * Takes text, beside {@link #textual(int)}.
 		 *
 		 * @param value	the value
@@ -335,7 +393,7 @@ class DataELResolverTest {
 	static void allowGreeterMethods() {
 		AllowedMethods.allow(Greeter.class, "greet");
 		AllowedMethods.allow(Greeter.class, "pick");
-		for (String name : List.of("narrowInt", "narrowShort", "narrowByte", "narrowChar", "vararg", "wide", "textual")) {
+		for (String name : List.of("narrowInt", "narrowShort", "narrowByte", "narrowChar", "vararg", "wide", "textual", "mixed", "fixvar", "broken")) {
 			AllowedMethods.allow(Ranges.class, name);
 		}
 	}
@@ -828,9 +886,10 @@ class DataELResolverTest {
 	/**
 	 * Behind a gate that accepts everything, a whole number is refused where EL would narrow it to another: beyond
 	 * either end of an {@code int}, {@code short}, {@code byte} or {@code char} parameter, at fixed or variable arity, or
-	 * a number that is not whole; each end itself is taken. When an overload of the name and arity takes the number
-	 * widely ({@code long}), EL calls that one and nothing is refused; an overload that takes text is not wide, so the
-	 * number is still refused.
+	 * a number that is not whole; each end itself is taken. When an overload of the name and arity that EL would rather
+	 * call takes the number widely ({@code long}), nothing is refused; an overload that takes text is not wide, nor is a
+	 * {@code long} one that another argument does not match ({@code mixed}) or of variable arity ({@code fixvar}), which
+	 * EL calls only after the narrowing one, so the number is still refused.
 	 */
 	@Test
 	void aWholeNumberANarrowParameterCannotTakeIsRefused() {
@@ -848,7 +907,10 @@ class DataELResolverTest {
 							{"bean.wide(5)", "long 5"},
 							{"bean.wide(5000000000)", "long 5000000000"},
 							{"bean.wide(-5000000000)", "long -5000000000"},
-							{"bean.textual(5)", "int 5"}};
+							{"bean.textual(5)", "int 5"},
+							{"bean.mixed(5, 'x')", "int 5 x"},
+							{"bean.fixvar(5)", "int 5"},
+							{"bean.fixvar(1, 5000000000)", "longs 1 5000000000"}};
 		String[][] refused = {{"bean.narrowInt(2147483648)", "the argument 2147483648 of narrowInt, beyond the range of its int parameter"},
 								{"bean.narrowInt(-2147483649)", "the argument -2147483649 of narrowInt, beyond the range of its int parameter"},
 								{"bean.narrowShort(32768)", "the argument 32768 of narrowShort, beyond the range of its short parameter"},
@@ -861,12 +923,31 @@ class DataELResolverTest {
 								{"bean.vararg(1, 4294967298)", "the argument 4294967298 of vararg, beyond the range of its int parameter"},
 								{"bean.vararg(1, -2147483649, 3)", "the argument -2147483649 of vararg, beyond the range of its int parameter"},
 								{"bean.textual(5000000000)", "the argument 5000000000 of textual, beyond the range of its int parameter"},
+								{"bean.mixed(5000000000, 'x')", "the argument 5000000000 of mixed, beyond the range of its int parameter"},
+								{"bean.mixed(5000000000, 7)", "the argument 5000000000 of mixed, beyond the range of its int parameter"},
+								{"bean.fixvar(5000000000)", "the argument 5000000000 of fixvar, beyond the range of its int parameter"},
 								{"bean.narrowInt(1.5)", "the argument 1.5 of narrowInt, which is not a whole number"},
 								{"bean.items[1.5]", "the index 1.5, which is not a whole number"},
 								{"bean.items[2147483648]", "the index 2147483648, beyond the range of a whole number EL can index with"}};
 		assertAll(Stream.of(taken).map(form -> (Executable) () -> assertEquals(form[1], second((String) form[0], bean), (String) form[0])));
 		assertAll(Stream.of(refused).map(form -> (Executable) () -> assertEquals(RefusedExpressionException.message(form[0], form[1]),
 																					assertThrows(RefusedExpressionException.class, () -> second(form[0], bean), form[0]).getReason())));
+	}
+
+	/**
+	 * A {@code null} from data given to a value's own method (a decimal's {@code add}, a date's {@code isAfter}, text's
+	 * {@code contains}), or met by EL ({@code +=}), is described as a value that is {@code null}, not in Java's words
+	 * about the method's internals; a {@code NullPointerException} a project's method throws is described as itself.
+	 */
+	@Test
+	void aNullValueIsDescribedAsOneAndAProjectsNullPointerAsItself() {
+		Ranges bean = new Ranges();
+		String[] nullValues = {"bean.amount.add(bean.none)", "bean.day.isAfter(bean.none)", "bean.text.contains(bean.none)", "'a' += bean.none"};
+		assertAll(Stream.of(nullValues).map(expression -> (Executable) () -> assertEquals("Expression " + expression + " cannot be evaluated: a value it uses is null",
+																							assertThrows(DomainException.class, () -> second(expression, bean), expression).getMessage())));
+		String project = assertThrows(DomainException.class, () -> second("bean.broken()", bean)).getMessage();
+		assertAll(() -> assertTrue(project.startsWith("Expression bean.broken() cannot be evaluated: "), project),
+					() -> assertTrue(project.contains("the project's own null"), project));
 	}
 
 	/**

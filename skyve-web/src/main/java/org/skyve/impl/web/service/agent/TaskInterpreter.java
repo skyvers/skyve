@@ -877,6 +877,19 @@ final class TaskInterpreter implements TaskStatementVisitor {
 	 * @return the attribute, or {@code null} for one the metadata does not name (which the engine refuses)
 	 */
 	private @Nullable Attribute target(@Nonnull Map<String, Object> observation, @Nonnull String binding) {
+		TargetMetaData metaData = metaData(observation, binding);
+		return (metaData == null) ? null : metaData.getAttribute();
+	}
+
+	/**
+	 * Returns what a binding of the current view names.
+	 *
+	 * @param observation the current view's observation; never {@code null}
+	 * @param binding the binding from the view's document; never {@code null}
+	 * @return the binding's metadata, whose attribute is {@code null} for an implicit attribute; or {@code null} when
+	 * 			the observation names no document the customer has, or the binding is not one of it
+	 */
+	private @Nullable TargetMetaData metaData(@Nonnull Map<String, Object> observation, @Nonnull String binding) {
 		Object moduleName = observation.get(AgentToolNames.MODULE_KEY);
 		Object documentName = observation.get(AgentToolNames.DOCUMENT_KEY);
 		if ((! (moduleName instanceof String module)) || (! (documentName instanceof String document))) {
@@ -887,8 +900,7 @@ final class TaskInterpreter implements TaskStatementVisitor {
 			return null;
 		}
 		try {
-			TargetMetaData metaData = Binder.getMetaDataForBinding(customer, customer.getModule(target.getOwningModuleName()), target, binding);
-			return metaData.getAttribute();
+			return Binder.getMetaDataForBinding(customer, customer.getModule(target.getOwningModuleName()), target, binding);
 		}
 		catch (@SuppressWarnings("unused") MetaDataException e) {
 			// not a binding of the document: the engine refuses it
@@ -898,7 +910,11 @@ final class TaskInterpreter implements TaskStatementVisitor {
 
 	/**
 	 * Reads a binding of the current view into a variable, of its attribute's type: a date, time, date-time, timestamp
-	 * or geometry on the wire is decoded to its Skyve type, as the validator types the variable.
+	 * or geometry on the wire is decoded to its Skyve type, as the validator types the variable; an implicit attribute's
+	 * value is text, as it is.
+	 *
+	 * @throws IllegalStateException if the binding the engine answered cannot be resolved on the view's document, so
+	 * 			its value cannot be typed
 	 */
 	@Override
 	public void visit(@Nonnull TaskGetStatement step) {
@@ -907,7 +923,11 @@ final class TaskInterpreter implements TaskStatementVisitor {
 		arguments.put(AgentToolNames.BINDING_KEY, binding);
 		Map<String, Object> result = converse(AgentToolNames.GET, arguments);
 		Object value = result.get(AgentToolNames.VALUE_KEY);
-		Attribute attribute = target(result, binding);
+		TargetMetaData metaData = metaData(result, binding);
+		if (metaData == null) {
+			throw new IllegalStateException("The engine answered get " + binding + ", which does not resolve on the view's document, so its value cannot be typed");
+		}
+		Attribute attribute = metaData.getAttribute();
 		host().assign(step.getVariable(), (attribute == null) ? value : TaskValues.decode(attribute.getAttributeType(), value));
 	}
 

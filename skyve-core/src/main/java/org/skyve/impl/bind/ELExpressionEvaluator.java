@@ -1363,48 +1363,55 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 	}
 
 	/**
-	 * Describes a failure for a message: a {@link NullPointerException} that EL itself threw, when it met a
-	 * {@code null} it does not take (such as a side of {@code +=}), as a value that is {@code null}, whatever Java's own
-	 * message names inside EL; otherwise the first message in its causes, or the kind of the last, so that a
-	 * {@code NullPointerException} from a method the expression calls is described as itself.
+	 * Describes a failure for a message: a {@link NullPointerException} met by EL or by a value's own method (such as a
+	 * decimal's {@code add}, a date's {@code isAfter} or text's {@code contains} given a {@code null}) as a value that is
+	 * {@code null}, whatever Java's own message names inside them ({@link #isNullValue(Throwable)}); otherwise the first
+	 * message in its causes, or the kind of the last, so that a {@code NullPointerException} from a project's method is
+	 * described as itself.
 	 *
 	 * @param e the failure
 	 * @return the description
 	 */
 	static @Nonnull String describe(@Nonnull Throwable e) {
+		String message = null;
+		Throwable last = e;
 		for (Throwable cause = e; cause != null; cause = cause.getCause()) {
-			if ((cause instanceof NullPointerException) && thrownByEL(cause)) {
+			if ((cause instanceof NullPointerException) && isNullValue(cause)) {
 				return "a value it uses is null";
 			}
-		}
-		Throwable cause = e;
-		String message = cause.getMessage();
-		Throwable next = cause.getCause();
-		while ((message == null) && (next != null)) {
-			cause = next;
-			message = cause.getMessage();
-			next = cause.getCause();
+			if (message == null) {
+				message = cause.getMessage();
+			}
+			last = cause;
 		}
 		if (message != null) {
 			return message;
 		}
-		String kind = cause.getClass().getSimpleName();
+		String kind = last.getClass().getSimpleName();
 		return ("AEIOU".indexOf(kind.charAt(0)) >= 0) ? "an " + kind : "a " + kind;
 	}
 
 	/**
-	 * Determines whether EL itself threw a failure: the top of its stack is in the EL API or its implementation.
+	 * Determines whether a {@link NullPointerException} is a {@code null} value that an expression used: the first frame
+	 * of its stack outside the JDK ({@code java.}, {@code javax.}, {@code jdk.}, {@code sun.}) is in EL
+	 * ({@code jakarta.el.}, {@code org.glassfish.expressly.}), in Skyve's value types ({@code org.skyve.domain.types.})
+	 * or in JTS ({@code org.locationtech.jts.}), whose methods an expression calls on its values. A first frame in any
+	 * other class, such as a project's method, or none, is not.
 	 *
 	 * @param failure the failure
-	 * @return {@code true} if it was thrown in {@code jakarta.el} or {@code org.glassfish.expressly}
+	 * @return {@code true} if it is
 	 */
-	private static boolean thrownByEL(@Nonnull Throwable failure) {
-		StackTraceElement[] stack = failure.getStackTrace();
-		if (stack.length == 0) {
-			return false;
+	private static boolean isNullValue(@Nonnull Throwable failure) {
+		for (StackTraceElement frame : failure.getStackTrace()) {
+			String type = frame.getClassName();
+			if (! (type.startsWith("java.") || type.startsWith("javax.") || type.startsWith("jdk.") || type.startsWith("sun."))) {
+				return type.startsWith("jakarta.el.") ||
+						type.startsWith("org.glassfish.expressly.") ||
+						type.startsWith("org.skyve.domain.types.") ||
+						type.startsWith("org.locationtech.jts.");
+			}
 		}
-		String thrower = stack[0].getClassName();
-		return thrower.startsWith("jakarta.el.") || thrower.startsWith("org.glassfish.expressly.");
+		return false;
 	}
 
 	/**
