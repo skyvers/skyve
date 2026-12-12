@@ -319,7 +319,7 @@ class ExpressionGuideH2Test extends AbstractH2TestTruncate {
 						GateLimits.MAX_HEIGHT + " nodes high";
 
 		assertAll(() -> assertTrue(core.contains("For example"), core),
-					() -> assertTrue(core.contains("A refusal gives each problem's rule in brackets"), "a refusal's shape, as RefusedExpressionException writes it: " + core),
+					() -> assertTrue(core.contains("A refusal by the gate gives each problem's rule in brackets"), "a refusal's shape, as RefusedExpressionException writes it: " + core),
 					() -> assertTrue(core.contains("- bean.total * 0.1 (in task)\n  - decimalOperator: Refused bean.total * 0.1 (replace with the replacement)"), core),
 					() -> assertTrue(core.contains("in a task an enumeration is its code, so == 'code' is right there"), core),
 					() -> assertTrue(core.contains(limits), core),

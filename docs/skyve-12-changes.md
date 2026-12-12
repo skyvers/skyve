@@ -1429,13 +1429,14 @@ named `class` is refused. Prefixes that your application registers keep working 
 - lambdas, such as `bean.items.stream().map(x -> x.name)`: compute the value in a bean attribute;
 - `user.passwordHash`, `user.sessionId` and the other properties of `user` outside the list above.
 
-A refusal names the expression, then each problem's rule in brackets, as the metadata warnings do, where it is and what
-to write instead, for example ``Expression bean.getClass().getName() is refused in text from data: [beanMethod] At line
-1, column 6: an expression calls no method on a admin.User: read its attributes. [unknownMethod] At line 1, column 17:
-`getName` is on no type's list of methods; did you mean `getTime`?``. Saving such a text fails validation with that
-message, and sending or running it fails with it. A refusal is not logged as an error. A communication's templates are
-checked when it is saved for refusals and syntax only, as the beans it is sent with are known only when it is sent.
-Values that users type into fields are still shown as they are, never evaluated.
+A refusal by the gate names the expression, then each problem's rule in brackets, as the metadata warnings do, where it
+is and what to write instead, for example ``Expression bean.getClass().getName() is refused in text from data:
+[beanMethod] At line 1, column 6: an expression calls no method on a admin.User: read its attributes. [unknownMethod] At
+line 1, column 17: `getName` is on no type's list of methods; did you mean `getTime`?``. Saving such a text fails
+validation with that message, and sending or running it fails with it. A refusal when the text runs, by the check behind
+the gate, has no rule: it says what the expression uses. A refusal is not logged as an error. A communication's
+templates are checked when it is saved for refusals and syntax only, as the beans it is sent with are known only when it
+is sent. Values that users type into fields are still shown as they are, never evaluated.
 
 A stored template can read the current user's attributes (`{user:key}` and `user.attributes`), so do not keep secrets
 in user attributes.
@@ -1721,8 +1722,9 @@ AllowedMethods.allow() in Customisations.registerAllowedMethods().
 calls a method that cannot be allowed (`x.name(...)` or `(x.name)(...)` that is not a getter or an allowed name, or a
 method called through `x[key](...)`), or reads a row's key holding `.`, `[` or `(` written as plain text
 (`row['a.b']`, `row.get('a.b')`, `(row.get)('a.b')`, or `g('a.b')` after `<#assign g = row.get>`), or uses `?new` or
-`?api`, with the template, line and column. It checks the text `?interpret` runs in the same way, and lists its
-`<@format>` expressions, when that text is a string literal without interpolations; a problem there names the template
+`?api`, with the template, line and column. It checks the text `?interpret` runs in the same way, parsed with the
+output format in effect there and knowing the template's imports and get variables, and lists its `<@format>`
+expressions, when that text is a string literal without interpolations; a problem there names the template
 and says where the `?interpret` is (`<name> (the text ?interpret runs at line L, column C) at line ...`), and a text
 that does not parse is listed too. Calling a function of a library the template imports
 (`<#import "lib.ftlh" as f>${f.money(1)}`, or `${f.get('a.b')}`) is fine and not reported. It does not render the
