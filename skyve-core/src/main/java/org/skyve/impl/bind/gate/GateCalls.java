@@ -614,7 +614,7 @@ final class GateCalls {
 			int scale = GateTypes.decimalScale(result);
 			if (! ExpressionTyper.keptWhole(new BigDecimal(value), scale)) {
 				return typer.refuse(literal, literalOffset, GateRules.FUNCTION_LITERAL, "'" + value + '\'', ExpressionTyper.digitsKept(scale),
-									ExpressionTyper.roundsDigits(name, scale, value), null, false, result, result, spliced);
+									ExpressionTyper.tooManyDigits(name, scale, value), null, false, result, result, spliced);
 			}
 		}
 		return new Typed(result, spliced, false);
