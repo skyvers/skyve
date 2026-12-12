@@ -403,10 +403,11 @@ public abstract class DomainGenerator {
 		try {
 			List<String> lines = jenny.validateCustomerWithWarnings(customerName);
 			int last = lines.size() - 1;
-			for (int i = 0; i < last; i++) {
-				logger.warn(lines.get(i));
+			for (String warning : lines.subList(0, last)) {
+				logger.warn(warning);
 			}
-			logger.info(lines.get(last));
+			String count = lines.get(last);
+			logger.info(count);
 		}
 		catch (SkyveException e) {
 			throw e;
