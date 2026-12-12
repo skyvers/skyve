@@ -11,7 +11,7 @@ import jakarta.annotation.Nullable;
  * Splits the text of an expression, as EL gets it between <code>${</code> and <code>}</code>, into tokens by
  * Expressly 6's token rules, so that {@link ExpressionParser} reads every text as EL reads it.
  *
- * <p>The rules are Expressly's, as the EL gate's step 0 found them by running its parser:
+ * <p>The rules are Expressly's, as found by running its own parser on probe texts:
  * <ul>
  * <li>Only space, tab, {@code \n} and {@code \r} are whitespace.</li>
  * <li>The longest match wins, and a keyword wins a tie with a name: {@code eq} is the operator, {@code eqx} a name.</li>
@@ -141,7 +141,6 @@ final class ExpressionTokenizer {
 	 * @param problem why the text is refused, for {@link Kind#ERROR} only; otherwise {@code null}
 	 */
 	record Token(@Nonnull Kind kind, int start, int end, @Nullable GateProblem problem) {
-		// a record
 	}
 
 	/** The text. */

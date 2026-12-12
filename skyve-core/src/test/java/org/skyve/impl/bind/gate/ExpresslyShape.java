@@ -24,7 +24,6 @@ import jakarta.annotation.Nullable;
  */
 final class ExpresslyShape {
 	private ExpresslyShape() {
-		// static methods only
 	}
 
 	/**
