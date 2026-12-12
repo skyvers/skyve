@@ -52,6 +52,19 @@ public final class RefusedExpressionException extends DomainException {
 	}
 
 	/**
+	 * Creates the exception for an expression refused for a reason that is not something it uses, such as the server's
+	 * EL implementation failing its self-test.
+	 *
+	 * @param expression	the expression as written, without its prefix or braces
+	 * @param why	why it is refused, a clause that reads after a colon
+	 * @param task	{@code true} for an expression of an agent's task, {@code false} for text from data
+	 * @return	the exception
+	 */
+	static @Nonnull RefusedExpressionException because(@Nonnull String expression, @Nonnull String why, boolean task) {
+		return new RefusedExpressionException("Expression " + expression + (task ? " is refused in a task expression: " : " is refused in text from data: ") + why);
+	}
+
+	/**
 	 * Creates the exception for an expression that the EL gate refuses, in the data mode or the task mode. The reason
 	 * names the expression, which says which part of a longer text is refused, and gives each problem's message, which
 	 * gives the line and column within that expression, what was found and expected, and how to write it instead.

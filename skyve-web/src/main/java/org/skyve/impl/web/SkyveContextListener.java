@@ -167,7 +167,7 @@ public class SkyveContextListener implements ServletContextListener {
 	public void contextInitialized(@SuppressWarnings("null") @Nonnull ServletContextEvent evt) {
 		ServletContext ctx = evt.getServletContext();
 		populateUtilImpl(ctx);
-		// the EL gate reads text as Expressly does: check the server's EL implementation agrees, once (FOR-MIKE 5)
+		// the EL gate reads text as Expressly does: check the server's EL implementation agrees, once
 		ExpressionSelfTest.run(ELManager.getExpressionFactory());
 
 		final Caching caching = EXT.getCaching();

@@ -34,7 +34,7 @@ import org.skyve.metadata.model.Attribute.AttributeType;
 /**
  * Tests {@link TaskValues}: the view map holds what an observation lists, by binding, each value typed for an
  * expression, whether the observation was made in process (Skyve decimals, integers) or read from JSON (big decimals,
- * longs), a decimal as its Skyve type at its scale (gap D33); a field with no value listed is absent; a data grid is the list of its rows; a list grid, which has no
+ * longs), a decimal as its Skyve type at its scale; a field with no value listed is absent; a data grid is the list of its rows; a list grid, which has no
  * binding, is not there.
  */
 @SuppressWarnings("static-method") // JUnit test methods are instance methods

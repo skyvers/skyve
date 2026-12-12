@@ -28,7 +28,7 @@ import jakarta.el.MethodExpression;
 import jakarta.el.ValueExpression;
 
 /**
- * The EL implementation's self-test ({@link ExpressionSelfTest}, FOR-MIKE 5 option a): Expressly, which Skyve ships,
+ * The EL implementation's self-test ({@link ExpressionSelfTest}): Expressly, which Skyve ships,
  * passes it; an implementation that disagrees on one behaviour fails it with one error naming the implementation and
  * the probes, after which the gate refuses every expression from data or a task while metadata EL still evaluates; and
  * a run that agrees clears the failure. The probes are the self-test's own: these tests do not read them.
@@ -132,11 +132,10 @@ class ExpressionSelfTestTest {
 	@Test
 	@SuppressWarnings("static-method") // JUnit runs instance methods
 	void expresslyPasses() {
-		long start = System.nanoTime();
+		int logged = ExpressionSelfTest.errorsLogged();
 		String error = ExpressionSelfTest.run(ELManager.getExpressionFactory());
-		long millis = (System.nanoTime() - start) / 1_000_000L;
-		System.out.println("ExpressionSelfTest on " + ELManager.getExpressionFactory().getClass().getName() + ": " + millis + " ms");
 		assertAll(() -> assertNull(error),
+					() -> assertEquals(logged, ExpressionSelfTest.errorsLogged(), "no error logged"),
 					() -> assertNull(ExpressionSelfTest.failure()),
 					() -> assertEquals(Long.valueOf(2), new ELExpressionEvaluator(true).evaluateDataWithoutPrefixOrSuffix("1 + 1", null)));
 	}
@@ -149,18 +148,21 @@ class ExpressionSelfTestTest {
 	@Test
 	@SuppressWarnings("static-method") // JUnit runs instance methods
 	void aDisagreeingImplementationRefusesDataAndTaskButNotMetadata() {
+		int logged = ExpressionSelfTest.errorsLogged();
 		String error = ExpressionSelfTest.run(new NoConcatenationFactory());
 		ELExpressionEvaluator evaluator = new ELExpressionEvaluator(true);
 		DynamicBean bean = new DynamicBean("test", "Data", new java.util.HashMap<>());
-		String why = "an EL implementation that failed Skyve's expression self-test at startup";
+		String why = "is refused in text from data: the server's EL implementation failed Skyve's expression self-test at startup (see the server log)";
+		String whyInTask = "is refused in a task expression: the server's EL implementation failed Skyve's expression self-test at startup";
 		assertAll(() -> assertTrue((error != null) && error.startsWith("The EL implementation " + NoConcatenationFactory.class.getName() + " (version unknown) disagrees with "), error),
 					() -> assertTrue((error != null) && error.contains("`'a' += 'b' += 'c'` refused where Expressly 6 gave abc (String)"), error),
-					() -> assertSame(error, ExpressionSelfTest.failure(), "the error is the failure, recorded once"),
+					() -> assertSame(error, ExpressionSelfTest.failure(), "the error is the failure"),
+					() -> assertEquals(logged + 1, ExpressionSelfTest.errorsLogged(), "the error is logged once"),
 					() -> assertTrue(assertThrows(RefusedExpressionException.class,
 													() -> evaluator.evaluateDataWithoutPrefixOrSuffix("1 + 1", null)).getReason().contains(why)),
 					() -> assertTrue(String.valueOf(evaluator.validateDataWithoutPrefixOrSuffix("1 + 1", null, null, null, null)).contains(why)),
 					() -> assertTrue(assertThrows(RefusedExpressionException.class,
-													() -> TaskExpressionEvaluator.evaluate("{el:1 + 1}", Map.of(), Map.of())).getReason().contains(why)),
+													() -> TaskExpressionEvaluator.evaluate("{el:1 + 1}", Map.of(), Map.of())).getReason().contains(whyInTask)),
 					() -> assertEquals(Long.valueOf(2), evaluator.evaluateWithoutPrefixOrSuffix("1 + 1", bean), "metadata EL"),
 					() -> assertEquals("plain text", TaskExpressionEvaluator.evaluate("plain text", Map.of(), Map.of()), "no expression"));
 		assertAll(() -> assertNull(ExpressionSelfTest.run(ELManager.getExpressionFactory())),

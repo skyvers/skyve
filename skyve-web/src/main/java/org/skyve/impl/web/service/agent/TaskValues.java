@@ -114,10 +114,25 @@ final class TaskValues {
 	 * @return the typed value, or {@code null}
 	 */
 	private static @Nullable Object decode(@Nullable String type, @Nullable Object value) {
-		if ((value == null) || (type == null) || ConversationEngine.IMPLICIT.equals(type)) {
+		if ((type == null) || ConversationEngine.IMPLICIT.equals(type)) {
 			return value;
 		}
-		AttributeType attributeType = AttributeType.valueOf(type);
+		return decode(AttributeType.valueOf(type), value);
+	}
+
+	/**
+	 * Types a value on the wire, of an attribute type, for an expression: a decimal as its Skyve type at its scale, a
+	 * whole number as an {@code Integer} or a {@code Long}, a date, time, date-time or timestamp as its Skyve type, and
+	 * a geometry from its Well-Known Text; any other as it is.
+	 *
+	 * @param attributeType the attribute's type; never {@code null}
+	 * @param value the value on the wire, or {@code null}
+	 * @return the typed value, or {@code null}
+	 */
+	static @Nullable Object decode(@Nonnull AttributeType attributeType, @Nullable Object value) {
+		if (value == null) {
+			return null;
+		}
 		return switch (attributeType) {
 			case decimal2, decimal5, decimal10 -> AgentValues.atScale(attributeType, (value instanceof Number number) ? number : new BigDecimal(value.toString()));
 			case integer -> Integer.valueOf(((Number) value).intValue());

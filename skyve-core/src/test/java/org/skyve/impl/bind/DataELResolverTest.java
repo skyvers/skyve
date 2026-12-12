@@ -69,7 +69,7 @@ import jakarta.el.ELResolver;
 /**
  * Probes the data mode of {@link ELExpressionEvaluator}: the EL gate refuses each refused form when evaluated and when
  * validated, and {@link DataELResolver}, the second layer, refuses it too behind a gate that accepts everything; each
- * allowed form works; the resolver's run-time limits (E6's spatial points, the decimal bound) hold behind the gate; and
+ * allowed form works; the resolver's run-time limits (the spatial points, the decimal bound, the narrowed whole numbers) hold behind the gate; and
  * the metadata mode still evaluates what the data mode refuses.
  */
 @SuppressWarnings({"static-method", "null"})
@@ -221,11 +221,181 @@ class DataELResolverTest {
 		}
 	}
 
-	/** Allows {@link Greeter}'s {@code greet} and {@code pick} for the whole JVM; no other test names these classes. */
+	/**
+	 * A bean whose methods take whole numbers by narrow parameters, of fixed and variable arity, and by overloads of
+	 * which one is wide; {@link #allowGreeterMethods()} allows them all.
+	 */
+	public static final class Ranges extends DynamicBean {
+		private static final long serialVersionUID = 1L;
+
+		Ranges() {
+			super("test", "Data", new HashMap<>(Map.of("items", new ArrayList<>(List.of("a", "b")),
+															"amount", new Decimal2("1.50"),
+															"day", LocalDate.of(2026, Month.JANUARY, 31),
+															"text", "hello")));
+		}
+
+		/**
+		 * Takes an int.
+		 *
+		 * @param value	the value
+		 * @return	{@code int} and the value
+		 */
+		public String narrowInt(int value) {
+			return "int " + value;
+		}
+
+		/**
+		 * Takes a short.
+		 *
+		 * @param value	the value
+		 * @return	{@code short} and the value
+		 */
+		public String narrowShort(short value) {
+			return "short " + value;
+		}
+
+		/**
+		 * Takes a byte.
+		 *
+		 * @param value	the value
+		 * @return	{@code byte} and the value
+		 */
+		public String narrowByte(byte value) {
+			return "byte " + value;
+		}
+
+		/**
+		 * Takes a char.
+		 *
+		 * @param value	the value
+		 * @return	{@code char} and the value's code
+		 */
+		public String narrowChar(char value) {
+			return "char " + (int) value;
+		}
+
+		/**
+		 * Takes any number of ints.
+		 *
+		 * @param numbers	the numbers
+		 * @return	{@code varargs} and each number
+		 */
+		public String vararg(int... numbers) {
+			StringBuilder result = new StringBuilder("varargs");
+			for (int value : numbers) {
+				result.append(' ').append(value);
+			}
+			return result.toString();
+		}
+
+		/**
+		 * Takes an int, beside {@link #wide(long)}.
+		 *
+		 * @param value	the value
+		 * @return	{@code int} and the value
+		 */
+		public String wide(int value) {
+			return "int " + value;
+		}
+
+		/**
+		 * Takes a long, beside {@link #wide(int)}.
+		 *
+		 * @param value	the value
+		 * @return	{@code long} and the value
+		 */
+		public String wide(long value) {
+			return "long " + value;
+		}
+
+		/**
+		 * Takes an int, beside {@link #textual(String)}, which does not take a whole number widely.
+		 *
+		 * @param value	the value
+		 * @return	{@code int} and the value
+		 */
+		public String textual(int value) {
+			return "int " + value;
+		}
+
+		/**
+		 * Takes an int and text, beside {@link #mixed(long, Integer)}, which takes a long but not text.
+		 *
+		 * @param value	the value
+		 * @param text	the text
+		 * @return	{@code int}, the value and the text
+		 */
+		public String mixed(int value, String text) {
+			return "int " + value + ' ' + text;
+		}
+
+		/**
+		 * Takes a long and an Integer, beside {@link #mixed(int, String)}.
+		 *
+		 * @param value	the value
+		 * @param other	the other value
+		 * @return	{@code long} and both values
+		 */
+		public String mixed(long value, Integer other) {
+			return "long " + value + ' ' + other;
+		}
+
+		/**
+		 * Takes an int, beside {@link #fixvar(long...)}, which EL calls only when this does not take the arguments.
+		 *
+		 * @param value	the value
+		 * @return	{@code int} and the value
+		 */
+		public String fixvar(int value) {
+			return "int " + value;
+		}
+
+		/**
+		 * Takes any number of longs, beside {@link #fixvar(int)}.
+		 *
+		 * @param numbers	the numbers
+		 * @return	{@code longs} and each number
+		 */
+		public String fixvar(long... numbers) {
+			StringBuilder result = new StringBuilder("longs");
+			for (long value : numbers) {
+				result.append(' ').append(value);
+			}
+			return result.toString();
+		}
+
+		/**
+		 * A project's method that fails with a {@code NullPointerException} of its own.
+		 *
+		 * @return	never
+		 */
+		public String broken() {
+			throw new NullPointerException("the project's own null");
+		}
+
+		/**
+		 * Takes text, beside {@link #textual(int)}.
+		 *
+		 * @param value	the value
+		 * @return	{@code text} and the value
+		 */
+		public String textual(String value) {
+			return "text " + value;
+		}
+	}
+
+	/**
+	 * Allows {@link Greeter}'s {@code greet} and {@code pick}, and every method of {@link Ranges}, for the whole JVM; no
+	 * other test names these classes.
+	 */
 	@BeforeAll
 	static void allowGreeterMethods() {
 		AllowedMethods.allow(Greeter.class, "greet");
 		AllowedMethods.allow(Greeter.class, "pick");
+		for (String name : List.of("narrowInt", "narrowShort", "narrowByte", "narrowChar", "vararg", "wide", "textual", "mixed", "fixvar", "broken")) {
+			AllowedMethods.allow(Ranges.class, name);
+		}
 	}
 
 	@BeforeEach
@@ -621,7 +791,7 @@ class DataELResolverTest {
 	}
 
 	/**
-	 * E6: a constructive spatial operation runs on up to {@link DataELResolver#MAX_SPATIAL_POINTS} input points, the
+	 * A constructive spatial operation runs on up to {@link DataELResolver#MAX_SPATIAL_POINTS} input points, the
 	 * receiver's and the geometry arguments' together, and is refused beyond; {@code buffer} takes only its distance;
 	 * geometry mutators are refused, and relations and accessors run. Through the gate, on a geometry attribute, which
 	 * the gate lets call its operations, the limit is the second layer's; on stash values, which the gate refuses as
@@ -711,6 +881,73 @@ class DataELResolverTest {
 					() -> assertTrue(assertThrows(DomainException.class, () -> second("newDecimal2FromString('x')", bean))
 										.getMessage().startsWith("Expression newDecimal2FromString('x') cannot be evaluated: "), "text that is not a number"),
 					() -> assertNull(evaluator.validateDataWithoutPrefixOrSuffix("newDecimal2FromString('" + max + "')", null, customer, null, document)));
+	}
+
+	/**
+	 * Behind a gate that accepts everything, a whole number is refused where EL would narrow it to another: beyond
+	 * either end of an {@code int}, {@code short}, {@code byte} or {@code char} parameter, at fixed or variable arity, or
+	 * a number that is not whole; each end itself is taken. When an overload of the name and arity that EL would rather
+	 * call takes the number widely ({@code long}), nothing is refused; an overload that takes text is not wide, nor is a
+	 * {@code long} one that another argument does not match ({@code mixed}) or of variable arity ({@code fixvar}), which
+	 * EL calls only after the narrowing one, so the number is still refused.
+	 */
+	@Test
+	void aWholeNumberANarrowParameterCannotTakeIsRefused() {
+		Ranges bean = new Ranges();
+		Object[][] taken = {{"bean.narrowInt(2147483647)", "int 2147483647"},
+							{"bean.narrowInt(-2147483648)", "int -2147483648"},
+							{"bean.narrowShort(32767)", "short 32767"},
+							{"bean.narrowShort(-32768)", "short -32768"},
+							{"bean.narrowByte(127)", "byte 127"},
+							{"bean.narrowByte(-128)", "byte -128"},
+							{"bean.narrowChar(65535)", "char 65535"},
+							{"bean.narrowChar(0)", "char 0"},
+							{"bean.vararg()", "varargs"},
+							{"bean.vararg(1, 2147483647, -2147483648)", "varargs 1 2147483647 -2147483648"},
+							{"bean.wide(5)", "long 5"},
+							{"bean.wide(5000000000)", "long 5000000000"},
+							{"bean.wide(-5000000000)", "long -5000000000"},
+							{"bean.textual(5)", "int 5"},
+							{"bean.mixed(5, 'x')", "int 5 x"},
+							{"bean.fixvar(5)", "int 5"},
+							{"bean.fixvar(1, 5000000000)", "longs 1 5000000000"}};
+		String[][] refused = {{"bean.narrowInt(2147483648)", "the argument 2147483648 of narrowInt, beyond the range of its int parameter"},
+								{"bean.narrowInt(-2147483649)", "the argument -2147483649 of narrowInt, beyond the range of its int parameter"},
+								{"bean.narrowShort(32768)", "the argument 32768 of narrowShort, beyond the range of its short parameter"},
+								{"bean.narrowShort(-32769)", "the argument -32769 of narrowShort, beyond the range of its short parameter"},
+								{"bean.narrowByte(128)", "the argument 128 of narrowByte, beyond the range of its byte parameter"},
+								{"bean.narrowByte(-129)", "the argument -129 of narrowByte, beyond the range of its byte parameter"},
+								{"bean.narrowChar(65536)", "the argument 65536 of narrowChar, beyond the range of its char parameter"},
+								{"bean.narrowChar(-1)", "the argument -1 of narrowChar, beyond the range of its char parameter"},
+								{"bean.vararg(4294967298)", "the argument 4294967298 of vararg, beyond the range of its int parameter"},
+								{"bean.vararg(1, 4294967298)", "the argument 4294967298 of vararg, beyond the range of its int parameter"},
+								{"bean.vararg(1, -2147483649, 3)", "the argument -2147483649 of vararg, beyond the range of its int parameter"},
+								{"bean.textual(5000000000)", "the argument 5000000000 of textual, beyond the range of its int parameter"},
+								{"bean.mixed(5000000000, 'x')", "the argument 5000000000 of mixed, beyond the range of its int parameter"},
+								{"bean.mixed(5000000000, 7)", "the argument 5000000000 of mixed, beyond the range of its int parameter"},
+								{"bean.fixvar(5000000000)", "the argument 5000000000 of fixvar, beyond the range of its int parameter"},
+								{"bean.narrowInt(1.5)", "the argument 1.5 of narrowInt, which is not a whole number"},
+								{"bean.items[1.5]", "the index 1.5, which is not a whole number"},
+								{"bean.items[2147483648]", "the index 2147483648, beyond the range of a whole number EL can index with"}};
+		assertAll(Stream.of(taken).map(form -> (Executable) () -> assertEquals(form[1], second((String) form[0], bean), (String) form[0])));
+		assertAll(Stream.of(refused).map(form -> (Executable) () -> assertEquals(RefusedExpressionException.message(form[0], form[1]),
+																					assertThrows(RefusedExpressionException.class, () -> second(form[0], bean), form[0]).getReason())));
+	}
+
+	/**
+	 * A {@code null} from data given to a value's own method (a decimal's {@code add}, a date's {@code isAfter}, text's
+	 * {@code contains}), or met by EL ({@code +=}), is described as a value that is {@code null}, not in Java's words
+	 * about the method's internals; a {@code NullPointerException} a project's method throws is described as itself.
+	 */
+	@Test
+	void aNullValueIsDescribedAsOneAndAProjectsNullPointerAsItself() {
+		Ranges bean = new Ranges();
+		String[] nullValues = {"bean.amount.add(bean.none)", "bean.day.isAfter(bean.none)", "bean.text.contains(bean.none)", "'a' += bean.none"};
+		assertAll(Stream.of(nullValues).map(expression -> (Executable) () -> assertEquals("Expression " + expression + " cannot be evaluated: a value it uses is null",
+																							assertThrows(DomainException.class, () -> second(expression, bean), expression).getMessage())));
+		String project = assertThrows(DomainException.class, () -> second("bean.broken()", bean)).getMessage();
+		assertAll(() -> assertTrue(project.startsWith("Expression bean.broken() cannot be evaluated: "), project),
+					() -> assertTrue(project.contains("the project's own null"), project));
 	}
 
 	/**
