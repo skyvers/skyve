@@ -2,15 +2,16 @@ package org.skyve.impl.metadata.repository;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.abort;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
 
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
-import java.io.PrintStream;
 import java.net.URISyntaxException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -39,19 +40,21 @@ import org.skyve.impl.bind.gate.GateType;
 import org.skyve.impl.generate.DomainGenerator;
 import org.skyve.impl.metadata.repository.router.UxUiMetadata;
 import org.skyve.impl.util.UtilImpl;
+import org.skyve.metadata.MetaDataException;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.module.Module;
 import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.metadata.view.View;
 import org.skyve.metadata.view.View.ViewType;
+import org.slf4j.Logger;
 
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 import util.AbstractH2Test;
 
 /**
- * Runs the EL gate's metadata warnings (decisions 140, 143 and 144) over a metadata tree that is the application's own
+ * Runs the EL gate's metadata warnings over a metadata tree that is the application's own
  * plus the fixture customer {@code elwarn} of {@code src/test/resources/elwarnings}, whose module {@code elwarn} holds
  * an expression breaking a wrong-answer rule at every place the validation checks one (a document's conditions, bizKey,
  * default values and unique constraint message, a view's title, widget condition, label and blurb, and a behaviour
@@ -64,6 +67,8 @@ import util.AbstractH2Test;
 class MetadataExpressionWarningsTreeH2Test extends AbstractH2Test {
 	/** The fixture customer. */
 	private static final String CUSTOMER_NAME = "elwarn";
+	/** The fixture customer whose metadata holds an expression EL cannot run. */
+	private static final String FAILING_CUSTOMER_NAME = "elfail";
 	/** Where the fixture document's expressions are. */
 	private static final String AMOUNTS = "document elwarn.Amounts, ";
 	/** Where the fixture view's expressions are. */
@@ -72,6 +77,10 @@ class MetadataExpressionWarningsTreeH2Test extends AbstractH2Test {
 	private static final String RECALCULATE = "Action elwarn.Amounts.Recalculate, ";
 	/** Where the clean document's expressions are. */
 	private static final String CLEAN = "document elclean.Clean, ";
+	/** What a line logged at warn level starts with, in what {@link #validateTheCustomer()} returns. */
+	private static final String WARN = "WARN ";
+	/** What a line logged at info level starts with, in what {@link #validateTheCustomer()} returns. */
+	private static final String INFO = "INFO ";
 	/** The rule the recording gate reports every expression under. */
 	private static final String RECORDED = "recorded";
 
@@ -186,17 +195,17 @@ class MetadataExpressionWarningsTreeH2Test extends AbstractH2Test {
 	}
 
 	/**
-	 * {@code generateDomain}'s validation of the fixture customer, with the real gate, succeeds, and writes the gate's
-	 * warnings and then a line counting them by rule, after the validation's other output: a warning never fails it.
-	 * Each of the {@code elwarn} module's expressions gives the warning of the wrong-answer rule it breaks, where it is,
-	 * every wrong-answer rule among them, and the {@code elclean} module's give none.
+	 * The server's validation of the fixture customer, with the real gate, succeeds, and logs the gate's warnings at warn
+	 * level and then a line counting them by rule at info level: a warning never fails it. Each of the {@code elwarn}
+	 * module's expressions gives the warning of the wrong-answer rule it breaks, where it is, every wrong-answer rule
+	 * among them, and the {@code elclean} module's give none.
 	 */
 	@Test
-	void theValidationGoesOnAndPrintsTheWarningsThenTheCount() {
-		List<String> output = validateTheCustomer();
-		List<String> gate = output.stream().filter(line -> line.startsWith("EL gate warning")).toList();
-		String count = gate.get(gate.size() - 1);
-		List<String> warnings = gate.subList(0, gate.size() - 1);
+	void theValidationGoesOnAndLogsTheWarningsThenTheCount() {
+		List<String> logged = validateTheCustomer();
+		String last = logged.get(logged.size() - 1);
+		String count = last.substring(INFO.length());
+		List<String> warnings = logged.subList(0, logged.size() - 1).stream().map(line -> line.substring(WARN.length())).toList();
 		String prefix = "EL gate warning [";
 		String customer = "] in customer " + CUSTOMER_NAME + ", ";
 		Map<String, String> expected = fixtureWarnings();
@@ -224,10 +233,32 @@ class MetadataExpressionWarningsTreeH2Test extends AbstractH2Test {
 										count,
 										"the count line counts the warnings written by rule"));
 		checks.add(() -> assertTrue(checkedCount >= places, count + " checks fewer than the fixture's " + places));
-		checks.add(() -> assertEquals(1, gate.stream().filter(line -> line.startsWith("EL gate warnings in customer ")).count(), "one count: " + gate));
-		checks.add(() -> assertEquals(count, output.get(output.size() - 2), "the count is the validation's last line but its time: " + output));
-		checks.add(() -> assertTrue(output.get(output.size() - 1).startsWith("Customer " + CUSTOMER_NAME + " validated in "), output.get(output.size() - 1)));
+		checks.add(() -> assertTrue(last.startsWith(INFO + "EL gate warnings in customer " + CUSTOMER_NAME + ": "), "the count is the last line, at info: " + logged));
+		checks.add(() -> assertTrue(logged.subList(0, logged.size() - 1).stream().allMatch(line -> line.startsWith(WARN + "EL gate warning [")),
+									"every other line is a warning, at warn: " + logged));
 		assertAll(checks);
+	}
+
+	/**
+	 * The server's validation of a customer whose condition has a {@code Decimal2(...)} constructor beside a
+	 * function call, which EL fails to run, fails with EL's error and, beside it, the gate's explanation and fix.
+	 */
+	@Test
+	void anExpressionELCannotRunFailsTheValidationWithTheGatesFix() {
+		ProvidedRepository original = ProvidedRepositoryFactory.get();
+		ProvidedRepositoryFactory.set(tree);
+		MetaDataException e;
+		try {
+			e = assertThrows(MetaDataException.class, () -> DomainGenerator.validate(FAILING_CUSTOMER_NAME));
+		}
+		finally {
+			ProvidedRepositoryFactory.set(original);
+		}
+		String message = e.getMessage();
+		String expression = "{el:Decimal2('1').add(newDecimal2(1)).greaterThan(0)}";
+		assertAll(() -> assertTrue(message.startsWith("Condition constructed in document elfail.Broken with expression " + expression + " has an error : "), message),
+					() -> assertTrue(message.contains(" (EL gate [" + GateRules.CONSTRUCTOR_WITH_FUNCTION + "] on " + expression + ": At line 1, column 1: "), message),
+					() -> assertTrue(message.endsWith("Write `newDecimal2FromString('1').add(newDecimal2(1)).greaterThan(0)`.)"), message));
 	}
 
 	/**
@@ -258,24 +289,30 @@ class MetadataExpressionWarningsTreeH2Test extends AbstractH2Test {
 	}
 
 	/**
-	 * Runs {@code generateDomain}'s validation of the fixture customer over the tree, as the startup validation does.
+	 * Runs the server's validation of the fixture customer over the tree, as the startup validation does.
 	 *
-	 * @return what it wrote to standard output, a line each
+	 * @return what it logged, a line each, after {@link #WARN} or {@link #INFO} for its level
 	 */
 	private static @Nonnull List<String> validateTheCustomer() {
 		ProvidedRepository original = ProvidedRepositoryFactory.get();
-		PrintStream out = System.out;
-		ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+		List<String> logged = new ArrayList<>();
+		Logger logger = mock(Logger.class);
+		doAnswer(invocation -> {
+			logged.add(WARN + invocation.getArgument(0));
+			return null;
+		}).when(logger).warn(anyString());
+		doAnswer(invocation -> {
+			logged.add(INFO + invocation.getArgument(0));
+			return null;
+		}).when(logger).info(anyString());
 		ProvidedRepositoryFactory.set(tree);
-		System.setOut(new PrintStream(buffer, true, StandardCharsets.UTF_8));
 		try {
-			DomainGenerator.validate(CUSTOMER_NAME);
+			DomainGenerator.validate(CUSTOMER_NAME, logger);
 		}
 		finally {
-			System.setOut(out);
 			ProvidedRepositoryFactory.set(original);
 		}
-		return buffer.toString(StandardCharsets.UTF_8).lines().toList();
+		return logged;
 	}
 
 	/**
@@ -409,11 +446,13 @@ class MetadataExpressionWarningsTreeH2Test extends AbstractH2Test {
 			for (File customer : Objects.requireNonNull(real.resolve("customers").toFile().listFiles())) {
 				Files.createSymbolicLink(customers.resolve(customer.getName()), customer.toPath());
 			}
-			Path fixture = Path.of(Objects.requireNonNull(MetadataExpressionWarningsTreeH2Test.class.getResource("/elwarnings/" + CUSTOMER_NAME + '/' + CUSTOMER_NAME + ".xml")).toURI()).getParent();
-			Path to = customers.resolve(CUSTOMER_NAME);
-			try (Stream<Path> paths = Files.walk(fixture)) {
-				for (Path path : paths.toList()) {
-					Files.copy(path, to.resolve(fixture.relativize(path).toString()));
+			for (String customerName : List.of(CUSTOMER_NAME, FAILING_CUSTOMER_NAME)) {
+				Path fixture = Path.of(Objects.requireNonNull(MetadataExpressionWarningsTreeH2Test.class.getResource("/elwarnings/" + customerName + '/' + customerName + ".xml")).toURI()).getParent();
+				Path to = customers.resolve(customerName);
+				try (Stream<Path> paths = Files.walk(fixture)) {
+					for (Path path : paths.toList()) {
+						Files.copy(path, to.resolve(fixture.relativize(path).toString()));
+					}
 				}
 			}
 		}

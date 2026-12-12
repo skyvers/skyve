@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!-- A condition with a Decimal2 constructor beside a function call, which EL fails to run, so the validation refuses it -->
+<document name="Broken"
+			xmlns="http://www.skyve.org/xml/document"
+			xsi:schemaLocation="http://www.skyve.org/xml/document ../../../../../schemas/document.xsd"
+			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<persistent name="ELF_Broken" />
+	<singularAlias>Broken</singularAlias>
+	<pluralAlias>Brokens</pluralAlias>
+	<bizKey expression="Broken" />
+	<attributes>
+		<decimal2 name="total">
+			<displayName>Total</displayName>
+		</decimal2>
+	</attributes>
+	<conditions>
+		<condition name="constructed">
+			<expression>
+				<![CDATA[
+					{el:Decimal2('1').add(newDecimal2(1)).greaterThan(0)}
+				]]>
+			</expression>
+		</condition>
+	</conditions>
+</document>

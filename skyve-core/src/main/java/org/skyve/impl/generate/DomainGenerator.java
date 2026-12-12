@@ -28,6 +28,8 @@ import org.skyve.metadata.module.Module.DocumentRef;
 import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.metadata.view.View;
 import org.skyve.metadata.view.View.ViewType;
+import org.skyve.util.logging.SkyveLoggerFactory;
+import org.slf4j.Logger;
 
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
@@ -43,6 +45,9 @@ import jakarta.annotation.Nullable;
  */
 @SuppressWarnings("java:S1192") // Repeated literals are deliberate fragments of generated source and SQL keyword output.
 public abstract class DomainGenerator {
+	/** The server's validation's log, for the EL gate's warnings ({@link #validate(String)}). */
+	private static final Logger LOGGER = SkyveLoggerFactory.getLogger(DomainGenerator.class);
+
 	protected static final String DECIMAL2 = "Decimal2";
 	protected static final String DECIMAL5 = "Decimal5";
 	protected static final String DECIMAL10 = "Decimal10";
@@ -242,7 +247,9 @@ public abstract class DomainGenerator {
 	 *
 	 * <p>Where the validation validates a metadata {@code {el:...}} or {@code {rtel:...}} expression, the EL gate checks
 	 * it too ({@link MetadataExpressionWarnings}). When the validation succeeds, the gate's warnings are written to
-	 * standard output, one a line, and a last line counts them by rule. Warnings never fail the validation.
+	 * standard output, one a line, and a last line counts them by rule. Warnings never fail the validation. This is the
+	 * command line's validation ({@code generateDomain}, from the Maven plugin or {@link #main(String[])}), which has no
+	 * logging set up, so a log line would be lost; the server's, {@link #validate(String)}, logs them instead.
 	 *
 	 * <p>Side effects: loads metadata through the configured repository and may populate repository
 	 * caches. When debug mode is enabled, progress is written to standard output.
@@ -250,8 +257,22 @@ public abstract class DomainGenerator {
 	 * @param customerName repository customer name; must not be {@code null}
 	 * @throws MetaDataException if required customer or router metadata is absent or inconsistent
 	 */
-	@SuppressWarnings("java:S106") // no logger coz command line
+	@SuppressWarnings("java:S106") // the command line's output: generateDomain has no logging set up
 	public void validateCustomer(@Nonnull String customerName) {
+		for (String line : validateCustomerWithWarnings(customerName)) {
+			System.out.println(line);
+		}
+	}
+
+	/**
+	 * Validates one customer's complete metadata graph, as {@link #validateCustomer(String)} does, and returns the EL
+	 * gate's warnings about its metadata expressions instead of writing them.
+	 *
+	 * @param customerName repository customer name; must not be {@code null}
+	 * @return the warnings, one a line, then the line that counts them by rule; never empty
+	 * @throws MetaDataException if required customer or router metadata is absent or inconsistent
+	 */
+	public @Nonnull List<String> validateCustomerWithWarnings(@Nonnull String customerName) {
 		MetadataExpressionWarnings warnings = new MetadataExpressionWarnings(customerName);
 		warnings.start();
 		try {
@@ -260,9 +281,7 @@ public abstract class DomainGenerator {
 		finally {
 			warnings.stop();
 		}
-		for (String line : warnings.lines()) {
-			System.out.println(line);
-		}
+		return warnings.lines();
 	}
 
 	/**
@@ -359,14 +378,35 @@ public abstract class DomainGenerator {
 	}
 	
 	/**
-	 * Validate a customer.
+	 * Validates a customer on the server, as the startup validation and a development-mode reload do, and logs the EL
+	 * gate's warnings about its metadata expressions: each warning at warn level, then the line that counts them at
+	 * info level.
+	 *
+	 * @param customerName repository customer name; must not be {@code null}
+	 * @throws MetaDataException if the customer's metadata is absent or inconsistent
 	 */
-	@SuppressWarnings("java:S106") // command line utility can use stdout/stderr
 	public static void validate(@Nonnull String customerName) {
+		validate(customerName, LOGGER);
+	}
+
+	/**
+	 * Validates a customer as {@link #validate(String)} does, logging the EL gate's warnings to a logger.
+	 *
+	 * @param customerName repository customer name; must not be {@code null}
+	 * @param logger the logger for the warnings and their count
+	 * @throws MetaDataException if the customer's metadata is absent or inconsistent
+	 */
+	@SuppressWarnings("java:S106") // the validation's time stays on standard output, where it always was
+	public static void validate(@Nonnull String customerName, @Nonnull Logger logger) {
 		long millis = System.currentTimeMillis();
 		DomainGenerator jenny = DomainGenerator.newDomainGenerator(false, false, false, DialectOptions.H2_NO_INDEXES, "", "", "", "", "");
 		try {
-			jenny.validateCustomer(customerName);
+			List<String> lines = jenny.validateCustomerWithWarnings(customerName);
+			int last = lines.size() - 1;
+			for (int i = 0; i < last; i++) {
+				logger.warn(lines.get(i));
+			}
+			logger.info(lines.get(last));
 		}
 		catch (SkyveException e) {
 			throw e;

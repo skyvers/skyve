@@ -45,9 +45,11 @@ public class GenerateDomainConfig {
 	 * Fully-qualified class name of a {@link org.skyve.metadata.controller.Customisations} implementation
 	 * to register before domain generation.
 	 * The class is instantiated, set as the active Customisations singleton, and has its
-	 * {@code registerCustomExpressions()} and {@code registerCustomFormatters()} methods invoked.
+	 * {@code registerCustomExpressions()}, {@code registerCustomFormatters()} and {@code registerAllowedMethods()}
+	 * methods invoked.
 	 * This mirrors what the server does at startup via SkyveContextListener and is necessary so that
-	 * custom expression evaluator prefixes are known at generate-domain time.
+	 * custom expression evaluator prefixes are known at generate-domain time, and so that the EL gate's
+	 * warnings about metadata expressions know the type a call to an allowed method returns.
 	 * Leave unset if the project uses only the built-in Skyve expression evaluators.
 	 */
 	@Parameter

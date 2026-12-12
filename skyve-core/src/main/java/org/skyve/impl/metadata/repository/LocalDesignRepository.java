@@ -1076,11 +1076,11 @@ public class LocalDesignRepository extends FileSystemRepository {
 			}
 			String expression = condition.getExpression();
 			if (BindUtil.isSkyveExpression(expression)) {
-				String error = ExpressionEvaluator.validate(expression,
-																Boolean.class,
-																customer,
-																module,
-																document);
+				String error = MetadataExpressionWarnings.advise(ExpressionEvaluator.validate(expression, Boolean.class, customer, module, document),
+																	expression,
+																	customer,
+																	document,
+																	Boolean.class);
 				if (error != null) {
 					throw new MetaDataException("Condition " + conditionName + IN_DOCUMENT + documentIdentifier + " with expression " + expression + " has an error : " + error);
 				}
@@ -1095,7 +1095,10 @@ public class LocalDesignRepository extends FileSystemRepository {
 		// Check the bizKey expression, if defined
 		String bizKeyExpression = document.getBizKeyExpression();
 		if (bizKeyExpression != null) {
-			String error = BindUtil.validateMessageExpressions(bizKeyExpression, customer, document);
+			String error = MetadataExpressionWarnings.adviseMessage(BindUtil.validateMessageExpressions(bizKeyExpression, customer, document),
+																		bizKeyExpression,
+																		customer,
+																		document);
 			if (error != null) {
 				throw new MetaDataException("The biz key [expression] defined contains malformed binding expressions in document " + documentIdentifier + ": " + error);
 			}
@@ -1140,7 +1143,10 @@ public class LocalDesignRepository extends FileSystemRepository {
 
 					if (String.class.equals(type)) {
 						if (BindUtil.containsSkyveExpressions(defaultValue)) {
-							String error = BindUtil.validateMessageExpressions(defaultValue, customer, document);
+							String error = MetadataExpressionWarnings.adviseMessage(BindUtil.validateMessageExpressions(defaultValue, customer, document),
+																						defaultValue,
+																						customer,
+																						document);
 							if (error != null) {
 								throw new MetaDataException(DEFAULT_VALUE_PREFIX + defaultValue + " is not a valid expression for attribute " +
 																module.getName() + '.' + document.getName() + '.' + attributeName + ": " + error);
@@ -1151,7 +1157,11 @@ public class LocalDesignRepository extends FileSystemRepository {
 					}
 					else {
 						if (BindUtil.isSkyveExpression(defaultValue)) {
-							String error = ExpressionEvaluator.validate(defaultValue, type, customer, module, document);
+							String error = MetadataExpressionWarnings.advise(ExpressionEvaluator.validate(defaultValue, type, customer, module, document),
+																				defaultValue,
+																				customer,
+																				document,
+																				type);
 							if (error != null) {
 								throw new MetaDataException(DEFAULT_VALUE_PREFIX + defaultValue + " is not a valid expression for attribute " +
 																module.getName() + '.' + document.getName() + '.' + attributeName + ": " + error);
@@ -1304,13 +1314,17 @@ public class LocalDesignRepository extends FileSystemRepository {
 		// Check the message binding expressions, if present
 		List<UniqueConstraint> constraints = document.getUniqueConstraints();
 		for (UniqueConstraint constraint : constraints) {
+			String constraintName = constraint.getName();
 			String message = constraint.getMessage();
-			String error = BindUtil.validateMessageExpressions(message, customer, document);
+			String error = MetadataExpressionWarnings.adviseMessage(BindUtil.validateMessageExpressions(message, customer, document),
+																		message,
+																		customer,
+																		document);
 			if (error != null) {
 				throw new MetaDataException("The unique constraint [message] contains malformed binding expressions in constraint " +
-												constraint.getName() + IN_DOCUMENT + documentIdentifier + ": " + error);
+												constraintName + IN_DOCUMENT + documentIdentifier + ": " + error);
 			}
-			MetadataExpressionWarnings.checkMessage(DOCUMENT_WHERE + documentIdentifier + ", unique constraint " + constraint.getName() + " message",
+			MetadataExpressionWarnings.checkMessage(DOCUMENT_WHERE + documentIdentifier + ", unique constraint " + constraintName + " message",
 														message,
 														customer,
 														document);

@@ -25,7 +25,7 @@ import org.skyve.util.ExpressionEvaluator;
 import modules.test.domain.AllAttributesPersistent;
 
 /**
- * Checklist 3: through a real {@code decimal2} attribute, every EL operator with a decimal side is refused in the data
+ * Through a real {@code decimal2} attribute, every EL operator with a decimal side is refused in the data
  * mode and in the task mode, as EL would coerce the decimal to a whole number or compare it by scale; the refusal names
  * the method that replaces it, and that method gives the right answer when it runs, in the same mode. Only a remainder,
  * which a decimal has no method for, has no replacement.
