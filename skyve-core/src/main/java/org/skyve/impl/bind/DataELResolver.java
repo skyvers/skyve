@@ -20,6 +20,7 @@ import org.skyve.domain.types.Decimal10;
 import org.skyve.domain.types.Decimal2;
 import org.skyve.domain.types.Decimal5;
 import org.skyve.impl.metadata.model.document.DocumentImpl;
+import org.skyve.metadata.MetaDataException;
 import org.skyve.metadata.controller.AllowedMethods;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.user.User;
@@ -43,8 +44,12 @@ import jakarta.el.ELResolver;
  * 		{@code Float}, {@code BigInteger}, {@code BigDecimal} or a {@code Decimal}), a {@code java.util.Date}, a
  * 		type in {@code java.time} or its sub-packages, or a JTS {@code Geometry} (but its mutators {@code apply},
  * 		{@code normalize}, {@code geometryChanged} and {@code geometryChangedAction}), and {@code size}, {@code isEmpty},
- * 		{@code contains} and {@code containsKey} on a {@code Collection} or {@code Map}; {@code repeat} on a
- * 		{@code String} and {@code pow} on a number are refused, as they can exhaust memory; a method the application
+ * 		{@code contains} and {@code containsKey} on a {@code Collection} or {@code Map}; on a {@code String},
+ * 		{@code repeat}, {@code indent} and {@code formatted} are refused, as a short expression can make them exhaust
+ * 		memory, and so are {@code matches}, {@code replaceAll}, {@code replaceFirst} and {@code split}, whose regular
+ * 		expressions can take exponential time; {@code pow} on a number is refused, as it can exhaust memory; a
+ * 		{@code replace} on text whose result would grow it past {@value #MAX_TEXT_LENGTH} characters is refused, as
+ * 		chained calls multiply its length; a method the application
  * 		allows ({@link AllowedMethods}) is allowed on any receiver, when every public overload of that name and number of
  * 		arguments on the receiver's class is allowed, so that EL calls an allowed one whichever it picks;</li>
  * <li>a constructive spatial operation ({@code buffer}, {@code union}, {@code intersection}, {@code difference},
@@ -73,7 +78,7 @@ import jakarta.el.ELResolver;
  * <p>A {@code Decimal} constructor, and the {@code newDecimal} functions from text or a big decimal
  * ({@link DataDecimalFunctions}), refuse a number beyond {@link #MAX_DECIMAL_DIGITS} digits before or after the point.
  *
- * <p>In the task mode (the task rules of agent phase 3, P5), it resolves the names itself: the task's inputs and
+ * <p>In the task mode, the mode of an agent's task expressions, it resolves the names itself: the task's inputs and
  * variables and {@code bean} (the current view's visible fields, a map by binding). Calls follow the data mode's rules,
  * but for the methods an application allows, which apply to beans and so not in a task. It refuses also:
  * <ul>
@@ -101,6 +106,16 @@ final class DataELResolver extends ELResolver {
 	private static final Set<String> CONSTRUCTIVE_OPERATIONS = Set.of(BUFFER, "union", "intersection", "difference", "symDifference", "convexHull");
 	/** The most points the receiver and arguments of a constructive spatial operation may have together. */
 	static final int MAX_SPATIAL_POINTS = 10_000;
+	/**
+	 * The most characters a {@code replace} may grow text to: a million characters (about 2 MB) is far more than any
+	 * message, template or condition builds, and small enough that many evaluations at once cannot exhaust the heap;
+	 * chained calls multiply a length, so each must stay under it, and a chain of n calls holds at most n times it.
+	 */
+	static final int MAX_TEXT_LENGTH = 1_000_000;
+	/** The methods of a {@code String} refused: those that can grow text without a bound, and the regular expressions. */
+	private static final Set<String> REFUSED_TEXT_METHODS = Set.of("repeat", "indent", "formatted", "matches", "replaceAll", "replaceFirst", "split");
+	/** The method of a {@code String} whose growth is bounded ({@link #MAX_TEXT_LENGTH}). */
+	private static final String REPLACE = "replace";
 	private static final Set<Class<?>> DECIMAL_TYPES = Set.of(Decimal2.class, Decimal5.class, Decimal10.class);
 	private static final Set<Class<?>> NUMBER_TYPES = Set.of(Integer.class, Long.class, Short.class, Byte.class,
 																Double.class, Float.class, BigInteger.class, BigDecimal.class);
@@ -322,7 +337,8 @@ final class DataELResolver extends ELResolver {
 			Class<?> type = elClass.getKlass();
 			boolean constructor = CONSTRUCTOR.equals(name);
 			if (! (constructor && DECIMAL_TYPES.contains(type))) {
-				throw refused(constructor ? "a constructor of " + type.getName() : THE_STATIC_METHOD + name + " of " + type.getName());
+				String typeName = type.getName();
+				throw refused(constructor ? "a constructor of " + typeName : THE_STATIC_METHOD + name + " of " + typeName);
 			}
 			refuseBeyondDecimalDigits(type, params);
 		}
@@ -333,8 +349,70 @@ final class DataELResolver extends ELResolver {
 			refuseStaticCall(base, name, params);
 			refuseLargeSpatialOperation(base, name, params);
 			refuseArgumentBeyondRange(base, name, params);
+			refuseLongReplace(base, name, params);
 		}
 		return resolver.invoke(context, base, method, paramTypes, params);
+	}
+
+	/**
+	 * Refuses a {@code replace} on text whose result would be longer than {@link #MAX_TEXT_LENGTH} characters and longer
+	 * than the text, before it runs: the result's length is the text's, plus each occurrence of the target (each of the
+	 * text's length plus one places for an empty target) times the difference in length between the replacement and the
+	 * target. A replace that does not grow text, however long, runs.
+	 *
+	 * @param base	the receiver
+	 * @param name	the method name
+	 * @param params	the arguments, or {@code null} for none
+	 * @throws RefusedExpressionException	when the result would be too long
+	 */
+	private void refuseLongReplace(@Nonnull Object base, @Nonnull String name, @Nullable Object[] params) {
+		if ((! (base instanceof String text)) || (! REPLACE.equals(name)) || (params == null) || (params.length != 2)) {
+			return;
+		}
+		String target = asText(params[0]);
+		String replacement = asText(params[1]);
+		long length = text.length();
+		long growth = (long) replacement.length() - target.length();
+		if (growth <= 0) {
+			return;
+		}
+		long result = length + (occurrences(text, target) * growth);
+		if (result > MAX_TEXT_LENGTH) {
+			throw refused("the method replace on text of " + length + " characters, which would make text of " + result +
+								" characters, more than " + MAX_TEXT_LENGTH);
+		}
+	}
+
+	/**
+	 * Returns an argument as the text EL gives a text parameter: empty text for {@code null}, and a value's text.
+	 *
+	 * @param argument	the argument
+	 * @return	the text; never {@code null}
+	 */
+	private static @Nonnull String asText(@Nullable Object argument) {
+		return (argument == null) ? "" : argument.toString();
+	}
+
+	/**
+	 * Counts the occurrences {@code String.replace} replaces: those of the target that do not overlap, from the start;
+	 * for an empty target, each place between characters and at both ends.
+	 *
+	 * @param text	the text
+	 * @param target	the target
+	 * @return	the count
+	 */
+	private static long occurrences(@Nonnull String text, @Nonnull String target) {
+		int step = target.length();
+		if (step == 0) {
+			return text.length() + 1L;
+		}
+		long result = 0;
+		int from = text.indexOf(target);
+		while (from >= 0) {
+			result++;
+			from = text.indexOf(target, from + step);
+		}
+		return result;
 	}
 
 	/**
@@ -357,9 +435,6 @@ final class DataELResolver extends ELResolver {
 			return true;
 		}
 		Class<?> type = receiverClass(base);
-		if (type == null) {
-			return false; // no class, no method: refused
-		}
 		int arguments = (params == null) ? 0 : params.length;
 		boolean result = false;
 		for (Method method : type.getMethods()) {
@@ -378,15 +453,17 @@ final class DataELResolver extends ELResolver {
 	 * bean class; otherwise the receiver's type.
 	 *
 	 * @param base	the receiver, or when validating, a typed placeholder
-	 * @return	the class, or {@code null} when the document's bean class cannot be loaded
+	 * @return	the class; never {@code null}
+	 * @throws MetaDataException	when the document's bean class cannot be loaded, which is bad metadata
 	 */
-	private @Nullable Class<?> receiverClass(@Nonnull Object base) {
+	private @Nonnull Class<?> receiverClass(@Nonnull Object base) {
 		if (validation && (base instanceof DocumentImpl document)) {
 			try {
 				return document.getBeanClass(customer);
 			}
-			catch (@SuppressWarnings("unused") ClassNotFoundException e) {
-				return null;
+			catch (ClassNotFoundException e) {
+				throw new MetaDataException("The bean class of document " + document.getOwningModuleName() + '.' + document.getName() +
+												" cannot be loaded, so the methods an expression calls on it cannot be checked", e);
 			}
 		}
 		return typeOf(base);
@@ -565,21 +642,12 @@ final class DataELResolver extends ELResolver {
 				candidates.add(candidate);
 			}
 		}
-		String refusal = null;
 		boolean[] narrowed = new boolean[params.length];
+		String refusal = null;
 		for (Method candidate : candidates) {
-			for (int i = 0; i < params.length; i++) {
-				Class<?> parameter = parameterAt(candidate, i);
-				long[] range = NARROW_RANGES.get(parameter);
-				Object argument = params[i];
-				if ((range != null) && isBeyond(argument, range[0], range[1])) {
-					narrowed[i] = true;
-					if (refusal == null) {
-						refusal = "the argument " + argument + " of " + name + (isWhole(argument) ?
-																					", beyond the range of its " + parameter.getSimpleName() + " parameter" :
-																					", which is not a whole number");
-					}
-				}
+			String narrowing = narrowing(candidate, params, narrowed);
+			if (refusal == null) {
+				refusal = narrowing;
 			}
 		}
 		if (refusal == null) {
@@ -591,6 +659,33 @@ final class DataELResolver extends ELResolver {
 			}
 		}
 		throw refused(refusal);
+	}
+
+	/**
+	 * Marks each argument a method would narrow: one beyond the range of its {@code int}, {@code short}, {@code byte}
+	 * or {@code char} parameter (or its box, or such a variable arity component), or not a whole number.
+	 *
+	 * @param method	the method, of the name and number of arguments
+	 * @param arguments	the arguments
+	 * @param narrowed	whether each argument, by index, is at a narrowing place, to mark
+	 * @return	what the first argument the method narrows is, for a refusal, or {@code null} when it narrows none
+	 */
+	private static @Nullable String narrowing(@Nonnull Method method, @Nonnull Object[] arguments, @Nonnull boolean[] narrowed) {
+		String result = null;
+		for (int i = 0; i < arguments.length; i++) {
+			Class<?> parameter = parameterAt(method, i);
+			long[] range = NARROW_RANGES.get(parameter);
+			Object argument = arguments[i];
+			if ((range != null) && isBeyond(argument, range[0], range[1])) {
+				narrowed[i] = true;
+				if (result == null) {
+					result = "the argument " + argument + " of " + method.getName() + (isWhole(argument) ?
+																							", beyond the range of its " + parameter.getSimpleName() + " parameter" :
+																							", which is not a whole number");
+				}
+			}
+		}
+		return result;
 	}
 
 	/**
@@ -788,7 +883,7 @@ final class DataELResolver extends ELResolver {
 			return COLLECTION_METHODS.contains(name);
 		}
 		if (String.class.equals(type)) {
-			return ! "repeat".equals(name);
+			return ! REFUSED_TEXT_METHODS.contains(name);
 		}
 		if (NUMBER_TYPES.contains(type) || Decimal.class.isAssignableFrom(type)) {
 			return ! "pow".equals(name);

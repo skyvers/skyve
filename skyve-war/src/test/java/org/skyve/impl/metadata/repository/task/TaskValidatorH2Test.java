@@ -736,7 +736,8 @@ class TaskValidatorH2Test extends AbstractH2Test {
 
 	/**
 	 * Each value of a {@code where} is typed in the task mode and checked against the column's type, of a document or
-	 * of a query, and a value the column cannot take is reported at its position.
+	 * of a query, and a value the column cannot take is reported at its position. A query's column without a binding,
+	 * such as an expression, is no attribute, so its type is not known and its value is not checked.
 	 */
 	@Test
 	void whereValuesAreTypedAgainstTheColumn() {
@@ -752,6 +753,9 @@ class TaskValidatorH2Test extends AbstractH2Test {
 									"<find query=\"qAgentFixtureCategories\" variable=\"queried\">" +
 										"<where column=\"kind\" op=\"in\"><value>a</value><value expression=\"{el:2}\" /></where>" +
 										"<where column=\"taxRate\" op=\"in\" expression=\"1.25\" />" +
+									"</find>" +
+									"<find query=\"qVueListGridRows\" variable=\"doubled\">" +
+										"<where column=\"doubled\" op=\"equals\" expression=\"{el:'x'}\" />" +
 									"</find>" +
 									"<cancel />");
 		assertEquals(List.of("steps[1].find.where[0].value[2]@expression [type]",
@@ -1385,6 +1389,21 @@ class TaskValidatorH2Test extends AbstractH2Test {
 												"steps[9].ok@confirmed [storedConfirmed]",
 												"steps[10].open@bizId [storedBizId]",
 												"steps[11].delete@confirmed [storedConfirmed]"),
+										heads(TaskValidator.validate(c, kitchenSink, task, TaskStore.system))),
+					() -> assertEquals(List.of(), heads(validate(task))));
+	}
+
+	/**
+	 * A stored task's plain {@code where} value may not hold a bizId, or anything shaped like one, as its other
+	 * attributes may not; a task file's may.
+	 */
+	@Test
+	void aStoredTasksWhereValueMayNotHoldABizId() {
+		TaskMetaData task = task("StoredWhere", "effect=\"reads\"", "",
+									"<find document=\"AgentFixtureCategory\" variable=\"category\">" +
+										"<where column=\"name\" op=\"in\"><value>Plain</value><value>" + A_BIZ_ID + "</value></where>" +
+									"</find>");
+		assertAll(() -> assertEquals(List.of("steps[0].find.where[0].value[1] [storedBizId]"),
 										heads(TaskValidator.validate(c, kitchenSink, task, TaskStore.system))),
 					() -> assertEquals(List.of(), heads(validate(task))));
 	}

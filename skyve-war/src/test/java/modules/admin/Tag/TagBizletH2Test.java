@@ -344,8 +344,8 @@ class TagBizletH2Test extends AbstractH2Test {
 	}
 
 	/**
-	 * Saving a tag refuses a method call in its condition, on the condition's binding (safe-el row 19: the dynamic
-	 * domain is not checked on save, so the bizlet's validation is what refuses it).
+	 * Saving a tag refuses a method call in its condition, on the condition's binding (the dynamic domain is not
+	 * checked on save, so the bizlet's validation is what refuses it).
 	 */
 	@Test
 	void saveRefusesAMethodCallInTheCondition() {

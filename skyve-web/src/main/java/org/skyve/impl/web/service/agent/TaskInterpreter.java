@@ -970,7 +970,8 @@ final class TaskInterpreter implements TaskStatementVisitor {
 	/**
 	 * Returns a filter term of the {@value AgentToolNames#QUERY} tool for a {@code where}. Each value, the
 	 * {@code expression} attribute or a {@code <value>}, is evaluated (bounded, in the task mode) or taken as its plain
-	 * text, and put on the wire; {@code in} sends them as a list, and the other operators send their one value.
+	 * text, and put on the wire; {@code in} sends them as a list, and the other operators send their one value, which
+	 * the validator makes sure they have.
 	 *
 	 * @param where the term; never {@code null}
 	 * @return the term: its binding, operator and wire value (none for {@code null} and {@code notNull}); never
@@ -980,8 +981,7 @@ final class TaskInterpreter implements TaskStatementVisitor {
 		Map<String, Object> result = new LinkedHashMap<>(4);
 		result.put(AgentToolNames.BINDING_KEY, where.getColumn());
 		TaskWhereOperator op = where.getOp();
-		String code = op.code();
-		result.put(AgentToolNames.OP_KEY, code);
+		result.put(AgentToolNames.OP_KEY, op.code());
 		if ((op == TaskWhereOperator.NULL) || (op == TaskWhereOperator.NOT_NULL)) {
 			return result;
 		}
@@ -994,16 +994,8 @@ final class TaskInterpreter implements TaskStatementVisitor {
 			String valueExpression = value.getExpression();
 			wire.add((valueExpression == null) ? value.getText() : DefaultTaskRunner.wire(evaluate(valueExpression)));
 		}
-		if (op == TaskWhereOperator.IN) {
-			result.put(AgentToolNames.VALUE_KEY, wire);
-		}
-		else if (wire.size() == 1) {
-			result.put(AgentToolNames.VALUE_KEY, wire.get(0));
-		}
-		else {
-			// the validator refuses this, so a task that reaches here was not validated
-			throw new IllegalStateException(code + " takes one value, not " + wire.size());
-		}
+		// the validator lets only in take several values; were another given them, the list would make the engine refuse it
+		result.put(AgentToolNames.VALUE_KEY, ((op == TaskWhereOperator.IN) || (wire.size() > 1)) ? wire : wire.get(0));
 		return result;
 	}
 

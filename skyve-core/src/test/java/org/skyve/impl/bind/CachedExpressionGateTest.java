@@ -14,7 +14,9 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.skyve.impl.bind.gate.ExpressionGate;
 import org.skyve.impl.bind.gate.GateContext;
+import org.skyve.impl.bind.gate.GateProblem;
 import org.skyve.impl.bind.gate.GateResult;
+import org.skyve.impl.bind.gate.GateRules;
 import org.skyve.impl.bind.gate.GateType;
 import org.skyve.impl.metadata.model.document.DocumentImpl;
 import org.skyve.impl.util.UtilImpl;
@@ -25,8 +27,8 @@ import jakarta.annotation.Nonnull;
 
 /**
  * Probes {@link CachedExpressionGate}: a result is kept by the text and every part of the context, the cache is
- * bounded with the least recently used result dropped first, nothing is kept in dev mode, and members and functions
- * are the gate's.
+ * bounded with the least recently used result dropped first, nothing is kept in dev mode or for a text longer than the
+ * gate allows, and members and functions are the gate's.
  */
 @SuppressWarnings("static-method")
 class CachedExpressionGateTest {
@@ -121,6 +123,38 @@ class CachedExpressionGateTest {
 		assertAll(() -> assertEquals(CachedExpressionGate.MAX_ENTRIES + 1, checks, "each distinct text checked once"),
 					() -> assertEquals(String.valueOf(1), counting.checked.get(counting.checked.size() - 1), "the least recently used was dropped and checked again"),
 					() -> assertEquals(checks + 1, counting.checked.size(), "the recently used one was kept"));
+	}
+
+	/**
+	 * A text longer than {@link CachedExpressionGate#MAX_TEXT_LENGTH} characters is checked each time and never kept,
+	 * and one at the bound is kept; the bound is the gate's own, which refuses a text one longer as too long, and not
+	 * a text at the bound.
+	 */
+	@Test
+	void aTextLongerThanTheGateAllowsIsNotKept() {
+		CountingGate counting = new CountingGate();
+		CachedExpressionGate gate = new CachedExpressionGate(counting);
+		GateContext context = GateContext.data(null, null, null);
+		String atTheBound = "1" + " ".repeat(CachedExpressionGate.MAX_TEXT_LENGTH - 1);
+		String overTheBound = atTheBound + ' ';
+		gate.check(overTheBound, context);
+		gate.check(overTheBound, context);
+		gate.check(atTheBound, context);
+		gate.check(atTheBound, context);
+		ExpressionGate real = ExpressionGate.get();
+		assertAll(() -> assertEquals(3, counting.checked.size(), "the longer text checked each time, the other once"),
+					() -> assertEquals(List.of(GateRules.TOO_LONG), rules(real.check(overTheBound, context)), "the gate's own limit"),
+					() -> assertEquals(List.of(), rules(real.check(atTheBound, context)), "the gate's own limit"));
+	}
+
+	/**
+	 * Returns the rules of a result's problems.
+	 *
+	 * @param result	the result
+	 * @return	the rules, in order
+	 */
+	private static List<String> rules(GateResult result) {
+		return result.problems().stream().map(GateProblem::rule).toList();
 	}
 
 	@Test

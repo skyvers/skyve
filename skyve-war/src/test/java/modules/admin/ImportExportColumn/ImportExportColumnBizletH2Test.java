@@ -169,7 +169,7 @@ class ImportExportColumnBizletH2Test extends AbstractH2Test {
 
 	/**
 	 * An export expression is data, so a method call is refused, with the reason, on OK, on Save and on zoom out
-	 * (safe-el row 16: the column is checked only there, as saving its import/export does not check it again).
+	 * (the column is checked only there, as saving its import/export does not check it again).
 	 */
 	@Test
 	void aMethodCallInAnExportExpressionIsRefusedWithTheReason() throws Exception {

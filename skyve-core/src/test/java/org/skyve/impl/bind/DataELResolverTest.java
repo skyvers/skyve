@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doReturn;
@@ -18,6 +19,7 @@ import static org.mockito.Mockito.when;
 
 import java.lang.invoke.MethodHandles;
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.Month;
 import java.time.ZoneOffset;
@@ -367,6 +369,26 @@ class DataELResolverTest {
 		}
 
 		/**
+		 * Takes an int.
+		 *
+		 * @param n	the int
+		 * @return	what it took
+		 */
+		public String comparable(int n) {
+			return "int " + n;
+		}
+
+		/**
+		 * Takes anything comparable, which holds a whole number whole, though the range guard does not count it as wide.
+		 *
+		 * @param n	the value
+		 * @return	what it took
+		 */
+		public String comparable(Comparable<?> n) {
+			return "comparable " + n;
+		}
+
+		/**
 		 * A project's method that fails with a {@code NullPointerException} of its own.
 		 *
 		 * @return	never
@@ -394,7 +416,7 @@ class DataELResolverTest {
 	static void allowGreeterMethods() {
 		AllowedMethods.allow(Greeter.class, "greet");
 		AllowedMethods.allow(Greeter.class, "pick");
-		for (String name : List.of("narrowInt", "narrowShort", "narrowByte", "narrowChar", "vararg", "wide", "textual", "mixed", "fixvar", "broken")) {
+		for (String name : List.of("narrowInt", "narrowShort", "narrowByte", "narrowChar", "vararg", "wide", "textual", "mixed", "fixvar", "comparable", "broken")) {
 			AllowedMethods.allow(Ranges.class, name);
 		}
 	}
@@ -732,7 +754,7 @@ class DataELResolverTest {
 	}
 
 	/**
-	 * Rule 18: a call the gate and the second layer refuse goes through when the application allows the method, the
+	 * A call the gate and the second layer refuse goes through when the application allows the method, the
 	 * gate typing it on the document's bean class and the second layer checking every overload EL could pick on the
 	 * bean's own class; any other method, overload or arity stays refused, by the gate or by the second layer.
 	 */
@@ -764,10 +786,10 @@ class DataELResolverTest {
 	}
 
 	/**
-	 * Rule 18 when validated: a document stands for its bean class; a document whose class cannot be loaded fails
-	 * loudly, and, now that the gate types the bean, a bean of no known document allows nothing; behind a gate that
-	 * accepts everything, the second layer still lets a method allowed on some class through a bean of no known
-	 * document, which evaluation checks precisely.
+	 * When validated, a document stands for its bean class: a document whose class cannot be loaded fails loudly, in
+	 * the gate and, behind a gate that accepts everything, in the second layer, whose message names the document; a
+	 * bean of no known document allows nothing in the gate, and the second layer lets a method allowed on some class
+	 * through it, which evaluation checks precisely.
 	 *
 	 * @throws Exception	never: getBeanClass's checked exception, for the spies
 	 */
@@ -784,7 +806,7 @@ class DataELResolverTest {
 					() -> assertNull(el.validateDataWithoutPrefixOrSuffix("bean.greet('Mike')", String.class, customer, null, typed)),
 					() -> assertTrue(el.validateDataWithoutPrefixOrSuffix("bean.secret()", null, customer, null, typed).contains("calls no method on a test.Data"), "not allowed"),
 					() -> assertThrows(MetaDataException.class, () -> el.validateDataWithoutPrefixOrSuffix("bean.greet()", null, customer, null, classless), "no bean class"),
-					() -> assertTrue(el.validateData(ACCEPTING, "bean.greet()", null, customer, classless).contains("the method greet on "), "no bean class, second layer"),
+					() -> assertTrue(el.validateData(ACCEPTING, "bean.greet()", null, customer, classless).contains("The bean class of document test.Data cannot be loaded"), "no bean class, second layer"),
 					() -> assertTrue(rtel.validateDataWithoutPrefixOrSuffix("bean.greet()", null, customer, null, null).contains("`greet`"), "no document"),
 					() -> assertNull(rtel.validateData(ACCEPTING, "bean.greet()", null, customer, null)),
 					() -> assertNull(rtel.validateData(ACCEPTING, "bean.pick('a')", null, customer, null)),
@@ -841,6 +863,91 @@ class DataELResolverTest {
 	}
 
 	/**
+	 * A {@code replace} that would grow text past {@link DataELResolver#MAX_TEXT_LENGTH} characters is refused before it
+	 * runs, so that a chain of calls, each multiplying the length, stops at the first that would pass the bound: the
+	 * chains of five calls 313 and 443 characters long, which built 205,962,976 characters and more before, are refused
+	 * within a second. Text grown exactly to the bound is made. An empty target replaces at each place between
+	 * characters and at both ends, a replace that does not grow text runs however long the text, and behind a gate that
+	 * accepts everything, the second layer refuses the methods of text that can grow it without a bound and the regular
+	 * expressions.
+	 */
+	@Test
+	void textGrowthIsBounded() {
+		ELExpressionEvaluator evaluator = new ELExpressionEvaluator(true);
+		DataBean bean = new DataBean();
+		String grows = "the method replace on text of ";
+		String atTheBound = "''.replace('', '" + "x".repeat(1000) + "').replace('x', '" + "y".repeat(1000) + "')";
+		String overTheBound = "''.replace('', '" + "x".repeat(1000) + "').replace('x', '" + "y".repeat(1001) + "')";
+		String nine = "a".repeat(999);
+		DataBean large = new DataBean();
+		large.putDynamic("text", "a".repeat(2 * DataELResolver.MAX_TEXT_LENGTH));
+		assertAll(() -> assertEquals(313, replaceChain(46).length()),
+					() -> assertEquals(443, replaceChain(72).length()),
+					() -> assertRefusedWithinASecond(grows + "97336 characters, which would make text of 4477456 characters",
+														() -> evaluator.evaluateDataWithoutPrefixOrSuffix(replaceChain(46), bean)),
+					() -> assertRefusedWithinASecond(grows + "373248 characters, which would make text of 26873856 characters",
+														() -> evaluator.evaluateDataWithoutPrefixOrSuffix(replaceChain(72), bean)),
+					() -> assertEquals(DataELResolver.MAX_TEXT_LENGTH,
+										((String) evaluator.evaluateDataWithoutPrefixOrSuffix(atTheBound, bean)).length()),
+					() -> assertTrue(assertThrows(RefusedExpressionException.class, () -> evaluator.evaluateDataWithoutPrefixOrSuffix(overTheBound, bean))
+										.getReason().contains(grows + "1000 characters, which would make text of 1001000 characters, more than 1000000")),
+					() -> assertEquals("xxaxxbxxcxx", evaluator.evaluateDataWithoutPrefixOrSuffix("'abc'.replace('', 'xx')", bean)),
+					() -> assertEquals(999 + (1000 * 999),
+										((String) evaluator.evaluateDataWithoutPrefixOrSuffix("'" + nine + "'.replace('', '" + "x".repeat(999) + "')", bean)).length()),
+					() -> assertTrue(assertThrows(RefusedExpressionException.class,
+													() -> evaluator.evaluateDataWithoutPrefixOrSuffix("'" + nine + "'.replace('', '" + "x".repeat(1000) + "')", bean))
+										.getReason().contains(grows + "999 characters, which would make text of 1000999 characters"), "an empty target"),
+					() -> assertEquals("bbb", evaluator.evaluateDataWithoutPrefixOrSuffix("'aaaaaa'.replace('aa', 'b')", bean)),
+					() -> assertEquals(2 * DataELResolver.MAX_TEXT_LENGTH,
+										((String) evaluator.evaluateDataWithoutPrefixOrSuffix("bean.text.replace('a', 'b')", large)).length()),
+					() -> assertEquals(DataELResolver.MAX_TEXT_LENGTH,
+										((String) evaluator.evaluateDataWithoutPrefixOrSuffix("bean.text.replace('aa', 'b')", large)).length()));
+		String[][] refused = {{"'a'.indent(5)", "the method indent on "},
+								{"'%5000000s'.formatted('a')", "the method formatted on "},
+								{"'a'.matches('a')", "the method matches on "},
+								{"'aaa'.replaceAll('a', 'b')", "the method replaceAll on "},
+								{"'aaa'.replaceFirst('a', 'b')", "the method replaceFirst on "},
+								{"'a,b'.split(',')", "the method split on "},
+								{"'a'.replace('a', '" + "b".repeat(1001) + "').replace('b', '" + "c".repeat(1000) + "')", grows + "1001 characters"}};
+		assertAll(Stream.of(refused).map(form -> (Executable) () -> {
+			String message = assertThrows(RefusedExpressionException.class, () -> second(form[0], bean), form[0]).getReason();
+			assertTrue(message.contains(form[1]), form[0] + ": " + message);
+		}));
+	}
+
+	/**
+	 * Asserts that something is refused for a reason within a second, on another thread bound to this thread's
+	 * persistence, so that a refusal that comes too late is stopped rather than waited for.
+	 *
+	 * @param reason	what the reason holds
+	 * @param executable	what is refused
+	 */
+	static void assertRefusedWithinASecond(String reason, Executable executable) {
+		AbstractPersistence persistence = AbstractPersistence.get();
+		assertTimeoutPreemptively(Duration.ofSeconds(1), () -> {
+			ThreadLocalPersistenceTestUtil.setThreadLocalPersistence(persistence);
+			try {
+				String actual = assertThrows(RefusedExpressionException.class, executable).getReason();
+				assertTrue(actual.contains(reason), actual);
+			}
+			finally {
+				ThreadLocalPersistenceTestUtil.clearThreadLocalPersistence();
+			}
+		});
+	}
+
+	/**
+	 * Builds a chain of five calls of {@code replace} on {@code 'a'}, each replacing {@code a} with a run of it.
+	 *
+	 * @param run	the length of each run
+	 * @return	the expression
+	 */
+	static String replaceChain(int run) {
+		String call = ".replace('a','" + "a".repeat(run) + "')";
+		return "'a'" + call.repeat(5);
+	}
+
+	/**
 	 * A Skyve decimal made from data, by a constructor or a decimal function from text or a big decimal, is refused
 	 * beyond {@link DataELResolver#MAX_DECIMAL_DIGITS} digits before or after the point, counted with the exponent
 	 * applied, before it is scaled: the gate refuses a literal so, or in other than plain notation; the second layer
@@ -890,7 +997,8 @@ class DataELResolverTest {
 	 * a number that is not whole; each end itself is taken. When an overload of the name and arity that EL would rather
 	 * call takes the number widely ({@code long}), nothing is refused; an overload that takes text is not wide, nor is a
 	 * {@code long} one that another argument does not match ({@code mixed}) or of variable arity ({@code fixvar}), which
-	 * EL calls only after the narrowing one, so the number is still refused.
+	 * EL calls only after the narrowing one, so the number is still refused. Nor is a parameter the guard does not know
+	 * as wide, though it holds the number whole ({@code Comparable}): the guard refuses rather than guess.
 	 */
 	@Test
 	void aWholeNumberANarrowParameterCannotTakeIsRefused() {
@@ -911,7 +1019,8 @@ class DataELResolverTest {
 							{"bean.textual(5)", "int 5"},
 							{"bean.mixed(5, 'x')", "int 5 x"},
 							{"bean.fixvar(5)", "int 5"},
-							{"bean.fixvar(1, 5000000000)", "longs 1 5000000000"}};
+							{"bean.fixvar(1, 5000000000)", "longs 1 5000000000"},
+							{"bean.comparable(5)", "comparable 5"}};
 		String[][] refused = {{"bean.narrowInt(2147483648)", "the argument 2147483648 of narrowInt, beyond the range of its int parameter"},
 								{"bean.narrowInt(-2147483649)", "the argument -2147483649 of narrowInt, beyond the range of its int parameter"},
 								{"bean.narrowShort(32768)", "the argument 32768 of narrowShort, beyond the range of its short parameter"},
@@ -927,6 +1036,7 @@ class DataELResolverTest {
 								{"bean.mixed(5000000000, 'x')", "the argument 5000000000 of mixed, beyond the range of its int parameter"},
 								{"bean.mixed(5000000000, 7)", "the argument 5000000000 of mixed, beyond the range of its int parameter"},
 								{"bean.fixvar(5000000000)", "the argument 5000000000 of fixvar, beyond the range of its int parameter"},
+								{"bean.comparable(5000000000)", "the argument 5000000000 of comparable, beyond the range of its int parameter"},
 								{"bean.narrowInt(1.5)", "the argument 1.5 of narrowInt, which is not a whole number"},
 								{"bean.items[1.5]", "the index 1.5, which is not a whole number"},
 								{"bean.items[2147483648]", "the index 2147483648, beyond the range of a whole number EL can index with"}};

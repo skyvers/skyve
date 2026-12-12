@@ -380,7 +380,7 @@ class ExpressionGateWiringTest {
 
 	@Test
 	void completionEvaluatesNothing() {
-		// safe-el's B1: the text before the last dot once ran with full EL; the gate refuses it, and nothing runs
+		// the text before the last dot once ran with full EL; the gate refuses it, and nothing runs
 		String fragment = "bean.text; System.setProperty('" + PROPERTY + "', 'ran').";
 		List<String> fullGate = ELExpressionEvaluator.complete(ELExpressionEvaluator.GATE, fragment, customer, document);
 		RecordingGate accepting = new RecordingGate(GateResult.accept(GateType.UNKNOWN), List.of("x"), Set.of());

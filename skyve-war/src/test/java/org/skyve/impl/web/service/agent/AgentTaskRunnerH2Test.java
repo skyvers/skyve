@@ -554,6 +554,41 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 	}
 
 	/**
+	 * A chain after parentheses reads the view's field of its binding in a run, as it validates: on the user
+	 * dashboard, whose view shows {@code currentUser.contact.name}, <code>(bean).currentUser.contact.name</code> reads
+	 * the same name as the chain without them. <code>(bean.currentUser.contact).name</code> reads the group first, as
+	 * EL does, and the view shows no {@code currentUser.contact}, so the task does not validate and never runs. The
+	 * agent's user is a basic user too, who may open the dashboard.
+	 */
+	@Test
+	void aChainAfterParenthesesReadsTheViewsField() {
+		client = new AgentConversationClient(u, agentUser(AGENT_USER, DEV, "admin.BasicUser"));
+		tasks.put("Parenthesised", task("Parenthesised", "reads", null, """
+				<description>Reads the user's name after parentheses.</description>
+				<steps>
+					<new module="admin" document="UserDashboard" />
+					<if condition="{el:not empty (bean).currentUser.contact.name and (bean).currentUser.contact.name == bean.currentUser.contact.name}">
+						<then><cancel /></then>
+						<else><fail message="Not read" /></else>
+					</if>
+				</steps>
+				"""));
+		tasks.put("Grouped", task("Grouped", "reads", null, """
+				<description>Reads the user's name through a group the view does not show.</description>
+				<steps>
+					<new module="admin" document="UserDashboard" />
+					<if condition="{el:not empty (bean.currentUser.contact).name}">
+						<then><cancel /></then>
+						<else><fail message="Not read" /></else>
+					</if>
+				</steps>
+				"""));
+
+		assertAll(() -> done(run("Parenthesised", Map.of())),
+					() -> assertRefused(run("Grouped", Map.of()), DefaultTaskRunner.TASK_INVALID));
+	}
+
+	/**
 	 * {@code open} by an input bizId, {@code get}, {@code cancel}, and {@code call} with its {@code with} and
 	 * {@code result}: the caller's output is what the called task read.
 	 */
@@ -616,6 +651,35 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 					() -> assertEquals(DefaultTaskRunner.NO_MATCH, none.get(CODE)),
 					() -> assertEquals(DefaultTaskRunner.AMBIGUOUS, several.get(CODE)),
 					() -> assertEquals(2, list(map(several, DefaultTaskRunner.DETAIL_KEY), DefaultTaskRunner.CANDIDATES_KEY).size(), several.toString()));
+	}
+
+	/**
+	 * A {@code where} of {@code null} or {@code notNull} takes no value: a category with a tax rate is found by
+	 * {@code notNull} on it, and not by {@code null}.
+	 */
+	@Test
+	void aWhereOfNullOrNotNullTakesNoValue() {
+		String name = "Rated " + System.nanoTime();
+		String bizId = category(name, AgentFixtureCategory.Kind.travel, true, true).getBizId();
+		for (String op : List.of("notNull", "null")) {
+			tasks.put("Rated" + op, task("Rated" + op, "reads", null, """
+					<description>Finds a category by its name and whether it has a tax rate.</description>
+					<inputs><input name="name" type="text" /></inputs>
+					<outputs><output name="category" type="text" /></outputs>
+					<steps>
+						<find document="AgentFixtureCategory" variable="category">
+							<where column="name" op="equals" expression="{el:name}" />
+							<where column="taxRate" op="%s" />
+						</find>
+					</steps>
+					""".formatted(op)));
+		}
+
+		Map<String, Object> rated = done(run("RatednotNull", Map.of("name", name)));
+		Map<String, Object> unrated = map(assertRefused(run("Ratednull", Map.of("name", name)), TASK_FAILED), CAUSE);
+
+		assertAll(() -> assertEquals(bizId, outputs(rated).get("category")),
+					() -> assertEquals(DefaultTaskRunner.NO_MATCH, unrated.get(CODE)));
 	}
 
 	/**
@@ -1023,6 +1087,48 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 
 		assertAll(() -> assertEquals(List.of(AgentToolNames.RUN_TASK, AgentToolNames.OPEN, AgentToolNames.CANCEL), tools),
 					() -> assertEquals(Arrays.asList(null, taskRun, taskRun), runs));
+	}
+
+	/**
+	 * A {@code get} whose answer names no document, so that its binding cannot be typed, fails the run loudly as an
+	 * exception, rather than reading the value untyped; the engine always names the document, so the answer is changed
+	 * on its way back.
+	 */
+	@Test
+	void aGetThatCannotBeTypedFailsTheRun() {
+		AgentFixture claim = claim(category(FARES, AgentFixtureCategory.Kind.travel, true, true));
+		tasks.put("Untyped", task("Untyped", "reads", null, """
+				<description>Reads a claim's amount.</description>
+				<inputs><input name="claim" type="text" /></inputs>
+				<steps>
+					<open document="AgentFixture" bizId="{el:claim}" />
+					<get binding="amount" variable="amount" />
+					<cancel />
+				</steps>
+				"""));
+		AgentService original = EXT.getAgentService();
+		AgentService spied = spy(original);
+		doAnswer(invocation -> {
+			AgentAnswer answer = (AgentAnswer) invocation.callRealMethod();
+			Map<String, Object> result = answer.result();
+			if ((! AgentToolNames.GET.equals(invocation.getArgument(1))) || (result == null)) {
+				return answer;
+			}
+			Map<String, Object> nameless = new LinkedHashMap<>(result);
+			nameless.remove(AgentToolNames.DOCUMENT_KEY);
+			return new AgentAnswer(nameless, answer.code(), answer.message());
+		}).when(spied).call(any(), any(), any());
+		AgentServiceStaticSingleton.set(spied);
+		AgentAnswer answer;
+		try {
+			answer = run("Untyped", Map.of("claim", claim.getBizId()));
+		}
+		finally {
+			AgentServiceStaticSingleton.set(original);
+		}
+		Map<String, Object> detail = assertRefused(answer, TASK_FAILED);
+
+		assertEquals(DefaultTaskRunner.EXCEPTION_CODE, map(detail, CAUSE).get(CODE), detail.toString());
 	}
 
 	/**

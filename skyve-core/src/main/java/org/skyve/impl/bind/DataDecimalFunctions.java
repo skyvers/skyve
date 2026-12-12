@@ -158,8 +158,9 @@ public final class DataDecimalFunctions {
 	private static @Nonnull Map<String, Method> functions() {
 		Map<String, Method> result = new HashMap<>();
 		for (Method method : DataDecimalFunctions.class.getDeclaredMethods()) {
-			if (method.getName().startsWith("newDecimal")) {
-				result.put(method.getName(), method);
+			String name = method.getName();
+			if (name.startsWith("newDecimal")) {
+				result.put(name, method);
 			}
 		}
 		return Map.copyOf(result);

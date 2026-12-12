@@ -90,9 +90,9 @@ class ConfigurationBizletTest extends AbstractH2Test {
 	}
 
 	/**
-	 * Completing a reset template parses the typed fragment with the EL gate and evaluates none of it (safe-el row 29,
-	 * B1): a call after a statement separator does not run and nothing is offered, while an allowed chain offers its
-	 * attributes. Completion has no save path.
+	 * Completing a reset template parses the typed fragment with the EL gate and evaluates none of it: a call after a
+	 * statement separator does not run and nothing is offered, while an allowed chain offers its attributes. Completion
+	 * has no save path.
 	 */
 	@Test
 	@SuppressWarnings("null") // a null here fails the test
@@ -151,7 +151,7 @@ class ConfigurationBizletTest extends AbstractH2Test {
 	}
 
 	/**
-	 * Saving the configuration refuses a method call in each reset template, on its binding (safe-el row 10).
+	 * Saving the configuration refuses a method call in each reset template, on its binding.
 	 */
 	@Test
 	void aMethodCallInAResetTemplateIsRefusedOnSave() {
