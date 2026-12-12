@@ -6,14 +6,18 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicInteger;
 
+import org.hibernate.Session;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -30,11 +34,14 @@ import org.skyve.impl.bind.gate.GateRules;
 import org.skyve.impl.bind.gate.GateType;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.user.SuperUser;
+import org.skyve.impl.metadata.user.UserImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
+import org.skyve.impl.persistence.hibernate.AbstractHibernatePersistence;
 import org.skyve.impl.report.freemarker.FreemarkerReportUtil;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.job.JobStatus;
 import org.skyve.metadata.module.JobMetaData;
+import org.skyve.metadata.user.DocumentPermissionScope;
 import org.skyve.metadata.user.User;
 import org.skyve.persistence.Persistence;
 import org.skyve.util.DataBuilder;
@@ -57,7 +64,8 @@ import util.AbstractH2TestTruncate;
  * are listed with their row, field, place, message and replacement; clean rows write nothing; the parts are read as
  * formatting reads them; each source is typed as it is formatted; and the startup check runs the scan once per
  * release. A fake gate refuses every expression with {@value #REFUSED} in it, so that the test knows what the scan
- * asked.
+ * asked. The log's limits are tested too: an excerpt of each part once, its characters escaped, and a cap on the
+ * refusals listed.
  */
 @SuppressWarnings({"java:S5960", "static-method"}) // assertions are test-only; tests are instance methods
 class ExpressionScanJobH2Test extends AbstractH2TestTruncate {
@@ -67,6 +75,16 @@ class ExpressionScanJobH2Test extends AbstractH2TestTruncate {
 	private static final String NO_FIX = "noFix";
 	/** The fake gate's replacement of {@value #REFUSED}. */
 	private static final String REPLACEMENT = "accepted";
+	/** The text that makes the fake gate give more problems than the log lists. */
+	private static final String MANY = "many";
+	/** How many problems the fake gate gives for {@value #MANY}. */
+	private static final int MANY_PROBLEMS = ExpressionScanJob.MAX_LISTED_REFUSALS + 5;
+	/** The line of the fake gate's problem with {@value #REFUSED} after {@code bean.}, with a replacement. */
+	private static final String PROBLEM = "  at line 1, column 6 of the expression (decimalOperator): Not refused Replace \"refused\" with \"accepted\".";
+	/** The line of the fake gate's problem with {@value #REFUSED} after {@code bean.}, with no replacement. */
+	private static final String PROBLEM_WITHOUT_FIX = "  at line 1, column 6 of the expression (decimalOperator): Not refused";
+	/** Numbers the names of the rows the tests save, which must be unique. */
+	private static final AtomicInteger NAMES = new AtomicInteger();
 
 	/**
 	 * A gate that refuses an expression containing {@value #REFUSED}, at that text, and records the contexts it was
@@ -84,8 +102,12 @@ class ExpressionScanJobH2Test extends AbstractH2TestTruncate {
 				return GateResult.accept(GateType.UNTYPED);
 			}
 			String replacement = text.contains(NO_FIX) ? null : REPLACEMENT;
-			return GateResult.refuse(List.of(new GateProblem(offset, REFUSED.length(), 1, offset + 1, GateRules.DECIMAL_OPERATOR,
-																REFUSED, REPLACEMENT, replacement, "Not " + REFUSED)));
+			int count = text.contains(MANY) ? MANY_PROBLEMS : 1;
+			List<GateProblem> problems = new ArrayList<>(count);
+			for (int i = 0; i < count; i++) {
+				problems.add(new GateProblem(offset, REFUSED.length(), 1, offset + 1, GateRules.DECIMAL_OPERATOR, REFUSED, REPLACEMENT, replacement, "Not " + REFUSED));
+			}
+			return GateResult.refuse(problems);
 		}
 
 		@Override
@@ -148,14 +170,14 @@ class ExpressionScanJobH2Test extends AbstractH2TestTruncate {
 
 		String joined = String.join("\n", log);
 		assertAll(() -> assertEquals("Expression scan for Skyve " + UtilImpl.SKYVE_VERSION, log.get(0)),
-					() -> assertTrue(log.contains("admin.Communication " + communication.getBizId() + " subject: {el:bean.refused} at line 1, column 6 (decimalOperator): Not refused Replace \"refused\" with \"accepted\"."), joined),
+					() -> assertTrue(listed(log, "admin.Communication " + communication.getBizId() + " subject: {el:bean.refused}", PROBLEM), joined),
 					() -> assertFalse(joined.contains("{bean.refused}"), "a part that is not el or rtel is not checked"),
 					() -> assertFalse(gate.contexts.containsKey("refused.key"), "a part that is not el or rtel is not checked"),
-					() -> assertTrue(log.contains("admin.Configuration " + configuration.getBizId() + " passwordResetEmailSubject: {rtel:bean.refused} at line 1, column 6 (decimalOperator): Not refused Replace \"refused\" with \"accepted\"."), joined),
-					() -> assertTrue(log.contains("admin.ReportTemplate " + template.getBizId() + " template: {el:bean.refused} at line 1, column 6 (decimalOperator): Not refused Replace \"refused\" with \"accepted\"."), joined),
-					() -> assertTrue(log.contains("admin.ReportTemplate " + template.getBizId() + " template: {el:bean.refused.noFix} at line 1, column 6 (decimalOperator): Not refused"), joined),
-					() -> assertTrue(log.contains("admin.ImportExportColumn " + column.getBizId() + " bindingExpression: {el:bean.refused} at line 1, column 6 (decimalOperator): Not refused Replace \"refused\" with \"accepted\"."), joined),
-					() -> assertTrue(log.contains("admin.Tag " + tag.getBizId() + " documentCondition: {el:bean.refused} at line 1, column 6 (decimalOperator): Not refused Replace \"refused\" with \"accepted\"."), joined),
+					() -> assertTrue(listed(log, "admin.Configuration " + configuration.getBizId() + " passwordResetEmailSubject: {rtel:bean.refused}", PROBLEM), joined),
+					() -> assertTrue(listed(log, "admin.ReportTemplate " + template.getBizId() + " template: {el:bean.refused}", PROBLEM), joined),
+					() -> assertTrue(listed(log, "admin.ReportTemplate " + template.getBizId() + " template: {el:bean.refused.noFix}", PROBLEM_WITHOUT_FIX), joined),
+					() -> assertTrue(listed(log, "admin.ImportExportColumn " + column.getBizId() + " bindingExpression: {el:bean.refused}", PROBLEM), joined),
+					() -> assertTrue(listed(log, "admin.Tag " + tag.getBizId() + " documentCondition: {el:bean.refused}", PROBLEM), joined),
 					() -> assertFalse(joined.contains(clean.getBizId()), joined),
 					() -> assertFalse(joined.contains(cleanTemplate.getBizId()), joined),
 					() -> assertFalse(joined.contains(cleanColumn.getBizId()), joined),
@@ -205,7 +227,7 @@ class ExpressionScanJobH2Test extends AbstractH2TestTruncate {
 		ExpressionScanJob.scan(gate, CORE.getPersistence(), log);
 
 		String joined = String.join("\n", log);
-		assertAll(() -> assertTrue(log.contains("admin.Communication " + escaped.getBizId() + " subject: {el:bean.refused|Integer} at line 1, column 6 (decimalOperator): Not refused Replace \"refused\" with \"accepted\"."), joined),
+		assertAll(() -> assertTrue(listed(log, "admin.Communication " + escaped.getBizId() + " subject: {el:bean.refused|Integer}", PROBLEM), joined),
 					() -> assertEquals(1, log.stream().filter(line -> line.startsWith("admin.Communication " + escaped.getBizId() + " subject")).count(), "an escaped brace starts no part: " + joined),
 					() -> assertFalse(gate.contexts.containsKey("bean.clean|Integer"), "the format suffix is not part of the expression"),
 					() -> assertFalse(gate.contexts.containsKey("bean.refused|Integer"), "the format suffix is not part of the expression"),
@@ -371,17 +393,181 @@ class ExpressionScanJobH2Test extends AbstractH2TestTruncate {
 					() -> assertEquals(customers - 1, e.getCause().getSuppressed().length));
 	}
 
+	@Test
+	void aRefusedPartIsEchoedOnceAsAnExcerptAroundItsFirstProblem() {
+		String padding = "a + ".repeat(100);
+		Communication longPart = communication("{el:bean.refused\n" + "admin.Communication forged}", "{el:" + padding + "bean.refused.long + " + padding + "}");
+		FakeGate gate = new FakeGate();
+		List<String> log = new ArrayList<>();
+
+		ExpressionScanJob.scan(gate, CORE.getPersistence(), log);
+
+		String prefix = "admin.Communication " + longPart.getBizId() + " body: ";
+		String excerpt = log.stream().filter(line -> line.startsWith(prefix)).findFirst().orElse("").substring(prefix.length());
+		String subject = "admin.Communication " + longPart.getBizId() + " subject: {el:bean.refused<U+000A>admin.Communication forged}";
+		assertAll(() -> assertEquals(1, log.stream().filter(line -> line.startsWith(prefix)).count(), "the part is echoed once, not once per problem"),
+					() -> assertEquals(ExpressionScanJob.EXCERPT_LENGTH + 2, excerpt.length(), excerpt),
+					() -> assertTrue(excerpt.startsWith("\u2026") && excerpt.endsWith("\u2026"), excerpt),
+					() -> assertTrue(excerpt.contains("bean.refused.long"), "the excerpt is around the problem: " + excerpt),
+					() -> assertTrue(listed(log, subject, PROBLEM), "a line character is written out: " + log),
+					() -> assertTrue(log.stream().noneMatch(line -> line.contains("\n")), "no stored text starts a line"));
+	}
+
+	@Test
+	void refusalsPastTheLimitAreCountedNotListed() {
+		Communication communication = communication("{el:bean.refused.many}", null);
+		FakeGate gate = new FakeGate();
+		List<String> log = new ArrayList<>();
+
+		String server = ExpressionScanJob.scan(gate, CORE.getPersistence(), log);
+
+		String firstLines = server.substring(server.indexOf("Its first lines:\n") + "Its first lines:\n".length());
+		assertAll(() -> assertEquals(1 + 1 + ExpressionScanJob.MAX_LISTED_REFUSALS + 3, log.size(), "the release, the part, the listed refusals and the totals"),
+					() -> assertEquals("admin.Communication " + communication.getBizId() + " subject: {el:bean.refused.many}", log.get(1)),
+					() -> assertEquals("and 5 more refusal(s), not listed", log.get(log.size() - 3)),
+					() -> assertEquals("1 row(s) refused", log.get(log.size() - 1)),
+					() -> assertTrue(server.startsWith("Expression scan of customer " + CORE.getCustomer().getName() + " for Skyve " + UtilImpl.SKYVE_VERSION +
+														": 1 row(s) refused, with " + MANY_PROBLEMS + " refusal(s). Scanned 1 communication(s)"), server),
+					() -> assertTrue(server.contains("Admin, Jobs, which the JobMaintainer role reads"), server),
+					() -> assertEquals(log.subList(1, 1 + ExpressionScanJob.MAX_SERVER_LOG_LINES), List.of(firstLines.split("\n")), "the log's first lines"));
+	}
+
+	@Test
+	void theServerLogHasTheTotalsWhenNothingIsRefused() {
+		communication("{el:bean.clean}", null);
+
+		String server = ExpressionScanJob.scan(new FakeGate(), CORE.getPersistence(), new ArrayList<>());
+
+		assertEquals("Expression scan of customer " + CORE.getCustomer().getName() + " for Skyve " + UtilImpl.SKYVE_VERSION +
+						": nothing refused. Scanned 1 communication(s), 0 configuration(s), 0 report template(s), 0 import/export column(s) and 0 tag(s).", server);
+	}
+
+	@Test
+	void shownTextIsCutWithoutSplittingAPair() {
+		String pair = "\uD83D\uDE00";
+		String text = "x".repeat(ExpressionScanJob.EXCERPT_LENGTH) + pair + "y".repeat(ExpressionScanJob.EXCERPT_LENGTH);
+		String startsInAPair = "z".repeat(ExpressionScanJob.EXCERPT_LENGTH + 100) + pair + "y".repeat(ExpressionScanJob.EXCERPT_LENGTH - 1);
+
+		String cutBeforeThePair = ExpressionScanJob.shown("ab" + pair, 3);
+		// the window would end between the pair's two halves
+		String endsBeforeThePair = ExpressionScanJob.excerpt(text, (ExpressionScanJob.EXCERPT_LENGTH / 2) + 1);
+		// the window would start between the pair's two halves
+		String startsAfterThePair = ExpressionScanJob.excerpt(startsInAPair, startsInAPair.length());
+
+		assertAll(() -> assertEquals("ab\u2026", cutBeforeThePair),
+					() -> assertEquals('\u2026' + "x".repeat(ExpressionScanJob.EXCERPT_LENGTH - 1) + '\u2026', endsBeforeThePair),
+					() -> assertEquals('\u2026' + "y".repeat(ExpressionScanJob.EXCERPT_LENGTH - 1), startsAfterThePair),
+					() -> assertEquals("a<U+0009>b<U+200E>", ExpressionScanJob.shown("a\tb\u200E", 10)));
+	}
+
+	@Test
+	void formatExpressionsReadsTheDirectivesParameters() {
+		assertAll(() -> assertEquals(List.of("one"), ExpressionScanJob.formatExpressions("<@format bean=x pattern=\"a>b\" expression=\"one\"/>")),
+					() -> assertEquals(List.of("two"), ExpressionScanJob.formatExpressions("[@format expression='two'/]")),
+					() -> assertEquals(List.of("th\\\"ree"), ExpressionScanJob.formatExpressions("<@format expression = \"th\\\"ree\" />")),
+					() -> assertEquals(List.of("a", "b"), ExpressionScanJob.formatExpressions("<@format expression='a'/> text <@format expression=\"b\">")),
+					() -> assertEquals(List.of(), ExpressionScanJob.formatExpressions("<@formatter expression=\"no\"/>")),
+					() -> assertEquals(List.of(), ExpressionScanJob.formatExpressions("<@format myexpression=\"no\" expressions=\"no\"/>")),
+					() -> assertEquals(List.of(), ExpressionScanJob.formatExpressions("<@format expression=\"unclosed")),
+					() -> assertEquals(List.of(), ExpressionScanJob.formatExpressions("<@format x=1> expression=\"after the directive\"")),
+					() -> assertEquals(List.of(), ExpressionScanJob.formatExpressions("@format expression=\"no bracket\"")),
+					() -> assertEquals(List.of(), ExpressionScanJob.formatExpressions("<@format expression=bean.unquoted/>")),
+					() -> assertEquals(List.of(), ExpressionScanJob.formatExpressions("<@format expression")),
+					() -> assertEquals(List.of(), ExpressionScanJob.formatExpressions("<@format expression =")),
+					() -> assertEquals(List.of(), ExpressionScanJob.formatExpressions("<@format")));
+	}
+
+	@Test
+	void formatExpressionsTakesLinearTimeOnAMegabyteOfAdversarialTemplate() {
+		for (String unit : List.of("<@format ", "<@format expression ", "<@format expression=\"", "<@format a='")) {
+			String template = unit.repeat((1 << 20) / unit.length() + 1);
+			assertTimeoutPreemptively(Duration.ofSeconds(1), () -> ExpressionScanJob.formatExpressions(template), unit);
+		}
+	}
+
+	@Test
+	void aUserWhoReadsOnlyTheirOwnRowsScansEveryRowOfTheCustomer() {
+		communication("{el:bean.clean}", null);
+		tag("{el:bean.clean}");
+		String customerName = CORE.getCustomer().getName();
+		User narrow = ownRowsOnly(customerName);
+		List<String> unscoped = new ArrayList<>();
+		ExpressionScanJob job = new ExpressionScanJob();
+		try {
+			newSession(narrow);
+			ExpressionScanJob.scan(ExpressionGate.get(), CORE.getPersistence(), unscoped);
+			job.execute();
+		}
+		finally {
+			newSession(superUser(customerName));
+		}
+
+		List<String> log = job.getLog();
+		assertAll(() -> assertEquals("Scanned 0 communication(s), 0 configuration(s), 0 report template(s), 0 import/export column(s) and 0 tag(s)",
+										unscoped.get(unscoped.size() - 2),
+										"the user reads none of the rows another user saved"),
+					() -> assertEquals("Scanned 1 communication(s), 0 configuration(s), 0 report template(s), 0 import/export column(s) and 1 tag(s)",
+										log.get(log.size() - 2),
+										"the job reads every row of the customer"));
+	}
+
 	/**
 	 * Begins the thread's persistence again as a super user of a customer, after the startup check ended it.
 	 */
 	private static void resume(String customerName) {
-		SuperUser user = new SuperUser();
-		user.setCustomerName(customerName);
-		user.setName("TestUser");
-		user.setId("TestUser");
 		AbstractPersistence persistence = AbstractPersistence.get();
-		persistence.setUser(user);
+		persistence.setUser(superUser(customerName));
 		persistence.begin();
+	}
+
+	/**
+	 * Makes the tests' super user of a customer.
+	 */
+	private static SuperUser superUser(String customerName) {
+		SuperUser result = new SuperUser();
+		result.setCustomerName(customerName);
+		result.setName("TestUser");
+		result.setId("TestUser");
+		return result;
+	}
+
+	/**
+	 * Makes a user of a customer who reads only the rows they saved, of every document.
+	 */
+	private static User ownRowsOnly(String customerName) {
+		UserImpl result = new UserImpl() {
+			private static final long serialVersionUID = 1L;
+
+			@Override
+			public DocumentPermissionScope getScope(String moduleName, String documentName) {
+				return DocumentPermissionScope.user;
+			}
+		};
+		result.setCustomerName(customerName);
+		result.setName("ownRowsOnly");
+		result.setId("ownRowsOnly");
+		return result;
+	}
+
+	/**
+	 * Sets the user on the thread's persistence with no document filter left on it, as a new persistence has, so that
+	 * the user's own scopes apply.
+	 */
+	@SuppressWarnings("resource") // the persistence owns the session
+	private static void newSession(User user) {
+		Session session = ((AbstractHibernatePersistence) AbstractPersistence.get()).getSession();
+		for (Object name : session.getSessionFactory().getDefinedFilterNames()) {
+			session.disableFilter((String) name);
+		}
+		AbstractPersistence.get().setUser(user);
+	}
+
+	/**
+	 * Tells whether a part is listed with a problem on the next line.
+	 */
+	private static boolean listed(List<String> log, String part, String problem) {
+		int index = log.indexOf(part);
+		return (index >= 0) && (index + 1 < log.size()) && problem.equals(log.get(index + 1));
 	}
 
 	/**
@@ -401,6 +587,7 @@ class ExpressionScanJobH2Test extends AbstractH2TestTruncate {
 	 */
 	private static Communication communication(String subject, String body) {
 		Communication result = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.COMMUNICATION);
+		result.setDescription(uniqueName());
 		result.setModuleName("admin");
 		result.setDocumentName("Contact");
 		result.setSendFrom(null);
@@ -435,6 +622,7 @@ class ExpressionScanJobH2Test extends AbstractH2TestTruncate {
 	 */
 	private static ReportTemplate template(String template) {
 		ReportTemplate result = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.REPORT_TEMPLATE);
+		result.setName(uniqueName());
 		ReportTemplate saved = save(result);
 		stored("ADM_ReportTemplate", "template", saved, template);
 		return saved;
@@ -463,12 +651,20 @@ class ExpressionScanJobH2Test extends AbstractH2TestTruncate {
 	 */
 	private static Tag tag(String condition) {
 		Tag result = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.TAG);
+		result.setName(uniqueName());
 		result.setActionModuleName("admin");
 		result.setActionDocumentName("Contact");
 		result.setDocumentCondition(null);
 		Tag saved = save(result);
 		stored("ADM_Tag", "documentCondition", saved, condition);
 		return saved;
+	}
+
+	/**
+	 * Returns a name no other row of the test has, as the fixtures' random names may repeat.
+	 */
+	private static String uniqueName() {
+		return "Expression scan " + NAMES.incrementAndGet();
 	}
 
 	/**

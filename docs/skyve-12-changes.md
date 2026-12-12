@@ -304,9 +304,12 @@ Work through this list. Each item links to the detail.
 43. **Expressions in text stored as data, and in agent tasks, pass the expression gate** (every installation). Beyond
     item 41, a stored `{el:...}` or `{rtel:...}` that uses an operator on a decimal, a decimal literal, a division of
     whole numbers, a method off the gate's list, or an enumeration compared with a string that is not one of its
-    constants is refused when it is saved, sent or run. The first startup of Skyve 12 runs the expression scan job,
-    which lists every such row: read its log in Admin, Jobs, and fix the rows. See
-    [The scan job](#the-scan-job).
+    constants is refused when it is saved, sent or run. The first startup of Skyve 12 runs the expression scan job
+    (on an instance with `environment.jobScheduler` on), which lists every such row. Its totals and first refusals are
+    in the server log, at WARN when a row is refused; every refusal is in its job log in Admin, Jobs, which the
+    JobMaintainer role reads. Fix the rows, then run the scan again with Scan Expressions on the Control Panel's Design
+    tab (DevOps role). A project that keeps its own admin module or Control Panel view needs the `jExpressionScan` job,
+    the `ScanExpressions` action under DevOps and its button for that. See [The scan job](#the-scan-job).
 44. **Stored report templates call no Java method but bean getters** (every installation). A template stored in
     `admin.ReportTemplate` that calls another method fails when the report runs. Allow a method that only reads with
     `AllowedMethods.allow(Class, String)` in `Customisations.registerAllowedMethods()`. See
@@ -1509,7 +1512,8 @@ EL: see [Warnings for metadata expressions](#warnings-for-metadata-expressions).
   [Allowing an application's methods](#allowing-an-applications-methods)).
 
 It refuses `;`, `=`, `->`, set, list and map literals, class names, static members other than the `Decimal` ones, any
-other method, a nested `${` or `#{`, more than 4096 characters, and more than 64 levels of nesting.
+other method, a nested `${` or `#{`, more than 4096 characters, more than 64 levels of nesting, and a tree more than
+256 nodes high (a chain of about 250 operators, such as `a + a + ... + a`).
 
 **Decimals.** A `decimal2`, `decimal5` or `decimal10` value stays a `Decimal2`, `Decimal5` or `Decimal10` in EL, in
 stored text, in agent tasks and in metadata. EL's operators truncate them, so in gated text every operator with a
@@ -1574,18 +1578,26 @@ expressions and one warning, in a kitchen-sink test fixture; Apps has 5 and none
 #### The scan job
 
 The new job `jExpressionScan` ("Scan stored expressions", `org.skyve.impl.job.ExpressionScanJob`) lists the stored
-rows whose expressions the gate refuses, in its log, which Admin, Jobs shows: for each refusal the document, bizId,
-field, the `{...}` part, where in it the problem is, the rule, the gate's message and the replacement. A row with
-nothing refused writes nothing, and the log ends with the rows scanned of each document and the number refused.
-Nothing is changed. For example:
+rows whose expressions the gate refuses, in its log, which Admin, Jobs shows to the JobMaintainer role: for each
+refused `{...}` part the document, bizId, field and the part, then for each problem where it is in the expression
+(the line and column count from the expression's first character, not the field's), the rule, the gate's message and
+the replacement. A row with nothing refused writes nothing, and the log ends with the rows scanned of each document and
+the number refused. Nothing is changed. For example:
 
 ```
 Expression scan for Skyve 12.0.0
-admin.Communication 01J... subject: {el:bean.total * 0.1} at line 1, column 12 (decimalOperator): ... Replace "..." with "...".
-admin.Tag 01J... documentCondition: {el:bean.status == 'Active'} at line 1, column 13 (enumString): ...
+admin.Communication 01J... subject: {el:bean.total * 0.1}
+  at line 1, column 12 of the expression (decimalOperator): ... Replace "..." with "...".
+admin.Tag 01J... documentCondition: {el:bean.status == 'Active'}
+  at line 1, column 13 of the expression (enumString): ...
 Scanned 12 communication(s), 1 configuration(s), 3 report template(s), 40 import/export column(s) and 5 tag(s)
 2 row(s) refused
 ```
+
+The log shows stored text, so it is bounded: a part is shown once, cut to 200 characters around its first problem;
+control and line characters in it are written as `<U+XXXX>`; and after 1,000 refusals the rest are counted in one
+"and N more refusal(s), not listed" line. The totals and the log's first 20 lines also go to the server log, at WARN
+when a row is refused and at INFO when none is, for the people who upgrade and do not hold JobMaintainer.
 
 - It covers a communication's sender, recipients, CC, subject, body and calendar title and description (typed against
   the document the communication names), the password reset email's subject and body (typed against `admin.User`),
@@ -1598,8 +1610,8 @@ Scanned 12 communication(s), 1 configuration(s), 3 report template(s), 40 import
   every customer with no complete run of the running version in its job history is scanned, as a super user named
   `expressionScan`. So the first startup of a new release, or of a new installation, scans, and later startups do
   not; deleting the job history makes the next startup scan again. Only an instance that schedules jobs
-  (`environment.jobScheduler` in `skyve.json`) does this, and a failure to start it for a customer fails the startup
-  job loudly, naming the customer.
+  (`environment.jobScheduler` in `skyve.json`) does this; another logs a WARN that it did not. A failure to start it
+  for a customer fails that startup job, which names each customer it could not start; the server still starts.
 - It runs on demand from the Control Panel's Design tab ("Scan Expressions", which the DevOps role may run), and as
   any admin job can, from a job schedule.
 
@@ -1668,13 +1680,16 @@ public void registerAllowedMethods() {
 #### The expression guide for agents
 
 `describeSystem` answers `expressions`, the guide's core: the subset in short, decimals by their methods with two of
-the gate's own messages, the functions, nulls, and where the full lists are. With the new argument
-`expressionLists: true` it also answers `expressionLists`: each function with its signatures, the methods allowed on
-each type, the methods the application allows, and the refused forms with the gate's messages and replacements. The
+the gate's own messages, enumerations (a code in a task, a constant's name in stored text), the functions, nulls, the
+limits, and where the full lists are. With the new argument `expressionLists: true` it also answers `expressionLists`:
+each function with its signatures, the methods allowed on each type, the methods the application allows, and the
+refused forms, each saying whether it is checked in a task or in stored text, with the gate's messages and
+replacements. The
 `/mcp` server now declares the `resources` capability and serves the same guide as the Markdown resource
 `skyve://expressions` (`resources/list`, `resources/read`, and an empty `resources/templates/list`), to a request with
-a good token only. A modern `resources/read` must send the `Mcp-Name` header with the resource's URI. Every list is
-generated from the gate, `ELFunctions` and `AllowedMethods`, so the guide cannot drift from what the gate accepts.
+a good token only. A modern `resources/read` must send the `Mcp-Name` header with the resource's URI; an unknown
+resource is answered with -32602 to a modern request and -32002 to a legacy one. Every list is generated from the
+gate, `ELFunctions` and `AllowedMethods`, so the guide cannot drift from what the gate accepts.
 
 #### Expressions in agent tasks
 

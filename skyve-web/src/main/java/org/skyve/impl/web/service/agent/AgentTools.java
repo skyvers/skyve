@@ -329,8 +329,9 @@ final class AgentTools {
 											ExpressionGuide.TYPE_KEY, ExpressionGuide.METHODS_KEY);
 		Map<String, Object> problem = object(map(ExpressionGuide.RULE_KEY, string(), ExpressionGuide.MESSAGE_KEY, string(), ExpressionGuide.REPLACEMENT_KEY, string()),
 												ExpressionGuide.RULE_KEY, ExpressionGuide.MESSAGE_KEY);
-		Map<String, Object> refused = object(map(ExpressionGuide.EXPRESSION_KEY, string(), ExpressionGuide.PROBLEMS_KEY, array(problem)),
-												ExpressionGuide.EXPRESSION_KEY, ExpressionGuide.PROBLEMS_KEY);
+		Map<String, Object> checkedIn = enumeration(List.of(ExpressionGuide.IN_A_TASK, ExpressionGuide.IN_STORED_TEXT));
+		Map<String, Object> refused = object(map(ExpressionGuide.EXPRESSION_KEY, string(), ExpressionGuide.CHECKED_IN_KEY, checkedIn, ExpressionGuide.PROBLEMS_KEY, array(problem)),
+												ExpressionGuide.EXPRESSION_KEY, ExpressionGuide.CHECKED_IN_KEY, ExpressionGuide.PROBLEMS_KEY);
 		return object(map(ExpressionGuide.FUNCTIONS_KEY, array(function),
 							ExpressionGuide.TYPES_KEY, array(type),
 							ExpressionGuide.ALLOWED_METHODS_KEY, array(string()),

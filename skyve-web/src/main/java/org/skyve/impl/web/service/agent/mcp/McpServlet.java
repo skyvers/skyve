@@ -240,7 +240,7 @@ public class McpServlet extends HttpServlet {
 	/** The method that lists the server's resource templates. */
 	static final String RESOURCES_TEMPLATES_LIST = "resources/templates/list";
 	/** The method that reads a resource. */
-	static final String RESOURCES_READ = "resources/read";
+	static final String RESOURCES_READ = McpHeaders.RESOURCES_READ;
 
 	/** The request header naming the page that sent a browser's request. */
 	private static final String ORIGIN_HEADER = "Origin";
@@ -460,11 +460,8 @@ public class McpServlet extends HttpServlet {
 								request.getHeader(McpHeaders.METHOD),
 								request.getHeader(McpHeaders.NAME),
 								method,
-								(params.get(NAME) instanceof String name) ? name : null,
+								(params.get(McpHeaders.RESOURCES_READ.equals(method) ? URI : NAME) instanceof String name) ? name : null,
 								metaVersion);
-			if (RESOURCES_READ.equals(method)) {
-				checkResourceName(request.getHeader(McpHeaders.NAME), params.get(URI), metaVersion != null);
-			}
 			if (id == null) {
 				// a notification: there is nothing to answer
 				response.setStatus(HttpServletResponse.SC_ACCEPTED);
@@ -627,8 +624,8 @@ public class McpServlet extends HttpServlet {
 	 * @param params the request's params; must not be {@code null}
 	 * @param principal the authenticated agent; must not be {@code null}
 	 * @return a new mutable result; never {@code null}
-	 * @throws McpError {@link McpError#INVALID_PARAMS} with the URI if the request names no resource or one the server
-	 * 			does not have
+	 * @throws McpError status 200 with the URI if the request names no resource or one the server does not have:
+	 * 			{@link McpError#INVALID_PARAMS} to a modern request, {@link McpError#RESOURCE_NOT_FOUND} to a legacy one
 	 */
 	private static @Nonnull Map<String, Object> resourcesRead(@Nonnull Map<String, Object> params, @Nonnull AgentPrincipal principal)
 	throws McpError {
@@ -636,7 +633,9 @@ public class McpServlet extends HttpServlet {
 		if (! ExpressionGuide.URI.equals(uri)) {
 			Map<String, Object> data = new LinkedHashMap<>();
 			data.put(URI, uri);
-			throw new McpError(HttpServletResponse.SC_OK, McpError.INVALID_PARAMS, "Resource not found", data);
+			// the legacy revisions define their own code; the modern one uses JSON-RPC's
+			int code = (metaVersion(params) == null) ? McpError.RESOURCE_NOT_FOUND : McpError.INVALID_PARAMS;
+			throw new McpError(HttpServletResponse.SC_OK, code, "Resource not found", data);
 		}
 		begin(principal);
 		Map<String, Object> contents = new LinkedHashMap<>();
@@ -646,33 +645,6 @@ public class McpServlet extends HttpServlet {
 		Map<String, Object> result = new LinkedHashMap<>();
 		result.put(CONTENTS, List.of(contents));
 		return result;
-	}
-
-	/**
-	 * Checks that the {@value McpHeaders#NAME} header names the resource a {@value #RESOURCES_READ} request reads, as
-	 * MCP's request metadata headers require: a modern request must send it, and a legacy request's, if it sends one,
-	 * must match.
-	 *
-	 * @param header the header as sent (plain, or base64 as {@code =?base64?...?=}), or {@code null} if it is missing
-	 * @param uri the body's {@code params.uri}, or {@code null} if it has none
-	 * @param modern {@code true} for a modern request
-	 * @throws McpError status 400 with {@link McpError#HEADER_MISMATCH} if the header is missing from a modern request,
-	 * 			malformed, or names another resource
-	 */
-	static void checkResourceName(@Nullable String header, @Nullable Object uri, boolean modern) throws McpError {
-		if (modern || (header != null)) {
-			String decoded;
-			try {
-				decoded = McpHeaders.decode(header);
-			}
-			catch (@SuppressWarnings("unused") IllegalArgumentException e) {
-				throw new McpError(HttpServletResponse.SC_BAD_REQUEST, McpError.HEADER_MISMATCH, "Header mismatch: The " + McpHeaders.NAME + " header is malformed", null);
-			}
-			if ((decoded == null) || (! decoded.equals(uri))) {
-				throw new McpError(HttpServletResponse.SC_BAD_REQUEST, McpError.HEADER_MISMATCH,
-									"Header mismatch: The " + McpHeaders.NAME + " header must name the resource the request reads", null);
-			}
-		}
 	}
 
 	/**

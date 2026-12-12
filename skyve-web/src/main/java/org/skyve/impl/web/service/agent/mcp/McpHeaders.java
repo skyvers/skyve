@@ -34,7 +34,7 @@ final class McpHeaders {
 	static final String PROTOCOL_VERSION = "MCP-Protocol-Version";
 	/** The header that mirrors the request's {@code method}. */
 	static final String METHOD = "Mcp-Method";
-	/** The header that mirrors a {@code tools/call} request's {@code params.name}. */
+	/** The header that mirrors a {@code tools/call} request's {@code params.name}, or a {@code resources/read} request's {@code params.uri}. */
 	static final String NAME = "Mcp-Name";
 
 	/** The revision of the protocol that carries its version in each request, with no {@code initialize}. */
@@ -46,8 +46,10 @@ final class McpHeaders {
 
 	/** The body's {@code _meta} key that names a modern request's protocol version. */
 	static final String PROTOCOL_VERSION_META = "io.modelcontextprotocol/protocolVersion";
-	/** The method whose requests must send {@value #NAME}. */
+	/** A method whose requests must send {@value #NAME}, naming the tool called. */
 	static final String TOOLS_CALL = "tools/call";
+	/** A method whose requests must send {@value #NAME}, naming the resource read. */
+	static final String RESOURCES_READ = "resources/read";
 
 	/** What starts a header value encoded as base64. */
 	private static final String BASE64_PREFIX = "=?base64?";
@@ -110,15 +112,17 @@ final class McpHeaders {
 
 	/**
 	 * Checks a request's metadata headers against its body: for a modern request, that {@value #PROTOCOL_VERSION}
-	 * names the body's version, {@value #METHOD} the body's method and, for {@value #TOOLS_CALL}, {@value #NAME} the
-	 * body's tool; for a legacy request, that any of them it sends match.
+	 * names the body's version, {@value #METHOD} the body's method and, for {@value #TOOLS_CALL} and
+	 * {@value #RESOURCES_READ}, {@value #NAME} the body's tool or resource; for a legacy request, that any of them it
+	 * sends match.
 	 *
 	 * @param versionHeader the {@value #PROTOCOL_VERSION} header, or {@code null} if it is missing
 	 * @param methodHeader the {@value #METHOD} header, or {@code null} if it is missing
 	 * @param nameHeader the {@value #NAME} header as sent (plain, or base64 as {@code =?base64?...?=}), or
 	 * 			{@code null} if it is missing
 	 * @param method the body's {@code method}; never {@code null}
-	 * @param name the body's {@code params.name}, or {@code null} if it has none or it is not a string
+	 * @param name the body's {@code params.name} for {@value #TOOLS_CALL}, or {@code params.uri} for
+	 * 			{@value #RESOURCES_READ}; {@code null} if it has none or it is not a string
 	 * @param metaVersion the body's protocol version ({@value #PROTOCOL_VERSION_META}), or {@code null} for a legacy
 	 * 			request
 	 * @throws McpError status 400 with {@link McpError#UNSUPPORTED_PROTOCOL_VERSION} and the supported versions if the
@@ -137,8 +141,13 @@ final class McpHeaders {
 		if ((modern || (methodHeader != null)) && (! method.equals(methodHeader))) {
 			throw mismatch("The " + METHOD + " header must name the request's method");
 		}
-		if (TOOLS_CALL.equals(method) && (modern || (nameHeader != null))) {
-			checkName(nameHeader, name);
+		if (modern || (nameHeader != null)) {
+			if (TOOLS_CALL.equals(method)) {
+				checkName(nameHeader, name, "the tool the request calls");
+			}
+			else if (RESOURCES_READ.equals(method)) {
+				checkName(nameHeader, name, "the resource the request reads");
+			}
 		}
 	}
 
@@ -168,14 +177,16 @@ final class McpHeaders {
 	}
 
 	/**
-	 * Checks that {@value #NAME} names the tool a {@value #TOOLS_CALL} request calls.
+	 * Checks that {@value #NAME} names the tool a {@value #TOOLS_CALL} request calls, or the resource a
+	 * {@value #RESOURCES_READ} request reads.
 	 *
 	 * @param nameHeader the {@value #NAME} header as sent, or {@code null} if it is missing
-	 * @param name the body's {@code params.name}, or {@code null} if it has none or it is not a string
+	 * @param name the body's tool or resource, or {@code null} if it has none or it is not a string
+	 * @param what what the header must name, for the message, such as {@code the tool the request calls}
 	 * @throws McpError status 400 with {@link McpError#HEADER_MISMATCH} if the header is missing, malformed or names
-	 * 			another tool
+	 * 			another tool or resource
 	 */
-	private static void checkName(@Nullable String nameHeader, @Nullable String name) throws McpError {
+	private static void checkName(@Nullable String nameHeader, @Nullable String name, @Nonnull String what) throws McpError {
 		String decoded;
 		try {
 			decoded = decode(nameHeader);
@@ -185,7 +196,7 @@ final class McpHeaders {
 			throw mismatch("The " + NAME + " header is malformed");
 		}
 		if ((decoded == null) || (! decoded.equals(name))) {
-			throw mismatch("The " + NAME + " header must name the tool the request calls");
+			throw mismatch("The " + NAME + " header must name " + what);
 		}
 	}
 

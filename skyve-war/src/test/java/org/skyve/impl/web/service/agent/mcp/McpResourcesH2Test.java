@@ -38,7 +38,12 @@ import util.AbstractH2TestTruncate;
 /**
  * Drives the real {@link McpServlet} for the expression guide's resource, {@value ExpressionGuide#URI}:
  * {@code resources/list}, {@code resources/templates/list} and {@code resources/read}, served only to a good token, with
- * the {@code Mcp-Name} header naming the resource read, and an unknown resource answered as invalid params.
+ * the {@code Mcp-Name} header naming the resource read, and an unknown resource answered as invalid params to a modern
+ * request and as resource not found to a legacy one.
+ *
+ * <p>Until the gate is merged, the seam's gate accepts every expression, so the guide's lists fail loudly
+ * ({@link ExpressionGuide#lists}) and a read of the guide gets past the headers and the token to that failure: status
+ * 500. With the gate, the reads answer the guide's text.
  */
 @SuppressWarnings({"java:S5960", "static-method"}) // assertions are test-only; tests are instance methods
 class McpResourcesH2Test extends AbstractH2TestTruncate {
@@ -91,19 +96,19 @@ class McpResourcesH2Test extends AbstractH2TestTruncate {
 	}
 
 	@Test
-	void aGoodTokenReadsTheGuide() throws Exception {
+	void aGoodTokensReadReachesTheGuide() throws Exception {
 		client.token(issue(user("aliceAgent", AGENT_USER, BASIC_USER)));
-		String expected = ExpressionGuide.resource(ExpressionGate.get(), CORE.getCustomer());
+		ExpressionGate gate = ExpressionGate.get();
 
-		Map<String, Object> modern = result(client.post(read(ExpressionGuide.URI, ExpressionGuide.URI)));
-		Map<String, Object> legacy = result(client.post(client.legacy(RESOURCES_READ, Map.of(URI, ExpressionGuide.URI))));
+		MockHttpServletResponse modern = client.post(read(ExpressionGuide.URI, ExpressionGuide.URI));
+		MockHttpServletResponse legacy = client.post(client.legacy(RESOURCES_READ, Map.of(URI, ExpressionGuide.URI)));
 		String encoded = "=?base64?" + Base64.getEncoder().encodeToString(ExpressionGuide.URI.getBytes(StandardCharsets.UTF_8)) + "?=";
-		Map<String, Object> base64 = result(client.post(read(ExpressionGuide.URI, encoded)));
+		MockHttpServletResponse base64 = client.post(read(ExpressionGuide.URI, encoded));
 
-		assertAll(() -> assertEquals(List.of(Map.of(URI, ExpressionGuide.URI, "mimeType", ExpressionGuide.MIME_TYPE, "text", expected)), list(modern, "contents")),
-					() -> assertTrue(expected.startsWith("# " + ExpressionGuide.TITLE), expected),
-					() -> assertEquals(list(modern, "contents"), list(legacy, "contents"), "a legacy request needs no Mcp-Name"),
-					() -> assertEquals(list(modern, "contents"), list(base64, "contents"), "an Mcp-Name in base64"));
+		assertAll(() -> assertThrows(IllegalStateException.class, () -> ExpressionGuide.resource(gate, CORE.getCustomer()), "the seam's gate accepts the examples"),
+					() -> error(modern, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, McpError.INTERNAL_ERROR),
+					() -> error(legacy, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, McpError.INTERNAL_ERROR),
+					() -> error(base64, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, McpError.INTERNAL_ERROR));
 	}
 
 	@Test
@@ -111,9 +116,12 @@ class McpResourcesH2Test extends AbstractH2TestTruncate {
 		client.token(issue(user("aliceAgent", AGENT_USER, BASIC_USER)));
 
 		Map<String, Object> error = error(client.post(read("skyve://nothing", "skyve://nothing")), HttpServletResponse.SC_OK, McpError.INVALID_PARAMS);
+		Map<String, Object> legacy = error(client.post(client.legacy(RESOURCES_READ, Map.of(URI, "skyve://nothing"))), HttpServletResponse.SC_OK, McpError.RESOURCE_NOT_FOUND);
 
 		assertAll(() -> assertEquals("Resource not found", error.get("message")),
-					() -> assertEquals(Map.of(URI, "skyve://nothing"), error.get("data")));
+					() -> assertEquals(Map.of(URI, "skyve://nothing"), error.get("data")),
+					() -> assertEquals("Resource not found", legacy.get("message")),
+					() -> assertEquals(Map.of(URI, "skyve://nothing"), legacy.get("data")));
 	}
 
 	@Test
@@ -135,9 +143,11 @@ class McpResourcesH2Test extends AbstractH2TestTruncate {
 
 	@Test
 	void theNameCheckLetsALegacyRequestWithoutTheHeaderThrough() {
-		assertAll(() -> assertDoesNotThrow(() -> McpServlet.checkResourceName(null, ExpressionGuide.URI, false)),
-					() -> assertDoesNotThrow(() -> McpServlet.checkResourceName(ExpressionGuide.URI, ExpressionGuide.URI, true)),
-					() -> assertThrows(McpError.class, () -> McpServlet.checkResourceName(ExpressionGuide.URI, null, false)));
+		String version = McpHeaders.MODERN_VERSION;
+		assertAll(() -> assertDoesNotThrow(() -> McpHeaders.check(null, null, null, RESOURCES_READ, ExpressionGuide.URI, null)),
+					() -> assertDoesNotThrow(() -> McpHeaders.check(version, RESOURCES_READ, ExpressionGuide.URI, RESOURCES_READ, ExpressionGuide.URI, version)),
+					() -> assertThrows(McpError.class, () -> McpHeaders.check(null, null, ExpressionGuide.URI, RESOURCES_READ, null, null)),
+					() -> assertDoesNotThrow(() -> McpHeaders.check(null, null, "anything", "resources/list", null, null), "only a read names a resource"));
 	}
 
 	@Test

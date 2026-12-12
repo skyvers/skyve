@@ -774,6 +774,10 @@ public class QuartzJobScheduler implements JobScheduler {
 				throw new IllegalStateException("Could not schedule the expression scan after an upgrade", e);
 			}
 		}
+		else {
+			LOGGER.warn("The expression scan after an upgrade was not scheduled because this instance does not schedule jobs (jobScheduler is false). " +
+							"Run it from the Control Panel, or on an instance that schedules jobs.");
+		}
 	}
 	
 	/**
