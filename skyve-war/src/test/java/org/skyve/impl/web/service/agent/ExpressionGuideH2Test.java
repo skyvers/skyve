@@ -33,6 +33,7 @@ import org.skyve.agent.AgentPrincipal;
 import org.skyve.agent.AgentTool;
 import org.skyve.domain.types.Decimal2;
 import org.skyve.impl.bind.ELFunctions;
+import org.skyve.impl.bind.TaskExpressionEvaluator;
 import org.skyve.impl.bind.gate.ExpressionGate;
 import org.skyve.impl.bind.gate.GateContext;
 import org.skyve.impl.bind.gate.GateProblem;
@@ -166,8 +167,36 @@ class ExpressionGuideH2Test extends AbstractH2TestTruncate {
 					() -> assertTrue(gate.check(withinTheHeight, task).accepted(), "a chain of about 120 operators"),
 					() -> assertFalse(gate.check(pastTheHeight, task).accepted(), "a chain past the tree's height"),
 					() -> assertTrue(gate.check("format(bean.total, '#,##0.00')", task).accepted()),
+					() -> assertTrue(gate.check("format(bean.total, '#,##0.00 kg')", task).accepted(), "a number pattern with text"),
+					() -> assertFalse(gate.check("bean.notes", task).accepted(), "a field the view does not show"),
 					() -> assertFalse(gate.check("format(bean.total, 'dd/MM/yyyy')", task).accepted(), "a date pattern for a number"),
 					() -> assertFalse(gate.check("format(bean.total, '" + "0".repeat(101) + "')", task).accepted(), "a pattern over 100 characters"));
+	}
+
+	/**
+	 * The forms the core teaches give the right answers when a task runs them, through the task evaluator and its gate:
+	 * the literal form, a constructor with no function call, whole division made decimal, a number pattern with text,
+	 * an enumeration's code, and the null rules (a null receiver gives null, a null argument throws, the guard works).
+	 */
+	@Test
+	void theCoresFormsGiveTheRightAnswersInATask() {
+		Map<String, Object> bean = new HashMap<>();
+		bean.put("total", new Decimal2("22.00"));
+		bean.put("amount", new Decimal2("10.00"));
+		bean.put("quantity", Integer.valueOf(1));
+		bean.put("contactType", "Person");
+		bean.put("tax", null);
+		Map<String, Object> noTotal = new HashMap<>(bean);
+		noTotal.put("total", null);
+
+		assertAll(() -> assertEquals(new Decimal2("2.20"), evaluate("bean.total.multiply(" + ExpressionGuide.DECIMAL_FROM_TEXT + "('0.1'))", bean)),
+					() -> assertEquals(new Decimal2("22.50"), evaluate("Decimal2('0.5').add(bean.total)", bean)),
+					() -> assertEquals(new Decimal2("0.33"), evaluate(ExpressionGuide.DECIMAL_FROM_WHOLE + "(bean.quantity).divide(" + ExpressionGuide.DECIMAL_FROM_WHOLE + "(3))", bean)),
+					() -> assertEquals("22.00 kg", evaluate(ExpressionGuide.FORMAT + "(bean.total, '#,##0.00 kg')", bean)),
+					() -> assertEquals(Boolean.TRUE, evaluate("bean.contactType == 'Person'", bean)),
+					() -> assertEquals(new Decimal2("10.00"), evaluate("empty bean.tax ? bean.amount : bean.amount.add(bean.tax)", bean)),
+					() -> assertNull(evaluate("bean.total.add(bean.amount)", noTotal), "a null receiver gives null"),
+					() -> assertThrows(RuntimeException.class, () -> evaluate("bean.amount.add(bean.total)", noTotal), "a null argument throws"));
 	}
 
 	@Test
@@ -227,6 +256,9 @@ class ExpressionGuideH2Test extends AbstractH2TestTruncate {
 					() -> assertTrue(core.contains("- bean.total * 0.1 (in task)\n  - decimalOperator: Refused bean.total * 0.1 (replace with the replacement)"), core),
 					() -> assertTrue(core.contains("in a task an enumeration is its code, so == 'code' is right there"), core),
 					() -> assertTrue(core.contains("- Limits: 4096 characters, 64 levels of nesting, and a tree 128 nodes high"), core),
+					() -> assertTrue(core.contains("No decimal literals: write " + ExpressionGuide.DECIMAL_FROM_TEXT + "('0.1')"), core),
+					() -> assertTrue(core.contains("Decimal2('0.1') works only in an expression that calls no function"), core),
+					() -> assertTrue(core.contains("give null when the decimal they are called on is null, and throw when an argument is null"), core),
 					() -> assertTrue(core.contains("Functions: newDecimal2, newDecimal5."), core),
 					() -> assertTrue(core.contains(ExpressionGuide.URI), core),
 					() -> assertTrue(core.contains(AgentToolNames.EXPRESSION_LISTS_KEY + ": true"), core),
@@ -341,6 +373,17 @@ class ExpressionGuideH2Test extends AbstractH2TestTruncate {
 					() -> assertEquals(AgentRefusal.BAD_REQUEST, bad.code()),
 					() -> assertTrue(String.valueOf(bad.message()).contains(AgentToolNames.EXPRESSION_LISTS_KEY), bad.message()),
 					() -> assertTrue(Objects.requireNonNull(AgentTools.tool(AgentToolNames.DESCRIBE_SYSTEM)).description().contains(AgentToolNames.EXPRESSION_LISTS_KEY)));
+	}
+
+	/**
+	 * Evaluates an expression as a task does, with the gate in its task mode, against a view's fields.
+	 *
+	 * @param expression the expression, without its {@code {el:...}}
+	 * @param bean the view's fields by binding
+	 * @return the value
+	 */
+	private static Object evaluate(String expression, Map<String, Object> bean) {
+		return TaskExpressionEvaluator.evaluate("{el:" + expression + "}", Map.of(), bean);
 	}
 
 	/**

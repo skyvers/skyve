@@ -13,6 +13,7 @@ import org.skyve.domain.ChildBean;
 import org.skyve.domain.app.AppConstants;
 import org.skyve.impl.bind.BindUtil;
 import org.skyve.impl.bind.ELExpressionEvaluator;
+import org.skyve.impl.bind.ExpressionSelfTest;
 import org.skyve.impl.bind.gate.ExpressionGate;
 import org.skyve.impl.bind.gate.GateContext;
 import org.skyve.impl.bind.gate.GateProblem;
@@ -66,7 +67,9 @@ import jakarta.annotation.Nullable;
  * characters written out as {@code <U+XXXX>}, so that it cannot start a line of its own; and after
  * {@value #MAX_LISTED_REFUSALS} refusals the rest are counted, not listed. The totals and the log's first
  * {@value #MAX_SERVER_LOG_LINES} lines also go to the application log, at WARN when a row is refused and at INFO when
- * none is, as the job's log is read in Admin, Jobs, which only the JobMaintainer role has.
+ * none is, as the job's log is read in Admin, Jobs, which only the JobMaintainer role has. When the EL implementation
+ * failed Skyve's expression self-test at startup ({@link ExpressionSelfTest}), both logs say that every expression
+ * from data is refused when it runs, whatever the scan finds, and the application log's line is a WARN.
  *
  * <p>Every row of the customer is read, whoever runs the job ({@link DocumentPermissionScope#customer}). Nothing is
  * changed. The run's display name ends with the Skyve release it scanned for, which is how {@link AfterUpgrade} knows
@@ -139,7 +142,8 @@ public class ExpressionScanJob extends Job {
 
 	/**
 	 * Scans the stored expressions of the persistence user's customer with a gate, and writes the totals and the first
-	 * lines of the log to the application log: at WARN when a row is refused, at INFO when none is.
+	 * lines of the log to the application log: at WARN when a row is refused or the EL implementation failed its
+	 * self-test, at INFO otherwise.
 	 *
 	 * @param gate the gate
 	 * @param persistence the persistence, reading every row of the customer
@@ -162,16 +166,31 @@ public class ExpressionScanJob extends Job {
 							templates + " report template(s), " + columns + " import/export column(s) and " + tags + " tag(s)";
 		log.add(totals);
 		log.add(scan.refusedRows + " row(s) refused");
+		String selfTest = ExpressionSelfTest.failure();
+		String refusedWhenRun = (selfTest == null) ?
+									null :
+									"Whatever this scan finds, every expression from data is refused when it runs, as " +
+										"the EL implementation failed Skyve's expression self-test at startup: " + selfTest;
+		if (refusedWhenRun != null) {
+			log.add(refusedWhenRun);
+		}
 
 		String result = "Expression scan of customer " + customer.getName() + " for Skyve " + UtilImpl.SKYVE_VERSION + ": ";
 		if (scan.refusedRows == 0) {
 			result += "nothing refused. " + totals + '.';
-			SCAN_LOGGER.info(result);
 		}
 		else {
 			result += scan.refusedRows + " row(s) refused, with " + scan.refusals + " refusal(s). " + totals + ". " +
 						"Every refusal is in the scan's job log, in Admin, Jobs, which the JobMaintainer role reads. " +
 						"Its first lines:\n" + String.join("\n", scan.serverLines);
+		}
+		if (refusedWhenRun != null) {
+			result += '\n' + refusedWhenRun;
+		}
+		if ((scan.refusedRows == 0) && (refusedWhenRun == null)) {
+			SCAN_LOGGER.info(result);
+		}
+		else {
 			SCAN_LOGGER.warn(result);
 		}
 		return result;
@@ -258,25 +277,40 @@ public class ExpressionScanJob extends Job {
 		int length = template.length();
 		int at = nextFormatDirective(template, 0);
 		while (at >= 0) {
-			int i = at;
-			boolean ended = false;
-			while ((i < length) && (! ended)) {
-				char c = template.charAt(i);
-				if ((c == '>') || (c == ']')) {
-					ended = true;
-				}
-				else if ((c == '"') || (c == '\'')) {
-					int close = closingQuote(template, i);
-					i = (close < 0) ? length : close;
-				}
-				else if (startsWord(template, i, EXPRESSION_PARAMETER)) {
-					i = expressionParameter(template, i + EXPRESSION_PARAMETER.length(), result);
-				}
-				i++;
-			}
-			at = (i < length) ? nextFormatDirective(template, i) : -1;
+			int end = directiveEnd(template, at, result);
+			at = (end < length) ? nextFormatDirective(template, end) : -1;
 		}
 		return result;
+	}
+
+	/**
+	 * Reads a {@code <@format>} directive's parameters, adding its {@code expression} parameter's text to a list.
+	 *
+	 * @param template the template
+	 * @param from the position after the directive's name
+	 * @param result the list to add the parameter's text to
+	 * @return the position after the {@code >} or {@code ]} that ends the parameters, or past the template's end when
+	 * 			nothing ends them
+	 */
+	private static int directiveEnd(@Nonnull String template, int from, @Nonnull List<String> result) {
+		int length = template.length();
+		int i = from;
+		boolean ended = false;
+		while ((i < length) && (! ended)) {
+			char c = template.charAt(i);
+			if ((c == '>') || (c == ']')) {
+				ended = true;
+			}
+			else if ((c == '"') || (c == '\'')) {
+				int close = closingQuote(template, i);
+				i = (close < 0) ? length : close;
+			}
+			else if (startsWord(template, i, EXPRESSION_PARAMETER)) {
+				i = expressionParameter(template, i + EXPRESSION_PARAMETER.length(), result);
+			}
+			i++;
+		}
+		return i;
 	}
 
 	/**
@@ -451,7 +485,7 @@ public class ExpressionScanJob extends Job {
 	 * @param action what to do with each row
 	 * @return the number of rows
 	 */
-	private static int forEachRow(@Nonnull DocumentQuery query, @Nonnull Consumer<Bean> action) {
+	static int forEachRow(@Nonnull DocumentQuery query, @Nonnull Consumer<Bean> action) {
 		int result = 0;
 		try (AutoClosingIterable<Bean> rows = query.projectedIterable()) {
 			for (Bean row : rows) {
@@ -688,7 +722,8 @@ public class ExpressionScanJob extends Job {
 
 		/**
 		 * Returns the document a row names by module and document name. A row that names one the customer does not have
-		 * is refused, as formatting it against its beans fails, and its expressions are checked untyped.
+		 * is refused, as formatting it against its beans fails, and its expressions are checked untyped. A row whose
+		 * module or document name is empty names none, as the evaluator reads a bean that names none.
 		 *
 		 * @param moduleAlias the projected alias of the module's name
 		 * @param documentAlias the projected alias of the document's name
@@ -697,7 +732,8 @@ public class ExpressionScanJob extends Job {
 		private @Nullable Document document(@Nonnull String moduleAlias, @Nonnull String documentAlias) {
 			String moduleName = text(moduleAlias);
 			String namedDocumentName = text(documentAlias);
-			if ((moduleName == null) || (namedDocumentName == null)) {
+			// as the evaluator types a bean that names no module or document, empty or not
+			if ((moduleName == null) || (namedDocumentName == null) || moduleName.isEmpty() || namedDocumentName.isEmpty()) {
 				return null;
 			}
 			Customer customer = scan.customer;
@@ -782,22 +818,42 @@ public class ExpressionScanJob extends Job {
 			String prefix = withoutSuffix.substring(0, colon).trim();
 			if (ELExpressionEvaluator.EL_PREFIX.equals(prefix) || ELExpressionEvaluator.RTEL_PREFIX.equals(prefix)) {
 				// the expression is what follows the colon, trimmed; the part has the opening brace before it
+				int length = withoutSuffix.length();
 				int start = colon + 1;
-				while ((start < withoutSuffix.length()) && (withoutSuffix.charAt(start) <= ' ')) {
+				while ((start < length) && (withoutSuffix.charAt(start) <= ' ')) {
 					start++;
 				}
-				String expression = withoutSuffix.substring(start).trim();
-				GateResult result = scan.gate.check(expression, GateContext.data(scan.customer, document, target));
-				boolean echoed = false;
-				for (GateProblem problem : result.problems()) {
-					countRow();
-					if (scan.listed()) {
-						if (! echoed) {
-							scan.write(prefix(field) + excerpt(part, 1 + start + problem.offset()));
-							echoed = true;
-						}
-						scan.write(problem(expression, problem));
+				check(field, part, withoutSuffix.substring(start).trim(), 1 + start, document, target);
+			}
+		}
+
+		/**
+		 * Checks a part's expression with the gate in the data mode, and writes the part once, as an excerpt around its
+		 * first problem, then each problem on a line of its own.
+		 *
+		 * @param field the field the part is in
+		 * @param part the part, with its braces
+		 * @param expression the part's expression
+		 * @param offset where the expression starts in the part
+		 * @param document the document that types {@code bean}, or {@code null} to check untyped
+		 * @param target the type the expression must have, or {@code null} for any
+		 */
+		private void check(@Nonnull String field,
+							@Nonnull String part,
+							@Nonnull String expression,
+							int offset,
+							@Nullable Document document,
+							@Nullable GateType target) {
+			GateResult result = scan.gate.check(expression, GateContext.data(scan.customer, document, target));
+			boolean echoed = false;
+			for (GateProblem problem : result.problems()) {
+				countRow();
+				if (scan.listed()) {
+					if (! echoed) {
+						scan.write(prefix(field) + excerpt(part, offset + problem.offset()));
+						echoed = true;
 					}
+					scan.write(problem(expression, problem));
 				}
 			}
 		}

@@ -54,14 +54,16 @@ and scale, rounding half up, and an argument with more places than its receiver 
 that is refused too (`lossyArgument`).
 
 **Formats.** `format(value, pattern)` takes a pattern of at most 100 characters that suits the value's type: a number
-pattern for a number, a date pattern for a date.
+pattern for a number, which may carry text (`'#,##0.00 kg'`), and a date pattern for a date, which must also suit the
+years 1 and 10000 (so `'ppppyyyy'` is refused).
 
 **Enumerations.** In a task an enumeration is its code, so `bean.contactType == 'Person'` compares it with the code.
 In stored text and metadata it is the enumeration, which EL compares with a constant's name, `bean.contactType ==
 'person'`; a string that is not a constant's name is refused, with the names it has.
 
-**Nulls.** A decimal's arithmetic methods give null when the decimal they are called on is null, and throw when an
-argument is null; a condition reads null as false. So guard an argument:
+**Nulls.** A decimal's methods give null when the decimal they are called on is null, and throw when an argument is
+null; EL's own arithmetic takes null as 0 and its comparisons give false, and a condition reads null as false. So
+guard an argument:
 `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`.
 
 ## Allowing an application's methods
@@ -101,6 +103,10 @@ with the rows scanned of each document and the number refused. Nothing is change
   The rows are iterated, not loaded, so memory holds one row at a time.
 - The job log is read in Admin, Jobs, which only the JobMaintainer role has. So the totals and the log's first 20 lines
   also go to the server log, at WARN when a row is refused and at INFO when none is.
+- When the EL implementation failed Skyve's expression self-test at startup, both logs end by saying that every
+  expression from data is refused when it runs, whatever the scan found, and the server log's line is a WARN.
+- A row whose module or document name is empty names no document, as the evaluator reads such a bean, so its
+  expressions are checked untyped.
 
 - It reads every row of the customer, whoever runs it.
 - It runs from the Control Panel's Design tab ("Scan Expressions", DevOps), from a job schedule, and once at startup

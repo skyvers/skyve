@@ -8,9 +8,12 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -26,6 +29,7 @@ import org.skyve.CORE;
 import org.skyve.domain.Bean;
 import org.skyve.domain.PersistentBean;
 import org.skyve.domain.types.Timestamp;
+import org.skyve.impl.bind.ExpressionSelfTest;
 import org.skyve.impl.bind.gate.ExpressionGate;
 import org.skyve.impl.bind.gate.GateContext;
 import org.skyve.impl.bind.gate.GateProblem;
@@ -43,12 +47,20 @@ import org.skyve.job.JobStatus;
 import org.skyve.metadata.module.JobMetaData;
 import org.skyve.metadata.user.DocumentPermissionScope;
 import org.skyve.metadata.user.User;
+import org.skyve.persistence.AutoClosingIterable;
+import org.skyve.persistence.DocumentQuery;
 import org.skyve.persistence.Persistence;
 import org.skyve.util.DataBuilder;
 import org.skyve.util.test.SkyveFixture.FixtureType;
 
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
+import jakarta.el.ELContext;
+import jakarta.el.ELException;
+import jakarta.el.ELManager;
+import jakarta.el.ExpressionFactory;
+import jakarta.el.MethodExpression;
+import jakarta.el.ValueExpression;
 import modules.admin.domain.AdminDocument;
 import modules.admin.domain.Communication;
 import modules.admin.domain.Configuration;
@@ -289,6 +301,59 @@ class ExpressionScanJobH2Test extends AbstractH2TestTruncate {
 		assertAll(() -> assertTrue(log.stream().anyMatch(line -> line.startsWith("admin.Communication " + communication.getBizId() + " scanDocumentName: It names document admin.NoSuchDocument, which cannot be found")), joined),
 					() -> assertNull(gate.contexts.get("bean.refused.missing").document(), "its expressions are checked untyped"),
 					() -> assertEquals("1 row(s) refused", log.get(log.size() - 1)));
+	}
+
+	@Test
+	void aRowWithAnEmptyDocumentNameIsCheckedUntyped() {
+		Communication communication = communication("{el:bean.refused.empty}", null);
+		stored("ADM_Communication", "documentName", communication, "");
+		FakeGate gate = new FakeGate();
+		List<String> log = new ArrayList<>();
+
+		ExpressionScanJob.scan(gate, CORE.getPersistence(), log);
+
+		String joined = String.join("\n", log);
+		assertAll(() -> assertFalse(joined.contains("cannot be found"), "an empty name names no document, as the evaluator reads it"),
+					() -> assertNull(gate.contexts.get("bean.refused.empty").document(), "its expressions are checked untyped"),
+					() -> assertEquals("1 row(s) refused", log.get(log.size() - 1)));
+	}
+
+	@Test
+	void aFailedSelfTestIsInBothLogsWhateverTheScanFinds() {
+		communication("{el:bean.clean}", null);
+		List<String> log = new ArrayList<>();
+		String server;
+		String failure;
+		try {
+			failure = Objects.requireNonNull(ExpressionSelfTest.run(new RefusingFactory()));
+			server = ExpressionScanJob.scan(new FakeGate(), CORE.getPersistence(), log);
+		}
+		finally {
+			ExpressionSelfTest.run(ELManager.getExpressionFactory());
+		}
+
+		String line = "Whatever this scan finds, every expression from data is refused when it runs, as the EL implementation failed Skyve's expression self-test at startup: " + failure;
+		assertAll(() -> assertEquals(line, log.get(log.size() - 1)),
+					() -> assertTrue(server.contains(": nothing refused. "), server),
+					() -> assertTrue(server.endsWith("\n" + line), server));
+	}
+
+	@Test
+	@SuppressWarnings("resource") // forEachRow closes the rows the mocked queries give
+	void rowsThatCannotBeClosedFailLoudlyAndAFailureWhileReadingIsRethrown() {
+		IllegalStateException reading = new IllegalStateException("reading");
+		Exception closing = new Exception("closing");
+		DocumentQuery unclosable = mock(DocumentQuery.class);
+		when(unclosable.projectedIterable()).thenReturn(rows(List.of(), closing));
+		DocumentQuery unreadable = mock(DocumentQuery.class);
+		when(unreadable.projectedIterable()).thenReturn(rows(List.of(mock(Bean.class)), null));
+
+		IllegalStateException wrapped = assertThrows(IllegalStateException.class, () -> ExpressionScanJob.forEachRow(unclosable, row -> { /* none */ }));
+		IllegalStateException thrown = assertThrows(IllegalStateException.class, () -> ExpressionScanJob.forEachRow(unreadable, row -> { throw reading; }));
+
+		assertAll(() -> assertEquals("Could not close the rows of the expression scan", wrapped.getMessage()),
+					() -> assertSame(closing, wrapped.getCause()),
+					() -> assertSame(reading, thrown, "a runtime failure is rethrown as it is"));
 	}
 
 	@Test
@@ -609,6 +674,58 @@ class ExpressionScanJobH2Test extends AbstractH2TestTruncate {
 		stored("ADM_Communication", "subject", saved, subject);
 		stored("ADM_Communication", "body", saved, body);
 		return saved;
+	}
+
+	/**
+	 * Returns rows that iterate the given beans and, when closed, throw the given exception.
+	 *
+	 * @param beans the rows
+	 * @param onClose what closing throws, or {@code null} for nothing
+	 * @return the rows
+	 */
+	@SuppressWarnings("resource") // the caller, forEachRow, closes them
+	private static AutoClosingIterable<Bean> rows(List<Bean> beans, @Nullable Exception onClose) {
+		return new AutoClosingIterable<>() {
+			@Override
+			public Iterator<Bean> iterator() {
+				return beans.iterator();
+			}
+
+			@Override
+			public void close() throws Exception {
+				if (onClose != null) {
+					throw onClose;
+				}
+			}
+		};
+	}
+
+	/**
+	 * An EL implementation that parses nothing, so that it fails Skyve's expression self-test, and is Expressly
+	 * otherwise.
+	 */
+	private static final class RefusingFactory extends ExpressionFactory {
+		private final ExpressionFactory expressly = ELManager.getExpressionFactory();
+
+		@Override
+		public ValueExpression createValueExpression(ELContext context, String expression, Class<?> expectedType) {
+			throw new ELException("Encountered nothing it parses");
+		}
+
+		@Override
+		public ValueExpression createValueExpression(Object instance, Class<?> expectedType) {
+			return expressly.createValueExpression(instance, expectedType);
+		}
+
+		@Override
+		public MethodExpression createMethodExpression(ELContext context, String expression, Class<?> expectedReturnType, Class<?>[] expectedParamTypes) {
+			return expressly.createMethodExpression(context, expression, expectedReturnType, expectedParamTypes);
+		}
+
+		@Override
+		public <T> T coerceToType(Object obj, Class<T> targetType) {
+			return expressly.coerceToType(obj, targetType);
+		}
 	}
 
 	/**

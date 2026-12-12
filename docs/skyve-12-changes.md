@@ -1534,8 +1534,9 @@ receiver is refused, as it would be rounded silently: narrow it first, `bean.tot
 `/` and `div` of two whole numbers are refused, as EL gives a binary fraction; `mod` of whole numbers is exact. Whole
 numbers wrap silently past 9223372036854775807; a decimal does not. A decimal passed where a whole number is taken
 (`bean.name.substring(bean.total)`) loses its places, and a literal beyond an `int`'s range wraps, so both are
-refused. A decimal's arithmetic methods give null when the decimal they are called on is null, and throw when an
-argument is null; a condition reads null as false. So guard an argument:
+refused. A decimal's methods give null when the decimal they are called on is null, and throw when an argument is
+null; EL's own arithmetic takes null as 0 and its comparisons give false, and a condition reads null as false. So
+guard an argument:
 `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`.
 
 **Decimal constructors beside a function.** `Decimal2('0.5')` (and `Decimal5`, `Decimal10`) throws a
@@ -1551,7 +1552,8 @@ the names it has ("did you mean"): `bean.contactType == 'Person'` throws in EL, 
 **Functions.** New static functions on `ELFunctions`, which work in full EL too:
 
 - `today()`, `now()` and `format(value, pattern)`, whose pattern is at most 100 characters and is checked against the
-  value's type (a number pattern for a number, a date pattern for a date);
+  value's type (a number pattern for a number, which may carry text such as `'#,##0.00 kg'`; a date pattern for a
+  date, which must also suit the years 1 and 10000);
 - `daysBetween`, `weeksBetween`, `monthsBetween`, `yearsBetween`, `hoursBetween` and `minutesBetween`, each of two
   values of one temporal type, giving a whole number;
 - `size(list)`, `sum(list, 'attribute')`, `min(list, 'attribute')`, `max(list, 'attribute')` and
@@ -1612,7 +1614,10 @@ Scanned 12 communication(s), 1 configuration(s), 3 report template(s), 40 import
 The log shows stored text, so it is bounded: a part is shown once, cut to 200 characters around its first problem;
 control and line characters in it are written as `<U+XXXX>`; and after 1,000 refusals the rest are counted in one
 "and N more refusal(s), not listed" line. The totals and the log's first 20 lines also go to the server log, at WARN
-when a row is refused and at INFO when none is, for the people who upgrade and do not hold JobMaintainer.
+when a row is refused and at INFO when none is, for the people who upgrade and do not hold JobMaintainer. When the EL
+implementation failed Skyve's expression self-test at startup, both logs end by saying that every expression from data
+is refused when it runs, whatever the scan found, at WARN. A row whose module or document name is empty names no
+document, as the evaluator reads such a bean, and is checked untyped.
 
 - It covers a communication's sender, recipients, CC, subject, body and calendar title and description (typed against
   the document the communication names), the password reset email's subject and body (typed against `admin.User`),
@@ -1713,8 +1718,9 @@ gate in its task mode, with the task's inputs and variables typed by their decla
 task mode:
 
 - `bean` is a map of the fields the current view shows, by binding (`bean.contact.name` reads the `contact.name`
-  field). A hidden or `secret` field is not in it, and reading one fails, as does `bean.contact.name` when the view
-  shows the contact but not its name. Decimals are `Decimal2`, `Decimal5` or `Decimal10` at the field's type, as are
+  field). A hidden or `secret` field is not in it, and the gate refuses reading one through `bean` before it runs, as
+  it refuses a name the task does not have (`expressionRefused` when the task is validated); `{binding}` of such a
+  field fails when it runs. List literals are refused, so a task does not build a list in EL. Decimals are `Decimal2`, `Decimal5` or `Decimal10` at the field's type, as are
   decimal inputs and outputs (3a gave a task `BigDecimal`s), dates are Skyve's date types, an enumeration is its code,
   an association its bizId, and a data grid a list of rows.
 - `user` and `stash` are not defined, and no input or variable may be called `bean`, `user` or `stash`. A function's
@@ -1737,7 +1743,8 @@ task mode:
   are literal braces.
 
 A refused form throws `RefusedExpressionException`, whose message says the expression is refused in a task expression;
-anything else that fails (a field the view does not show, no record open, a constructor of text that is not a number)
+anything else that fails (a `{binding}` the view does not show, no record open, a constructor of text that is not a
+number)
 throws a `DomainException` that names the expression. Validation types the expression from metadata (the document's
 attribute types and the declared types of the inputs and variables), so it needs no generated class and never runs
 `ExpressionEvaluator.validate`.

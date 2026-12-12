@@ -455,12 +455,14 @@ public class McpServlet extends HttpServlet {
 		String method = (String) message.get(METHOD);
 		Map<String, Object> params = params(message);
 		String metaVersion = metaVersion(params);
+		// the name a modern request's Mcp-Name header must match: a resource's URI, or a tool's name
+		Object named = params.get(McpHeaders.RESOURCES_READ.equals(method) ? URI : NAME);
 		try {
 			McpHeaders.check(request.getHeader(McpHeaders.PROTOCOL_VERSION),
 								request.getHeader(McpHeaders.METHOD),
 								request.getHeader(McpHeaders.NAME),
 								method,
-								(params.get(McpHeaders.RESOURCES_READ.equals(method) ? URI : NAME) instanceof String name) ? name : null,
+								(named instanceof String name) ? name : null,
 								metaVersion);
 			if (id == null) {
 				// a notification: there is nothing to answer
