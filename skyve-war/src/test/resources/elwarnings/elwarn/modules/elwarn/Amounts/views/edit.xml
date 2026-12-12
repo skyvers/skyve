@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!-- Every kind of view expression the validation checks, each breaking a wrong-answer rule of the EL gate -->
+<view name="edit" title="Amounts of {el:bean.count div 3}"
+		xmlns="http://www.skyve.org/xml/view"
+		xsi:schemaLocation="http://www.skyve.org/xml/view ../../../../../../schemas/view.xsd"
+		xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<form>
+		<column />
+		<row>
+			<item>
+				<textField binding="total" invisible="{el:bean.total lt 1}" />
+			</item>
+		</row>
+		<row>
+			<item>
+				<label value="Rate {el:bean.rate * 100}" />
+			</item>
+		</row>
+	</form>
+	<blurb>
+		<![CDATA[
+			Half is {el:bean.total / 2}
+		]]>
+	</blurb>
+	<dataGrid binding="lines">
+		<boundColumn binding="amount" />
+	</dataGrid>
+	<actions>
+		<defaults />
+	</actions>
+</view>

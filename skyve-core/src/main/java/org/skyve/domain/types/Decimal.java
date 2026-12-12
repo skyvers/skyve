@@ -1,6 +1,7 @@
 package org.skyve.domain.types;
 
 import java.math.BigDecimal;
+import java.math.BigInteger;
 
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
@@ -25,9 +26,15 @@ import jakarta.annotation.Nullable;
  * different Decimal subtypes or scales. Use {@link #approximately} for fuzzy equality
  * within a tolerance.
  *
- * <p>Comparison: implements {@link Comparable}{@code <Number>} and accepts both
- * {@link Decimal} and {@link BigDecimal} operands. Passing any other {@link Number}
- * subtype will throw {@link IllegalArgumentException}.
+ * <p>Comparison: implements {@link Comparable}{@code <Number>}. {@link #compareTo} and the
+ * {@link #lessThan} family accept a {@link Decimal} or {@link BigDecimal}; an {@link Integer},
+ * {@link Long}, {@link Short}, {@link Byte} or {@link BigInteger}, compared exactly; and a
+ * {@link Double} or {@link Float}, compared as the decimal {@link Double#toString(double)} or
+ * {@link Float#toString(float)} writes for it (so {@code 0.1} and {@code 0.1f} are 0.1; the shortest
+ * decimal for a double on JDK 19 and later). NaN, an infinity, or any other {@link Number} subtype
+ * (a mutable one such as {@code AtomicInteger} among them) throws {@link IllegalArgumentException}.
+ * {@link #equals} and {@link #hashCode} are unchanged by this: they still need a {@link Decimal}
+ * or {@link BigDecimal} of the same scale.
  *
  * <p>Threading: instances are effectively immutable after construction and
  * may be shared across threads.
@@ -222,32 +229,63 @@ public abstract class Decimal extends Number implements Comparable<Number> {
 	}
 
 	/**
-	 * Compares this value with {@code o}.
+	 * Compares this value with {@code o}, by value: the scales may differ.
 	 *
-	 * <p>Accepts {@link Decimal} and {@link BigDecimal} operands only.
+	 * <p>A {@link Decimal} or {@link BigDecimal} is compared as it is; an {@link Integer}, {@link Long}, {@link Short},
+	 * {@link Byte} or {@link BigInteger} exactly; a {@link Double} as {@link BigDecimal#valueOf(double)}, the decimal
+	 * {@link Double#toString(double)} writes for it (so {@code 0.1} is 0.1, and {@code 0.1 + 0.2} is
+	 * 0.30000000000000004; the shortest decimal on JDK 19 and later, where JDK 17 can write a longer one for a few
+	 * doubles beyond about 1e22, such as 1.0E23); a {@link Float} as the decimal of {@link Float#toString(float)} (so
+	 * {@code 0.1f} is 0.1).
 	 *
-	 * @param o the value to compare with; must be a {@link Decimal} or {@link BigDecimal}
+	 * @param o the value to compare with
 	 * @return negative, zero, or positive as defined by {@link BigDecimal#compareTo}
-	 * @throws IllegalArgumentException if {@code o} is not a {@link Decimal} or {@link BigDecimal}
+	 * @throws IllegalArgumentException if {@code o} is NaN or an infinity, or a {@link Number} of any other type, such
+	 * 			as a mutable {@code AtomicInteger}
 	 */
 	@Override
 	public int compareTo(@SuppressWarnings("null") @Nonnull Number o) {
+		return value.compareTo(comparable(o));
+	}
+
+	/**
+	 * Converts a number that this value can be compared with to a {@link BigDecimal}, as {@link #compareTo} says.
+	 *
+	 * @param o the number
+	 * @return its value
+	 * @throws IllegalArgumentException if {@code o} is NaN or an infinity, or a {@link Number} of another type
+	 */
+	private static @Nonnull BigDecimal comparable(@Nonnull Number o) {
 		if (o instanceof Decimal decimal) {
-			return value.compareTo(decimal.value);
+			return decimal.value;
 		}
-		else if (o instanceof BigDecimal bigDecimal) {
-			return value.compareTo(bigDecimal);
+		if (o instanceof BigDecimal bigDecimal) {
+			return bigDecimal;
 		}
-		else {
-			throw new IllegalArgumentException(o + " needs to be a Decimal or BigDecimal");
+		if ((o instanceof Integer) || (o instanceof Long) || (o instanceof Short) || (o instanceof Byte)) {
+			return BigDecimal.valueOf(o.longValue());
 		}
+		if (o instanceof BigInteger bigInteger) {
+			return new BigDecimal(bigInteger);
+		}
+		if ((o instanceof Double) || (o instanceof Float)) {
+			// a float widens to a double exactly, so it is NaN or infinite when its double is
+			double number = o.doubleValue();
+			if (! Double.isFinite(number)) {
+				throw new IllegalArgumentException(o + " cannot be compared with a Decimal");
+			}
+			return (o instanceof Float f) ? new BigDecimal(Float.toString(f.floatValue())) : BigDecimal.valueOf(number);
+		}
+		throw new IllegalArgumentException(o + " is a " + o.getClass().getName() +
+											", which needs to be a Decimal, BigDecimal, Integer, Long, Short, Byte, BigInteger, Double or Float");
 	}
 	
 	/**
 	 * Returns {@code true} if this value is strictly less than {@code o}.
 	 *
-	 * @param o the value to compare with; must be a {@link Decimal} or {@link BigDecimal}
+	 * @param o the value to compare with, of a type {@link #compareTo} accepts
 	 * @return {@code true} if {@code this < o}
+	 * @throws IllegalArgumentException as {@link #compareTo} throws it
 	 */
 	public boolean lessThan(@Nonnull Number o) {
 		return (compareTo(o) < 0);
@@ -256,8 +294,9 @@ public abstract class Decimal extends Number implements Comparable<Number> {
 	/**
 	 * Returns {@code true} if this value is strictly greater than {@code o}.
 	 *
-	 * @param o the value to compare with; must be a {@link Decimal} or {@link BigDecimal}
+	 * @param o the value to compare with, of a type {@link #compareTo} accepts
 	 * @return {@code true} if {@code this > o}
+	 * @throws IllegalArgumentException as {@link #compareTo} throws it
 	 */
 	public boolean greaterThan(@Nonnull Number o) {
 		return (compareTo(o) > 0);
@@ -266,8 +305,9 @@ public abstract class Decimal extends Number implements Comparable<Number> {
 	/**
 	 * Returns {@code true} if this value is less than or equal to {@code o}.
 	 *
-	 * @param o the value to compare with; must be a {@link Decimal} or {@link BigDecimal}
+	 * @param o the value to compare with, of a type {@link #compareTo} accepts
 	 * @return {@code true} if {@code this <= o}
+	 * @throws IllegalArgumentException as {@link #compareTo} throws it
 	 */
 	public boolean lessThanOrEqual(@Nonnull Number o) {
 		return (compareTo(o) <= 0);
@@ -276,8 +316,9 @@ public abstract class Decimal extends Number implements Comparable<Number> {
 	/**
 	 * Returns {@code true} if this value is greater than or equal to {@code o}.
 	 *
-	 * @param o the value to compare with; must be a {@link Decimal} or {@link BigDecimal}
+	 * @param o the value to compare with, of a type {@link #compareTo} accepts
 	 * @return {@code true} if {@code this >= o}
+	 * @throws IllegalArgumentException as {@link #compareTo} throws it
 	 */
 	public boolean greaterThanOrEqual(@Nonnull Number o) {
 		return (compareTo(o) >= 0);

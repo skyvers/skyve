@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<view name="edit" title="Clean {el:bean.count + 1}"
+		xmlns="http://www.skyve.org/xml/view"
+		xsi:schemaLocation="http://www.skyve.org/xml/view ../../../../../../schemas/view.xsd"
+		xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<form>
+		<column />
+		<row>
+			<item>
+				<textField binding="total" invisible="{el:bean.total.lessThan(1)}" />
+			</item>
+		</row>
+		<row>
+			<item>
+				<label value="Total {el:bean.total.multiply(Decimal2.TEN)}" />
+			</item>
+		</row>
+	</form>
+	<blurb>
+		<![CDATA[
+			Count is {el:bean.count gt 5}
+		]]>
+	</blurb>
+	<actions>
+		<defaults />
+	</actions>
+</view>
