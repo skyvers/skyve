@@ -59,7 +59,8 @@ import modules.kitchensink.domain.AgentGridFixtureRow;
 import modules.test.AbstractSkyveTest;
 
 /**
- * The rules a run keeps across its calls and checks: a called task leaves its caller's record current; the records a
+ * The rules a run keeps across its calls and checks: a called task leaves its caller's record current; a called task's
+ * decimal inputs arrive at their declared types and scales, and one given more places is refused; the records a
  * Java task saves are listed; a limit a Java task swallowed is the answer whatever it threw after; the policies of
  * Java actions are read before a run, a call and in {@code describeTask}; a task file that cannot be read breaks
  * nothing else; a cancel in {@code onFailure} with nothing open does nothing; a typed input that says nothing is not
@@ -151,6 +152,83 @@ class AgentTaskRunRulesH2Test extends AbstractSkyveTest {
 					() -> assertNotEquals(callee.get(0).getBizId(), caller.get(0).getBizId()),
 					() -> assertEquals(2, list(done, SAVED).size(), done.toString()),
 					() -> assertEquals(0, openConversations(client.principal().key()), "nothing is left open"));
+	}
+
+	/**
+	 * A called task's decimal inputs set from expressions of another scale arrive at their declared types and scales: a
+	 * {@code decimal5} input given a {@code Decimal2} is a {@code Decimal5} at scale 5, so its arithmetic keeps 5 places
+	 * (a third of 1.25 is 0.41667, where a {@code Decimal2} would give 0.42); and a {@code decimal10} input given a whole
+	 * number is at scale 10. The callee reports what it was given in its failure message, the one text a callee hands
+	 * back as it wrote it.
+	 */
+	@Test
+	void aCalledTasksDecimalInputsArriveAtTheirDeclaredTypeAndScale() {
+		tasks.put("ScaleProbe", task("ScaleProbe", "creates", null, """
+				<description>Reports the scale and arithmetic of its decimal inputs.</description>
+				<inputs>
+					<input name="five" type="decimal5" required="true" />
+					<input name="ten" type="decimal10" required="true" />
+				</inputs>
+				<steps>
+					<fail message="five {el:five} at scale {el:five.scale()}, a third {el:five.divide(newDecimal5(3))}; ten {el:ten} at scale {el:ten.scale()}" />
+				</steps>
+				"""));
+		tasks.put("CallsScaleProbe", task("CallsScaleProbe", "creates", null, """
+				<description>Calls ScaleProbe with decimals of other scales.</description>
+				<steps>
+					<call task="ScaleProbe">
+						<with input="five" expression="{el:newDecimal2FromString('1.25')}" />
+						<with input="ten" expression="{el:3}" />
+					</call>
+				</steps>
+				"""));
+
+		Map<String, Object> failed = assertRefused(run("CallsScaleProbe", Map.of()), TASK_FAILED);
+
+		assertAll(() -> assertEquals("steps[0].call(kitchensink.ScaleProbe).steps[0]", failed.get(DefaultTaskRunner.STEP_KEY), failed.toString()),
+					() -> assertEquals("five 1.25000 at scale 5, a third 0.41667; ten 3.0000000000 at scale 10",
+										map(failed, CAUSE).get(AgentToolNames.MESSAGE_KEY)));
+	}
+
+	/**
+	 * A called task's {@code decimal2} input set from an expression of more places is refused at the call as a
+	 * {@code typeMismatch}, not rounded: the value goes to the callee as a caller would send it, a {@code Decimal5} with
+	 * its 5 places written, and a decimal input takes no more places than its type keeps, even zeros. So a
+	 * {@code Decimal5} of 1.23456 is refused, and so is one of 1.2, written 1.20000.
+	 */
+	@Test
+	void aCalledTasksDecimalInputRefusesAValueWithMorePlacesThanItKeeps() {
+		tasks.put("TwoPlaces", task("TwoPlaces", "creates", null, """
+				<description>Takes a decimal2.</description>
+				<inputs><input name="two" type="decimal2" required="true" /></inputs>
+				<steps><fail message="two {el:two}" /></steps>
+				"""));
+		tasks.put("CallsTwoPlaces", task("CallsTwoPlaces", "creates", null, """
+				<description>Calls TwoPlaces with five places.</description>
+				<steps>
+					<call task="TwoPlaces">
+						<with input="two" expression="{el:newDecimal5FromString('1.23456')}" />
+					</call>
+				</steps>
+				"""));
+		tasks.put("CallsTwoPlacesWithZeros", task("CallsTwoPlacesWithZeros", "creates", null, """
+				<description>Calls TwoPlaces with five places, the last ones zeros.</description>
+				<steps>
+					<call task="TwoPlaces">
+						<with input="two" expression="{el:newDecimal5FromString('1.2')}" />
+					</call>
+				</steps>
+				"""));
+
+		Map<String, Object> places = assertRefused(run("CallsTwoPlaces", Map.of()), TASK_FAILED);
+		Map<String, Object> zeros = assertRefused(run("CallsTwoPlacesWithZeros", Map.of()), TASK_FAILED);
+
+		assertAll(() -> assertEquals("steps[0]", places.get(DefaultTaskRunner.STEP_KEY), places.toString()),
+					() -> assertEquals("call", places.get(DefaultTaskRunner.STATEMENT_KEY)),
+					() -> assertEquals(AgentRefusal.TYPE_MISMATCH, map(places, CAUSE).get(CODE)),
+					() -> assertEquals("two is a decimal2 and cannot take 1.23456", map(places, CAUSE).get(AgentToolNames.MESSAGE_KEY)),
+					() -> assertEquals(AgentRefusal.TYPE_MISMATCH, map(zeros, CAUSE).get(CODE), zeros.toString()),
+					() -> assertEquals("two is a decimal2 and cannot take 1.20000", map(zeros, CAUSE).get(AgentToolNames.MESSAGE_KEY)));
 	}
 
 	/**
