@@ -549,6 +549,9 @@ public final class FreemarkerReportUtil {
 	 * <code>#import</code>, <code>&lt;#import "lib.ftlh" as f&gt;${f.money(1)}</code>, which calls a library function
 	 * (if the template also assigns that name a value, a call on it is still refused when the report runs);</li>
 	 * <li>every method called through a key, <code>x[key](...)</code>, which cannot be checked;</li>
+	 * <li>a key holding <code>.</code>, <code>[</code> or <code>(</code> written as text and read with brackets or
+	 * passed to <code>get</code>, <code>x['a.b']</code> or <code>x.get('a.b')</code>, which a row refuses (the check
+	 * cannot tell a row from a map, so a map's key is reported too, although a map reads it);</li>
 	 * <li>every use of <code>?new</code> and <code>?api</code>.</li>
 	 * </ul>
 	 *

@@ -1,12 +1,10 @@
 package org.skyve.impl.report.freemarker;
 
 import java.lang.reflect.InvocationTargetException;
-import java.util.Map;
+import java.lang.reflect.Method;
 
 import org.apache.commons.beanutils.DynaBean;
 
-import freemarker.ext.beans.BeansWrapper;
-import freemarker.ext.beans.GenericObjectModel;
 import freemarker.template.DefaultObjectWrapper;
 import freemarker.template.TemplateModel;
 import freemarker.template.TemplateModelException;
@@ -18,9 +16,10 @@ import jakarta.annotation.Nullable;
  * The FreeMarker object wrapper of the templates stored as data in <code>admin.ReportTemplate</code> rows. It wraps as
  * {@link DefaultObjectWrapper} does, with {@link StoredTemplateMemberAccessPolicy}, except that a dyna bean (a dataset
  * row or a {@link org.skyve.domain.DynamicBean}) refuses a key holding <code>.</code>, <code>[</code> or
- * <code>(</code>: its generic <code>get(String)</code> would follow such a key as a binding, through getters the policy
- * refuses (<code>row['text.bytes']</code> would read <code>String.getBytes()</code>). A key read one name at a time,
- * <code>row.text</code> or <code>row['text']</code>, is not affected.
+ * <code>(</code>, read with brackets or passed to <code>get</code>: its <code>get(String)</code> would follow such a key
+ * as a binding, through getters the policy refuses (<code>row['text.bytes']</code> and
+ * <code>row.get('text.bytes')</code> would read <code>String.getBytes()</code>). A key of one name,
+ * <code>row.text</code>, <code>row['text']</code> or <code>row.get('text')</code>, is not affected.
  *
  * <p>Threading: thread safe once write protected, as {@link DefaultObjectWrapper} is.
  */
@@ -35,18 +34,27 @@ final class StoredTemplateObjectWrapper extends DefaultObjectWrapper {
 	}
 
 	/**
-	 * Wraps a dyna bean in a model that refuses compound keys, and anything else as {@link DefaultObjectWrapper} does.
+	 * Calls a method, refusing a dyna bean's <code>get</code> with a compound key, whether the template reads
+	 * <code>row['a.b']</code> or calls <code>row.get('a.b')</code>: FreeMarker calls every method, the generic get
+	 * included, through here.
 	 *
-	 * @param obj	An object that is not text, a number, a date, a boolean, a collection, a map or an iterator.
-	 * @return	Its model.
-	 * @throws TemplateModelException	When it cannot be wrapped.
+	 * @param object	The object to call the method on.
+	 * @param method	The method, which the member access policy exposes.
+	 * @param args	The arguments, or null when there are none.
+	 * @return	The wrapped result.
+	 * @throws InvocationTargetException	When the method throws.
+	 * @throws IllegalAccessException	When the method cannot be called.
+	 * @throws TemplateModelException	When the key is compound, or the result cannot be wrapped.
 	 */
 	@Override
-	protected TemplateModel handleUnknownType(@Nullable Object obj) throws TemplateModelException {
-		if (obj instanceof DynaBean) {
-			return new DynaBeanModel(obj, this);
+	protected TemplateModel invokeMethod(@Nullable Object object, Method method, @Nullable Object[] args)
+	throws InvocationTargetException, IllegalAccessException, TemplateModelException {
+		if ((object instanceof DynaBean) && "get".equals(method.getName()) && (args != null) && (args.length > 0) &&
+				(args[0] instanceof String key) && isCompoundKey(key)) {
+			throw new TemplateModelException("A report template stored in admin.ReportTemplate may not read the key \"" + key +
+												"\" of a row: a key holding '.', '[' or '(' is refused. Read one property at a time, as in row.a.b");
 		}
-		return super.handleUnknownType(obj);
+		return super.invokeMethod(object, method, args);
 	}
 
 	/**
@@ -57,39 +65,5 @@ final class StoredTemplateObjectWrapper extends DefaultObjectWrapper {
 	 */
 	static boolean isCompoundKey(@Nonnull String key) {
 		return (key.indexOf('.') >= 0) || (key.indexOf('[') >= 0) || (key.indexOf('(') >= 0);
-	}
-
-	/**
-	 * The model of a dyna bean, which refuses a compound key before its generic get follows it.
-	 */
-	static final class DynaBeanModel extends GenericObjectModel {
-		/**
-		 * Creates the model.
-		 *
-		 * @param object	The dyna bean.
-		 * @param wrapper	The stored template wrapper.
-		 */
-		DynaBeanModel(@Nonnull Object object, @Nonnull BeansWrapper wrapper) {
-			super(object, wrapper);
-		}
-
-		/**
-		 * Refuses a compound key, and otherwise reads it with the dyna bean's generic get.
-		 *
-		 * @param classInfo	FreeMarker's introspection of the class.
-		 * @param clazz	The class.
-		 * @param key	The key.
-		 * @return	The value, or FreeMarker's unknown marker when the class has no generic get.
-		 * @throws TemplateModelException	When the key is compound.
-		 */
-		@Override
-		protected TemplateModel invokeGenericGet(Map classInfo, Class<?> clazz, String key)
-		throws IllegalAccessException, InvocationTargetException, TemplateModelException {
-			if (isCompoundKey(key)) {
-				throw new TemplateModelException("A report template stored in admin.ReportTemplate may not read the key \"" + key +
-													"\" of a row: a key holding '.', '[' or '(' is refused. Read one property at a time, as in row.a.b");
-			}
-			return super.invokeGenericGet(classInfo, clazz, key);
-		}
 	}
 }

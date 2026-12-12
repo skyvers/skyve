@@ -50,6 +50,8 @@ final class StoredTemplateCheck {
 	private static final String NEW = "?new";
 	/** The node type symbol of the <code>?api</code> built-in. */
 	private static final String API = "?api";
+	/** The name of a dyna bean's generic get, <code>row.get('name')</code>. */
+	private static final String GENERIC_GET = "get";
 	/** The node type symbol of the <code>#import</code> directive. */
 	private static final String IMPORT = "#import";
 	/** The class of a plain name in an expression, such as <code>f</code> in <code>f.money()</code>. */
@@ -263,6 +265,10 @@ final class StoredTemplateCheck {
 										"It may read bean properties, and call a method an application allows with " +
 										"AllowedMethods.allow() in Customisations.registerAllowedMethods()");
 					}
+					else if (GENERIC_GET.equals(name) && (((Integer) Objects.requireNonNull(invoke(parameterCount, node))).intValue() > 1)) {
+						// a method call's parameters are the callee and then each argument
+						checkKey(node, invoke(parameterValue, node, Integer.valueOf(1)));
+					}
 				}
 				else if (DYNAMIC_KEY.equals(targetSymbol)) {
 					add(node, "calls a method named by an expression, " + target.getSource() +
@@ -271,7 +277,7 @@ final class StoredTemplateCheck {
 			}
 		}
 		else if (DYNAMIC_KEY.equals(symbol)) {
-			checkKey(node);
+			checkKey(node, invoke(parameterValue, node, Integer.valueOf(1)));
 		}
 		else if (NEW.equals(symbol)) {
 			add(node, "uses ?new, which cannot create objects in a report template");
@@ -315,13 +321,17 @@ final class StoredTemplateCheck {
 	}
 
 	/**
-	 * Records a problem when a key read with brackets, <code>x['key']</code>, is text that holds <code>.</code>,
-	 * <code>[</code> or <code>(</code>, which a row refuses (see {@link StoredTemplateObjectWrapper}). A key made by an
-	 * expression is read when the report runs.
+	 * Records a problem when a key read with brackets, <code>x['key']</code>, or passed to <code>get</code>,
+	 * <code>x.get('key')</code>, is text that holds <code>.</code>, <code>[</code> or <code>(</code>, which a row refuses
+	 * (see {@link StoredTemplateObjectWrapper}). A key made by an expression is read when the report runs. Without
+	 * rendering, the check cannot tell a row from a map, so a map's key is reported too, although a map reads it.
+	 *
+	 * @param node	The node to report at.
+	 * @param keyExpression	The key's expression.
 	 */
-	private void checkKey(@Nonnull TemplateObject node) {
+	private void checkKey(@Nonnull TemplateObject node, @Nullable Object keyExpression) {
 		// a string literal is the only key expression that is a scalar; its canonical form is the quoted text
-		if ((invoke(parameterValue, node, Integer.valueOf(1)) instanceof TemplateObject key) && (key instanceof TemplateScalarModel)) {
+		if ((keyExpression instanceof TemplateObject key) && (key instanceof TemplateScalarModel)) {
 			String text = key.getCanonicalForm();
 			if (StoredTemplateObjectWrapper.isCompoundKey(text)) {
 				add(node, "reads the key " + text + ", which a stored report template may not read from a row: a key holding " +
