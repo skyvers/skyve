@@ -190,7 +190,7 @@ class StoredTemplateCheckTest {
 	}
 
 	/**
-	 * Checking before FreeMarker is initialised fails loudly.
+	 * Checking, or reading format expressions, before FreeMarker is initialised fails loudly.
 	 */
 	@Test
 	void checkingBeforeInitialisationFails() throws Exception {
@@ -199,7 +199,8 @@ class StoredTemplateCheckTest {
 		Configuration storedCfg = (Configuration) field.get(null);
 		field.set(null, null);
 		try {
-			assertThrows(IllegalStateException.class, () -> FreemarkerReportUtil.refusedMembers("t.ftlh", "text"));
+			assertAll(() -> assertThrows(IllegalStateException.class, () -> FreemarkerReportUtil.refusedMembers("t.ftlh", "text")),
+						() -> assertThrows(IllegalStateException.class, () -> FreemarkerReportUtil.formatExpressions("t.ftlh", "text")));
 		}
 		finally {
 			field.set(null, storedCfg);
