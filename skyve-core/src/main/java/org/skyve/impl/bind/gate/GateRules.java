@@ -23,6 +23,12 @@ public final class GateRules {
 	public static final String NARROWING_SCALE = "narrowingScale";
 
 	/**
+	 * An argument EL converts with a loss to its parameter's type: a decimal to a whole number or a binary double, or a
+	 * long to an {@code int}, which wraps.
+	 */
+	public static final String LOSSY_ARGUMENT = "lossyArgument";
+
+	/**
 	 * A name the context does not have: not {@code bean}, {@code user}, {@code stash}, a task's input or variable, a
 	 * {@code Decimal} class or an enumeration; a class name; {@code user} and {@code stash} in a task.
 	 */
@@ -154,6 +160,12 @@ public final class GateRules {
 	/** A {@code Decimal} constructor's literal with more places than the type keeps, which it would round. */
 	public static final String LITERAL_SCALE = "literalScale";
 
+	/**
+	 * A {@code Decimal} constructor in an expression that also calls a function, which throws when it runs: Expressly
+	 * captures the functions an expression calls when it parses it, and then looks the constructor up among them.
+	 */
+	public static final String CONSTRUCTOR_WITH_FUNCTION = "constructorWithFunction";
+
 	/** An expression that nests more deeply than the typer can follow. */
 	public static final String STACK_OVERFLOW = "stackOverflow";
 
@@ -164,7 +176,7 @@ public final class GateRules {
 	 * task's rows: it runs through the gate, so every rule is reported for it (decision D17 of the types stream).
 	 */
 	public static final Set<String> WRONG_ANSWER = Set.of(DECIMAL_OPERATOR, DECIMAL_LITERAL, WHOLE_DIVISION, ENUM_STRING,
-															NARROWING_SCALE);
+															NARROWING_SCALE, LOSSY_ARGUMENT);
 
 	// The syntax rules: the parser's (ExpressionParser). They are refusals in the task and data modes; in the metadata
 	// mode a text that breaks one is not reported, since full EL stays for metadata.

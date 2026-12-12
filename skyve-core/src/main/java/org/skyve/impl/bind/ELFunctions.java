@@ -810,8 +810,9 @@ public class ELFunctions {
 		}
 		Class<?> fromClass = from.getClass();
 		Class<?> toClass = to.getClass();
+		String fromName = fromClass.getName();
 		if (! fromClass.equals(toClass)) {
-			throw new IllegalArgumentException(name + " takes two values of one type, not a " + fromClass.getName() + " and a " + toClass.getName());
+			throw new IllegalArgumentException(name + " takes two values of one type, not a " + fromName + " and a " + toClass.getName());
 		}
 		Object a = local(from);
 		Object b = local(to);
@@ -819,7 +820,7 @@ public class ELFunctions {
 		boolean timed = (a instanceof LocalDateTime) || (a instanceof LocalTime);
 		boolean fits = unit.isDateBased() ? dated : timed;
 		if ((! fits) || (! (a instanceof Temporal start)) || (! (b instanceof Temporal end))) {
-			throw new IllegalArgumentException(name + " does not take a " + fromClass.getName());
+			throw new IllegalArgumentException(name + " does not take a " + fromName);
 		}
 		return unit.between(start, end);
 	}

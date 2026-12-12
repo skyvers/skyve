@@ -11,6 +11,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.function.Executable;
+import org.skyve.impl.bind.FixRunner;
 
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
@@ -126,6 +127,28 @@ final class Typing {
 		if (fixed != null) {
 			GateResult again = check(fixed, context);
 			assertEquals(List.of(), messages(again), text + " fixed as " + fixed);
+			assertFixRuns(text, fixed, context);
+		}
+	}
+
+	/**
+	 * Asserts that a fix runs without throwing, through the evaluator of its context's mode with a real bean
+	 * ({@link FixRunner}).
+	 *
+	 * @param text the expression
+	 * @param fixed its whole corrected expression
+	 * @param context the context
+	 */
+	private static void assertFixRuns(@Nonnull String text, @Nonnull String fixed, @Nonnull GateContext context) {
+		try {
+			FixRunner.run(fixed, context, FixtureSamples.sample(context.document()));
+		}
+		catch (Exception e) {
+			Throwable cause = e;
+			for (Throwable next = e.getCause(); next != null; next = next.getCause()) {
+				cause = next;
+			}
+			throw new AssertionError(text + " fixed as " + fixed + " throws " + e + ", caused by " + cause, e);
 		}
 	}
 

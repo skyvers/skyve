@@ -64,8 +64,9 @@ final class GateTargets {
 			case ENUM, BEAN -> (resultKind == Kind.TEXT) || ((resultKind == targetKind) && GateTypes.same(target, result));
 			case TEMPORAL -> temporal(target, result, resultKind);
 			case CONTENT -> (resultKind == Kind.TEXT) || (resultKind == Kind.CONTENT) ||
-								((result instanceof GateType.Java java) && Map.class.isAssignableFrom(java.type()));
-			case OTHER -> (result instanceof GateType.Java java) && ((GateType.Java) target).type().isAssignableFrom(java.type());
+								((result instanceof GateType.Java map) && Map.class.isAssignableFrom(map.type()));
+			case OTHER -> (target instanceof GateType.Java javaTarget) && (result instanceof GateType.Java java) &&
+								javaTarget.type().isAssignableFrom(java.type());
 			default -> (resultKind == targetKind) && GateTypes.same(target, result);
 		};
 	}

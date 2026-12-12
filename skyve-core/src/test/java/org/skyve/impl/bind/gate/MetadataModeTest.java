@@ -20,33 +20,39 @@ class MetadataModeTest {
 	private final GateFixture fixture = new GateFixture();
 	private final GateContext metadata = fixture.metadata(null);
 
-	/** The wrong-answer rules are the five the plan names. */
+	/** The wrong-answer rules are the five the plan names and the lossy argument (Q2 a). */
 	@Test
 	@SuppressWarnings("static-method") // JUnit runs instance methods
 	void wrongAnswerRules() {
 		assertEquals(GateRules.WRONG_ANSWER,
 						Set.of(GateRules.DECIMAL_OPERATOR, GateRules.DECIMAL_LITERAL, GateRules.WHOLE_DIVISION, GateRules.ENUM_STRING,
-								GateRules.NARROWING_SCALE));
+								GateRules.NARROWING_SCALE, GateRules.LOSSY_ARGUMENT));
 	}
 
 	/** Each wrong-answer rule warns, with the fix and the type EL gives. */
 	@Test
 	void warnings() {
 		assertAll(refused("bean.amount + 1", metadata, GateRules.DECIMAL_OPERATOR,
-							"At line 1, column 13: `+` with a `decimal2` side gives a wrong answer in EL. Write `bean.amount.add(newDecimal2(1))`."),
+							"At line 1, column 13: `+` with a `decimal2` side gives a wrong answer in EL, and the method throws for a null value where EL would take 0: guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`. Write `bean.amount.add(newDecimal2(1))`."),
 					refused("bean.amount == bean.amount", metadata, GateRules.DECIMAL_OPERATOR,
-							"At line 1, column 13: `==` with a `decimal2` side compares wrongly in EL, as a whole number or by scale. Write `bean.amount.compareTo(bean.amount) == 0`."),
+							"At line 1, column 13: `==` with a `decimal2` side compares wrongly in EL, as a whole number or by scale, and the method throws for a null value where EL would take 0: guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`. Write `bean.amount.compareTo(bean.amount) == 0`."),
 					refused("7 / 2", metadata, GateRules.WHOLE_DIVISION,
 							"At line 1, column 3: `/` of two whole numbers gives a binary double in EL: divide decimals, or use `mod` for the remainder. Write `newDecimal2(7).divide(newDecimal2(2))`."),
 					refused("bean.status == 'Open'", metadata, GateRules.ENUM_STRING,
 							"At line 1, column 16: 'Open' is no constant of enumeration Status, and EL compares an enumeration with its constants' names; did you mean `open`? Write `bean.status == 'open'`."),
 					refused("bean.amount.add(bean.rate)", metadata, GateRules.NARROWING_SCALE,
 							"At line 1, column 22: `add` on a decimal2 rounds its decimal5 argument to 2 places silently: narrow it explicitly. Write `bean.amount.add(newDecimal2FromDecimal(bean.rate))`."),
+					refused("bean.name.substring(bean.total)", metadata, GateRules.LOSSY_ARGUMENT,
+							"At line 1, column 26: `substring` takes an int, and EL wraps a whole number beyond its range silently: pass a whole number literal within its range or an `integer` attribute."),
+					refused("bean.lines[bean.total]", metadata, GateRules.LOSSY_ARGUMENT,
+							"At line 1, column 17: an index is an int, and EL wraps a whole number beyond its range silently: pass a whole number literal within its range or an `integer` attribute."),
+					refused("bean.whole(bean.amount)", metadata, GateRules.LOSSY_ARGUMENT,
+							"At line 1, column 17: `whole` takes whole number, not decimal2: EL would convert the decimal through a binary double or by dropping its places."),
 					problems("0.1 + 0.2", metadata,
 								GateRules.DECIMAL_LITERAL,
-								"At line 1, column 1: a decimal literal is a binary fraction in EL. Write `Decimal2('0.1').add(Decimal2('0.2'))`.",
+								"At line 1, column 1: a decimal literal is a binary fraction in EL. Write `newDecimal2FromString('0.1').add(newDecimal2FromString('0.2'))`.",
 								GateRules.DECIMAL_LITERAL,
-								"At line 1, column 7: a decimal literal is a binary fraction in EL. Write `Decimal2('0.1').add(Decimal2('0.2'))`."));
+								"At line 1, column 7: a decimal literal is a binary fraction in EL. Write `newDecimal2FromString('0.1').add(newDecimal2FromString('0.2'))`."));
 	}
 
 	/** Typing goes on with EL's type: a decimal operator gives a {@code Long}, a whole division a {@code Double}. */
@@ -82,7 +88,7 @@ class MetadataModeTest {
 		GateContext condition = fixture.metadata(GateType.BOOLEAN);
 		assertAll(accepted("bean.name", condition, null),
 					refused("bean.amount > 0", condition, GateRules.DECIMAL_OPERATOR,
-							"At line 1, column 13: `>` with a `decimal2` side truncates in EL. Write `bean.amount.greaterThan(0)`."));
+							"At line 1, column 13: `>` with a `decimal2` side truncates in EL, and the method throws for a null value where EL would take 0: guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`. Write `bean.amount.greaterThan(0)`."));
 	}
 
 	/**
@@ -93,7 +99,7 @@ class MetadataModeTest {
 	@Test
 	void countConditions() {
 		assertAll(refused("count(bean.lines, 'bean.amount > 0')", metadata, GateRules.DECIMAL_OPERATOR,
-							"At line 1, column 19: in the count argument, at its column 13: `>` with a `decimal2` side truncates in EL. Write `count(bean.lines, 'bean.amount.greaterThan(0)')`."),
+							"At line 1, column 19: in the count argument, at its column 13: `>` with a `decimal2` side truncates in EL, and the method throws for a null value where EL would take 0: guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`. Write `count(bean.lines, 'bean.amount.greaterThan(0)')`."),
 					refused("count(bean.lines, 'bean.qty > 5')", metadata, GateRules.UNKNOWN_ATTRIBUTE,
 							"At line 1, column 19: in the count argument, at its column 6: test.Line has no attribute `qty`."),
 					refused("count(bean.lines, 'bean.quantity >')", metadata, GateRules.SYNTAX,

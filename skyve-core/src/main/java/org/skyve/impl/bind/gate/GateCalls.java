@@ -1,10 +1,14 @@
 package org.skyve.impl.bind.gate;
 
+import java.time.DateTimeException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
+import java.time.temporal.TemporalAccessor;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 
@@ -32,6 +36,10 @@ final class GateCalls {
 	private static final String ATTRIBUTE = "attribute";
 	private static final String A_STRING_LITERAL = "a string literal";
 	private static final String NEW_DECIMAL = "newDecimal";
+	/** The most characters a pattern of {@code format} has. */
+	private static final int MAX_PATTERN = 100;
+	/** The date-time {@code format}'s patterns are checked by formatting, every field set. */
+	private static final LocalDateTime SAMPLE = LocalDateTime.of(2000, 1, 31, 13, 45, 30, 123_000_000);
 
 	private final ExpressionTyper typer;
 
@@ -57,9 +65,10 @@ final class GateCalls {
 		GateFunctions.Function function = Objects.requireNonNull(GateFunctions.get(name));
 		int arity = function.parameters().size();
 		String spliced = typer.splice(call, arguments, typed);
-		if (arguments.size() != arity) {
-			return typer.refuse(call, call.offset(), GateRules.ARGUMENT_TYPE, arguments.size() + " arguments", arity + " arguments",
-								"`" + name + TAKES + arity + " arguments, not " + arguments.size(), null, false,
+		int count = arguments.size();
+		if (count != arity) {
+			return typer.refuse(call, call.offset(), GateRules.ARGUMENT_TYPE, count + " arguments", arity + " arguments",
+								"`" + name + TAKES + arity + " arguments, not " + count, null, false,
 								GateType.UNKNOWN, GateType.UNKNOWN, spliced);
 		}
 		if ("today".equals(name)) {
@@ -107,32 +116,118 @@ final class GateCalls {
 		Kind kind = GateTypes.kind(type);
 		boolean temporal = (kind == Kind.TEMPORAL) || (kind == Kind.JAVA_TIME);
 		boolean number = (kind == Kind.WHOLE) || (kind == Kind.DECIMAL);
+		int valueOffset = valueNode.offset();
 		if (kind == Kind.UNTYPED) {
-			typer.refuse(valueNode, valueNode.offset(), GateRules.UNTYPED_VALUE, GateTypes.describe(type), "a temporal value or a number",
+			typer.refuse(valueNode, valueOffset, GateRules.UNTYPED_VALUE, GateTypes.describe(type), "a temporal value or a number",
 							typer.untyped(valueNode, null), null, false, GateType.UNKNOWN, GateType.UNKNOWN, null);
 		}
 		else if ((! temporal) && (! number) && (kind != Kind.UNKNOWN) && (kind != Kind.NULL)) {
-			typer.refuse(valueNode, valueNode.offset(), GateRules.ARGUMENT_TYPE, GateTypes.describe(type), "a temporal value or a number",
+			typer.refuse(valueNode, valueOffset, GateRules.ARGUMENT_TYPE, GateTypes.describe(type), "a temporal value or a number",
 							"`format` takes a temporal value or a number, not " + GateTypes.describe(type), null, false,
 							GateType.UNKNOWN, GateType.UNKNOWN, null);
 		}
 		if (patternNode instanceof Node.StringLiteral literal) {
 			String pattern = literal.value();
-			String error = ExpressionTyper.patternError(pattern, temporal);
-			if ((! temporal) && (! number) && (error != null)) {
-				// the value's type is not known: either kind of pattern will do
-				error = ExpressionTyper.patternError(pattern, true);
+			int length = pattern.length();
+			String error;
+			String what;
+			if (length > MAX_PATTERN) {
+				error = "the pattern has " + length + " characters";
+				what = "a pattern of `format` has at most " + MAX_PATTERN + " characters, not " + length;
+			}
+			else {
+				error = formatError(pattern, type, temporal, number);
+				what = "'" + pattern + "' is not a pattern" + ((temporal || number) ? " for " + GateTypes.describe(type) : "") + ": " + error;
 			}
 			if (error != null) {
 				typer.refuse(literal, literal.offset(), GateRules.FUNCTION_LITERAL, "the pattern '" + pattern + '\'',
-								temporal ? "a DateTimeFormatter pattern" : "a DecimalFormat pattern",
-								"'" + pattern + "' is not a pattern: " + error, null, false, GateType.UNKNOWN, GateType.UNKNOWN, null);
+								temporal ? "a DateTimeFormatter pattern" : "a DecimalFormat pattern", what, null, false,
+								GateType.UNKNOWN, GateType.UNKNOWN, null);
 			}
 		}
 		else {
 			notLiteral(patternNode, "format", "pattern");
 		}
 		return new Typed(GateType.STRING, spliced, false);
+	}
+
+	/**
+	 * Checks a pattern of {@code format} against its value's type by formatting a sample of the type with it, as
+	 * {@code format} does: a temporal value with a {@code DateTimeFormatter} pattern that has a field of the value and
+	 * no field it lacks, a number with a {@code DecimalFormat} pattern that has a digit and no date or time field. For a
+	 * value of unknown type, either kind of pattern will do.
+	 *
+	 * @param pattern the pattern
+	 * @param type the value's type
+	 * @param temporal {@code true} for a temporal value
+	 * @param number {@code true} for a whole number or a decimal
+	 * @return the error, or {@code null} when the pattern formats the value
+	 */
+	private static @Nullable String formatError(@Nonnull String pattern, @Nonnull GateType type, boolean temporal, boolean number) {
+		String fields = unquoted(pattern);
+		boolean hasField = fields.chars().anyMatch(Character::isLetter);
+		if (temporal) {
+			try {
+				DateTimeFormatter.ofPattern(pattern, Locale.ROOT).format(temporalSample(type));
+			}
+			catch (IllegalArgumentException | DateTimeException e) {
+				return String.valueOf(e.getMessage());
+			}
+			return hasField ? null : "it has no date or time field";
+		}
+		if (number) {
+			String error = ExpressionTyper.patternError(pattern, false);
+			if (error != null) {
+				return error;
+			}
+			if (hasField && (fields.replace("E", "").chars().anyMatch(Character::isLetter))) {
+				return "it has a date or time field, and a number has none";
+			}
+			return ((fields.indexOf('0') >= 0) || (fields.indexOf('#') >= 0)) ? null : "it has no digit";
+		}
+		String error = ExpressionTyper.patternError(pattern, false);
+		return (error == null) ? null : ExpressionTyper.patternError(pattern, true);
+	}
+
+	/**
+	 * Returns a sample value of a temporal type, as {@code format} formats it: a date as a {@code LocalDate}, a time as a
+	 * {@code LocalTime}, and a date-time or timestamp as a {@code LocalDateTime}.
+	 *
+	 * @param type the type, a Skyve temporal type or a {@code java.time} one
+	 * @return the sample
+	 */
+	private static @Nonnull TemporalAccessor temporalSample(@Nonnull GateType type) {
+		AttributeType skyve = GateTypes.temporal(type);
+		Class<?> java = GateTypes.javaTime(type);
+		if ((skyve == AttributeType.date) || LocalDate.class.equals(java)) {
+			return SAMPLE.toLocalDate();
+		}
+		if ((skyve == AttributeType.time) || LocalTime.class.equals(java)) {
+			return SAMPLE.toLocalTime();
+		}
+		return SAMPLE;
+	}
+
+	/**
+	 * Returns a pattern's text outside its quotes, where its fields are.
+	 *
+	 * @param pattern the pattern
+	 * @return the text outside quotes
+	 */
+	private static @Nonnull String unquoted(@Nonnull String pattern) {
+		int length = pattern.length();
+		StringBuilder result = new StringBuilder(length);
+		boolean quoted = false;
+		for (int i = 0; i < length; i++) {
+			char c = pattern.charAt(i);
+			if (c == '\'') {
+				quoted = ! quoted;
+			}
+			else if (! quoted) {
+				result.append(c);
+			}
+		}
+		return result.toString();
 	}
 
 	/**
@@ -201,12 +296,13 @@ final class GateCalls {
 		if (kind == Kind.ROWS) {
 			return new GateType.Fields(Map.of(), ((GateType.Fields) type).document(), false);
 		}
+		int offset = node.offset();
 		if (kind == Kind.UNTYPED) {
-			typer.refuse(node, node.offset(), GateRules.UNTYPED_VALUE, GateTypes.describe(type), "a list", typer.untyped(node, null), null, false,
+			typer.refuse(node, offset, GateRules.UNTYPED_VALUE, GateTypes.describe(type), "a list", typer.untyped(node, null), null, false,
 							GateType.UNKNOWN, GateType.UNKNOWN, null);
 		}
 		else if (kind != Kind.UNKNOWN) {
-			typer.refuse(node, node.offset(), GateRules.ARGUMENT_TYPE, GateTypes.describe(type), "a list",
+			typer.refuse(node, offset, GateRules.ARGUMENT_TYPE, GateTypes.describe(type), "a list",
 							"`" + call.name() + "` takes a list (a collection), not " + GateTypes.describe(type), null, false,
 							GateType.UNKNOWN, GateType.UNKNOWN, null);
 		}
@@ -425,7 +521,8 @@ final class GateCalls {
 		GateType result = ExpressionTyper.decimalType(scale);
 		Node argument = call.arguments().get(0);
 		Typed argumentType = typed.get(0);
-		Kind kind = GateTypes.kind(argumentType.type());
+		GateType given = argumentType.type();
+		Kind kind = GateTypes.kind(given);
 		String text = typer.text(argument, argumentType);
 		if ((kind == Kind.UNKNOWN) || (typer.mode() == GateContext.Mode.METADATA)) {
 			return new Typed(result, spliced, false);
@@ -443,19 +540,10 @@ final class GateCalls {
 		if (accepted != null) {
 			return accepted;
 		}
-		String fix = null;
-		if (kind == Kind.DECIMAL) {
-			fix = NEW_DECIMAL + scale + "FromDecimal(" + text + ')';
-		}
-		else if ((kind == Kind.TEXT) || (kind == Kind.UNTYPED)) {
-			fix = NEW_DECIMAL + scale + "FromString(" + text + ')';
-		}
-		else if ((kind == Kind.WHOLE) || (kind == Kind.MEASURE)) {
-			fix = NEW_DECIMAL + scale + '(' + text + ')';
-		}
+		String fix = ExpressionTyper.toDecimal(scale, kind, text);
 		String rule = (kind == Kind.UNTYPED) ? GateRules.UNTYPED_VALUE : GateRules.ARGUMENT_TYPE;
 		String expected = Objects.requireNonNull(GateFunctions.get(name)).parameters().get(0);
-		String found = GateTypes.describe(argumentType.type());
+		String found = GateTypes.describe(given);
 		return typer.refuse(call, argument.offset(), rule, found, expected, "`" + name + TAKES + expected + NOT + found, fix, false, result, result,
 							spliced);
 	}

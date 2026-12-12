@@ -57,14 +57,14 @@ class RegisteredMethodsTest {
 	@Test
 	void decimalRules() {
 		assertAll(refused("bean.grandTotal() + 1", data, GateRules.DECIMAL_OPERATOR,
-							"At line 1, column 19: `+` with a `decimal2` side gives a wrong answer in EL. Write `bean.grandTotal().add(newDecimal2(1))`."),
+							"At line 1, column 19: `+` with a `decimal2` side gives a wrong answer in EL, and the method throws for a null value where EL would take 0: guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`. Write `bean.grandTotal().add(newDecimal2(1))`."),
 					refused("bean.scaled(bean.rate)", data, GateRules.NARROWING_SCALE,
 							"At line 1, column 18: `scaled` takes decimal2: narrow the decimal5 explicitly. Write `bean.scaled(newDecimal2FromDecimal(bean.rate))`."),
 					refused("bean.scaled(1)", data, GateRules.ARGUMENT_TYPE,
 							"At line 1, column 13: `scaled` takes decimal2, not whole number. Write `bean.scaled(newDecimal2(1))`."),
 					refused("bean.scaled(0.5)", data, GateRules.DECIMAL_LITERAL,
-							"At line 1, column 13: a decimal literal is a binary fraction in EL. Write `bean.scaled(Decimal2('0.5'))`."),
-					refused("bean.whole(bean.amount)", data, GateRules.ARGUMENT_TYPE,
+							"At line 1, column 13: a decimal literal is a binary fraction in EL. Write `bean.scaled(newDecimal2FromString('0.5'))`."),
+					refused("bean.whole(bean.amount)", data, GateRules.LOSSY_ARGUMENT,
 							"At line 1, column 17: `whole` takes whole number, not decimal2: EL would convert the decimal through a binary double or by dropping its places."),
 					accepted("bean.grandTotal(bean.amount)", data, GateFixture.value(AttributeType.decimal2)));
 	}
@@ -100,7 +100,7 @@ class RegisteredMethodsTest {
 					accepted("bean.notAllowed()", metadata, GateType.UNKNOWN),
 					accepted("bean.grandTotal()", metadata, GateFixture.value(AttributeType.decimal2)),
 					refused("bean.grandTotal() + 1", metadata, GateRules.DECIMAL_OPERATOR,
-							"At line 1, column 19: `+` with a `decimal2` side gives a wrong answer in EL. Write `bean.grandTotal().add(newDecimal2(1))`."));
+							"At line 1, column 19: `+` with a `decimal2` side gives a wrong answer in EL, and the method throws for a null value where EL would take 0: guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`. Write `bean.grandTotal().add(newDecimal2(1))`."));
 	}
 
 	/** The task mode has no registered methods, on a bean or on a Java receiver. */

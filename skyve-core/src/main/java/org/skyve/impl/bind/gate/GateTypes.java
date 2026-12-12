@@ -334,7 +334,8 @@ final class GateTypes {
 			return fields.many() ? "a list of rows" : "the view's fields";
 		}
 		if (type instanceof GateType.Statics statics) {
-			return (statics.enumeration() == null) ? "the class " + statics.name() : "the enumeration " + statics.name();
+			String name = statics.name();
+			return (statics.enumeration() == null) ? "the class " + name : "the enumeration " + name;
 		}
 		if (type instanceof GateType.Untyped) {
 			return "an untyped value";
@@ -381,5 +382,81 @@ final class GateTypes {
 			case GEOMETRY -> "geometry";
 			default -> type.getSimpleName();
 		};
+	}
+
+	/**
+	 * Tells whether a whole-number argument reaches a whole parameter without wrapping, as EL narrows a whole number by
+	 * dropping its high bits: a literal, or a negated one, within the parameter's range, or a value of a class no wider
+	 * (an {@code integer} attribute for an {@code int}). A {@code long} value or a result of {@code Long} arithmetic does
+	 * not reach an {@code int}.
+	 *
+	 * @param parameter the parameter's class, boxed: {@code Byte}, {@code Short}, {@code Integer}, {@code Long} or
+	 * 			{@code BigInteger}
+	 * @param node the argument
+	 * @param type the argument's type, a whole number
+	 * @return {@code true} when it reaches the parameter unchanged
+	 */
+	static boolean wholeFits(@Nonnull Class<?> parameter, @Nonnull Node node, @Nonnull GateType type) {
+		int bits = bits(parameter);
+		BigInteger literal = wholeLiteral(node);
+		if (literal != null) {
+			return literal.bitLength() < bits;
+		}
+		return bits(wholeClass(type)) <= bits;
+	}
+
+	/**
+	 * Reads a whole literal, or a negated one.
+	 *
+	 * @param node the node
+	 * @return its value, or {@code null} when it is not one
+	 */
+	private static @Nullable BigInteger wholeLiteral(@Nonnull Node node) {
+		if (node instanceof Node.WholeLiteral whole) {
+			return new BigInteger(whole.text());
+		}
+		if ((node instanceof Node.Unary unary) && "-".equals(unary.operator()) && (unary.operand() instanceof Node.WholeLiteral negated)) {
+			return new BigInteger(negated.text()).negate();
+		}
+		return null;
+	}
+
+	/**
+	 * Returns the class of a whole number's type: {@code Integer} for an {@code integer} attribute, the Java class of a
+	 * Java type, and otherwise {@code Long}, the class of EL's whole literals and arithmetic.
+	 *
+	 * @param type the type
+	 * @return the class, boxed
+	 */
+	private static @Nonnull Class<?> wholeClass(@Nonnull GateType type) {
+		if (type instanceof GateType.Value value) {
+			return (value.type() == AttributeType.integer) ? Integer.class : Long.class;
+		}
+		if (type instanceof GateType.Java java) {
+			return java.type();
+		}
+		return Long.class;
+	}
+
+	/**
+	 * Returns how many bits a whole class holds, its sign included.
+	 *
+	 * @param type the class, boxed or primitive
+	 * @return the bits, unbounded for {@code BigInteger} and any other class
+	 */
+	private static int bits(@Nonnull Class<?> type) {
+		if (Byte.class.equals(type) || byte.class.equals(type)) {
+			return Byte.SIZE;
+		}
+		if (Short.class.equals(type) || short.class.equals(type)) {
+			return Short.SIZE;
+		}
+		if (Integer.class.equals(type) || int.class.equals(type)) {
+			return Integer.SIZE;
+		}
+		if (Long.class.equals(type) || long.class.equals(type)) {
+			return Long.SIZE;
+		}
+		return Integer.MAX_VALUE;
 	}
 }

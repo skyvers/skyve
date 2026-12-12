@@ -2,9 +2,11 @@ package org.skyve.impl.bind;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import java.math.BigDecimal;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -21,6 +23,8 @@ import org.skyve.impl.bind.gate.ExpressionTyper;
 import org.skyve.impl.bind.gate.GateContext;
 import org.skyve.impl.bind.gate.GateProblem;
 import org.skyve.impl.bind.gate.GateResult;
+import org.skyve.impl.bind.gate.GateRules;
+import org.skyve.impl.bind.gate.GateType;
 import org.skyve.impl.bind.gate.ExpressionParser;
 import org.skyve.impl.metadata.model.document.DocumentImpl;
 import org.skyve.impl.metadata.model.document.field.Enumeration;
@@ -39,9 +43,8 @@ import jakarta.annotation.Nonnull;
  * full EL with real Skyve decimals read through the binding resolver, gives the right answer. The bean is
  * {@link MetadataDecimalBehaviourTest}'s: {@code h} is a {@code Decimal2} of 0.50.
  *
- * <p>The fixes {@code bean.h.greaterThan(0)} and {@code bean.one.compareTo(1) == 0} answer only once G3's
- * {@code Decimal.compareTo} change takes whole numbers (decision 141); until then their run-time answers are G3's to pin,
- * and this test pins their text and the same comparison with a decimal argument.
+ * <p>The fixes that compare a decimal with a whole number, such as {@code bean.h.greaterThan(0)}, run on G3's
+ * {@code Decimal.compareTo(Number)} (decision 141).
  */
 class GateRightAnswerTest {
 	private Customer customer;
@@ -100,7 +103,7 @@ class GateRightAnswerTest {
 	 * @return the corrected expression
 	 */
 	private @Nonnull String fix(@Nonnull String text) {
-		GateResult result = ExpressionTyper.type(text, ExpressionParser.parse(text), GateContext.data(customer, document, null));
+		GateResult result = ExpressionTyper.type(text, ExpressionParser.parse(text), data());
 		List<GateProblem> problems = result.problems();
 		String message = problems.get(0).message();
 		int write = message.lastIndexOf("Write `");
@@ -108,6 +111,15 @@ class GateRightAnswerTest {
 	}
 
 	private static Object eval(@Nonnull String expression) {
+		return ELExpressionEvaluator.newSkyveEvaluationProcessor(amounts()).eval(expression);
+	}
+
+	/**
+	 * Returns {@link MetadataDecimalBehaviourTest}'s bean.
+	 *
+	 * @return the bean
+	 */
+	private static @Nonnull DynamicBean amounts() {
 		Map<String, Object> values = new HashMap<>();
 		values.put("h", new Decimal2("0.50"));
 		values.put("h2", new Decimal2("1.50"));
@@ -118,7 +130,7 @@ class GateRightAnswerTest {
 		values.put("rate", new Decimal5("0.12345"));
 		values.put("count", java.lang.Integer.valueOf(7));
 		values.put("status", MetadataDecimalBehaviourTest.Amounts.Status.open);
-		return ELExpressionEvaluator.newSkyveEvaluationProcessor(new DynamicBean("test", "Amounts", values)).eval(expression);
+		return new DynamicBean("test", "Amounts", values);
 	}
 
 	private Executable pins(String wrong, String fix, Object right) {
@@ -139,14 +151,14 @@ class GateRightAnswerTest {
 					pins("7 / 2", "newDecimal2(7).divide(newDecimal2(2))", new Decimal2("3.50")),
 					pins("7 div 2", "newDecimal2(7).divide(newDecimal2(2))", new Decimal2("3.50")),
 					pins("bean.count / 2", "newDecimal2(bean.count).divide(newDecimal2(2))", new Decimal2("3.50")),
-					pins("0.1 + 0.2", "Decimal2('0.1').add(Decimal2('0.2'))", new Decimal2("0.30")),
+					pins("0.1 + 0.2", "newDecimal2FromString('0.1').add(newDecimal2FromString('0.2'))", new Decimal2("0.30")),
 					pins("bean.status == 'Open'", "bean.status == 'open'", Boolean.TRUE),
 					pins("bean.h == bean.half", "bean.h.compareTo(bean.half) == 0", Boolean.TRUE),
 					pins("bean.h2 != bean.one", "bean.h2.compareTo(bean.one) != 0", Boolean.TRUE),
 					pins("bean.h > Decimal2.ZERO", "bean.h.greaterThan(Decimal2.ZERO)", Boolean.TRUE),
-					() -> assertEquals("bean.h.greaterThan(0)", fix("bean.h > 0")),
-					() -> assertEquals("bean.one.compareTo(1) == 0", fix("bean.one == 1")),
-					() -> assertEquals("bean.h2.compareTo(1) == 0", fix("bean.h2 == 1")));
+					pins("bean.h > 0", "bean.h.greaterThan(0)", Boolean.TRUE),
+					pins("bean.one == 1", "bean.one.compareTo(1) == 0", Boolean.TRUE),
+					pins("bean.h2 == 1", "bean.h2.compareTo(1) == 0", Boolean.FALSE));
 	}
 
 	/** The decimal methods' wrong answers and refusals, fixed. */
@@ -154,7 +166,83 @@ class GateRightAnswerTest {
 	void methods() {
 		assertAll(pins("bean.h.add(bean.rate)", "bean.h.add(newDecimal2FromDecimal(bean.rate))", new Decimal2("0.62")),
 					pins("bean.h.add(1)", "bean.h.add(newDecimal2(1))", new Decimal2("1.50")),
-					pins("Decimal2(1)", "Decimal2('1')", new Decimal2("1.00")),
-					pins("bean.h.multiply(0.5)", "bean.h.multiply(Decimal2('0.5'))", new Decimal2("0.25")));
+					pins("Decimal2(1)", "newDecimal2FromString('1')", new Decimal2("1.00")),
+					pins("bean.h.multiply(0.5)", "bean.h.multiply(newDecimal2FromString('0.5'))", new Decimal2("0.25")));
+	}
+
+	/**
+	 * Asserts that EL throws on a {@code Decimal} constructor beside a function, that the gate refuses it, and that the
+	 * gate's fix gives the right answer. Should EL stop throwing, the gate can accept the constructor there again.
+	 *
+	 * @param wrong text written by hand
+	 * @param fix the gate's whole fix
+	 * @param right the fix's value
+	 * @return the assertion, named by the text
+	 */
+	private Executable throwsAndPins(String wrong, String fix, Object right) {
+		return () -> assertAll(wrong,
+								() -> assertThrows(NullPointerException.class, () -> eval(wrong), wrong),
+								() -> assertEquals(GateRules.CONSTRUCTOR_WITH_FUNCTION, problems(wrong, data()).get(0).rule(), wrong),
+								pins(wrong, fix, right));
+	}
+
+	/**
+	 * Lists an expression's problems in a context.
+	 *
+	 * @param text the expression
+	 * @param context the context
+	 * @return the problems
+	 */
+	private static @Nonnull List<GateProblem> problems(@Nonnull String text, @Nonnull GateContext context) {
+		return ExpressionTyper.type(text, ExpressionParser.parse(text), context).problems();
+	}
+
+	/**
+	 * The data mode's context, typing {@code bean} as the amounts document.
+	 *
+	 * @return the context
+	 */
+	private @Nonnull GateContext data() {
+		return GateContext.data(customer, document, null);
+	}
+
+	/**
+	 * A {@code Decimal} constructor beside a function, which throws a {@code NullPointerException} in Expressly: it
+	 * captures the functions an expression calls when it parses it, and looks the constructor up among them. The gate's
+	 * own fixes use {@code newDecimal2FromString} and run; text written by hand is refused, in the data mode with that
+	 * fix and in the task mode with none, and a constructor with no function beside it still runs.
+	 */
+	@Test
+	void constructorsBesideFunctions() {
+		DynamicBean bean = amounts();
+		ELExpressionEvaluator evaluator = new ELExpressionEvaluator(true);
+		String task = "size(rows) == 1 ? Decimal2('1.5') : Decimal2('0')";
+		assertAll(pins("bean.count * 0.5", "newDecimal2(bean.count).multiply(newDecimal2FromString('0.5'))", new Decimal2("3.50")),
+					pins("1.5 + 1", "newDecimal2FromString('1.5').add(newDecimal2(1))", new Decimal2("2.50")),
+					throwsAndPins("newDecimal2(bean.count).add(Decimal2('0.1'))", "newDecimal2(bean.count).add(newDecimal2FromString('0.1'))", new Decimal2("7.10")),
+					throwsAndPins("newDecimal2(1).compareTo(Decimal2('1')) == 0", "newDecimal2(1).compareTo(newDecimal2FromString('1')) == 0", Boolean.TRUE),
+					() -> assertThrows(NullPointerException.class,
+										() -> evaluator.evaluateDataWithoutPrefixOrSuffix("newDecimal2(bean.count).add(Decimal2('0.1'))", bean)),
+					() -> assertEquals(new Decimal2("7.10"),
+										evaluator.evaluateDataWithoutPrefixOrSuffix("newDecimal2(bean.count).add(newDecimal2FromString('0.1'))", bean)),
+					() -> assertThrows(NullPointerException.class, () -> ELExpressionEvaluator.evaluateTask(task, Map.of("rows", List.of("x")))),
+					() -> assertEquals(List.of(GateRules.CONSTRUCTOR_WITH_FUNCTION, GateRules.CONSTRUCTOR_WITH_FUNCTION),
+										problems(task, GateContext.task(customer, Map.of("rows", new GateType.Fields(Map.of(), null, true)), null)).stream().map(GateProblem::rule).toList()),
+					() -> assertEquals(new Decimal2("0.60"), eval("Decimal2('0.5').add(Decimal5('0.1'))")),
+					() -> assertEquals(new BigDecimal("1.50"), ELExpressionEvaluator.evaluateTask("true ? Decimal2('1.5') : Decimal2('0')", Map.of())));
+	}
+
+	/**
+	 * A {@code Decimal} constructor's text runs in each form {@code new BigDecimal(String)} reads in plain notation, as
+	 * the gate accepts them; with a space, which the gate refuses, it throws.
+	 */
+	@Test
+	@SuppressWarnings("static-method") // JUnit runs instance methods
+	void plainNotation() {
+		assertAll(() -> assertEquals(new Decimal2("0.50"), eval("Decimal2('.5')")),
+					() -> assertEquals(new Decimal2("1.50"), eval("Decimal2('+1.5')")),
+					() -> assertEquals(new Decimal2("1.00"), eval("Decimal2('1.')")),
+					() -> assertEquals(new Decimal2("-0.50"), eval("newDecimal2FromString('-.5')")),
+					() -> assertThrows(RuntimeException.class, () -> eval("Decimal2(' 1.5')")));
 	}
 }

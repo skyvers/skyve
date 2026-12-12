@@ -98,7 +98,7 @@ class NamesTest {
 					refused("bean.x.pow(2)", bare, GateRules.UNKNOWN_METHOD,
 							"At line 1, column 8: `pow` is on no type's list of methods."),
 					refused("1.5", bare, GateRules.DECIMAL_LITERAL,
-							"At line 1, column 1: a decimal literal is a binary fraction in EL. Write `Decimal2('1.5')`."));
+							"At line 1, column 1: a decimal literal is a binary fraction in EL. Write `newDecimal2FromString('1.5')`."));
 	}
 
 	/** Enumerations by their simple name and their constants, with "did you mean" by name, code or description. */

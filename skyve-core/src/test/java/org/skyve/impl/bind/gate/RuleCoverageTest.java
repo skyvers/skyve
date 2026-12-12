@@ -3,6 +3,7 @@ package org.skyve.impl.bind.gate;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Field;
@@ -89,6 +90,8 @@ class RuleCoverageTest {
 		result.put(GateRules.BRANCH_TYPES, "(bean.paid ? 1 : 'x') == 'x'");
 		result.put(GateRules.RESULT_TYPE, "bean.amount");
 		result.put(GateRules.LITERAL_SCALE, "Decimal2('0.125')");
+		result.put(GateRules.LOSSY_ARGUMENT, "bean.name.substring(bean.total)");
+		result.put(GateRules.CONSTRUCTOR_WITH_FUNCTION, "Decimal2('1').add(newDecimal2(1))");
 		return result;
 	}
 
@@ -216,21 +219,29 @@ class RuleCoverageTest {
 	}
 
 	/**
-	 * A chain of names, indexes and calls as high as the parser allows (256 levels) types on a 512 KB stack: the typer
-	 * recurses at most a few frames for each level.
+	 * A tree as high as the parser allows ({@value ExpressionParser#MAX_HEIGHT} levels) at its nesting limit
+	 * ({@value ExpressionParser#MAX_DEPTH} levels), of {@code not (...)} around a chain of names, indexes and calls,
+	 * types on a 256 KB stack: half the 512 KB a gate thread is given, so with a margin of 2. Measured cold (interpreted,
+	 * {@code -Xint}), the typer takes under 0.5 KB a level, and 256 KB types 312 levels of {@code not} and 470 of the
+	 * chain.
 	 */
 	@Test
 	void highChain() throws InterruptedException {
-		String chain = "bean" + ".lines[0].parent".repeat(84) + ".name.trim()";
-		Node root = ExpressionParser.parse(chain);
+		String chain = "(bean" + ".lines[0].parent".repeat(31) + ".contact.name.isEmpty())";
+		String high = "not (".repeat(31) + chain + ")".repeat(31);
+		Node root = ExpressionParser.parse(high);
 		AtomicReference<GateResult> result = new AtomicReference<>();
-		Thread thread = new Thread(null, () -> result.set(ExpressionTyper.type(chain, root, fixture.data(null))), "high", 512 * 1024);
+		Thread thread = new Thread(null, () -> result.set(ExpressionTyper.type(high, root, fixture.data(null))), "high", 256 * 1024);
 		thread.start();
 		thread.join();
 		GateResult typed = result.get();
 		assertNotNull(typed);
+		String higher = "not (".repeat(31) + chain.replace("(bean", "(bean.lines[0].parent") + ")".repeat(31);
+		String deeper = "not (".repeat(32) + chain + ")".repeat(32);
 		assertAll(() -> assertEquals(List.of(), Typing.messages(typed)),
-					() -> assertEquals(GateType.STRING, typed.type()));
+					() -> assertEquals(GateType.BOOLEAN, typed.type()),
+					() -> assertEquals(GateRules.TOO_DEEP, assertThrows(GateSyntaxException.class, () -> ExpressionParser.parse(higher)).getProblem().rule()),
+					() -> assertEquals(GateRules.TOO_DEEP, assertThrows(GateSyntaxException.class, () -> ExpressionParser.parse(deeper)).getProblem().rule()));
 	}
 
 	/** A rule's refusal in a context the fixture has no other way to make: an enumeration's ambiguous name. */

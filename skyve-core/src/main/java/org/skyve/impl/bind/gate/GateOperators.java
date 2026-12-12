@@ -42,7 +42,6 @@ final class GateOperators {
 	/** The comparison method that compares the other way round. */
 	private static final Map<String, String> FLIPPED = Map.of(LESS_THAN, GREATER_THAN, GREATER_THAN, LESS_THAN,
 																LESS_THAN_OR_EQUAL, GREATER_THAN_OR_EQUAL, GREATER_THAN_OR_EQUAL, LESS_THAN_OR_EQUAL);
-	private static final String NEW_DECIMAL = "newDecimal";
 	private static final String WITH_A = "` with a `";
 
 	private final ExpressionTyper typer;
@@ -122,7 +121,8 @@ final class GateOperators {
 	private @Nonnull Typed wholeArithmetic(@Nonnull Node.Binary binary, @Nonnull Typed left, @Nonnull Typed right, @Nullable String spliced, boolean both) {
 		String operator = binary.operator();
 		if (both && ("/".equals(operator) || "div".equals(operator))) {
-			String fix = NEW_DECIMAL + "2(" + text(binary.left(), left) + ").divide(" + NEW_DECIMAL + "2(" + text(binary.right(), right) + "))";
+			String dividend = ExpressionTyper.toDecimal(2, Kind.WHOLE, text(binary.left(), left));
+			String fix = dividend + ".divide(" + ExpressionTyper.toDecimal(2, Kind.WHOLE, text(binary.right(), right)) + ')';
 			return typer.refuse(binary, binary.offset(), GateRules.WHOLE_DIVISION, "`" + operator + "` of two whole numbers", "a decimal division",
 								"`" + operator + "` of two whole numbers gives a binary double in EL: divide decimals, or use `mod` for the remainder",
 								fix, false, ExpressionTyper.decimalType(2), GateType.of(Double.class), spliced);
@@ -190,11 +190,13 @@ final class GateOperators {
 		AttributeType leftTemporal = GateTypes.temporal(leftType);
 		Kind rightKind = GateTypes.kind(rightType);
 		boolean sum = "+".equals(operator);
+		Node leftNode = binary.left();
+		Node rightNode = binary.right();
 		if ((leftTemporal == AttributeType.date) && (rightKind == Kind.WHOLE) && (sum || "-".equals(operator))) {
-			return typer.receiver(binary.left(), left) + ".toLocalDate()." + (sum ? "plusDays(" : "minusDays(") + text(binary.right(), right) + ')';
+			return typer.receiver(leftNode, left) + ".toLocalDate()." + (sum ? "plusDays(" : "minusDays(") + text(rightNode, right) + ')';
 		}
 		if ("-".equals(operator) && (leftTemporal != null) && (leftTemporal != AttributeType.time) && (leftTemporal == GateTypes.temporal(rightType))) {
-			return "daysBetween(" + text(binary.right(), right) + ", " + text(binary.left(), left) + ')';
+			return "daysBetween(" + text(rightNode, right) + ", " + text(leftNode, left) + ')';
 		}
 		return null;
 	}
@@ -216,8 +218,11 @@ final class GateOperators {
 		GateType elType = division ? GateType.of(Double.class) : GateType.LONG;
 		String side = GateTypes.describe(ExpressionTyper.decimalType(scale));
 		String what = "`" + operator + WITH_A + side + "` side gives a wrong answer in EL";
-		if (fix == null) {
-			what += DECIMAL_METHODS.containsKey(operator) ? "" : ", and a decimal has no remainder method";
+		if (fix != null) {
+			what += ExpressionTyper.NULL_GUARD;
+		}
+		else if (! DECIMAL_METHODS.containsKey(operator)) {
+			what += ", and a decimal has no remainder method";
 		}
 		return typer.refuse(binary, binary.offset(), GateRules.DECIMAL_OPERATOR, "`" + operator + WITH_A + side + "` side",
 							"a Decimal method", what, fix, false, (fix == null) ? GateType.UNKNOWN : ExpressionTyper.decimalType(scale), elType, spliced);
@@ -258,16 +263,17 @@ final class GateOperators {
 		if ((node instanceof Node.DecimalLiteral) && (typed.fix() == null)) {
 			return null;
 		}
-		Kind kind = GateTypes.kind(typed.type());
+		GateType type = typed.type();
+		Kind kind = GateTypes.kind(type);
 		String text = text(node, typed);
 		switch (kind) {
 			case DECIMAL:
-				if (receiver && (GateTypes.decimalScale(typed.type()) < scale)) {
-					return NEW_DECIMAL + scale + "FromDecimal(" + text + ')';
+				if (receiver && (GateTypes.decimalScale(type) < scale)) {
+					return ExpressionTyper.toDecimal(scale, kind, text);
 				}
 				return receiver ? typer.receiver(node, typed) : text;
 			case WHOLE, MEASURE:
-				return NEW_DECIMAL + scale + '(' + text + ')';
+				return ExpressionTyper.toDecimal(scale, kind, text);
 			case UNKNOWN:
 				return receiver ? typer.receiver(node, typed) : text;
 			default:
@@ -324,17 +330,19 @@ final class GateOperators {
 		if ((leftKind == Kind.NULL) || (rightKind == Kind.NULL) || (leftKind == Kind.UNKNOWN) || (rightKind == Kind.UNKNOWN)) {
 			return new Typed(GateType.BOOLEAN, spliced, true);
 		}
+		Node leftNode = binary.left();
+		Node rightNode = binary.right();
 		if ((leftKind == Kind.UNTYPED) || (rightKind == Kind.UNTYPED)) {
-			return typer.untypedOperand(binary, (leftKind == Kind.UNTYPED) ? binary.left() : binary.right(), spliced, GateType.BOOLEAN);
+			return typer.untypedOperand(binary, (leftKind == Kind.UNTYPED) ? leftNode : rightNode, spliced, GateType.BOOLEAN);
 		}
 		if ((leftKind == Kind.DECIMAL) || (rightKind == Kind.DECIMAL)) {
 			return decimalComparison(binary, left, right, spliced);
 		}
 		if ((leftKind == Kind.ENUM) && (rightKind == Kind.TEXT)) {
-			return enumString(binary, leftType, binary.right(), spliced);
+			return enumString(binary, leftType, rightNode, spliced);
 		}
 		if ((rightKind == Kind.ENUM) && (leftKind == Kind.TEXT)) {
-			return enumString(binary, rightType, binary.left(), spliced);
+			return enumString(binary, rightType, leftNode, spliced);
 		}
 		if (equatable(leftKind, rightKind, (leftKind == rightKind) && GateTypes.same(leftType, rightType))) {
 			return new Typed(GateType.BOOLEAN, spliced, true);
@@ -480,9 +488,11 @@ final class GateOperators {
 	private @Nonnull Typed decimalComparison(@Nonnull Node.Binary binary, @Nonnull Typed left, @Nonnull Typed right, @Nullable String spliced) {
 		String operator = binary.operator();
 		boolean leftDecimal = GateTypes.decimalScale(left.type()) > 0;
-		Node receiverNode = leftDecimal ? binary.left() : binary.right();
+		Node leftNode = binary.left();
+		Node rightNode = binary.right();
+		Node receiverNode = leftDecimal ? leftNode : rightNode;
 		Typed receiver = leftDecimal ? left : right;
-		Node argumentNode = leftDecimal ? binary.right() : binary.left();
+		Node argumentNode = leftDecimal ? rightNode : leftNode;
 		Typed argument = leftDecimal ? right : left;
 		Kind argumentKind = GateTypes.kind(argument.type());
 		boolean number = (argumentKind == Kind.WHOLE) || (argumentKind == Kind.DECIMAL) || (argumentKind == Kind.MEASURE) || (argumentKind == Kind.UNKNOWN);
@@ -503,6 +513,9 @@ final class GateOperators {
 				compound = true;
 			}
 			what = "`" + operator + WITH_A + side + "` side compares wrongly in EL, as a whole number or by scale";
+		}
+		if (fix != null) {
+			what += ExpressionTyper.NULL_GUARD;
 		}
 		return typer.refuse(binary, binary.offset(), GateRules.DECIMAL_OPERATOR, "`" + operator + WITH_A + side + "` side",
 							(method == null) ? "compareTo" : method, what, fix, compound, GateType.BOOLEAN, GateType.BOOLEAN, spliced);
@@ -534,12 +547,14 @@ final class GateOperators {
 		List<String> close = ExpressionTyper.closestConstants(value, enumeration, constants);
 		String fix = close.isEmpty() ? null : ExpressionTyper.quote(close.get(0), typer.source(literal).charAt(0));
 		String fixed = null;
+		int start = literal.start();
+		int end = literal.end();
 		if (fix != null) {
 			fixed = (spliced == null) ? typer.source(binary) : spliced;
-			int at = literal.start() - binary.start();
-			fixed = fixed.substring(0, at) + fix + fixed.substring(at + literal.end() - literal.start());
+			int at = start - binary.start();
+			fixed = fixed.substring(0, at) + fix + fixed.substring(at + end - start);
 		}
-		typer.report(new ExpressionTyper.Pending(literal.start(), literal.end(), literal.offset(), GateRules.ENUM_STRING,
+		typer.report(new ExpressionTyper.Pending(start, end, literal.offset(), GateRules.ENUM_STRING,
 													"'" + value + '\'', "a constant of " + described, fix,
 													"'" + value + "' is no constant of " + described + ", and EL compares an enumeration with its constants' names" +
 														ExpressionTyper.didYouMean(close)));

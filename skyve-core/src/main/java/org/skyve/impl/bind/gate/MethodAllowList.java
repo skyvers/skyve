@@ -58,8 +58,13 @@ public final class MethodAllowList {
 	public enum Parameter {
 		/** Text. */
 		TEXT,
-		/** A whole number. */
+		/** A whole number, as a {@code long}. */
 		WHOLE,
+		/**
+		 * A whole number as an {@code int}, which EL wraps a {@code long} beyond its range into: a whole literal within
+		 * it, or an {@code integer} attribute.
+		 */
+		INT,
 		/**
 		 * A Skyve decimal, at a scale no larger than the receiver's: a larger one is rounded silently, which the
 		 * narrowing-scale rule refuses.
@@ -305,8 +310,8 @@ public final class MethodAllowList {
 		for (String name : List.of("toUpperCase", "toLowerCase", "trim", "strip")) {
 			add(result, r, name, Result.TEXT);
 		}
-		add(result, r, "substring", Result.TEXT, Parameter.WHOLE);
-		add(result, r, "substring", Result.TEXT, Parameter.WHOLE, Parameter.WHOLE);
+		add(result, r, "substring", Result.TEXT, Parameter.INT);
+		add(result, r, "substring", Result.TEXT, Parameter.INT, Parameter.INT);
 		add(result, r, "length", Result.INTEGER);
 		add(result, r, "isEmpty", Result.BOOLEAN);
 		add(result, r, "isBlank", Result.BOOLEAN);
@@ -439,7 +444,7 @@ public final class MethodAllowList {
 		}
 		add(result, r, "getDayOfWeek", Result.DAY_OF_WEEK);
 		for (String name : List.of("withDayOfMonth", "withMonth", "withYear")) {
-			add(result, r, name, Result.SAME, Parameter.WHOLE);
+			add(result, r, name, Result.SAME, Parameter.INT);
 		}
 	}
 

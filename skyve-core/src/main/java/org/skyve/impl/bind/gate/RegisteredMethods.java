@@ -50,7 +50,6 @@ import jakarta.annotation.Nullable;
  */
 final class RegisteredMethods {
 	private static final String TAKES = "` takes ";
-	private static final String NEW_DECIMAL = "newDecimal";
 
 	/** An argument EL cannot pass to the parameter, or converts with loss. */
 	private static final int NONE = 0;
@@ -148,14 +147,16 @@ final class RegisteredMethods {
 		List<Node> arguments = call.arguments();
 		int arity = arguments.size();
 		List<Method> sameArity = sameArity(methods, arity);
+		boolean one = (sameArity.size() == 1);
+		int offset = call.offset();
 		List<Typed> checked = new ArrayList<>(typed);
-		if (sameArity.size() == 1) {
+		if (one) {
 			meetLiterals(sameArity.get(0), arguments, checked);
 		}
 		String spliced = splice(call, targetNode, target, arguments, checked);
 		String described = GateTypes.describe(target.type());
 		if (sameArity.isEmpty()) {
-			return typer.refuse(call, call.offset(), GateRules.ARGUMENT_TYPE, arity + " arguments", arities(methods) + " arguments",
+			return typer.refuse(call, offset, GateRules.ARGUMENT_TYPE, arity + " arguments", arities(methods) + " arguments",
 								"`" + name + "` on " + described + " takes " + arities(methods) + " arguments, not " + arity +
 									" (a method that takes a variable number of arguments is refused)",
 								null, false, GateType.UNKNOWN, GateType.UNKNOWN, spliced);
@@ -165,14 +166,15 @@ final class RegisteredMethods {
 		if (chosen != null) {
 			return new Typed(result(chosen), spliced, false);
 		}
-		if (pool.isEmpty() && (sameArity.size() == 1)) {
+		boolean none = pool.isEmpty();
+		if (none && one) {
 			return arguments(call, target, sameArity.get(0), checked);
 		}
-		String what = pool.isEmpty() ?
+		String what = none ?
 						"no overload of `" + name + "` on " + described + " takes " + describe(checked) :
 						"EL could call more than one overload of `" + name + "` with " + describe(checked) +
 							": convert the arguments so that one overload fits them exactly";
-		return typer.refuse(call, call.offset(), GateRules.ARGUMENT_TYPE, describe(checked), "the arguments of one overload of " + name,
+		return typer.refuse(call, offset, GateRules.ARGUMENT_TYPE, describe(checked), "the arguments of one overload of " + name,
 							what, null, false, GateType.UNKNOWN, GateType.UNKNOWN, spliced);
 	}
 
@@ -285,42 +287,30 @@ final class RegisteredMethods {
 		String fix = null;
 		if (kind == Kind.UNTYPED) {
 			rule = GateRules.UNTYPED_VALUE;
-			fix = (scale > 0) ? NEW_DECIMAL + scale + "FromString(" + text + ')' : null;
+			fix = (scale > 0) ? ExpressionTyper.toDecimal(scale, kind, text) : null;
 			what = typer.untyped(node, fix);
 		}
 		else if (kind == Kind.NULL) {
 			what = "`" + name + TAKES + expected + ", which EL would pass as zero or false for a null value";
 		}
 		else if (scale > 0) {
-			fix = decimalArgument(kind, scale, text);
+			fix = (kind == Kind.UNKNOWN) ? null : ExpressionTyper.toDecimal(scale, kind, text);
 			if ((kind == Kind.DECIMAL) && (GateTypes.decimalScale(type) > scale)) {
 				rule = GateRules.NARROWING_SCALE;
 				what = "`" + name + TAKES + expected + ": narrow the " + found + " explicitly";
 			}
 		}
 		else if ((kind == Kind.DECIMAL) && EL_NUMBERS.contains(wrap(parameter))) {
+			rule = GateRules.LOSSY_ARGUMENT;
 			what += ": EL would convert the decimal through a binary double or by dropping its places";
+		}
+		else if ((kind == Kind.WHOLE) && WHOLE_NUMBERS.contains(wrap(parameter))) {
+			String narrow = parameter.isPrimitive() ? parameter.getName() : parameter.getSimpleName();
+			rule = GateRules.LOSSY_ARGUMENT;
+			what = "`" + name + "` takes " + ("int".equals(narrow) ? "an " : "a ") + narrow + ", and EL wraps a whole number beyond its range silently:" + ExpressionTyper.INT_VALUES;
 		}
 		GateType fixedType = (fix == null) ? GateType.UNKNOWN : ExpressionTyper.decimalType(scale);
 		return typer.refuse(node, node.offset(), rule, found, expected, what, fix, false, fixedType, GateType.UNKNOWN, null);
-	}
-
-	/**
-	 * Writes an argument as a decimal of a parameter's scale.
-	 *
-	 * @param kind the argument's kind
-	 * @param scale the parameter's scale
-	 * @param text the argument's text
-	 * @return the conversion, or {@code null} when the argument has none
-	 */
-	private static @Nullable String decimalArgument(@Nonnull Kind kind, int scale, @Nonnull String text) {
-		if (kind == Kind.DECIMAL) {
-			return NEW_DECIMAL + scale + "FromDecimal(" + text + ')';
-		}
-		if ((kind == Kind.WHOLE) || (kind == Kind.MEASURE)) {
-			return NEW_DECIMAL + scale + '(' + text + ')';
-		}
-		return (kind == Kind.TEXT) ? NEW_DECIMAL + scale + "FromString(" + text + ')' : null;
 	}
 
 	/**
@@ -361,6 +351,10 @@ final class RegisteredMethods {
 		Class<?> argument = argumentClass(type);
 		if (boxed.isAssignableFrom(argument) || (Enum.class.equals(argument) && boxed.isEnum())) {
 			return EXACT;
+		}
+		if ((kind == Kind.WHOLE) && WHOLE_NUMBERS.contains(boxed) && (! GateTypes.wholeFits(boxed, node, type))) {
+			// EL wraps it
+			return NONE;
 		}
 		return converted(boxed, argument, kind, node);
 	}
@@ -647,10 +641,11 @@ final class RegisteredMethods {
 										@Nonnull Typed target,
 										@Nonnull List<Node> arguments,
 										@Nonnull List<Typed> typed) {
-		Object[] pairs = new Object[2 + (2 * arguments.size())];
+		int count = arguments.size();
+		Object[] pairs = new Object[2 + (2 * count)];
 		pairs[0] = targetNode;
 		pairs[1] = target;
-		for (int i = 0; i < arguments.size(); i++) {
+		for (int i = 0; i < count; i++) {
 			pairs[2 + (2 * i)] = arguments.get(i);
 			pairs[3 + (2 * i)] = typed.get(i);
 		}

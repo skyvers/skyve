@@ -78,14 +78,17 @@ class TargetsTest {
 					refused("bean.name", decimal2, GateRules.RESULT_TYPE,
 							"At line 1, column 6: the expression gives text, where decimal2 is needed."),
 					refused("'1.50'", decimal2, GateRules.RESULT_TYPE,
-							"At line 1, column 1: the expression gives text, where decimal2 is needed. Write `Decimal2('1.50')`."),
+							"At line 1, column 1: the expression gives text, where decimal2 is needed. Write `newDecimal2FromString('1.50')`."),
 					refused("bean.at", date, GateRules.RESULT_TYPE,
 							"At line 1, column 6: the expression gives dateTime, where date is needed."),
 					refused("bean.shape.getArea()", decimal2, GateRules.MEASURE_OPERATOR,
 							"At line 1, column 12: a geometry's measure is a binary double: convert it with `newDecimal2(...)`. Write `newDecimal2(bean.shape.getArea())`."));
 	}
 
-	/** The target table directly, for the types an expression cannot give in the fixture. */
+	/**
+	 * The target table directly, for the types an expression cannot give in the fixture: among them a reference target
+	 * that is no Java type, which takes nothing.
+	 */
 	@Test
 	void targetTable() {
 		GateType decimal5 = GateFixture.value(AttributeType.decimal5);
@@ -98,6 +101,8 @@ class TargetsTest {
 					() -> assertTrue(GateTargets.accepts(GateFixture.value(AttributeType.content), GateType.of(Map.class))),
 					() -> assertFalse(GateTargets.accepts(GateFixture.value(AttributeType.time), GateType.of(LocalDate.class))),
 					() -> assertFalse(GateTargets.accepts(GateType.BOOLEAN, GateType.STRING)),
-					() -> assertFalse(GateTargets.accepts(new GateType.Beans(fixture.contact, false), new GateType.Beans(fixture.order, false))));
+					() -> assertFalse(GateTargets.accepts(new GateType.Beans(fixture.contact, false), new GateType.Beans(fixture.order, false))),
+					() -> assertTrue(GateTargets.accepts(GateType.of(Map.class), GateType.of(java.util.HashMap.class))),
+					() -> assertFalse(GateTargets.accepts(GateFixture.value(AttributeType.association), GateType.of(Map.class))));
 	}
 }

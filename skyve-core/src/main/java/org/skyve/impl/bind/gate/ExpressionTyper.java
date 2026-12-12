@@ -130,7 +130,6 @@ public final class ExpressionTyper {
 		// a record
 	}
 
-	private static final String DECIMAL_CLASS = "Decimal";
 	private static final String THE_PROPERTY = "the property ";
 	private static final String A_DECIMAL = "a decimal";
 	private static final String PLACES = " places";
@@ -143,7 +142,16 @@ public final class ExpressionTyper {
 	private static final String FROM_STRING = "FromString(";
 	private static final String A_BOOLEAN = "a boolean";
 	private static final String WRITE = " Write `";
+	/** The most places a decimal keeps: {@code Decimal10}'s. */
+	private static final int MAX_SCALE = 10;
+	/** What an {@code int} takes without wrapping, ending a lossy argument's message. */
+	static final String INT_VALUES = " pass a whole number literal within its range or an `integer` attribute";
 	private static final String GUARD = " guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`";
+	/**
+	 * Ends a decimal operator's message whose fix is a method: the method fails loudly for a null value, where EL's
+	 * operator takes it as 0.
+	 */
+	static final String NULL_GUARD = ", and the method throws for a null value where EL would take 0:" + GUARD;
 
 	/** Logical operators. */
 	private static final Set<String> LOGIC = Set.of("&&", "||", "and", "or");
@@ -171,8 +179,11 @@ public final class ExpressionTyper {
 	private static final Map<Class<?>, Set<String>> DECIMAL_CONSTANTS = Map.of(Decimal2.class, constants(Decimal2.class),
 																				Decimal5.class, constants(Decimal5.class),
 																				Decimal10.class, constants(Decimal10.class));
-	/** Plain decimal notation, as a {@code Decimal} constructor's literal must be written. */
-	private static final Pattern PLAIN_DECIMAL = Pattern.compile("-?\\d+(\\.\\d+)?");
+	/**
+	 * Plain decimal notation as {@code new BigDecimal(String)} reads it, in ASCII digits and untrimmed, as a
+	 * {@code Decimal} constructor's literal must be written: a sign, and digits with a point before, among or after them.
+	 */
+	private static final Pattern PLAIN_DECIMAL = Pattern.compile("[+-]?(\\d+(\\.\\d*)?|\\.\\d+)");
 	/** The most digits a {@code Decimal} constructor's literal may have before the point, and after it. */
 	private static final int MAX_DECIMAL_DIGITS = 64;
 
@@ -200,6 +211,10 @@ public final class ExpressionTyper {
 	 * whole corrected expression (a fix can reveal a wrong answer that EL's type hides, as in {@code 0.1 + 0.2}).
 	 */
 	private boolean fixTypes;
+	/** {@code true} once a function other than a {@code Decimal} constructor is called. */
+	private boolean functionCalled;
+	/** The refusal of each {@code Decimal} constructor, reported when the expression also calls a function. */
+	private final List<Pending> constructors = new ArrayList<>();
 
 	/**
 	 * The result of a check with the whole checked text corrected: a nested check's, or the gate's, which checks a fix
@@ -369,6 +384,11 @@ public final class ExpressionTyper {
 		try {
 			typed = value(root);
 			typed = checkTarget(root, typed, target);
+			if (functionCalled) {
+				for (Pending constructor : constructors) {
+					report(constructor);
+				}
+			}
 		}
 		catch (@SuppressWarnings("unused") StackOverflowError e) {
 			problems.clear();
@@ -454,7 +474,8 @@ public final class ExpressionTyper {
 	}
 
 	/**
-	 * Types a decimal literal, refused with its {@code Decimal} constructor at the scale it meets.
+	 * Types a decimal literal, refused with a decimal of its text at the scale it meets (see {@link #decimalText}), or with
+	 * no fix when it has more digits than a decimal takes or more places than a decimal keeps.
 	 *
 	 * @param literal the literal
 	 * @param scale the scale of the decimal it meets, or 0 when it meets none
@@ -465,13 +486,21 @@ public final class ExpressionTyper {
 		BigDecimal value = literalValue(written);
 		int places = (value == null) ? 0 : Math.max(0, value.scale());
 		int literalScale = ((scale > 0) && (places <= scale)) ? scale : scaleHolding(places);
-		// a literal too large or too small to write in plain notation (as the decimal constructors take it) has no fix
-		String plain = (value == null) ? null : value.toPlainString();
-		String fix = ((plain == null) || (! plainDecimal(plain))) ? null : DECIMAL_CLASS + literalScale + "('" + plain + "')";
+		// a literal beyond the decimal digits has no value, and one with more places than a decimal keeps no decimal: no fix
+		String what = "a decimal literal is a binary fraction in EL";
+		String fix = null;
+		if (value == null) {
+			what += ", and this one has more than " + MAX_DECIMAL_DIGITS + " digits before or after the point, which no decimal takes";
+		}
+		else if (places > MAX_SCALE) {
+			what += ", and this one has " + places + " places, more than any decimal keeps";
+		}
+		else {
+			fix = decimalText(literalScale, value.toPlainString());
+		}
 		Integer previous = literalProblems.get(literal);
 		Pending pending = new Pending(literal.start(), literal.end(), literal.offset(), GateRules.DECIMAL_LITERAL,
-										"the decimal literal " + written, "a Decimal" + literalScale + " constructor",
-										fix, "a decimal literal is a binary fraction in EL");
+										"the decimal literal " + written, A_DECIMAL + literalScale, fix, what);
 		if (previous == null) {
 			int index = problems.size();
 			if (report(pending)) {
@@ -588,11 +617,13 @@ public final class ExpressionTyper {
 	 * @return the unknown type
 	 */
 	private @Nonnull Typed unknownName(@Nonnull Node.Identifier identifier, @Nonnull String why, @Nonnull List<String> candidates) {
-		List<String> close = Suggestions.closest(identifier.name(), candidates);
+		String name = identifier.name();
+		int offset = identifier.offset();
+		List<String> close = Suggestions.closest(name, candidates);
 		String fix = close.isEmpty() ? null : close.get(0);
 		GateType fixedType = (fix == null) ? GateType.UNKNOWN
-								: identifier(new Node.Identifier(identifier.start(), identifier.end(), identifier.offset(), fix)).type();
-		return refuse(identifier, identifier.offset(), GateRules.UNKNOWN_NAME, "the name " + identifier.name(), "a name the expression has",
+								: identifier(new Node.Identifier(identifier.start(), identifier.end(), offset, fix)).type();
+		return refuse(identifier, offset, GateRules.UNKNOWN_NAME, "the name " + name, "a name the expression has",
 						why + didYouMean(close), fix, false, fixedType, GateType.UNKNOWN, null);
 	}
 
@@ -993,10 +1024,16 @@ public final class ExpressionTyper {
 		Typed list = value(target);
 		Typed at = value(position);
 		String fix = splice(index, target, list, position, at);
-		Kind atKind = GateTypes.kind(at.type());
+		int offset = index.offset();
+		GateType atType = at.type();
+		Kind atKind = GateTypes.kind(atType);
 		if ((atKind != Kind.WHOLE) && (atKind != Kind.UNKNOWN)) {
-			refuse(index, index.offset(), GateRules.INDEX_TYPE, "an index of " + GateTypes.describe(at.type()), "a whole number",
+			refuse(index, offset, GateRules.INDEX_TYPE, "an index of " + GateTypes.describe(atType), "a whole number",
 					"an index must be a whole number", null, false, GateType.UNKNOWN, GateType.UNKNOWN, fix);
+		}
+		else if ((atKind == Kind.WHOLE) && (! GateTypes.wholeFits(Integer.class, position, atType))) {
+			lossy(position, GateTypes.describe(atType), "a whole number within an int",
+					"an index is an int, and EL wraps a whole number beyond its range silently:" + INT_VALUES);
 		}
 		GateType type = list.type();
 		Kind kind = GateTypes.kind(type);
@@ -1011,7 +1048,7 @@ public final class ExpressionTyper {
 			result = type;
 		}
 		else {
-			return refuse(index, index.offset(), GateRules.INDEX_TYPE, "an index of " + GateTypes.describe(type), "a list",
+			return refuse(index, offset, GateRules.INDEX_TYPE, "an index of " + GateTypes.describe(type), "a list",
 							"only a list has elements", null, false, GateType.UNKNOWN, GateType.UNKNOWN, fix);
 		}
 		return new Typed(result, fix, false);
@@ -1137,6 +1174,7 @@ public final class ExpressionTyper {
 		String described = GateTypes.describe(type);
 		Node targetNode = call.target();
 		List<Node> arguments = call.arguments();
+		int count = arguments.size();
 		String rule = GateRules.ARGUMENT_TYPE;
 		String what = "";
 		String refusal = MethodAllowList.refusal(receiver, name);
@@ -1156,22 +1194,22 @@ public final class ExpressionTyper {
 		}
 		else {
 			for (Entry candidate : entries) {
-				if (candidate.parameters().size() == arguments.size()) {
+				if (candidate.parameters().size() == count) {
 					entry = candidate;
 				}
 			}
 			if (entry == null) {
-				what = "`" + name + "` takes " + arities(entries) + " arguments, not " + arguments.size();
+				what = "`" + name + "` takes " + arities(entries) + " arguments, not " + count;
 			}
 		}
 		if (entry == null) {
 			return refuse(call, call.offset(), rule, "the method " + name + " on " + described, "a method of its list",
 							what, null, false, GateType.UNKNOWN, GateType.UNKNOWN, splice(call, targetNode, target, arguments, typed));
 		}
-		List<Typed> checked = new ArrayList<>(typed.size());
+		List<Typed> checked = new ArrayList<>(count);
 		List<Parameter> parameters = entry.parameters();
 		int scale = GateTypes.decimalScale(type);
-		for (int i = 0; i < typed.size(); i++) {
+		for (int i = 0; i < count; i++) {
 			checked.add(argument(call, arguments.get(i), typed.get(i), parameters.get(i), type, scale));
 		}
 		GateType result = result(entry, type);
@@ -1202,25 +1240,34 @@ public final class ExpressionTyper {
 		GateType type = argument.type();
 		Kind kind = GateTypes.kind(type);
 		String written = text(node, argument);
+		int offset = node.offset();
+		String name = call.name();
+		String expected = expected(parameter, receiverType);
+		boolean whole = (parameter == Parameter.WHOLE) || (parameter == Parameter.INT);
+		if (whole && (kind == Kind.DECIMAL)) {
+			return lossy(node, A_DECIMAL + GateTypes.decimalScale(type), expected,
+							"`" + name + "` takes a whole number, and EL drops a decimal's places silently");
+		}
+		if ((parameter == Parameter.INT) && (kind == Kind.WHOLE) && (! GateTypes.wholeFits(Integer.class, node, type))) {
+			return lossy(node, GateTypes.describe(type), expected, "`" + name + "` takes an int, and EL wraps a whole number beyond its range silently:" + INT_VALUES);
+		}
 		if ((kind == Kind.UNKNOWN) || ((mode == GateContext.Mode.METADATA) && (parameter != Parameter.DECIMAL))) {
 			return argument;
 		}
-		String name = call.name();
-		String expected = expected(parameter, receiverType);
 		if (kind == Kind.UNTYPED) {
-			String fix = (scale > 0) ? NEW_DECIMAL + scale + FROM_STRING + written + ')' : null;
-			return refuse(node, node.offset(), GateRules.UNTYPED_VALUE, GateTypes.describe(type), expected, untyped(node, fix),
+			String fix = (scale > 0) ? toDecimal(scale, Kind.UNTYPED, written) : null;
+			return refuse(node, offset, GateRules.UNTYPED_VALUE, GateTypes.describe(type), expected, untyped(node, fix),
 							fix, false, decimalOrUnknown(fix, scale), GateType.UNKNOWN, null);
 		}
 		if (kind == Kind.NULL) {
-			return refuse(node, node.offset(), GateRules.ARGUMENT_TYPE, "null", expected,
+			return refuse(node, offset, GateRules.ARGUMENT_TYPE, "null", expected,
 							"`" + name + "` throws for a null argument:" + GUARD, null, false, GateType.UNKNOWN, GateType.UNKNOWN, null);
 		}
 		boolean fits = fits(parameter, kind, type, receiverType);
 		int argumentScale = GateTypes.decimalScale(type);
 		if (fits && (parameter == Parameter.DECIMAL) && (argumentScale > scale)) {
-			String fix = NEW_DECIMAL + scale + FROM_DECIMAL + written + ')';
-			return refuse(node, node.offset(), GateRules.NARROWING_SCALE, A_DECIMAL + argumentScale + " argument",
+			String fix = toDecimal(scale, Kind.DECIMAL, written);
+			return refuse(node, offset, GateRules.NARROWING_SCALE, A_DECIMAL + argumentScale + " argument",
 							"a decimal of at most " + scale + PLACES,
 							"`" + name + "` on a decimal" + scale + " rounds its decimal" + argumentScale +
 								" argument to " + scale + " places silently: narrow it explicitly",
@@ -1231,8 +1278,22 @@ public final class ExpressionTyper {
 		}
 		String fix = (parameter == Parameter.DECIMAL) ? decimalArgument(kind, scale, written) : null;
 		String found = GateTypes.describe(type);
-		return refuse(node, node.offset(), GateRules.ARGUMENT_TYPE, found, expected, "`" + name + "` takes " + expected + ", not " + found,
+		return refuse(node, offset, GateRules.ARGUMENT_TYPE, found, expected, "`" + name + "` takes " + expected + ", not " + found,
 						fix, false, decimalOrUnknown(fix, scale), GateType.UNKNOWN, null);
+	}
+
+	/**
+	 * Refuses an argument EL converts with a loss to its parameter's type, with no fix: only the writer knows the
+	 * conversion meant.
+	 *
+	 * @param node the argument
+	 * @param found what it is
+	 * @param expected what the parameter takes
+	 * @param what the message
+	 * @return the unknown type
+	 */
+	@Nonnull Typed lossy(@Nonnull Node node, @Nonnull String found, @Nonnull String expected, @Nonnull String what) {
+		return refuse(node, node.offset(), GateRules.LOSSY_ARGUMENT, found, expected, what, null, false, GateType.UNKNOWN, GateType.UNKNOWN, null);
 	}
 
 	/**
@@ -1258,7 +1319,7 @@ public final class ExpressionTyper {
 	private static boolean fits(@Nonnull Parameter parameter, @Nonnull Kind kind, @Nonnull GateType type, @Nonnull GateType receiverType) {
 		return switch (parameter) {
 			case TEXT -> kind == Kind.TEXT;
-			case WHOLE -> kind == Kind.WHOLE;
+			case WHOLE, INT -> kind == Kind.WHOLE;
 			case DECIMAL -> kind == Kind.DECIMAL;
 			case NUMBER, DISTANCE -> (kind == Kind.WHOLE) || (kind == Kind.DECIMAL) || (kind == Kind.MEASURE);
 			case SAME -> (kind == GateTypes.kind(receiverType)) && GateTypes.same(type, receiverType);
@@ -1275,10 +1336,7 @@ public final class ExpressionTyper {
 	 * @return the conversion, or {@code null} for another kind
 	 */
 	private static @Nullable String decimalArgument(@Nonnull Kind kind, int scale, @Nonnull String written) {
-		if ((kind == Kind.WHOLE) || (kind == Kind.MEASURE)) {
-			return NEW_DECIMAL + scale + '(' + written + ')';
-		}
-		return (kind == Kind.TEXT) ? NEW_DECIMAL + scale + FROM_STRING + written + ')' : null;
+		return ((kind == Kind.WHOLE) || (kind == Kind.MEASURE) || (kind == Kind.TEXT)) ? toDecimal(scale, kind, written) : null;
 	}
 
 	/**
@@ -1292,6 +1350,7 @@ public final class ExpressionTyper {
 		return switch (parameter) {
 			case TEXT -> "text";
 			case WHOLE -> "a whole number";
+			case INT -> "a whole number within an int";
 			case DECIMAL -> A_DECIMAL;
 			case NUMBER -> "a whole number, a decimal or a measure";
 			case DISTANCE -> "a distance";
@@ -1332,6 +1391,7 @@ public final class ExpressionTyper {
 	 */
 	private @Nonnull Typed function(@Nonnull Node.FunctionCall call) {
 		String name = call.name();
+		int offset = call.offset();
 		List<Node> arguments = call.arguments();
 		List<Typed> typed = new ArrayList<>(arguments.size());
 		for (Node argument : arguments) {
@@ -1340,8 +1400,9 @@ public final class ExpressionTyper {
 		if (GateFunctions.DECIMAL_CONSTRUCTORS.contains(name)) {
 			return constructor(call, typed);
 		}
+		functionCalled = true;
 		if (nested && GateFunctions.AGGREGATES.contains(name)) {
-			return refuse(call, call.offset(), GateRules.NESTED_AGGREGATE, "the function " + name + " in a condition or attribute of a list function",
+			return refuse(call, offset, GateRules.NESTED_AGGREGATE, "the function " + name + " in a condition or attribute of a list function",
 							"no list function", "a list function's condition or attribute may not call `" + name + '`', null, false,
 							GateType.UNKNOWN, GateType.UNKNOWN, splice(call, arguments, typed));
 		}
@@ -1356,9 +1417,65 @@ public final class ExpressionTyper {
 		List<String> candidates = new ArrayList<>(GateFunctions.names());
 		candidates.addAll(GateFunctions.DECIMAL_CONSTRUCTORS);
 		List<String> close = Suggestions.closest(name, candidates);
-		return refuse(call, call.offset(), GateRules.UNKNOWN_FUNCTION, "the function " + name, "a function of the gate's list",
+		return refuse(call, offset, GateRules.UNKNOWN_FUNCTION, "the function " + name, "a function of the gate's list",
 						"`" + name + "` is not one of the functions an expression may call" + didYouMean(close),
 						null, false, GateType.UNKNOWN, GateType.UNKNOWN, fix);
+	}
+
+	/**
+	 * Types a {@code Decimal} constructor of a plain literal, which throws when it runs beside a function call (Expressly
+	 * looks it up among the functions it captured when it parsed the expression). Its refusal is kept until the whole
+	 * expression is typed, and reported when a function is called. It is written as the {@code newDecimalFromString}
+	 * function, which takes the same text, in every fix, so that no fix mixes the two.
+	 *
+	 * @param call the constructor
+	 * @param scale its scale
+	 * @param value its literal's value, plain
+	 * @param type its type
+	 * @return the type, with the function's text
+	 */
+	private @Nonnull Typed constructed(@Nonnull Node.FunctionCall call, int scale, @Nonnull String value, @Nonnull GateType type) {
+		String fix = decimalText(scale, value);
+		String name = call.name();
+		String what = "`" + name + "(...)` throws when it runs in an expression that also calls a function, as EL looks it up " +
+						"among the functions";
+		int start = call.start();
+		constructors.add(new Pending(start, call.end(), call.offset(), GateRules.CONSTRUCTOR_WITH_FUNCTION, "the constructor " + name,
+										NEW_DECIMAL + scale + "FromString", fix, what));
+		return new Typed(type, fix, false);
+	}
+
+	/**
+	 * Writes a decimal of a scale from plain text, as a fix: the {@code newDecimalFromString} function, as a
+	 * {@code Decimal} constructor beside a function throws when it runs.
+	 *
+	 * @param scale the scale
+	 * @param plain the decimal in plain notation
+	 * @return the text
+	 */
+	private static @Nonnull String decimalText(int scale, @Nonnull String plain) {
+		return NEW_DECIMAL + scale + FROM_STRING + "'" + plain + "')";
+	}
+
+	/**
+	 * Writes a value's conversion to a decimal of a scale, as a fix: the {@code newDecimal} function of the value's kind.
+	 *
+	 * @param scale the scale
+	 * @param kind the value's kind
+	 * @param written the value's text
+	 * @return the conversion, or {@code null} when the kind has none
+	 */
+	static @Nullable String toDecimal(int scale, @Nonnull Kind kind, @Nonnull String written) {
+		switch (kind) {
+			case WHOLE, MEASURE:
+				return NEW_DECIMAL + scale + '(' + written + ')';
+			case DECIMAL:
+				return NEW_DECIMAL + scale + FROM_DECIMAL + written + ')';
+			case TEXT, UNTYPED:
+				return NEW_DECIMAL + scale + FROM_STRING + written + ')';
+			default:
+				return null;
+		}
 	}
 
 	/**
@@ -1375,49 +1492,45 @@ public final class ExpressionTyper {
 		GateType type = decimalType(scale);
 		List<Node> arguments = call.arguments();
 		String spliced = splice(call, arguments, typed);
-		if (arguments.size() != 1) {
-			return refuse(call, call.offset(), GateRules.ARGUMENT_TYPE, arguments.size() + " arguments", "one string literal",
+		int count = arguments.size();
+		int offset = call.offset();
+		if (count != 1) {
+			return refuse(call, offset, GateRules.ARGUMENT_TYPE, count + " arguments", "one string literal",
 							"`" + name + "` takes one string literal, such as " + name + "('1.50')", null, false, type, type, spliced);
 		}
 		Node argument = arguments.get(0);
 		Typed argumentType = typed.get(0);
 		if (argument instanceof Node.StringLiteral literal) {
-			String value = literal.value().trim();
+			// not trimmed: the constructors' BigDecimal refuses a space
+			String value = literal.value();
+			int literalOffset = literal.offset();
 			if (! PLAIN_DECIMAL.matcher(value).matches()) {
-				return refuse(call, literal.offset(), GateRules.FUNCTION_LITERAL, "'" + value + '\'', "a decimal in plain notation",
+				return refuse(call, literalOffset, GateRules.FUNCTION_LITERAL, "'" + value + '\'', "a decimal in plain notation",
 								"`" + name + "` needs a decimal in plain notation, such as '1.50'", null, false, type, type, spliced);
 			}
 			BigDecimal decimal = new BigDecimal(value);
 			int places = decimal.scale();
 			if ((decimal.precision() - places > MAX_DECIMAL_DIGITS) || (places > MAX_DECIMAL_DIGITS)) {
-				return refuse(call, literal.offset(), GateRules.FUNCTION_LITERAL, "'" + value + '\'', "at most " + MAX_DECIMAL_DIGITS + " digits before and after the point",
+				return refuse(call, literalOffset, GateRules.FUNCTION_LITERAL, "'" + value + '\'', "at most " + MAX_DECIMAL_DIGITS + " digits before and after the point",
 								"`" + name + "` takes at most " + MAX_DECIMAL_DIGITS + " digits before and after the point", null, false, type, type, spliced);
 			}
 			if (places > scale) {
 				int wider = scaleHolding(places);
-				String fix = DECIMAL_CLASS + wider + "('" + value + "')";
-				return refuse(call, call.offset(), GateRules.LITERAL_SCALE, "'" + value + "' with " + places + PLACES, "at most " + scale + PLACES,
-								"`" + name + "` keeps " + scale + " places, so '" + value + "' would be rounded", fix, false,
-								decimalType(wider), type, spliced);
+				String fix = (places > MAX_SCALE) ? null : decimalText(wider, value);
+				String what = "`" + name + "` keeps " + scale + " places, so '" + value + "' would be rounded";
+				if (fix == null) {
+					what += ", and no decimal keeps " + places;
+				}
+				return refuse(call, offset, GateRules.LITERAL_SCALE, "'" + value + "' with " + places + PLACES, "at most " + scale + PLACES,
+								what, fix, false, decimalType(wider), type, spliced);
 			}
-			return new Typed(type, spliced, false);
+			return constructed(call, scale, value, type);
 		}
-		Kind kind = GateTypes.kind(argumentType.type());
+		GateType given = argumentType.type();
+		Kind kind = GateTypes.kind(given);
 		String written = text(argument, argumentType);
-		String fix = null;
-		if (argument instanceof Node.WholeLiteral whole) {
-			fix = name + "('" + whole.text() + "')";
-		}
-		else if ((kind == Kind.WHOLE) || (kind == Kind.MEASURE)) {
-			fix = NEW_DECIMAL + scale + '(' + written + ')';
-		}
-		else if ((kind == Kind.TEXT) || (kind == Kind.UNTYPED)) {
-			fix = NEW_DECIMAL + scale + FROM_STRING + written + ')';
-		}
-		else if (kind == Kind.DECIMAL) {
-			fix = NEW_DECIMAL + scale + FROM_DECIMAL + written + ')';
-		}
-		return refuse(call, argument.offset(), GateRules.FUNCTION_LITERAL, GateTypes.describe(argumentType.type()), "a string literal",
+		String fix = (argument instanceof Node.WholeLiteral whole) ? decimalText(scale, whole.text()) : toDecimal(scale, kind, written);
+		return refuse(call, argument.offset(), GateRules.FUNCTION_LITERAL, GateTypes.describe(given), "a string literal",
 						"`" + name + "` takes a string literal, such as " + name + "('1.50')", fix, false, type, type, spliced);
 	}
 
@@ -1438,8 +1551,9 @@ public final class ExpressionTyper {
 			String negated = (fix == null) ? null : fix.replace("('", "('-");
 			Integer index = literalProblems.get(literal);
 			if ((index != null) && (negated != null)) {
-				Pending pending = problems.get(index.intValue());
-				problems.set(index.intValue(), new Pending(unary.start(), unary.end(), literal.offset(), pending.rule(), pending.found(),
+				int at = index.intValue();
+				Pending pending = problems.get(at);
+				problems.set(at, new Pending(unary.start(), unary.end(), literal.offset(), pending.rule(), pending.found(),
 															pending.expected(), negated, pending.what()));
 			}
 			return new Typed(typed.type(), negated, false);
@@ -1462,7 +1576,7 @@ public final class ExpressionTyper {
 		if (kind == Kind.DECIMAL) {
 			String fix = receiver(operandNode, operand) + ".negate()";
 			return refuse(unary, unary.offset(), GateRules.DECIMAL_OPERATOR, "- with a " + GateTypes.describe(type) + " side",
-							"the negate method", "`-` with a `" + GateTypes.describe(type) + "` side gives a wrong answer in EL",
+							"the negate method", "`-` with a `" + GateTypes.describe(type) + "` side gives a wrong answer in EL" + NULL_GUARD,
 							fix, false, type, GateType.LONG, spliced);
 		}
 		return operandRefusal(unary, operator, kind, type, null, spliced, GateType.UNKNOWN);
@@ -1481,12 +1595,13 @@ public final class ExpressionTyper {
 		if ((kind == Kind.BOOL) || (kind == Kind.UNKNOWN)) {
 			return;
 		}
+		int offset = node.offset();
 		if (kind == Kind.UNTYPED) {
-			refuse(node, node.offset(), GateRules.UNTYPED_VALUE, GateTypes.describe(type), A_BOOLEAN, untyped(node, null), null, false,
+			refuse(node, offset, GateRules.UNTYPED_VALUE, GateTypes.describe(type), A_BOOLEAN, untyped(node, null), null, false,
 					GateType.UNKNOWN, GateType.UNKNOWN, null);
 		}
 		else {
-			refuse(node, node.offset(), GateRules.CONDITION_TYPE, GateTypes.describe(type), A_BOOLEAN,
+			refuse(node, offset, GateRules.CONDITION_TYPE, GateTypes.describe(type), A_BOOLEAN,
 					"`" + operator + "` needs a boolean, not " + GateTypes.describe(type), null, false, GateType.UNKNOWN, GateType.UNKNOWN, null);
 		}
 	}
@@ -1542,6 +1657,12 @@ public final class ExpressionTyper {
 			return new Typed(GateType.BOOLEAN, spliced, true);
 		}
 		if (CONCAT.equals(operator)) {
+			for (Node sideNode : List.of(leftNode, rightNode)) {
+				if (sideNode instanceof Node.NullLiteral) {
+					return refuse(sideNode, sideNode.offset(), GateRules.OPERAND_TYPE, "+= with null", "text",
+									"`+=` throws for a null operand in EL: leave the null out", null, false, GateType.STRING, GateType.STRING, spliced);
+				}
+			}
 			for (Typed side : List.of(left, right)) {
 				if (GateTypes.kind(side.type()) == Kind.CONTENT) {
 					return refuse(binary, binary.offset(), GateRules.CONTENT_OPERATOR, "+= with content", "text",
@@ -1571,16 +1692,13 @@ public final class ExpressionTyper {
 		}
 		Typed condition = value(conditionNode);
 		condition(conditionNode, condition, "?");
-		Typed a = value(whenTrue);
-		Typed b = value(whenFalse);
-		int aScale = GateTypes.decimalScale(a.type());
-		int bScale = GateTypes.decimalScale(b.type());
-		if ((whenTrue instanceof Node.DecimalLiteral literal) && (bScale > 0)) {
-			a = decimalLiteral(literal, bScale);
-		}
-		if ((whenFalse instanceof Node.DecimalLiteral literal) && (aScale > 0)) {
-			b = decimalLiteral(literal, aScale);
-		}
+		Typed givenA = value(whenTrue);
+		Typed givenB = value(whenFalse);
+		int aScale = GateTypes.decimalScale(givenA.type());
+		int bScale = GateTypes.decimalScale(givenB.type());
+		// a decimal literal meets the scale of a decimal in the other branch
+		Typed a = ((whenTrue instanceof Node.DecimalLiteral literal) && (bScale > 0)) ? decimalLiteral(literal, bScale) : givenA;
+		Typed b = ((whenFalse instanceof Node.DecimalLiteral literal) && (aScale > 0)) ? decimalLiteral(literal, aScale) : givenB;
 		GateType aType = a.type();
 		GateType bType = b.type();
 		Kind aKind = GateTypes.kind(aType);
@@ -1647,10 +1765,10 @@ public final class ExpressionTyper {
 	private @Nonnull String widen(@Nonnull Node node, @Nonnull Typed typed, int scale) {
 		String branch = text(node, typed);
 		int own = GateTypes.decimalScale(typed.type());
-		if (own == 0) {
-			return NEW_DECIMAL + scale + '(' + branch + ')';
+		if (own == scale) {
+			return branch;
 		}
-		return (own == scale) ? branch : NEW_DECIMAL + scale + FROM_DECIMAL + branch + ')';
+		return (own == 0) ? NEW_DECIMAL + scale + '(' + branch + ')' : NEW_DECIMAL + scale + FROM_DECIMAL + branch + ')';
 	}
 
 	/**
@@ -1670,25 +1788,31 @@ public final class ExpressionTyper {
 		}
 		GateType type = result.type();
 		Kind kind = GateTypes.kind(type);
+		int offset = root.offset();
+		String resultFix = result.fix();
 		if (kind == Kind.MEASURE) {
 			int scale = (targetScale > 0) ? targetScale : 2;
-			String fix = NEW_DECIMAL + scale + '(' + text(root, result) + ')';
-			return refuse(root, root.offset(), GateRules.MEASURE_OPERATOR, "a double", A_DECIMAL,
+			String fix = toDecimal(scale, Kind.MEASURE, text(root, result));
+			return refuse(root, offset, GateRules.MEASURE_OPERATOR, "a double", A_DECIMAL,
 							"a geometry's measure is a binary double: convert it with `newDecimal" + scale + "(...)`",
-							fix, false, decimalType(scale), type, result.fix());
+							fix, false, decimalType(scale), type, resultFix);
 		}
 		if ((target == null) || GateTargets.accepts(target, type)) {
 			return result;
 		}
 		String fix = null;
 		GateType fixed = type;
-		if ((targetScale > 0) && (root instanceof Node.StringLiteral literal) && PLAIN_DECIMAL.matcher(literal.value()).matches()) {
-			fix = DECIMAL_CLASS + targetScale + "('" + literal.value() + "')";
-			fixed = target;
+		if ((targetScale > 0) && (root instanceof Node.StringLiteral literal)) {
+			String value = literal.value();
+			// only text the target's decimal keeps unrounded
+			if (plainDecimal(value) && (new BigDecimal(value).scale() <= targetScale)) {
+				fix = decimalText(targetScale, value);
+				fixed = target;
+			}
 		}
-		return refuse(root, root.offset(), GateRules.RESULT_TYPE, GateTypes.describe(type), GateTypes.describe(target),
+		return refuse(root, offset, GateRules.RESULT_TYPE, GateTypes.describe(type), GateTypes.describe(target),
 						"the expression gives " + GateTypes.describe(type) + ", where " + GateTypes.describe(target) + " is needed",
-						fix, false, fixed, type, result.fix());
+						fix, false, fixed, type, resultFix);
 	}
 
 	// ---- problems ----
@@ -1883,7 +2007,8 @@ public final class ExpressionTyper {
 				builder.append(WRITE).append(GateSyntaxException.escaped(replacement)).append("` there.");
 			}
 			String message = builder.toString();
-			result.add(new GateProblem(pending.start(), pending.end() - pending.start(), line, column, pending.rule(),
+			int start = pending.start();
+			result.add(new GateProblem(start, pending.end() - start, line, column, pending.rule(),
 										pending.found(), pending.expected(), replacement, message));
 		}
 		return result;
@@ -1910,19 +2035,21 @@ public final class ExpressionTyper {
 		List<GateProblem> innerProblems = inner.result().problems();
 		String fixed = inner.fixed();
 		String fixedInner = (fixed == null) ? null : fixed.substring(Math.min(shift, fixed.length()));
-		char quote = text.charAt(literal.offset());
+		int literalOffset = literal.offset();
+		char quote = text.charAt(literalOffset);
 		List<String> innerWhats = inner.whats();
 		for (int i = 0, l = innerProblems.size(); i < l; i++) {
 			GateProblem problem = innerProblems.get(i);
 			String replacement = problem.replacement();
 			String quoted = null;
 			if (replacement != null) {
-				String once = innerText.substring(0, problem.offset()) + replacement + innerText.substring(problem.offset() + problem.length());
+				int problemOffset = problem.offset();
+				String once = innerText.substring(0, problemOffset) + replacement + innerText.substring(problemOffset + problem.length());
 				quoted = quote(once.substring(shift), quote);
 			}
 			int innerColumn = problem.column() - shift;
 			String what = "in the " + function + " argument, at its column " + innerColumn + ": " + innerWhats.get(i);
-			Pending pending = new Pending(literal.start(), literal.end(), literal.offset(), problem.rule(), problem.found(),
+			Pending pending = new Pending(literal.start(), literal.end(), literalOffset, problem.rule(), problem.found(),
 											problem.expected(), quoted, what);
 			if (everyRule) {
 				problems.add(pending);
@@ -1942,8 +2069,9 @@ public final class ExpressionTyper {
 	 * @return the literal
 	 */
 	static @Nonnull String quote(@Nonnull String value, char quote) {
-		StringBuilder result = new StringBuilder(value.length() + 2).append(quote);
-		for (int i = 0, l = value.length(); i < l; i++) {
+		int length = value.length();
+		StringBuilder result = new StringBuilder(length + 2).append(quote);
+		for (int i = 0; i < length; i++) {
 			char c = value.charAt(i);
 			if ((c == '\\') || (c == quote)) {
 				result.append('\\');
@@ -2088,13 +2216,15 @@ public final class ExpressionTyper {
 			return null;
 		}
 		edits.sort((a, b) -> Integer.compare(a.start(), b.start()));
-		StringBuilder result = new StringBuilder(node.end() - node.start() + 32);
-		int at = node.start();
+		int start = node.start();
+		int end = node.end();
+		StringBuilder result = new StringBuilder(end - start + 32);
+		int at = start;
 		for (Edit edit : edits) {
 			result.append(text, at, edit.start()).append(edit.text());
 			at = edit.end();
 		}
-		return result.append(text, at, node.end()).toString();
+		return result.append(text, at, end).toString();
 	}
 
 	// ---- metadata ----
@@ -2352,7 +2482,7 @@ public final class ExpressionTyper {
 		if (places <= 2) {
 			return 2;
 		}
-		return (places <= 5) ? 5 : 10;
+		return (places <= 5) ? 5 : MAX_SCALE;
 	}
 
 	/**
@@ -2364,25 +2494,31 @@ public final class ExpressionTyper {
 	 * @return {@code true} when it is such a decimal
 	 */
 	static boolean plainDecimal(@Nonnull String value) {
-		String trimmed = value.trim();
-		if (! PLAIN_DECIMAL.matcher(trimmed).matches()) {
+		// not trimmed: BigDecimal refuses a space
+		if (! PLAIN_DECIMAL.matcher(value).matches()) {
 			return false;
 		}
-		BigDecimal decimal = new BigDecimal(trimmed);
+		BigDecimal decimal = new BigDecimal(value);
 		int places = decimal.scale();
 		return (decimal.precision() - places <= MAX_DECIMAL_DIGITS) && (places <= MAX_DECIMAL_DIGITS);
 	}
 
 	/**
-	 * Reads a decimal literal exactly.
+	 * Reads a decimal literal exactly, when it has at most {@value #MAX_DECIMAL_DIGITS} digits before the point and after
+	 * it, as the decimal constructors take (G4's run-time bound).
 	 *
 	 * @param written the literal as written
-	 * @return its value, or {@code null} when it does not read
+	 * @return its value, or {@code null} when it does not read or is beyond the bound
 	 */
 	private static @Nullable BigDecimal literalValue(@Nonnull String written) {
 		try {
 			BigDecimal result = new BigDecimal(written);
-			return (result.scale() < 0) ? result.setScale(0) : result;
+			// decided on the unscaled form, as expanding an exponent such as 1e999999999 would take minutes and the heap
+			long scale = result.scale();
+			if ((result.precision() - scale > MAX_DECIMAL_DIGITS) || (scale > MAX_DECIMAL_DIGITS)) {
+				return null;
+			}
+			return (scale < 0) ? result.setScale(0) : result;
 		}
 		catch (@SuppressWarnings("unused") NumberFormatException e) {
 			return null;
@@ -2440,9 +2576,10 @@ public final class ExpressionTyper {
 			return "";
 		}
 		StringBuilder result = new StringBuilder("; did you mean ");
-		for (int i = 0; i < close.size(); i++) {
+		int last = close.size() - 1;
+		for (int i = 0; i <= last; i++) {
 			if (i > 0) {
-				result.append((i == close.size() - 1) ? " or " : ", ");
+				result.append((i == last) ? " or " : ", ");
 			}
 			result.append('`').append(close.get(i)).append('`');
 		}
