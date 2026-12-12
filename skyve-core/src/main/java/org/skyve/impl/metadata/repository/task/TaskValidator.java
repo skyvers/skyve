@@ -390,6 +390,7 @@ public final class TaskValidator {
 		else {
 			error = ExpressionEvaluator.validate(expression, returnType, customer, TaskBindings.moduleOf(customer, document), document);
 		}
+		error = MetadataExpressionWarnings.adviseBehaviour(error, expression, customer, document, variables, returnType);
 		if (error != null) {
 			result.add(new TaskProblem(path, TaskProblem.EXPRESSION, expression + " is not valid: " + error));
 		}

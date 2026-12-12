@@ -8,8 +8,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Function;
@@ -388,5 +390,81 @@ class MetadataExpressionWarningsTest {
 		assertEquals(List.of("EL gate warning [wholeDivision] in customer c, condition a: {el:a / 2}: Divides",
 								"EL gate warnings in customer c: 1 (wholeDivision 1) in 1 metadata expressions checked"),
 						warnings.lines());
+	}
+
+	/**
+	 * A validation error gets what the collection's gate says about each {@code el} and {@code rtel} expression, in
+	 * the metadata context of where it is; no error stays no error, with no check.
+	 */
+	@Test
+	void aValidationErrorGetsTheGatesAdvice() {
+		AnsweringGate gate = new AnsweringGate(text -> text.startsWith("bad") ?
+															GateResult.refuse(List.of(problem(0, 3, GateRules.WHOLE_DIVISION, null, "Divides " + text + ". Write `fixed`."))) :
+															GateResult.accept(GateType.UNKNOWN));
+		Document element = mock(Document.class);
+		MetadataExpressionWarnings warnings = new MetadataExpressionWarnings("c", gate);
+		List<String> advised = new ArrayList<>();
+		warnings.start();
+		try {
+			advised.add(MetadataExpressionWarnings.advise("Error a", "{el:bad / 2}", customer, document, Boolean.class));
+			advised.add(MetadataExpressionWarnings.advise("Error b", "{el:good}", customer, document, null));
+			advised.add(MetadataExpressionWarnings.adviseMessage("Error c", "{el:bad + 1} and {i18n:key} and {rtel:bad - 1}", customer, document));
+			advised.add(MetadataExpressionWarnings.adviseBehaviour("Error d", "{el:bad.amount}", customer, document, Map.of("line", element), null));
+			advised.add(MetadataExpressionWarnings.advise(null, "{el:bad / 2}", customer, document, Boolean.class));
+			advised.add(MetadataExpressionWarnings.adviseMessage(null, "{el:bad / 2}", customer, document));
+			advised.add(MetadataExpressionWarnings.adviseBehaviour(null, "{el:bad / 2}", customer, document, Map.of(), null));
+		}
+		finally {
+			warnings.stop();
+		}
+		assertAll(() -> assertEquals(Arrays.asList("Error a (EL gate [wholeDivision] on {el:bad / 2}: Divides bad / 2. Write `fixed`.)",
+														"Error b",
+														"Error c (EL gate [wholeDivision] on {el:bad + 1}: Divides bad + 1. Write `fixed`.) (EL gate [wholeDivision] on {rtel:bad - 1}: Divides bad - 1. Write `fixed`.)",
+														"Error d (EL gate [wholeDivision] on {el:bad.amount}: Divides bad.amount. Write `fixed`.)",
+														null,
+														null,
+														null),
+										advised,
+										"the errors, advised"),
+					() -> assertEquals(List.of(GateContext.metadata(customer, document, GateType.BOOLEAN),
+												GateContext.metadata(customer, document, null),
+												GateContext.metadata(customer, document, null),
+												GateContext.metadata(customer, document, null),
+												new GateContext(Mode.METADATA, customer, document, Map.of("line", new GateType.Beans(element, false)), null)),
+										gate.contexts,
+										"the contexts, and no check with no error"),
+					() -> assertEquals(List.of("EL gate warnings in customer c: none in 0 metadata expressions checked"), warnings.lines(), "advice is no warning"));
+	}
+
+	/**
+	 * A gate that throws gives no advice: the validation's error stands as it is.
+	 */
+	@Test
+	void aGateThatThrowsGivesNoAdvice() {
+		AnsweringGate gate = new AnsweringGate(text -> {
+			throw new IllegalStateException("broken");
+		});
+		MetadataExpressionWarnings warnings = new MetadataExpressionWarnings("c", gate);
+		String advised;
+		warnings.start();
+		try {
+			advised = MetadataExpressionWarnings.advise("Error a", "{el:a / 2}", customer, document, null);
+		}
+		finally {
+			warnings.stop();
+		}
+		assertEquals("Error a", advised);
+	}
+
+	/**
+	 * With no collection started, as for a validation outside {@code generateDomain}'s, the advice is the real gate's:
+	 * a {@code Decimal2(...)} constructor beside a function call gets its explanation and fix.
+	 */
+	@Test
+	void theRealGateAdvisesAConstructorBesideAFunction() {
+		String advised = Objects.requireNonNull(MetadataExpressionWarnings.advise("Error a", "{el:Decimal2('1').add(newDecimal2(1))}", customer, document, null),
+												"an error stays an error");
+		assertAll(() -> assertTrue(advised.startsWith("Error a (EL gate [constructorWithFunction] on {el:Decimal2('1').add(newDecimal2(1))}: At line 1, column 1: "), advised),
+					() -> assertTrue(advised.endsWith("Write `newDecimal2FromString('1').add(newDecimal2(1))`.)"), advised));
 	}
 }
