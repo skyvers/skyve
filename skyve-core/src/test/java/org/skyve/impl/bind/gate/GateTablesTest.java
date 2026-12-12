@@ -40,7 +40,7 @@ import org.skyve.metadata.user.User;
 /**
  * The gate's tables against the classes they describe: every allowed method, refused method and mutator is a public
  * method of its receiver's class; every function is a public static method of {@link ELFunctions}; "did you mean";
- * the type helpers; and every subclass of the sealed {@link Node} and {@link GateType} handled (seam rule 17).
+ * the type helpers; and every subclass of the sealed {@link Node} and {@link GateType} handled.
  */
 class GateTablesTest {
 	/** The Java classes of each receiver type. */
@@ -114,12 +114,9 @@ class GateTablesTest {
 	@SuppressWarnings("static-method") // JUnit runs instance methods
 	void functionsExist() {
 		List<Executable> checks = new ArrayList<>();
-		List<GateFunctions.Function> all = new ArrayList<>(GateFunctions.functions());
-		all.addAll(GateFunctions.constructors());
-		for (GateFunctions.Function function : all) {
-			if (! GateFunctions.DECIMAL_CONSTRUCTORS.contains(function.name())) {
-				checks.add(() -> assertTrue(hasStatic(function.name(), function.parameters().size()), function.name()));
-			}
+		for (String name : GateFunctions.names()) {
+			GateFunctions.Function function = GateFunctions.get(name);
+			checks.add(() -> assertTrue((function != null) && hasStatic(name, function.parameters().size()), name));
 		}
 		Set<String> names = GateFunctions.names();
 		checks.add(() -> assertEquals(new ArrayList<>(new TreeSet<>(names)), new ArrayList<>(names)));
@@ -137,8 +134,9 @@ class GateTablesTest {
 					() -> assertEquals(List.of("bat", "cat"), Suggestions.closest("at", List.of("cat", "bat", "xyzw"))),
 					() -> assertEquals(List.of(), Suggestions.closest("Math", List.of("stash", "bean"))),
 					() -> assertEquals(List.of(), Suggestions.closest("x", List.of("x"))),
-					() -> assertEquals(3, Suggestions.distance("abcdef", "a", 2)),
-					() -> assertEquals(3, Suggestions.distance("kitten", "sitting", 5)));
+					() -> assertEquals(List.of(), Suggestions.closest("abcdef", List.of("a"))),
+					() -> assertEquals(List.of(), Suggestions.closest("kitten", List.of("sitting"))),
+					() -> assertEquals(List.of("sittin"), Suggestions.closest("kitten", List.of("sitting", "sittin"))));
 	}
 
 	/** Each subclass of the sealed {@link GateType} has a kind and a description. */

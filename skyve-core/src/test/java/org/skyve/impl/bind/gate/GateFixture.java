@@ -58,7 +58,7 @@ import jakarta.annotation.Nullable;
  * </ul>
  *
  * <p>Each document's domain class ({@code DocumentImpl.getBeanClass}) is one of the stand-in classes below, so that
- * registered methods (seam rule 18) can be typed with no repository.
+ * registered methods can be typed with no repository.
  */
 public final class GateFixture {
 	/** A stand-in for a generated domain class: its module and document constants, as generated classes have. */
@@ -229,6 +229,36 @@ public final class GateFixture {
 		 * @return its text
 		 */
 		public String counted(java.lang.Integer n) {
+			return String.valueOf(n);
+		}
+
+		/**
+		 * A {@code byte} parameter, which EL wraps a whole number beyond its range into.
+		 *
+		 * @param n a number
+		 * @return its text
+		 */
+		public String tiny(byte n) {
+			return String.valueOf(n);
+		}
+
+		/**
+		 * A {@code short} parameter, which EL wraps a whole number beyond its range into.
+		 *
+		 * @param n a number
+		 * @return its text
+		 */
+		public String small(short n) {
+			return String.valueOf(n);
+		}
+
+		/**
+		 * A {@code BigInteger} parameter, which takes any whole number.
+		 *
+		 * @param n a number
+		 * @return its text
+		 */
+		public String big(java.math.BigInteger n) {
 			return String.valueOf(n);
 		}
 

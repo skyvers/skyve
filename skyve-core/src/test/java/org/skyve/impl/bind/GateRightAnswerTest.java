@@ -41,12 +41,12 @@ import org.skyve.metadata.user.User;
 import jakarta.annotation.Nonnull;
 
 /**
- * Checklist 3: each wrong answer of the plan's "What EL does today" has its gate fix pinned, and the fix, run through
- * full EL with real Skyve decimals read through the binding resolver, gives the right answer. The bean is
- * {@link MetadataDecimalBehaviourTest}'s: {@code h} is a {@code Decimal2} of 0.50.
+ * Each wrong answer EL gives today has its gate fix pinned, and the fix, run through full EL with real Skyve decimals
+ * read through the binding resolver, gives the right answer. The bean is {@link MetadataDecimalBehaviourTest}'s:
+ * {@code h} is a {@code Decimal2} of 0.50.
  *
- * <p>The fixes that compare a decimal with a whole number, such as {@code bean.h.greaterThan(0)}, run on G3's
- * {@code Decimal.compareTo(Number)} (decision 141).
+ * <p>The fixes that compare a decimal with a whole number, such as {@code bean.h.greaterThan(0)}, run on
+ * {@code Decimal.compareTo(Number)}.
  */
 class GateRightAnswerTest {
 	/** A gate that accepts every text, so that what Expressly does with it shows. */

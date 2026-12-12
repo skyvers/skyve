@@ -1,7 +1,9 @@
 package org.skyve.impl.bind.gate;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.skyve.impl.bind.gate.Typing.accepted;
 import static org.skyve.impl.bind.gate.Typing.problems;
@@ -14,11 +16,12 @@ import java.util.Map;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.skyve.impl.bind.gate.GateFixture.OrderBean;
+import org.skyve.metadata.MetaDataException;
 import org.skyve.metadata.controller.AllowedMethods;
 import org.skyve.metadata.model.Attribute.AttributeType;
 
 /**
- * Methods an application registered with {@link AllowedMethods} (seam rule 18): allowed on a bean (through its
+ * Methods an application registered with {@link AllowedMethods}: allowed on a bean (through its
  * document's domain class) or a Java value in the data and metadata modes, the overload EL would call picked by the
  * arguments, the result typed from the generic return type, and listed for completion; never in the task mode.
  */
@@ -32,7 +35,7 @@ class RegisteredMethodsTest {
 	 */
 	@BeforeAll
 	static void register() {
-		for (String name : List.of("grandTotal", "mainContact", "openLines", "someLines", "caption", "pair", "sized", "counted", "tally",
+		for (String name : List.of("grandTotal", "mainContact", "openLines", "someLines", "caption", "pair", "sized", "counted", "tiny", "small", "big", "tally",
 									"touch", "scaled", "level", "whole", "boxed", "anyBean", "decimalOf", "labelled", "captioned")) {
 			AllowedMethods.allow(OrderBean.class, name);
 		}
@@ -76,6 +79,14 @@ class RegisteredMethodsTest {
 					accepted("bean.caption(bean.quantity)", data, GateType.STRING),
 					accepted("bean.sized(3)", data, GateType.STRING),
 					accepted("bean.counted(3)", data, GateType.STRING),
+					accepted("bean.tiny(-128)", data, GateType.STRING),
+					refused("bean.tiny(128)", data, GateRules.LOSSY_ARGUMENT,
+							"At line 1, column 11: `tiny` takes a byte, and EL wraps a literal beyond its range silently: write one within it."),
+					accepted("bean.small(32767)", data, GateType.STRING),
+					refused("bean.small(-32769)", data, GateRules.LOSSY_ARGUMENT,
+							"At line 1, column 12: `small` takes a short, and EL wraps a literal beyond its range silently: write one within it."),
+					accepted("bean.whole(9223372036854775807)", data, GateType.LONG),
+					accepted("bean.big(9223372036854775807)", data, GateType.STRING),
 					refused("bean.counted(3000000000)", data, GateRules.LOSSY_ARGUMENT,
 							"At line 1, column 14: `counted` takes an Integer, and EL wraps a literal beyond its range silently: write one within it."),
 					accepted("bean.level('high')", data, GateType.STRING),
@@ -167,9 +178,9 @@ class RegisteredMethodsTest {
 
 	/**
 	 * Receivers and arguments whose class the gate reads differently: a bean class with no document constants, a
-	 * document whose class cannot be loaded, no customer, a text argument to an {@code Object} parameter, the view's
-	 * fields as an argument, a parameter of any Skyve decimal, and an interface that inherits a method twice (the more
-	 * specific return type is the call's, whichever comes first).
+	 * document whose class cannot be loaded (which throws), no customer, a text argument to an {@code Object}
+	 * parameter, the view's fields as an argument, a parameter of any Skyve decimal, and an interface that inherits a
+	 * method twice (the more specific return type is the call's, whichever comes first).
 	 */
 	@Test
 	void classesAndDocuments() {
@@ -182,8 +193,8 @@ class RegisteredMethodsTest {
 					accepted("bean.anyBean()", data, null),
 					refused("bean.grandTotal()", noCustomer, GateRules.UNKNOWN_METHOD,
 							"At line 1, column 6: `grandTotal` is on no type's list of methods."),
-					refused("bean.grandTotal()", ghost, GateRules.BEAN_METHOD,
-							"At line 1, column 6: an expression calls no method on a test.Ghost: read its attributes."),
+					() -> assertEquals("The domain class of document test.Ghost cannot be loaded for customer " + fixture.customer.getName(),
+										assertThrows(MetaDataException.class, () -> Typing.check("bean.grandTotal()", ghost)).getMessage()),
 					accepted("bean.labelled().label()", data, GateType.STRING),
 					accepted("bean.captioned().label()", data, GateType.STRING),
 					refused("bean.decimalOf('1')", data, GateRules.ARGUMENT_TYPE,

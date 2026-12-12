@@ -10,13 +10,13 @@ import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 
 /**
- * The functions the gate allows, in EL's default namespace, with their signatures for the expression guide: the new
- * functions of {@code org.skyve.impl.bind.ELFunctions} (E4, E7, {@code today}, {@code now}, {@code format}) and the
- * existing ones that make a Skyve decimal or a Skyve temporal value. They are static methods of {@code ELFunctions},
- * so they work in full EL too (decision 139). The typer checks each call's arguments.
+ * The functions the gate allows, in EL's default namespace, with their parameters, which the typer checks a call's
+ * arguments against: the functions of {@code org.skyve.impl.bind.ELFunctions} that measure time between values,
+ * aggregate a list, format a value and give today's date or the time now, and the existing ones that make a Skyve
+ * decimal or a Skyve temporal value. They are static methods of {@code ELFunctions}, so they work in full EL too.
  *
- * <p>The {@code Decimal2('...')}, {@code Decimal5('...')} and {@code Decimal10('...')} constructors are no functions;
- * {@link #constructors()} lists them.
+ * <p>The {@code Decimal2('...')}, {@code Decimal5('...')} and {@code Decimal10('...')} constructors are no functions:
+ * {@link #DECIMAL_CONSTRUCTORS} names them.
  *
  * <p>Threading: thread-safe; the table is immutable.
  */
@@ -56,23 +56,16 @@ public final class GateFunctions {
 	private static final String LIST = "a list (a collection, or a task's rows)";
 	private static final String NEW_DECIMAL = "newDecimal";
 
-	/** Every function, in the order of the plan's lists. */
+	/** Every function, grouped by what it does. */
 	private static final List<Function> FUNCTIONS = functions(new ArrayList<>());
 
 	/** The functions' names. */
 	private static final Set<String> NAMES = names(FUNCTIONS);
 
-	private GateFunctions() {
-		// static methods only
-	}
-
 	/**
-	 * Returns every function, for the expression guide.
-	 *
-	 * @return the functions, in the order of the plan's lists; unmodifiable
+	 * Disallows instances: the table is static.
 	 */
-	public static @Nonnull List<Function> functions() {
-		return FUNCTIONS;
+	private GateFunctions() {
 	}
 
 	/**
@@ -97,19 +90,6 @@ public final class GateFunctions {
 			}
 		}
 		return null;
-	}
-
-	/**
-	 * Returns the {@code Decimal} constructors an expression may call, for the expression guide.
-	 *
-	 * @return the constructors, each taking a string literal in plain decimal notation
-	 */
-	public static @Nonnull List<Function> constructors() {
-		List<Function> result = new ArrayList<>(DECIMAL_CONSTRUCTORS.size());
-		for (String name : DECIMAL_CONSTRUCTORS) {
-			result.add(new Function(name, List.of("a string literal in plain decimal notation, such as '0.1'"), name.toLowerCase()));
-		}
-		return result;
 	}
 
 	/**

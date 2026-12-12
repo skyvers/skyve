@@ -9,10 +9,10 @@ import jakarta.annotation.Nullable;
 /**
  * The gate: {@link ExpressionParser} for the syntax, then {@link ExpressionTyper} for the names and types.
  *
- * <p>{@link #check} never throws (seam rule 1): a {@link GateSyntaxException} becomes the result's problem. The parser
+ * <p>{@link #check} never throws: a {@link GateSyntaxException} becomes the result's problem. The parser
  * bounds its nesting and the typer walks binary chains in a loop, so neither needs more stack than the parser allows. In
  * {@link GateContext.Mode#METADATA} a text the gate cannot parse is accepted as {@link GateType#UNKNOWN}, with no
- * warning: full EL stays for metadata (seam rule 2).
+ * warning: full EL stays for metadata.
  *
  * <p>A fix is offered only when it holds: the whole corrected expression is parsed and accepted in the same context
  * (or, when not every problem has a fix, each replacement still parses); otherwise the problems are given without
@@ -24,8 +24,10 @@ final class DefaultExpressionGate implements ExpressionGate {
 	/** The one instance. */
 	static final DefaultExpressionGate INSTANCE = new DefaultExpressionGate();
 
+	/**
+	 * Disallows other instances: the gate is stateless, so {@link #INSTANCE} serves everyone.
+	 */
 	private DefaultExpressionGate() {
-		// one instance
 	}
 
 	/**
@@ -87,7 +89,7 @@ final class DefaultExpressionGate implements ExpressionGate {
 	 * {@inheritDoc}
 	 *
 	 * <p>Lists attribute names, enumeration constants and condition names, then the methods of the type's allow-list
-	 * and, but in the task mode, the methods the application registered for a bean or Java value (seam rule 18).
+	 * and, but in the task mode, the methods the application registered for a bean or Java value.
 	 */
 	@Override
 	public @Nonnull List<String> members(@Nonnull GateType receiver, @Nonnull GateContext context) {

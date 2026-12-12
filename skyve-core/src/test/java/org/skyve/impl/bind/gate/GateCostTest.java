@@ -18,7 +18,7 @@ import org.skyve.metadata.module.Module;
 
 /**
  * Measures the cost of typing a typical template expression, and of the whole check (parse, type, and re-check of
- * an offered fix), against checklist 15's target of under 50 µs per check, on a warmed loop, and writes the numbers
+ * an offered fix), against a target of under 50 µs per check, on a warmed loop, and writes the numbers
  * to {@code target/gate-cost.txt}. The bound asserted is far above the target, so that only a
  * real regression fails it, under load too.
  */

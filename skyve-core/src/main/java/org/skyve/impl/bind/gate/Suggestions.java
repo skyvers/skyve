@@ -4,6 +4,8 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 
+import org.apache.commons.text.similarity.LevenshteinDistance;
+
 import jakarta.annotation.Nonnull;
 
 /**
@@ -15,9 +17,13 @@ import jakarta.annotation.Nonnull;
 final class Suggestions {
 	/** The most edits (insertions, deletions and substitutions of one character) a suggestion may be away. */
 	static final int MAX_DISTANCE = 2;
+	/** The edit distance, which stops at {@value #MAX_DISTANCE}; immutable, so shared. */
+	private static final LevenshteinDistance DISTANCE = new LevenshteinDistance(Integer.valueOf(MAX_DISTANCE));
 
+	/**
+	 * Disallows instances: the suggestions are static methods.
+	 */
 	private Suggestions() {
-		// static methods only
 	}
 
 	/**
@@ -25,7 +31,8 @@ final class Suggestions {
 	 * that the result never depends on the candidates' order. A name that differs only in case is closer than any
 	 * other.
 	 *
-	 * <p>Complexity: O(n * l * m) time, where n is the number of candidates and l and m the names' lengths.
+	 * <p>Complexity: O(n * l) time, where n is the number of candidates and l the longer name's length, as the distance
+	 * stops at {@value #MAX_DISTANCE}.
 	 *
 	 * @param name the name as written
 	 * @param candidates the names it could have meant
@@ -36,7 +43,7 @@ final class Suggestions {
 		int best = MAX_DISTANCE + 1;
 		for (String candidate : candidates) {
 			if (! candidate.equals(name)) {
-				int distance = candidate.equalsIgnoreCase(name) ? 0 : distance(name, candidate, Math.min(best, MAX_DISTANCE));
+				int distance = candidate.equalsIgnoreCase(name) ? 0 : distance(name, candidate);
 				if (distance < best) {
 					best = distance;
 					result.clear();
@@ -51,40 +58,14 @@ final class Suggestions {
 	}
 
 	/**
-	 * Returns the edit distance between two names, or a number above {@code limit} as soon as it must exceed it.
+	 * Returns the edit distance between two names, or {@value #MAX_DISTANCE} + 1 when it is more than that.
 	 *
 	 * @param a one name
 	 * @param b the other
-	 * @param limit the distance beyond which the exact value does not matter
-	 * @return the distance, or more than {@code limit}
+	 * @return the distance
 	 */
-	static int distance(@Nonnull String a, @Nonnull String b, int limit) {
-		int aLength = a.length();
-		int bLength = b.length();
-		if (Math.abs(aLength - bLength) > limit) {
-			return limit + 1;
-		}
-		int[] previous = new int[bLength + 1];
-		int[] current = new int[bLength + 1];
-		for (int j = 0; j <= bLength; j++) {
-			previous[j] = j;
-		}
-		for (int i = 1; i <= aLength; i++) {
-			current[0] = i;
-			int rowBest = i;
-			char c = a.charAt(i - 1);
-			for (int j = 1; j <= bLength; j++) {
-				int cost = (c == b.charAt(j - 1)) ? 0 : 1;
-				current[j] = Math.min(Math.min(current[j - 1] + 1, previous[j] + 1), previous[j - 1] + cost);
-				rowBest = Math.min(rowBest, current[j]);
-			}
-			if (rowBest > limit) {
-				return limit + 1;
-			}
-			int[] swap = previous;
-			previous = current;
-			current = swap;
-		}
-		return previous[bLength];
+	private static int distance(@Nonnull String a, @Nonnull String b) {
+		int result = DISTANCE.apply(a, b).intValue();
+		return (result < 0) ? MAX_DISTANCE + 1 : result;
 	}
 }

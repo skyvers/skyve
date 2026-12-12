@@ -462,7 +462,7 @@ public class ELFunctions {
 	 * @return today
 	 */
 	public static @Nonnull DateOnly today() {
-		return new DateOnly();
+		return newDateOnly();
 	}
 
 	/**
@@ -471,7 +471,7 @@ public class ELFunctions {
 	 * @return now
 	 */
 	public static @Nonnull DateTime now() {
-		return new DateTime();
+		return newDateTime();
 	}
 
 	/**
