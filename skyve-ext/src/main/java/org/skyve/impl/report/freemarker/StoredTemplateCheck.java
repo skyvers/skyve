@@ -6,6 +6,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Set;
@@ -21,6 +22,7 @@ import freemarker.core._CoreAPI;
 import freemarker.template.Configuration;
 import freemarker.template.Template;
 import jakarta.annotation.Nonnull;
+import jakarta.annotation.Nullable;
 
 /**
  * Finds, without rendering, what a template stored as data uses that {@link StoredTemplateMemberAccessPolicy} and the
@@ -31,7 +33,8 @@ import jakarta.annotation.Nonnull;
  * exposes the expressions under a tree node only through package-private methods of <code>TemplateObject</code>
  * (<code>getParameterCount</code>, <code>getParameterValue</code> and <code>getNodeTypeSymbol</code>), the same ones its
  * own tree dump uses, so they are called by reflection. If a FreeMarker upgrade removes them, every check fails with
- * an {@link IllegalStateException} rather than passing a template.
+ * an {@link IllegalStateException} rather than passing a template: the failure is kept when the class loads, and thrown
+ * afresh by each check.
  */
 @SuppressWarnings("deprecation") // FreeMarker marks its template tree internal API, which this check reads on purpose
 final class StoredTemplateCheck {
@@ -45,28 +48,72 @@ final class StoredTemplateCheck {
 	private static final String NEW = "?new";
 	/** The node type symbol of the <code>?api</code> built-in. */
 	private static final String API = "?api";
+	/** The node type symbol of the <code>#import</code> directive. */
+	private static final String IMPORT = "#import";
+	/** The class of a plain name in an expression, such as <code>f</code> in <code>f.money()</code>. */
+	private static final String IDENTIFIER_CLASS = "freemarker.core.Identifier";
 
-	/** <code>TemplateObject.getParameterCount()</code>: how many expressions and values a node has. */
-	private static final Method PARAMETER_COUNT = treeMethod("getParameterCount");
-	/** <code>TemplateObject.getParameterValue(int)</code>: one of a node's expressions or values. */
-	private static final Method PARAMETER_VALUE = treeMethod("getParameterValue", int.class);
-	/** <code>TemplateObject.getNodeTypeSymbol()</code>: what kind of node it is. */
-	private static final Method NODE_TYPE_SYMBOL = treeMethod("getNodeTypeSymbol");
+	/**
+	 * The package-private methods of <code>TemplateObject</code> the check reads the tree with, or why this FreeMarker
+	 * version has none.
+	 *
+	 * @param parameterCount	<code>getParameterCount()</code>: how many expressions and values a node has.
+	 * @param parameterValue	<code>getParameterValue(int)</code>: one of a node's expressions or values.
+	 * @param nodeTypeSymbol	<code>getNodeTypeSymbol()</code>: what kind of node it is.
+	 * @param failure	Why the methods could not be found, or null when they were.
+	 */
+	record TreeAccess(@Nullable Method parameterCount,
+						@Nullable Method parameterValue,
+						@Nullable Method nodeTypeSymbol,
+						@Nullable IllegalStateException failure) {
+		/**
+		 * Finds the methods, keeping the failure instead of throwing it, so that a class initialiser never fails.
+		 *
+		 * @param countName	The name of the parameter count method.
+		 * @param valueName	The name of the parameter value method, which takes an <code>int</code>.
+		 * @param symbolName	The name of the node type symbol method.
+		 * @return	The methods, or the failure.
+		 */
+		static @Nonnull TreeAccess load(@Nonnull String countName, @Nonnull String valueName, @Nonnull String symbolName) {
+			try {
+				return new TreeAccess(treeMethod(countName), treeMethod(valueName, int.class), treeMethod(symbolName), null);
+			}
+			catch (IllegalStateException e) {
+				return new TreeAccess(null, null, null, e);
+			}
+		}
+	}
 
+	/** How the tree is read, found once when the class loads. */
+	private static final TreeAccess TREE = TreeAccess.load("getParameterCount", "getParameterValue", "getNodeTypeSymbol");
+
+	/** <code>TemplateObject.getParameterCount()</code>. */
+	private final Method parameterCount;
+	/** <code>TemplateObject.getParameterValue(int)</code>. */
+	private final Method parameterValue;
+	/** <code>TemplateObject.getNodeTypeSymbol()</code>. */
+	private final Method nodeTypeSymbol;
 	/** The template's name, for the messages. */
 	private final String templateName;
 	/** The method names applications allow, read once per check. */
 	private final Set<String> allowedMethodNames = AllowedMethods.allowedMethodNames();
 	/** The problems found, in order. */
 	private final List<String> problems = new ArrayList<>();
-	/** The nodes already checked, by identity. */
+	/** The nodes already walked, by identity. */
 	private final Set<Object> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+	/** The nodes walked, in order, to check once the walk is done. */
+	private final List<TemplateObject> nodes = new ArrayList<>();
+	/** The namespace names the template binds with <code>#import</code>. */
+	private final Set<String> importedNamespaces = new HashSet<>();
 
 	/**
 	 * Creates a check of one template.
 	 */
-	private StoredTemplateCheck(@Nonnull String templateName) {
+	private StoredTemplateCheck(@Nonnull String templateName, @Nonnull Method parameterCount, @Nonnull Method parameterValue, @Nonnull Method nodeTypeSymbol) {
 		this.templateName = templateName;
+		this.parameterCount = parameterCount;
+		this.parameterValue = parameterValue;
+		this.nodeTypeSymbol = nodeTypeSymbol;
 	}
 
 	/**
@@ -76,9 +123,34 @@ final class StoredTemplateCheck {
 	 * @param templateText	The template's text.
 	 * @param configuration	The configuration of stored templates, whose parser settings are used.
 	 * @return	One message per problem, in the order found; empty when nothing is found.
+	 * @throws IllegalStateException	When this FreeMarker version cannot be checked, on every call.
 	 */
 	static @Nonnull List<String> check(@Nonnull String templateName, @Nonnull String templateText, @Nonnull Configuration configuration) {
-		StoredTemplateCheck check = new StoredTemplateCheck(templateName);
+		return check(templateName, templateText, configuration, TREE);
+	}
+
+	/**
+	 * Parses the template, as the stored configuration would, and lists what it uses that is refused, reading the tree
+	 * with the methods given.
+	 *
+	 * @param templateName	The template's name, for the messages.
+	 * @param templateText	The template's text.
+	 * @param configuration	The configuration of stored templates, whose parser settings are used.
+	 * @param tree	The methods to read the tree with.
+	 * @return	One message per problem, in the order found; empty when nothing is found.
+	 * @throws IllegalStateException	When the methods were not found, on every call.
+	 */
+	static @Nonnull List<String> check(@Nonnull String templateName,
+										@Nonnull String templateText,
+										@Nonnull Configuration configuration,
+										@Nonnull TreeAccess tree) {
+		Method count = tree.parameterCount();
+		Method value = tree.parameterValue();
+		Method symbol = tree.nodeTypeSymbol();
+		if ((count == null) || (value == null) || (symbol == null)) {
+			throw new IllegalStateException("This FreeMarker version cannot be checked for stored report templates", tree.failure());
+		}
+		StoredTemplateCheck check = new StoredTemplateCheck(templateName, count, value, symbol);
 		Template template;
 		try {
 			// parse as the template cache would, with the template configuration its name gives (the output format)
@@ -98,20 +170,28 @@ final class StoredTemplateCheck {
 			throw new IllegalStateException(e);
 		}
 		check.visit(template.getRootTreeNode());
+		for (TemplateObject node : check.nodes) {
+			check.checkNode(node);
+		}
 		return check.problems;
 	}
 
 	/**
-	 * Checks a tree node, its expressions, and its child elements. Values that are not tree nodes are names, operators
-	 * and other text or numbers, which are ignored: FreeMarker gives every expression of a node, method arguments,
-	 * list items and named macro arguments included, as a parameter of its own.
+	 * Walks a tree node, its expressions, and its child elements, recording each node to check and the namespace names
+	 * bound by <code>#import</code>. Values that are not tree nodes are names, operators and other text or numbers,
+	 * which are ignored: FreeMarker gives every expression of a node, method arguments, list items and named macro
+	 * arguments included, as a parameter of its own.
 	 */
 	private void visit(Object value) {
 		if ((value instanceof TemplateObject node) && visited.add(node)) {
-			checkNode(node);
-			int count = ((Integer) invoke(PARAMETER_COUNT, node)).intValue();
+			nodes.add(node);
+			if (IMPORT.equals(invoke(nodeTypeSymbol, node))) {
+				// #import's parameters are the template name expression and the namespace name
+				importedNamespaces.add((String) invoke(parameterValue, node, Integer.valueOf(1)));
+			}
+			int count = ((Integer) invoke(parameterCount, node)).intValue();
 			for (int i = 0; i < count; i++) {
-				visit(invoke(PARAMETER_VALUE, node, Integer.valueOf(i)));
+				visit(invoke(parameterValue, node, Integer.valueOf(i)));
 			}
 			if (node instanceof TemplateElement element) {
 				int children = element.getChildCount();
@@ -123,17 +203,18 @@ final class StoredTemplateCheck {
 	}
 
 	/**
-	 * Records a problem when the node is a method call that cannot be allowed, or a refused built-in.
+	 * Records a problem when the node is a method call that cannot be allowed, or a refused built-in. A call on a
+	 * namespace the template imports, <code>f.money(...)</code>, calls a library function, not a Java method.
 	 */
 	private void checkNode(@Nonnull TemplateObject node) {
-		String symbol = (String) invoke(NODE_TYPE_SYMBOL, node);
+		String symbol = (String) invoke(nodeTypeSymbol, node);
 		if (METHOD_CALL.equals(symbol)) {
-			Object callee = invoke(PARAMETER_VALUE, node, Integer.valueOf(0));
+			Object callee = invoke(parameterValue, node, Integer.valueOf(0));
 			if (callee instanceof TemplateObject target) {
-				String targetSymbol = (String) invoke(NODE_TYPE_SYMBOL, target);
+				String targetSymbol = (String) invoke(nodeTypeSymbol, target);
 				if (DOT.equals(targetSymbol)) {
-					String name = (String) invoke(PARAMETER_VALUE, target, Integer.valueOf(1));
-					if (! mayBeAllowed(name)) {
+					String name = (String) invoke(parameterValue, target, Integer.valueOf(1));
+					if ((! mayBeAllowed(name)) && (! isImportedNamespace(invoke(parameterValue, target, Integer.valueOf(0))))) {
 						add(node, "calls the method " + name + "(), which a stored report template may not call. " +
 										"It may read bean properties, and call a method an application allows with " +
 										"AllowedMethods.allow() in Customisations.registerAllowedMethods()");
@@ -159,6 +240,15 @@ final class StoredTemplateCheck {
 	 */
 	private boolean mayBeAllowed(@Nonnull String name) {
 		return (name.startsWith("get") || (name.startsWith("is") && (name.length() > 2)) || allowedMethodNames.contains(name));
+	}
+
+	/**
+	 * Determines whether an expression is a plain name the template binds with <code>#import</code>.
+	 */
+	private boolean isImportedNamespace(Object expression) {
+		return (expression instanceof TemplateObject name) &&
+				IDENTIFIER_CLASS.equals(name.getClass().getName()) &&
+				importedNamespaces.contains(invoke(nodeTypeSymbol, name));
 	}
 
 	/**

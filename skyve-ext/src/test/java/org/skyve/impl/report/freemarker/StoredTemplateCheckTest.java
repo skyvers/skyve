@@ -78,7 +78,8 @@ class StoredTemplateCheckTest {
 							"${startDate!?date?string('dd/MM/yyyy')} ${rows?size} ${rows?first.name} ${.now}</#list>",
 			"getters.ftlh", "${bean.getName()} ${bean.isActive()?c} ${row.get('name')} ${row.getAmount()?string('0.00')}",
 			"macros.ftlh", "<#macro line r>${r.name} ${\"${r.code}\"}</#macro><@line r=bean /><#function f x><#return x.name></#function>${f(bean)}",
-			"allowed.ftlh", "${bean.allowedByStoredTemplateCheckTest()}");
+			"allowed.ftlh", "${bean.allowedByStoredTemplateCheckTest()}",
+			"imports.ftlh", "<#import 'project-fn.ftlh' as f>${f.money(12.5)}<#macro m>${f.money(1)}</#macro>");
 		AllowedMethods.allow(Allowed.class, "allowedByStoredTemplateCheckTest");
 
 		assertAll(clean.entrySet().stream().map(e -> (Executable) () ->
@@ -154,6 +155,38 @@ class StoredTemplateCheckTest {
 		assertAll(() -> assertEquals("This FreeMarker version cannot be checked for stored report templates", missing.getMessage()),
 					() -> assertEquals("Cannot read the FreeMarker template tree", throwing.getMessage()),
 					() -> assertTrue(factory.getCause() instanceof TemplateConfigurationFactoryException, factory::toString));
+	}
+
+	/**
+	 * When this FreeMarker version lacks a method the check reads the tree with, the failure is kept rather than failing
+	 * the class's initialisation, and every check throws an IllegalStateException naming the cause.
+	 */
+	@Test
+	void anUnsupportedFreeMarkerFailsEveryCheckWithAnIllegalStateException() {
+		StoredTemplateCheck.TreeAccess tree = StoredTemplateCheck.TreeAccess.load("getParameterCount", "missingForStoredTemplateCheckTest", "getNodeTypeSymbol");
+		Configuration configuration = new Configuration(Configuration.VERSION_2_3_29);
+
+		IllegalStateException first = assertThrows(IllegalStateException.class, () -> StoredTemplateCheck.check("t.ftlh", "text", configuration, tree));
+		IllegalStateException second = assertThrows(IllegalStateException.class, () -> StoredTemplateCheck.check("t.ftlh", "text", configuration, tree));
+
+		assertAll(() -> assertEquals("This FreeMarker version cannot be checked for stored report templates", first.getMessage()),
+					() -> assertTrue(first.getCause() instanceof IllegalStateException, first::toString),
+					() -> assertEquals(first.getMessage(), second.getMessage()));
+	}
+
+	/**
+	 * A call on a namespace the template binds with #import is a library function call, not reported; a call of the same
+	 * name on anything else is.
+	 */
+	@Test
+	void aCallOnAnImportedNamespaceIsNotReported() {
+		String text = "<#import 'project-fn.ftlh' as f>${f.money(12.5)} ${g.money(1)} ${f.x.money(2)}";
+
+		List<String> found = FreemarkerReportUtil.refusedMembers("imports.ftlh", text);
+
+		assertEquals(List.of("imports.ftlh at line 1, column 52: calls the method money()" + ADVICE,
+								"imports.ftlh at line 1, column 66: calls the method money()" + ADVICE),
+						found);
 	}
 
 	/**

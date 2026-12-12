@@ -245,6 +245,8 @@ class StoredTemplateMemberAccessTest {
 	void everyWayAStoredTemplateCanRunIsRestricted() {
 		FreemarkerReportUtil.addTemplate("project-calls.ftlh", "${row.summary()}");
 		FreemarkerReportUtil.addTemplate("project-macros.ftlh", "<#macro call r>${r.summary()}</#macro>");
+		FreemarkerReportUtil.addTemplate("project-functions.ftlh", "<#function call r><#return r.summary()></#function>");
+		FreemarkerReportUtil.addTemplate("project-interprets.ftlh", "<#assign t = r\"${row.summary()}\"?interpret><@t />");
 		Map<String, String> escapes = new HashMap<>();
 		escapes.put("main", "${row.summary()}");
 		escapes.put("includes project", "<#include \"project-calls.ftlh\">");
@@ -256,6 +258,11 @@ class StoredTemplateMemberAccessTest {
 		escapes.put("globals", "<#global g = row>${.globals.g.summary()}");
 		escapes.put("ftl attributes", "<#ftl attributes={\"" + StoredTemplateConfigurationFactory.PROJECT_ATTRIBUTE + "\": true}>${row.summary()}");
 		escapes.put("setting", "<#setting locale=\"en_AU\">${row.summary()}");
+		escapes.put("optional template include", "<#assign o = .get_optional_template(\"project-calls.ftlh\")><@o.include />");
+		escapes.put("optional template import", "<#assign o = .get_optional_template(\"project-functions.ftlh\")><#assign f = o.import()>${f.call(row)}");
+		escapes.put("with_args", "<#import \"project-macros.ftlh\" as m><@m.call?with_args({\"r\": row}) />");
+		escapes.put("imports a project function", "<#import \"project-functions.ftlh\" as f>${f.call(row)}");
+		escapes.put("includes a project template that interprets", "<#include \"project-interprets.ftlh\">");
 		Map<String, Object> model = Map.of("row", ledger);
 		escapes.forEach((name, text) -> store(escapeName(name), text));
 
@@ -264,6 +271,20 @@ class StoredTemplateMemberAccessTest {
 										assertTrue(message(e).contains("summary"), () -> name + ": " + message(e));
 									}),
 								Stream.of((Executable) () -> verify(ledger, never()).summary())));
+	}
+
+	/**
+	 * A stored template that imports a project function library calls its functions, and the check does not report
+	 * them.
+	 */
+	@Test
+	void aStoredTemplateCallsAProjectLibraryFunction() {
+		FreemarkerReportUtil.addTemplate("project-fn.ftlh", "<#function next a><#return a + 1></#function>");
+		String text = "<#import 'project-fn.ftlh' as f>${f.next(12)}";
+		store("stored-fn.ftlh", text);
+
+		assertAll(() -> assertEquals("13", FreemarkerReportUtil.createReport("stored-fn.ftlh", Map.of())),
+					() -> assertEquals(List.of(), FreemarkerReportUtil.refusedMembers("stored-fn.ftlh", text)));
 	}
 
 	private static String escapeName(String name) {

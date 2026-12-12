@@ -543,9 +543,11 @@ public final class FreemarkerReportUtil {
 	 * <p>It finds, by FreeMarker's own parse of the text:
 	 * <ul>
 	 * <li>a template that does not parse;</li>
-	 * <li>every method called after a dot, <code>x.name(...)</code>, whose name cannot be allowed on any class: not a
-	 * getter name (<code>getX</code>, <code>isX</code>, or the dyna bean's <code>get</code>) and not a name allowed with
-	 * {@link AllowedMethods#allow(Class, String)};</li>
+	 * <li>every method called directly after a dot, <code>x.name(...)</code>, whose name cannot be allowed on any
+	 * class: not a getter name (<code>getX</code>, <code>isX</code>, or the dyna bean's <code>get</code>) and not a name
+	 * allowed with {@link AllowedMethods#allow(Class, String)}; except a call on a namespace the template binds with
+	 * <code>#import</code>, <code>&lt;#import "lib.ftlh" as f&gt;${f.money(1)}</code>, which calls a library function
+	 * (if the template also assigns that name a value, a call on it is still refused when the report runs);</li>
 	 * <li>every method called through a key, <code>x[key](...)</code>, which cannot be checked;</li>
 	 * <li>every use of <code>?new</code> and <code>?api</code>.</li>
 	 * </ul>
@@ -557,9 +559,15 @@ public final class FreemarkerReportUtil {
 	 * such as <code>bean.geometry.getArea()</code>;</li>
 	 * <li>a property read, <code>x.name</code>, on an object that is not a Skyve bean or a dyna bean (it may name a
 	 * method, as in <code>&lt;#assign m = bean.save&gt;</code>, which is refused as well);</li>
+	 * <li>a method called through parentheses, <code>(row.summary)()</code>;</li>
+	 * <li>a getter-named method called with arguments, <code>row.getText(1)</code> (only a dyna bean's
+	 * <code>get(String)</code> takes one);</li>
 	 * <li>text run with <code>?interpret</code> or <code>?eval</code>, which is made at run time (it renders with the
 	 * same restrictions).</li>
 	 * </ul>
+	 * It also reports a library function called on a namespace reached other than through an <code>#import</code>
+	 * name, such as <code>.namespace.f()</code>, <code>.main.f()</code> or <code>.get_optional_template(...).import()</code>,
+	 * although such a call works.
 	 *
 	 * @param templateName	The template's name, for the messages.
 	 * @param templateText	The template's markup.
