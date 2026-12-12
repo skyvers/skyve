@@ -261,7 +261,7 @@ class TaskExpressionEvaluatorTest {
 		Map<String, Object> bean = bean();
 		Map<String, Class<?>> types = types();
 		Object[][] forms = {
-			// fact 2: decimal inputs and variables keep their type and scale; whole numbers too
+			// decimal inputs and variables keep their Skyve type and scale, and whole numbers stay whole
 			{"{el:x.add(y)}", new Decimal2("0.30"), Decimal2.class},
 			{"{el:amount.multiply(newDecimal2(10)).divide(newDecimal2(100))}", new Decimal2("2.20"), Decimal2.class},
 			{"{el:half.add(half)}", new Decimal2("1.00"), Decimal2.class},
@@ -286,7 +286,7 @@ class TaskExpressionEvaluatorTest {
 			{"{el:bean.text.toUpperCase()}", "HELLO", String.class},
 			// a row of a data grid
 			{"{el:bean.items[0]}", Map.of(Bean.DOCUMENT_ID, "i1"), Map.class},
-			// fact 1: the flat map's dotted walk and empty
+			// a dotted binding read from the view's flat map of fields, and empty
 			{"{el:bean.contact.name}", FRED, String.class},
 			{"{el:bean.contact}", "c1", String.class},
 			{"{el:empty bean.items}", Boolean.FALSE, Boolean.class},

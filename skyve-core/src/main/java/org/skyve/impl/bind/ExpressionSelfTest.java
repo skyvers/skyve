@@ -33,8 +33,10 @@ import jakarta.el.VariableMapper;
  * every expression from data or a task ({@link ELExpressionEvaluator}); metadata EL is not affected and the application
  * starts. A run that agrees clears a failure.
  *
- * <p>Threading: {@link #run(ExpressionFactory)} runs once at startup; {@link #failure()} may be read from any thread,
- * and runs the self-test once itself when startup did not.
+ * <p>Threading: {@link #run(ExpressionFactory)} runs once at startup, holding the class's lock; {@link #failure()} may
+ * be read from any thread, and runs the self-test once itself under the same lock when no run has finished, so that a
+ * thread arriving during the first run waits for its result. A run publishes its failure before it marks itself run,
+ * both volatile, so a thread that sees the run finished sees its failure.
  */
 public final class ExpressionSelfTest {
 	private static final Logger LOGGER = SkyveLoggerFactory.getLogger(ExpressionSelfTest.class);
@@ -145,6 +147,7 @@ public final class ExpressionSelfTest {
 		{"not empty x", Boolean.TRUE}
 	};
 
+	/** The last run's error, or {@code null} when it agreed; written before {@link #ran}. */
 	private static volatile @Nullable String failure;
 
 	/** Whether the self-test has run in this JVM, so that one that never ran is not read as passed. */
@@ -163,12 +166,13 @@ public final class ExpressionSelfTest {
 	/**
 	 * Runs the probes through a factory once. When it disagrees with any, logs one error naming the factory's class,
 	 * its jar's manifest version and the first probes it disagrees with, and records the failure, so that the gate
-	 * refuses every expression from data or a task; when it agrees, clears any failure.
+	 * refuses every expression from data or a task; when it agrees, clears any failure. It holds the class's lock, so a
+	 * thread that would run the self-test on first use waits for this run instead.
 	 *
 	 * @param factory the server's expression factory
 	 * @return the error, or {@code null} when the factory agrees with every probe
 	 */
-	public static @Nullable String run(@Nonnull ExpressionFactory factory) {
+	public static synchronized @Nullable String run(@Nonnull ExpressionFactory factory) {
 		long start = System.nanoTime();
 		List<String> disagreements = new ArrayList<>();
 		for (Object[] probe : PROBES) {
@@ -182,9 +186,9 @@ public final class ExpressionSelfTest {
 		long millis = (System.nanoTime() - start) / 1_000_000L;
 		Class<?> type = factory.getClass();
 		String typeName = type.getName();
-		ran = true;
 		if (disagreements.isEmpty()) {
 			failure = null;
+			ran = true;
 			LOGGER.info("The EL implementation {} passed Skyve's expression self-test of {} probes in {} ms", typeName, Integer.valueOf(PROBES.length), Long.valueOf(millis));
 			return null;
 		}
@@ -194,6 +198,7 @@ public final class ExpressionSelfTest {
 						" expression self-test probes, so no expression from data or a task will be evaluated: " +
 						String.join("; ", disagreements.subList(0, Math.min(NAMED, disagreements.size())));
 		failure = error;
+		ran = true;
 		LOGGER.error(error);
 		ERRORS_LOGGED.incrementAndGet();
 		return error;

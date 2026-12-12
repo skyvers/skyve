@@ -970,8 +970,8 @@ final class TaskInterpreter implements TaskStatementVisitor {
 	/**
 	 * Returns a filter term of the {@value AgentToolNames#QUERY} tool for a {@code where}. Each value, the
 	 * {@code expression} attribute or a {@code <value>}, is evaluated (bounded, in the task mode) or taken as its plain
-	 * text, and put on the wire; {@code in} sends them as a list, and the other operators send their one value, which
-	 * the validator makes sure they have.
+	 * text, and put on the wire; {@code in} sends them as a list, and the other operators send their one value
+	 * ({@link #wireValue}).
 	 *
 	 * @param where the term; never {@code null}
 	 * @return the term: its binding, operator and wire value (none for {@code null} and {@code notNull}); never
@@ -994,9 +994,29 @@ final class TaskInterpreter implements TaskStatementVisitor {
 			String valueExpression = value.getExpression();
 			wire.add((valueExpression == null) ? value.getText() : DefaultTaskRunner.wire(evaluate(valueExpression)));
 		}
-		// the validator lets only in take several values; were another given them, the list would make the engine refuse it
-		result.put(AgentToolNames.VALUE_KEY, ((op == TaskWhereOperator.IN) || (wire.size() > 1)) ? wire : wire.get(0));
+		result.put(AgentToolNames.VALUE_KEY, wireValue(op, wire));
 		return result;
+	}
+
+	/**
+	 * Returns the wire value of a {@code where} that takes values: {@code in} sends its values as a list, and any other
+	 * operator its one value.
+	 *
+	 * @param op the operator, neither {@code null} nor {@code notNull}; never {@code null}
+	 * @param wire the values, on the wire; never {@code null}
+	 * @return the list, or the one value
+	 * @throws IllegalStateException if an operator but {@code in} has other than one value, which the validator refuses,
+	 * 			so the task was not validated
+	 */
+	static @Nullable Object wireValue(@Nonnull TaskWhereOperator op, @Nonnull List<Object> wire) {
+		if (op == TaskWhereOperator.IN) {
+			return wire;
+		}
+		int size = wire.size();
+		if (size != 1) {
+			throw new IllegalStateException(op.code() + " takes one value, not " + size + ", which the validator refuses, so the task was not validated");
+		}
+		return wire.get(0);
 	}
 
 	/**
