@@ -445,10 +445,11 @@ public final class ExpressionTyper {
 	 * Returns the type an operand of an operator, or a branch of a conditional, was typed with.
 	 *
 	 * @param node the operand or branch
-	 * @return its type, or {@code null} when the node is no operand or branch typed so far
+	 * @return its type
+	 * @throws NullPointerException when the node is no operand or branch typed so far, which is a mistake of the caller
 	 */
-	@Nullable GateType operandType(@Nonnull Node node) {
-		return operandTypes.get(node);
+	@Nonnull GateType operandType(@Nonnull Node node) {
+		return Objects.requireNonNull(operandTypes.get(node), "no type was recorded for the operand");
 	}
 
 	/**
@@ -530,9 +531,22 @@ public final class ExpressionTyper {
 		else {
 			fix = decimalText(literalScale, value.toPlainString());
 		}
+		literalProblem(literal, new Pending(literal.start(), literal.end(), literal.offset(), GateRules.DECIMAL_LITERAL,
+											"the decimal literal " + written, A_DECIMAL + literalScale, fix, what));
+		GateType fixed = new GateType.Value(GateTypes.decimalType(literalScale), null);
+		boolean elType = (mode == GateContext.Mode.METADATA) && (! (fixTypes && literalProblems.containsKey(literal)));
+		return new Typed(elType ? GateType.of(Double.class) : fixed, fix, false);
+	}
+
+	/**
+	 * Reports a decimal literal's problem, or replaces the one reported before, when a parent typed it again at the scale
+	 * it meets.
+	 *
+	 * @param literal the literal
+	 * @param pending its problem
+	 */
+	private void literalProblem(@Nonnull Node.DecimalLiteral literal, @Nonnull Pending pending) {
 		Integer previous = literalProblems.get(literal);
-		Pending pending = new Pending(literal.start(), literal.end(), literal.offset(), GateRules.DECIMAL_LITERAL,
-										"the decimal literal " + written, A_DECIMAL + literalScale, fix, what);
 		if (previous == null) {
 			int index = problems.size();
 			if (report(pending)) {
@@ -542,9 +556,6 @@ public final class ExpressionTyper {
 		else {
 			problems.set(previous.intValue(), pending);
 		}
-		GateType fixed = new GateType.Value(GateTypes.decimalType(literalScale), null);
-		boolean elType = (mode == GateContext.Mode.METADATA) && (! (fixTypes && literalProblems.containsKey(literal)));
-		return new Typed(elType ? GateType.of(Double.class) : fixed, fix, false);
 	}
 
 	/**
@@ -1851,17 +1862,19 @@ public final class ExpressionTyper {
 		Node rightNode = binary.right();
 		Typed left = typedLeft;
 		Typed right = value(rightNode);
+		GateType leftType = left.type();
+		GateType rightType = right.type();
+		operandTypes.put(leftNode, leftType);
+		operandTypes.put(rightNode, rightType);
 		// a decimal literal meets the scale of a decimal on the other side
-		int leftScale = GateTypes.decimalScale(left.type());
-		int rightScale = GateTypes.decimalScale(right.type());
+		int leftScale = GateTypes.decimalScale(leftType);
+		int rightScale = GateTypes.decimalScale(rightType);
 		if ((leftNode instanceof Node.DecimalLiteral literal) && (rightScale > 0)) {
 			left = decimalLiteral(literal, rightScale);
 		}
 		if ((rightNode instanceof Node.DecimalLiteral literal) && (leftScale > 0)) {
 			right = decimalLiteral(literal, leftScale);
 		}
-		operandTypes.put(leftNode, left.type());
-		operandTypes.put(rightNode, right.type());
 		String spliced = splice(binary, leftNode, left, rightNode, right);
 		if (LOGIC.contains(operator)) {
 			condition(leftNode, left, operator);
@@ -1919,10 +1932,12 @@ public final class ExpressionTyper {
 		condition(conditionNode, condition, "?");
 		Typed givenA = value(whenTrue);
 		Typed givenB = value(whenFalse);
-		operandTypes.put(whenTrue, givenA.type());
-		operandTypes.put(whenFalse, givenB.type());
-		int aScale = GateTypes.decimalScale(givenA.type());
-		int bScale = GateTypes.decimalScale(givenB.type());
+		GateType givenAType = givenA.type();
+		GateType givenBType = givenB.type();
+		operandTypes.put(whenTrue, givenAType);
+		operandTypes.put(whenFalse, givenBType);
+		int aScale = GateTypes.decimalScale(givenAType);
+		int bScale = GateTypes.decimalScale(givenBType);
 		// a decimal literal meets the scale of a decimal in the other branch
 		Typed a = ((whenTrue instanceof Node.DecimalLiteral literal) && (bScale > 0)) ? decimalLiteral(literal, bScale) : givenA;
 		Typed b = ((whenFalse instanceof Node.DecimalLiteral literal) && (aScale > 0)) ? decimalLiteral(literal, aScale) : givenB;

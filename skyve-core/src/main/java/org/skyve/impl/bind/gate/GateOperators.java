@@ -169,7 +169,8 @@ final class GateOperators {
 	/**
 	 * Tells whether EL takes a dividend as a double for {@code mod}, following what EL computes: a decimal literal is a
 	 * double; {@code /} and {@code div} always give a double (or a {@code BigDecimal}, which {@code mod} takes as one);
-	 * {@code +}, {@code -}, {@code *}, {@code %} and {@code mod} give one when either side is one; a negation and
+	 * {@code +}, {@code -}, {@code *}, {@code %} and {@code mod} give one when either side is one; a comparison or logic
+	 * gives a Boolean, which throws as a whole number does, and {@code +=} text, which cannot be told; a negation and
 	 * parentheses pass through; a conditional is one when both branches are, and cannot be told when they differ or
 	 * either cannot be told; a whole literal and {@code null} are not one; and a value read is one when it is a
 	 * {@code Double}, {@code Float}, {@code BigDecimal} or a geometry's measure. A Skyve decimal and a whole number are
@@ -179,7 +180,7 @@ final class GateOperators {
 	 * @param type its type as typed, used for a value read
 	 * @return {@code true} for a double, {@code false} for a whole number, or {@code null} when it cannot be told
 	 */
-	private @Nullable Boolean doubled(@Nonnull Node node, @Nullable GateType type) {
+	private @Nullable Boolean doubled(@Nonnull Node node, @Nonnull GateType type) {
 		if (GateTypes.decimalLiteral(node)) {
 			return Boolean.TRUE;
 		}
@@ -214,8 +215,13 @@ final class GateOperators {
 		if ("/".equals(operator) || "div".equals(operator)) {
 			return Boolean.TRUE;
 		}
-		if (! ARITHMETIC.contains(operator)) {
+		if ("+=".equals(operator)) {
+			// text, which EL reads as a whole number, a double or neither by what it holds
 			return null;
+		}
+		if (! ARITHMETIC.contains(operator)) {
+			// a comparison or logic gives a Boolean, which EL cannot take as a number, so it throws
+			return Boolean.FALSE;
 		}
 		Node leftNode = binary.left();
 		Node rightNode = binary.right();
@@ -224,20 +230,18 @@ final class GateOperators {
 		if (Boolean.TRUE.equals(left) || Boolean.TRUE.equals(right)) {
 			return Boolean.TRUE;
 		}
-		return (Boolean.FALSE.equals(left) && Boolean.FALSE.equals(right)) ? Boolean.FALSE : null;
+		// neither side is a double: a whole number when both are known
+		return ((left == null) || (right == null)) ? null : Boolean.FALSE;
 	}
 
 	/**
 	 * Tells whether EL takes a value read as a double for arithmetic.
 	 *
-	 * @param type the value's type, or {@code null} when it is not known
+	 * @param type the value's type
 	 * @return {@code true} for a {@code Double}, {@code Float}, {@code BigDecimal} or a measure, {@code false} for a
 	 * 			whole number, a Skyve decimal or null, and {@code null} otherwise
 	 */
-	private static @Nullable Boolean doubledValue(@Nullable GateType type) {
-		if (type == null) {
-			return null;
-		}
+	private static @Nullable Boolean doubledValue(@Nonnull GateType type) {
 		if ((type instanceof GateType.Java java) && BigDecimal.class.equals(java.type())) {
 			return Boolean.TRUE;
 		}
