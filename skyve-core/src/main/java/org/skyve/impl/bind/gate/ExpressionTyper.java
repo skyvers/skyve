@@ -203,8 +203,8 @@ public final class ExpressionTyper {
 	/** The problem of each decimal literal, by node, so that the parent can set the scale it meets. */
 	private final Map<Node, Integer> literalProblems = new IdentityHashMap<>();
 	/**
-	 * The type of each operand of a binary operation as it was typed, by node, so that an operator can tell what EL makes
-	 * of a value read below it, such as a dividend's attributes.
+	 * The type of each operand of an operator and each branch of a conditional as it was typed, by node, so that an
+	 * operator can tell what EL makes of a value read below it, such as a dividend's attributes.
 	 */
 	private final Map<Node, GateType> operandTypes = new IdentityHashMap<>();
 	/** The conditionals whose value is displayed, not used, so that their branches may differ in type. */
@@ -442,10 +442,10 @@ public final class ExpressionTyper {
 	}
 
 	/**
-	 * Returns the type an operand of a binary operation was typed with.
+	 * Returns the type an operand of an operator, or a branch of a conditional, was typed with.
 	 *
-	 * @param node the operand
-	 * @return its type, or {@code null} when the node is no operand typed so far
+	 * @param node the operand or branch
+	 * @return its type, or {@code null} when the node is no operand or branch typed so far
 	 */
 	@Nullable GateType operandType(@Nonnull Node node) {
 		return operandTypes.get(node);
@@ -1770,6 +1770,7 @@ public final class ExpressionTyper {
 		Typed operand = value(operandNode);
 		String spliced = splice(unary, operandNode, operand);
 		GateType type = operand.type();
+		operandTypes.put(operandNode, type);
 		Kind kind = GateTypes.kind(type);
 		if ("empty".equals(operator)) {
 			return new Typed(GateType.BOOLEAN, spliced, true);
@@ -1918,6 +1919,8 @@ public final class ExpressionTyper {
 		condition(conditionNode, condition, "?");
 		Typed givenA = value(whenTrue);
 		Typed givenB = value(whenFalse);
+		operandTypes.put(whenTrue, givenA.type());
+		operandTypes.put(whenFalse, givenB.type());
 		int aScale = GateTypes.decimalScale(givenA.type());
 		int bScale = GateTypes.decimalScale(givenB.type());
 		// a decimal literal meets the scale of a decimal in the other branch

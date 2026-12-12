@@ -358,11 +358,12 @@ class EdgeCasesTest {
 	 * A division by a literal 0, whole or decimal, has no answer, and is refused with no fix, whatever a decimal zero's
 	 * exponent (one beyond an int too), and so is one by a decimal literal too small for a double, which EL reads as 0.
 	 * {@code mod} by 0 throws on whole numbers and Skyve decimals, and gives NaN when EL takes a side as a double, as it
-	 * does for a quotient or a sum with a decimal literal, however deep; where that cannot be told, the message says
-	 * both. A division by anything else, a decimal with an exponent included, is typed as before.
+	 * does for a quotient or a sum with a decimal literal, however deep, or a negated double; a {@code null} branch
+	 * throws; where that cannot be told, as with branches that differ, the message says both. A division by anything else, a decimal with an exponent included, is typed as before.
 	 */
 	@Test
 	void divisionByZero() {
+		GateContext doubles = fixture.task(Map.of("price", GateType.of(Double.class)), null);
 		assertAll(refused("bean.quantity mod 0", data, GateRules.OPERAND_TYPE,
 							"At line 1, column 15: `mod` by 0 has no answer: it throws when it runs."),
 					refused("bean.quantity % 0", data, GateRules.OPERAND_TYPE,
@@ -449,6 +450,25 @@ class EdgeCasesTest {
 								GateRules.DECIMAL_LITERAL, "At line 1, column 22: a decimal literal is a binary fraction in EL. Write `newDecimal2FromString('1.5')` there.",
 								GateRules.OPERAND_TYPE,
 								"At line 1, column 31: `mod` by 0 has no answer: it throws when it runs on whole numbers, and gives NaN when EL takes a side as a double."),
+					problems("(bean.quantity > 1 ? bean.quantity : 1.5) mod 0", data,
+								GateRules.BRANCH_TYPES,
+								"At line 1, column 20: the branches of `?` give integer and decimal2: make them one type. Write `bean.quantity > 1 ? newDecimal2(bean.quantity) : newDecimal2FromString('1.5')` there.",
+								GateRules.DECIMAL_LITERAL, "At line 1, column 38: a decimal literal is a binary fraction in EL. Write `newDecimal2FromString('1.5')` there.",
+								GateRules.OPERAND_TYPE, "At line 1, column 43: `mod` by 0 has no answer: it throws when it runs on whole numbers, and gives NaN when EL takes a side as a double."),
+					problems("(bean.quantity > 1 ? bean.amount : 1.5) mod 0", data,
+								GateRules.DECIMAL_LITERAL, "At line 1, column 36: a decimal literal is a binary fraction in EL. Write `newDecimal2FromString('1.5')` there.",
+								GateRules.OPERAND_TYPE, "At line 1, column 41: `mod` by 0 has no answer: it throws when it runs on whole numbers, and gives NaN when EL takes a side as a double."),
+					problems("(bean.quantity > 1 ? null : 1.5) mod 0", data,
+								GateRules.DECIMAL_LITERAL, "At line 1, column 29: a decimal literal is a binary fraction in EL. Write `newDecimal2FromString('1.5')` there.",
+								GateRules.OPERAND_TYPE, "At line 1, column 34: `mod` by 0 has no answer: it throws when it runs on whole numbers, and gives NaN when EL takes a side as a double."),
+					refused("(price > 1 ? null : price) mod 0", doubles, GateRules.OPERAND_TYPE, "At line 1, column 28: `mod` by 0 has no answer: it throws when it runs on whole numbers, and gives NaN when EL takes a side as a double."),
+					refused("(bean.quantity > 1 ? null : bean.quantity) mod 0", data, GateRules.OPERAND_TYPE,
+							"At line 1, column 44: `mod` by 0 has no answer: it throws when it runs."),
+					problems("-price mod 0", doubles,
+								GateRules.MEASURE_OPERATOR,
+								"At line 1, column 1: `-` on double: a geometry's measure is a binary double, allowed only in comparisons: convert it with `newDecimal2(...)`.",
+								GateRules.OPERAND_TYPE, "At line 1, column 8: `mod` by 0 has no answer: EL takes the sides as doubles and gives NaN."),
+					refused("-bean.quantity mod 0", data, GateRules.OPERAND_TYPE, "At line 1, column 16: `mod` by 0 has no answer: it throws when it runs."),
 					refused("stash['x'] mod 0", data, GateRules.OPERAND_TYPE,
 							"At line 1, column 12: `mod` by 0 has no answer: it throws when it runs on whole numbers, and gives NaN when EL takes a side as a double."),
 					refused("1.5e-2147483647", data, GateRules.DECIMAL_LITERAL,
