@@ -15,7 +15,8 @@ import jakarta.annotation.Nullable;
  */
 public record GateResult(@Nullable GateType type, @Nonnull List<GateProblem> problems) {
 	/**
-	 * Makes the problems unmodifiable.
+	 * Copies the problems into an unmodifiable list, as {@code CachedExpressionGate} hands the one result to every
+	 * thread that checks the same expression.
 	 */
 	public GateResult {
 		problems = List.copyOf(problems);

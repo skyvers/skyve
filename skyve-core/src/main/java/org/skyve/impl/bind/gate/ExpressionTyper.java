@@ -63,7 +63,7 @@ import jakarta.annotation.Nullable;
  * with every fix applied.
  *
  * <p>Bindings are typed by their Skyve attribute type, through the document an attribute's document declares (never a
- * subtype, never Java generics). In {@link GateContext.Mode#TASK} values are read as a task reads them (seam rule 4).
+ * subtype, never Java generics). In {@link GateContext.Mode#TASK} values are read as a task reads them.
  * After a refusal with a fix, typing goes on with the type of the fix, so that the whole corrected expression is
  * checked too; in {@link GateContext.Mode#METADATA} it goes on with the type EL gives, and only the rules of
  * {@link GateRules#METADATA_WARNINGS} are reported, so that full EL is never warned about wrongly (except in a
@@ -75,14 +75,14 @@ public final class ExpressionTyper {
 	/**
 	 * One chain of names after the task mode's {@code bean} (or a row) that is one binding of the view's fields: the
 	 * text from {@link #start()} to {@link #end()} is rewritten as <code>['binding']</code>, so that EL reads the
-	 * binding as one key of the map (3a's <code>bean['a.b']</code> rewrite, seam rule 14).
+	 * binding as one key of the map (the task evaluator's <code>bean['a.b']</code> rewrite).
 	 *
-	 * @param start the offset just after the map's value (after {@code bean}, or after <code>]</code> of a row)
+	 * @param start the offset just after the map's value (after {@code bean}, after <code>]</code> of a row, or after the
+	 * 			last <code>)</code> of parentheses around either)
 	 * @param end the offset just after the binding's last name
 	 * @param binding the binding, such as {@code contact.name}
 	 */
 	public record BeanBinding(int start, int end, @Nonnull String binding) {
-		// a record
 	}
 
 	/**
@@ -93,7 +93,6 @@ public final class ExpressionTyper {
 	 * @param compound {@code true} when the corrected text is an operation, which needs parentheses as a receiver
 	 */
 	record Typed(@Nonnull GateType type, @Nullable String fix, boolean compound) {
-		// a record
 	}
 
 	/**
@@ -104,7 +103,6 @@ public final class ExpressionTyper {
 	 * @param text the text
 	 */
 	private record Edit(int start, int end, @Nonnull String text) {
-		// a record
 	}
 
 	/**
@@ -127,7 +125,6 @@ public final class ExpressionTyper {
 							@Nonnull String expected,
 							@Nullable String replacement,
 							@Nonnull String what) {
-		// a record
 	}
 
 	private static final String THE_PROPERTY = "the property ";
@@ -146,7 +143,7 @@ public final class ExpressionTyper {
 	private static final int MAX_SCALE = 10;
 	/**
 	 * Ends the message for a whole literal beyond an {@code int}, a {@code short} or a {@code byte}: any other whole
-	 * number is accepted, as the evaluator refuses one beyond the range when it runs (decision D34).
+	 * number is accepted, as the evaluator refuses one beyond the range when it runs.
 	 */
 	static final String INT_VALUES = " write one within it";
 	private static final String GUARD = " guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`";
@@ -238,7 +235,6 @@ public final class ExpressionTyper {
 	 * @param whats the middle of each problem's message (what is wrong), in the order of the result's problems
 	 */
 	record Nested(@Nonnull GateResult result, @Nullable String fixed, @Nonnull List<String> whats) {
-		// a record
 	}
 
 	/**
@@ -292,7 +288,7 @@ public final class ExpressionTyper {
 
 	/**
 	 * Returns the chains of names after the task mode's {@code bean}, or after a task row, that read one binding of
-	 * several names, so that they can be rewritten as <code>['binding']</code> (seam rule 14). A chain reads the longest
+	 * several names, so that they can be rewritten as <code>['binding']</code>. A chain reads the longest
 	 * binding the fields have, or, when they have none, the binding the document's references lead to.
 	 *
 	 * @param text the expression text the tree was parsed from
@@ -372,7 +368,7 @@ public final class ExpressionTyper {
 				}
 			}
 		}
-		if ((mode != GateContext.Mode.TASK) && (! AllowedMethods.allowedMethodNames().isEmpty())) {
+		if ((mode != GateContext.Mode.TASK) && AllowedMethods.hasAny()) {
 			Class<?> receiverClass = RegisteredMethods.receiverClass(receiver, customer);
 			if (receiverClass != null) {
 				result.addAll(RegisteredMethods.members(receiverClass));
@@ -419,8 +415,6 @@ public final class ExpressionTyper {
 		}
 		return new GateResult(typed.type(), problems(root, typed, fixPass, passWhole));
 	}
-
-	// ---- nodes ----
 
 	/**
 	 * Types a node that must be a value: a bare enumeration or {@code Decimal} class name is refused.
@@ -508,6 +502,9 @@ public final class ExpressionTyper {
 		else if (places > MAX_SCALE) {
 			what += ", and this one has " + places + " places, more than any decimal keeps";
 		}
+		else if (! keptWhole(value, literalScale)) {
+			what += ", and this one has more digits than a decimal" + literalScale + " keeps";
+		}
 		else {
 			fix = decimalText(literalScale, value.toPlainString());
 		}
@@ -551,20 +548,23 @@ public final class ExpressionTyper {
 		if (decimal != null) {
 			return plain(new GateType.Statics(name, decimal, null));
 		}
-		if ((document != null) && (customer != null) && (mode != GateContext.Mode.TASK)) {
-			Typed enumeration = enumeration(identifier, customer, document);
+		Customer c = customer;
+		if ((document != null) && (c != null) && (mode != GateContext.Mode.TASK)) {
+			Typed enumeration = enumeration(identifier, c, document);
 			if (enumeration != null) {
 				return enumeration;
 			}
 		}
-		if ((mode == GateContext.Mode.METADATA) || ((mode == GateContext.Mode.DATA) && ((document == null) || (customer == null)))) {
+		if (mode == GateContext.Mode.METADATA) {
 			return plain(GateType.UNKNOWN);
 		}
 		List<String> candidates = new ArrayList<>(names.keySet());
 		if (mode == GateContext.Mode.DATA) {
-			// the data mode has a document and a customer here
+			if ((document == null) || (c == null)) {
+				return plain(GateType.UNKNOWN);
+			}
 			candidates.addAll(List.of(BEAN, USER, STASH));
-			for (Enumeration local : ELExpressionEvaluator.staticEnumerations(Objects.requireNonNull(customer), Objects.requireNonNull(document))) {
+			for (Enumeration local : ELExpressionEvaluator.staticEnumerations(c, document)) {
 				candidates.add(local.toJavaIdentifier());
 			}
 		}
@@ -685,7 +685,6 @@ public final class ExpressionTyper {
 	 * @param type the type read
 	 */
 	private record Read(int names, @Nonnull GateType type) {
-		// a record
 	}
 
 	/**
@@ -705,12 +704,13 @@ public final class ExpressionTyper {
 						@Nonnull Node target,
 						@Nonnull List<Edit> edits) {
 		Map<String, GateType> map = fields.fields();
-		int length = chain.size();
+		int length = groupEnd(chain, from);
+		int start = chainStart(target, chain.get(from));
 		for (int k = length - from; k > 0; k--) {
 			String key = join(chain, from, from + k);
 			GateType value = map.get(key);
 			if (value != null) {
-				binding(target, chain.get(from + k - 1), key, k);
+				binding(start, chain.get(from + k - 1), key, k);
 				return new Read(k, value);
 			}
 		}
@@ -744,21 +744,53 @@ public final class ExpressionTyper {
 				walking = false;
 			}
 		}
-		binding(target, chain.get(from + k - 1), join(chain, from, from + k), k);
+		binding(start, chain.get(from + k - 1), join(chain, from, from + k), k);
 		return new Read(k, type);
+	}
+
+	/**
+	 * Returns the index just after the last name of a chain that the text does not close a parenthesis within, from a
+	 * name on: in <code>(bean.contact).name</code> the group is read first, as EL reads it, so no binding crosses the
+	 * <code>)</code>.
+	 *
+	 * @param chain the chain of properties
+	 * @param from the index of the first name
+	 * @return the index after the group's last name
+	 */
+	private int groupEnd(@Nonnull List<Node.Property> chain, int from) {
+		int length = chain.size();
+		for (int i = from + 1; i < length; i++) {
+			if (text.substring(chain.get(i - 1).end(), chain.get(i).offset()).indexOf(')') >= 0) {
+				return i;
+			}
+		}
+		return length;
+	}
+
+	/**
+	 * Returns where a binding's text starts: just after its target, or after the last <code>)</code> that closes the
+	 * target's parentheses, as in <code>(bean).contact.name</code>, so that the rewrite leaves them whole.
+	 *
+	 * @param target the node the binding's first property reads from
+	 * @param first the binding's first property
+	 * @return the offset
+	 */
+	private int chainStart(@Nonnull Node target, @Nonnull Node.Property first) {
+		int end = target.end();
+		return Math.max(end, text.lastIndexOf(')', first.offset()) + 1);
 	}
 
 	/**
 	 * Records a binding of several names, for the rewrite.
 	 *
-	 * @param target the node the binding's first property reads from
+	 * @param start the offset the binding's text starts at
 	 * @param last the binding's last property
 	 * @param binding the binding
 	 * @param names the number of names
 	 */
-	private void binding(@Nonnull Node target, @Nonnull Node.Property last, @Nonnull String binding, int names) {
+	private void binding(int start, @Nonnull Node.Property last, @Nonnull String binding, int names) {
 		if (names > 1) {
-			bindings.add(new BeanBinding(target.end(), last.end(), binding));
+			bindings.add(new BeanBinding(start, last.end(), binding));
 		}
 	}
 
@@ -779,7 +811,7 @@ public final class ExpressionTyper {
 	}
 
 	/**
-	 * Types an attribute as a task reads it (seam rule 4): a reference, an enumeration, content or an image as its
+	 * Types an attribute as a task reads it: a reference, an enumeration, content or an image as its
 	 * text (bizId or code), a collection as rows.
 	 *
 	 * @param document the document whose attribute it is
@@ -1048,6 +1080,10 @@ public final class ExpressionTyper {
 			lossy(position, GateTypes.describe(atType), "a whole number within an int",
 					"an index is an int, and EL wraps a literal beyond its range silently:" + INT_VALUES);
 		}
+		else if ((atKind == Kind.WHOLE) && GateTypes.negativeLiteral(position)) {
+			refuse(position, position.offset(), GateRules.INDEX_TYPE, "a negative index", "a whole number from 0",
+					"an index is never negative, and EL reads nothing at one", null, false, GateType.UNKNOWN, GateType.UNKNOWN, null);
+		}
 		GateType type = list.type();
 		Kind kind = GateTypes.kind(type);
 		GateType result;
@@ -1068,11 +1104,9 @@ public final class ExpressionTyper {
 		return new Typed(result, fix, false);
 	}
 
-	// ---- calls ----
-
 	/**
 	 * Types a method call against the receiver type's allow-list, or, in the data and metadata modes, as a method the
-	 * application registered with {@code AllowedMethods} (seam rule 18) when the list has no method of the name.
+	 * application registered with {@code AllowedMethods} when the list has no method of the name.
 	 *
 	 * @param call the call
 	 * @return the type
@@ -1097,7 +1131,7 @@ public final class ExpressionTyper {
 	}
 
 	/**
-	 * Types a call of a method the application registered (seam rule 18), but in the task mode, when the receiver's
+	 * Types a call of a method the application registered, but in the task mode, when the receiver's
 	 * list does not name it.
 	 *
 	 * @param call the call
@@ -1111,7 +1145,7 @@ public final class ExpressionTyper {
 		boolean listed = (receiver != null) && ((! MethodAllowList.lookup(receiver, name).isEmpty()) ||
 												(MethodAllowList.refusal(receiver, name) != null) ||
 												MethodAllowList.isMutator(receiver, name));
-		if ((mode == GateContext.Mode.TASK) || listed || (! AllowedMethods.allowedMethodNames().contains(name))) {
+		if ((mode == GateContext.Mode.TASK) || listed || (! AllowedMethods.isNameAllowed(name))) {
 			return null;
 		}
 		Class<?> receiverClass = RegisteredMethods.receiverClass(target.type(), customer);
@@ -1253,21 +1287,74 @@ public final class ExpressionTyper {
 		}
 		GateType type = argument.type();
 		Kind kind = GateTypes.kind(type);
-		String written = text(node, argument);
-		int offset = node.offset();
 		String name = call.name();
 		String expected = expected(parameter, receiverType);
-		boolean whole = (parameter == Parameter.WHOLE) || (parameter == Parameter.INT);
-		if (whole && (kind == Kind.DECIMAL)) {
-			return lossy(node, A_DECIMAL + GateTypes.decimalScale(type), expected,
-							"`" + name + "` takes a whole number, and EL drops a decimal's places silently");
-		}
-		if ((parameter == Parameter.INT) && (kind == Kind.WHOLE) && (! GateTypes.wholeFits(Integer.class, node))) {
-			return lossy(node, GateTypes.describe(type), expected, "`" + name + "` takes an int, and EL wraps a literal beyond its range silently:" + INT_VALUES);
+		Typed whole = wholeArgument(node, parameter, type, name, expected);
+		if (whole != null) {
+			return whole;
 		}
 		if ((kind == Kind.UNKNOWN) || ((mode == GateContext.Mode.METADATA) && (parameter != Parameter.DECIMAL))) {
 			return argument;
 		}
+		return checkedArgument(node, argument, parameter, receiverType, scale, name, expected);
+	}
+
+	/**
+	 * Refuses an argument a whole parameter cannot take as it is: a decimal, whose places EL drops, a literal beyond an
+	 * {@code int}, which EL wraps, and a negative literal for a position in text, which throws.
+	 *
+	 * @param node the argument
+	 * @param parameter what it must be
+	 * @param type its type
+	 * @param name the method's name
+	 * @param expected what the parameter takes, as the message says it
+	 * @return the refusal, or {@code null} when the argument is none of these
+	 */
+	private @Nullable Typed wholeArgument(@Nonnull Node node, @Nonnull Parameter parameter, @Nonnull GateType type, @Nonnull String name,
+											@Nonnull String expected) {
+		Kind kind = GateTypes.kind(type);
+		boolean intParameter = (parameter == Parameter.INT) || (parameter == Parameter.POSITION);
+		if ((intParameter || (parameter == Parameter.WHOLE)) && (kind == Kind.DECIMAL)) {
+			return lossy(node, A_DECIMAL + GateTypes.decimalScale(type), expected,
+							"`" + name + "` takes a whole number, and EL drops a decimal's places silently");
+		}
+		if ((! intParameter) || (kind != Kind.WHOLE)) {
+			return null;
+		}
+		if (! GateTypes.wholeFits(Integer.class, node)) {
+			return lossy(node, GateTypes.describe(type), expected, "`" + name + "` takes an int, and EL wraps a literal beyond its range silently:" + INT_VALUES);
+		}
+		if ((parameter == Parameter.POSITION) && GateTypes.negativeLiteral(node)) {
+			return refuse(node, node.offset(), GateRules.ARGUMENT_TYPE, "a negative number", expected,
+							"`" + name + "` takes a position in the text, and throws for a negative one", null, false,
+							GateType.UNKNOWN, GateType.UNKNOWN, null);
+		}
+		return null;
+	}
+
+	/**
+	 * Checks an argument of a known type against its parameter, once the whole-number checks pass.
+	 *
+	 * @param node the argument
+	 * @param argument its type
+	 * @param parameter what it must be
+	 * @param receiverType the receiver's type
+	 * @param scale the receiver's scale when it is a Skyve decimal, otherwise 0
+	 * @param name the method's name
+	 * @param expected what the parameter takes, as the message says it
+	 * @return the argument's type, with its fix
+	 */
+	private @Nonnull Typed checkedArgument(@Nonnull Node node,
+											@Nonnull Typed argument,
+											@Nonnull Parameter parameter,
+											@Nonnull GateType receiverType,
+											int scale,
+											@Nonnull String name,
+											@Nonnull String expected) {
+		GateType type = argument.type();
+		Kind kind = GateTypes.kind(type);
+		String written = text(node, argument);
+		int offset = node.offset();
 		if (kind == Kind.UNTYPED) {
 			String fix = (scale > 0) ? toDecimal(scale, Kind.UNTYPED, written) : null;
 			return refuse(node, offset, GateRules.UNTYPED_VALUE, GateTypes.describe(type), expected, untyped(node, fix),
@@ -1333,7 +1420,7 @@ public final class ExpressionTyper {
 	private static boolean fits(@Nonnull Parameter parameter, @Nonnull Kind kind, @Nonnull GateType type, @Nonnull GateType receiverType) {
 		return switch (parameter) {
 			case TEXT -> kind == Kind.TEXT;
-			case WHOLE, INT -> kind == Kind.WHOLE;
+			case WHOLE, INT, POSITION -> kind == Kind.WHOLE;
 			case DECIMAL -> kind == Kind.DECIMAL;
 			case NUMBER, DISTANCE -> (kind == Kind.WHOLE) || (kind == Kind.DECIMAL) || (kind == Kind.MEASURE);
 			case SAME -> (kind == GateTypes.kind(receiverType)) && GateTypes.same(type, receiverType);
@@ -1365,6 +1452,7 @@ public final class ExpressionTyper {
 			case TEXT -> "text";
 			case WHOLE -> "a whole number";
 			case INT -> "a whole number within an int";
+			case POSITION -> "a whole number from 0 within an int";
 			case DECIMAL -> A_DECIMAL;
 			case NUMBER -> "a whole number, a decimal or a measure";
 			case DISTANCE -> "a distance";
@@ -1552,36 +1640,7 @@ public final class ExpressionTyper {
 		Node argument = arguments.get(0);
 		Typed argumentType = typed.get(0);
 		if (argument instanceof Node.StringLiteral literal) {
-			// not trimmed: the constructors' BigDecimal refuses a space
-			String value = literal.value();
-			int literalOffset = literal.offset();
-			if (! PLAIN_DECIMAL.matcher(value).matches()) {
-				return metadataBesideFunction(call, null, "", type,
-												refuse(call, literalOffset, GateRules.FUNCTION_LITERAL, "'" + value + '\'', "a decimal in plain notation",
-														"`" + name + "` needs a decimal in plain notation, such as '1.50'", null, false, type, type, spliced));
-			}
-			BigDecimal decimal = new BigDecimal(value);
-			int places = decimal.scale();
-			if ((decimal.precision() - places > MAX_DECIMAL_DIGITS) || (places > MAX_DECIMAL_DIGITS)) {
-				return metadataBesideFunction(call, null, "", type,
-												refuse(call, literalOffset, GateRules.FUNCTION_LITERAL, "'" + value + '\'', "at most " + MAX_DECIMAL_DIGITS + " digits before and after the point",
-														"`" + name + "` takes at most " + MAX_DECIMAL_DIGITS + " digits before and after the point", null, false, type, type, spliced));
-			}
-			if (places > scale) {
-				int wider = scaleHolding(places);
-				String fix = (places > MAX_SCALE) ? null : decimalText(wider, value);
-				String what = "`" + name + "` keeps " + scale + " places, so '" + value + "' would be rounded";
-				if (fix == null) {
-					what += ", and no decimal keeps " + places;
-				}
-				GateType widerType = decimalType(wider);
-				String why = (fix == null) ? "" : ", and '" + value + "' has " + places + " places, more than `" + name +
-													"` keeps, so it is written as a decimal" + wider + ", which keeps them";
-				return metadataBesideFunction(call, fix, why, widerType,
-												refuse(call, offset, GateRules.LITERAL_SCALE, "'" + value + "' with " + places + PLACES, "at most " + scale + PLACES,
-														what, fix, false, widerType, type, spliced));
-			}
-			return constructed(call, scale, value, type);
+			return constructorLiteral(call, literal, scale, spliced);
 		}
 		GateType given = argumentType.type();
 		Kind kind = GateTypes.kind(given);
@@ -1592,7 +1651,77 @@ public final class ExpressionTyper {
 												"`" + name + "` takes a string literal, such as " + name + "('1.50')", fix, false, type, type, spliced));
 	}
 
-	// ---- operators ----
+	/**
+	 * Types a {@code Decimal} constructor of a string literal: plain notation, not trimmed, as the constructors'
+	 * {@code BigDecimal} refuses a space; at most {@value #MAX_DECIMAL_DIGITS} digits before and after the point; no
+	 * more places than the type keeps, or the narrowest decimal that keeps them is offered; and no more digits than the
+	 * type keeps, which it would round.
+	 *
+	 * @param call the constructor
+	 * @param literal its argument
+	 * @param scale its scale
+	 * @param spliced the call's text with its arguments' fixes
+	 * @return the type
+	 */
+	private @Nonnull Typed constructorLiteral(@Nonnull Node.FunctionCall call, @Nonnull Node.StringLiteral literal, int scale, @Nullable String spliced) {
+		String name = call.name();
+		GateType type = decimalType(scale);
+		String value = literal.value();
+		int literalOffset = literal.offset();
+		if (! PLAIN_DECIMAL.matcher(value).matches()) {
+			return metadataBesideFunction(call, null, "", type,
+											refuse(call, literalOffset, GateRules.FUNCTION_LITERAL, "'" + value + '\'', "a decimal in plain notation",
+													"`" + name + "` needs a decimal in plain notation, such as '1.50'", null, false, type, type, spliced));
+		}
+		BigDecimal decimal = new BigDecimal(value);
+		int places = decimal.scale();
+		if ((decimal.precision() - places > MAX_DECIMAL_DIGITS) || (places > MAX_DECIMAL_DIGITS)) {
+			return metadataBesideFunction(call, null, "", type,
+											refuse(call, literalOffset, GateRules.FUNCTION_LITERAL, "'" + value + '\'', "at most " + MAX_DECIMAL_DIGITS + " digits before and after the point",
+													"`" + name + "` takes at most " + MAX_DECIMAL_DIGITS + " digits before and after the point", null, false, type, type, spliced));
+		}
+		if (places > scale) {
+			return widerLiteral(call, decimal, value, scale, spliced);
+		}
+		if (! keptWhole(decimal, scale)) {
+			return metadataBesideFunction(call, null, "", type,
+											refuse(call, literalOffset, GateRules.FUNCTION_LITERAL, "'" + value + '\'', digitsKept(scale),
+													roundsDigits(name, scale, value), null, false, type, type, spliced));
+		}
+		return constructed(call, scale, value, type);
+	}
+
+	/**
+	 * Refuses a {@code Decimal} constructor of a literal with more places than its type keeps, which it would round,
+	 * with the narrowest decimal that keeps the literal whole, when there is one.
+	 *
+	 * @param call the constructor
+	 * @param decimal the literal's value
+	 * @param value the literal's text
+	 * @param scale the constructor's scale
+	 * @param spliced the call's text with its arguments' fixes
+	 * @return the type
+	 */
+	private @Nonnull Typed widerLiteral(@Nonnull Node.FunctionCall call, @Nonnull BigDecimal decimal, @Nonnull String value, int scale,
+											@Nullable String spliced) {
+		String name = call.name();
+		int places = decimal.scale();
+		int wider = scaleHolding(places);
+		String fix = ((places > MAX_SCALE) || (! keptWhole(decimal, wider))) ? null : decimalText(wider, value);
+		String what = "`" + name + "` keeps " + scale + " places, so '" + value + "' would be rounded";
+		if (places > MAX_SCALE) {
+			what += ", and no decimal keeps " + places;
+		}
+		else if (fix == null) {
+			what += ", and a decimal" + wider + " keeps too few digits for it";
+		}
+		GateType widerType = decimalType(wider);
+		String why = (fix == null) ? "" : ", and '" + value + "' has " + places + " places, more than `" + name +
+											"` keeps, so it is written as a decimal" + wider + ", which keeps them";
+		return metadataBesideFunction(call, fix, why, widerType,
+										refuse(call, call.offset(), GateRules.LITERAL_SCALE, "'" + value + "' with " + places + PLACES, "at most " + scale + PLACES,
+												what, fix, false, widerType, decimalType(scale), spliced));
+	}
 
 	/**
 	 * Types a unary operation.
@@ -1715,22 +1844,35 @@ public final class ExpressionTyper {
 			return new Typed(GateType.BOOLEAN, spliced, true);
 		}
 		if (CONCAT.equals(operator)) {
-			for (Node sideNode : List.of(leftNode, rightNode)) {
-				if (sideNode instanceof Node.NullLiteral) {
-					return refuse(sideNode, sideNode.offset(), GateRules.OPERAND_TYPE, "+= with null", "text",
-									"`+=` throws for a null operand in EL: leave the null out", null, false, GateType.STRING, GateType.STRING, spliced);
-				}
-			}
-			for (Typed side : List.of(left, right)) {
-				if (GateTypes.kind(side.type()) == Kind.CONTENT) {
-					return refuse(binary, binary.offset(), GateRules.CONTENT_OPERATOR, "+= with content", "text",
-									"content is an id: joining it gives no text a person can read", null, false,
-									GateType.STRING, GateType.STRING, spliced);
-				}
-			}
-			return new Typed(GateType.STRING, spliced, true);
+			return concatenation(binary, left, right, spliced);
 		}
 		return new GateOperators(this).operate(binary, left, right, spliced);
+	}
+
+	/**
+	 * Types {@code +=}, which joins text: a null literal throws, and content joins an id no person can read.
+	 *
+	 * @param binary the operation
+	 * @param left its left operand's type
+	 * @param right its right operand's type
+	 * @param spliced the operation's text with its operands' fixes
+	 * @return the text type
+	 */
+	private @Nonnull Typed concatenation(@Nonnull Node.Binary binary, @Nonnull Typed left, @Nonnull Typed right, @Nullable String spliced) {
+		for (Node sideNode : List.of(binary.left(), binary.right())) {
+			if (sideNode instanceof Node.NullLiteral) {
+				return refuse(sideNode, sideNode.offset(), GateRules.OPERAND_TYPE, "+= with null", "text",
+								"`+=` throws for a null operand in EL: leave the null out", null, false, GateType.STRING, GateType.STRING, spliced);
+			}
+		}
+		for (Typed side : List.of(left, right)) {
+			if (GateTypes.kind(side.type()) == Kind.CONTENT) {
+				return refuse(binary, binary.offset(), GateRules.CONTENT_OPERATOR, "+= with content", "text",
+								"content is an id: joining it gives no text a person can read", null, false,
+								GateType.STRING, GateType.STRING, spliced);
+			}
+		}
+		return new Typed(GateType.STRING, spliced, true);
 	}
 
 	/**
@@ -1831,7 +1973,7 @@ public final class ExpressionTyper {
 
 	/**
 	 * Checks the result against the target: a measure must go through {@code newDecimal}, and the type must be one the
-	 * target takes (seam rule 7).
+	 * target takes.
 	 *
 	 * @param root the tree
 	 * @param typed its type
@@ -1863,17 +2005,18 @@ public final class ExpressionTyper {
 		if ((targetScale > 0) && (root instanceof Node.StringLiteral literal)) {
 			String value = literal.value();
 			// only text the target's decimal keeps unrounded
-			if (plainDecimal(value) && (new BigDecimal(value).scale() <= targetScale)) {
-				fix = decimalText(targetScale, value);
-				fixed = target;
+			if (plainDecimal(value)) {
+				BigDecimal decimal = new BigDecimal(value);
+				if ((decimal.scale() <= targetScale) && keptWhole(decimal, targetScale)) {
+					fix = decimalText(targetScale, value);
+					fixed = target;
+				}
 			}
 		}
 		return refuse(root, offset, GateRules.RESULT_TYPE, GateTypes.describe(type), GateTypes.describe(target),
 						"the expression gives " + GateTypes.describe(type) + ", where " + GateTypes.describe(target) + " is needed",
 						fix, false, fixed, type, resultFix);
 	}
-
-	// ---- problems ----
 
 	/**
 	 * Records a refusal of a node and returns the type typing goes on with.
@@ -2073,7 +2216,7 @@ public final class ExpressionTyper {
 	}
 
 	/**
-	 * Adds the problems of a nested check of a string literal's value, each at the literal's span (seam rule 16).
+	 * Adds the problems of a nested check of a string literal's value, each at the literal's span.
 	 *
 	 * @param literal the literal
 	 * @param function the function whose argument it is
@@ -2138,8 +2281,6 @@ public final class ExpressionTyper {
 		}
 		return result.append(quote).toString();
 	}
-
-	// ---- text ----
 
 	/**
 	 * Returns a node's source text.
@@ -2284,8 +2425,6 @@ public final class ExpressionTyper {
 		}
 		return result.append(text, at, end).toString();
 	}
-
-	// ---- metadata ----
 
 	/**
 	 * Returns the document a relation names, within the module of the document that declares it.
@@ -2508,8 +2647,6 @@ public final class ExpressionTyper {
 		return null;
 	}
 
-	// ---- helpers ----
-
 	/**
 	 * Returns a type with no fix.
 	 *
@@ -2544,9 +2681,58 @@ public final class ExpressionTyper {
 	}
 
 	/**
+	 * Tells whether a decimal of a scale made from a value keeps it whole: a decimal made from text rounds to its
+	 * type's significant digits ({@link Decimal2#PRECISION} and the like), so the value's digits before the point and
+	 * the scale's places must fit in them.
+	 *
+	 * @param value the value
+	 * @param scale 2, 5 or 10
+	 * @return {@code true} when the decimal keeps the value whole
+	 */
+	static boolean keptWhole(@Nonnull BigDecimal value, int scale) {
+		return (value.precision() - value.scale()) + scale <= precision(scale);
+	}
+
+	/**
+	 * Returns the significant digits a decimal of a scale keeps.
+	 *
+	 * @param scale 2, 5 or 10
+	 * @return the decimal type's precision
+	 */
+	private static int precision(int scale) {
+		if (scale == 2) {
+			return Decimal2.PRECISION;
+		}
+		return (scale == 5) ? Decimal5.PRECISION : Decimal10.PRECISION;
+	}
+
+	/**
+	 * Says what a decimal of a scale keeps, as a refusal's expected value.
+	 *
+	 * @param scale 2, 5 or 10
+	 * @return the text
+	 */
+	static @Nonnull String digitsKept(int scale) {
+		return "at most " + (precision(scale) - scale) + " digits before the point";
+	}
+
+	/**
+	 * Says that a decimal made from text would round it, as a refusal's message.
+	 *
+	 * @param name the constructor or function
+	 * @param scale its decimal's scale
+	 * @param value the text
+	 * @return the message
+	 */
+	static @Nonnull String roundsDigits(@Nonnull String name, int scale, @Nonnull String value) {
+		return "`" + name + "` keeps " + precision(scale) + " significant digits, " + scale + " of them places, so '" + value +
+				"' would be rounded";
+	}
+
+	/**
 	 * Tells whether a string literal's value is a decimal a {@code Decimal} constructor or {@code newDecimalFromString}
 	 * takes: plain notation (no exponent), with at most {@value #MAX_DECIMAL_DIGITS} digits before and after the point.
-	 * Run time has the same limit (G4); the gate refuses early.
+	 * Run time has the same limit too; the gate refuses early.
 	 *
 	 * @param value the literal's value
 	 * @return {@code true} when it is such a decimal
@@ -2563,7 +2749,7 @@ public final class ExpressionTyper {
 
 	/**
 	 * Reads a decimal literal exactly, when it has at most {@value #MAX_DECIMAL_DIGITS} digits before the point and after
-	 * it, as the decimal constructors take (G4's run-time bound).
+	 * it, as the decimal constructors take, the bound they keep to when they run.
 	 *
 	 * @param written the literal as written
 	 * @return its value, or {@code null} when it does not read or is beyond the bound

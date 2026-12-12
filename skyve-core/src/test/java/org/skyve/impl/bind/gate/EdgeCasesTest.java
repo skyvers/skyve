@@ -354,8 +354,31 @@ class EdgeCasesTest {
 	}
 
 	/**
+	 * A division by a literal 0, whole or decimal, has no answer, and is refused with no fix; a division by anything
+	 * else is typed as before.
+	 */
+	@Test
+	void divisionByZero() {
+		assertAll(refused("bean.quantity mod 0", data, GateRules.OPERAND_TYPE,
+							"At line 1, column 15: `mod` by 0 has no answer: it throws when it runs."),
+					refused("bean.quantity % 0", data, GateRules.OPERAND_TYPE,
+							"At line 1, column 15: `%` by 0 has no answer: it throws when it runs."),
+					refused("7 / 0", data, GateRules.OPERAND_TYPE,
+							"At line 1, column 3: `/` by 0 has no answer: EL gives infinity, and a decimal throws."),
+					problems("bean.amount div 0.0", data,
+								GateRules.OPERAND_TYPE,
+								"At line 1, column 13: `div` by 0 has no answer: EL gives infinity, and a decimal throws.",
+								GateRules.DECIMAL_LITERAL,
+								"At line 1, column 17: a decimal literal is a binary fraction in EL. Write `newDecimal2FromString('0.0')` there."),
+					refused("bean.quantity mod -0", data, GateRules.OPERAND_TYPE,
+							"At line 1, column 15: `mod` by 0 has no answer: it throws when it runs."),
+					accepted("bean.quantity mod 2", data, GateType.LONG),
+					accepted("bean.quantity mod (1 - 1)", data, GateType.LONG));
+	}
+
+	/**
 	 * A decimal literal too large or too small to write plainly has no fix, and is not spliced into an operator's fix,
-	 * arithmetic or comparison (decision D21); a pattern is checked whatever the value's type.
+	 * arithmetic or comparison; a pattern is checked whatever the value's type.
 	 */
 	@Test
 	void literalsAndPatterns() {
@@ -377,6 +400,9 @@ class EdgeCasesTest {
 								GateRules.DECIMAL_OPERATOR,
 								"At line 1, column 14: `==` with a `decimal2` side compares wrongly in EL, as a whole number or by scale."),
 					accepted("format(null, 'd MMM yyyy')", data, null),
+					problems("format(bean.zzz, 'd.M.y.H')", data,
+								GateRules.UNKNOWN_ATTRIBUTE,
+								"At line 1, column 13: test.Order has no attribute `zzz`."),
 					problems("format(bean.zzz, '#.#.#')", data,
 								GateRules.UNKNOWN_ATTRIBUTE,
 								"At line 1, column 13: test.Order has no attribute `zzz`.",

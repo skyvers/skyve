@@ -16,7 +16,7 @@ import jakarta.annotation.Nullable;
 
 /**
  * The methods the gate allows an expression to call, by receiver type: pure methods only, each with its parameters and
- * its declared result (decision 142, the plan's "Method allow-list"). A method that changes its receiver is never on
+ * its declared result. A method that changes its receiver is never on
  * it, and a few that full EL would run are refused with a reason ({@link #refusal(Receiver, String)}). Collections,
  * beans, enumerations, booleans, whole numbers and content have no methods.
  *
@@ -62,15 +62,17 @@ public final class MethodAllowList {
 		WHOLE,
 		/**
 		 * A whole number as an {@code int}, which EL wraps a {@code long} beyond its range into: a whole literal must be
-		 * within it, and the evaluator refuses any other value beyond it when it runs (decision D34).
+		 * within it, and the evaluator refuses any other value beyond it when it runs.
 		 */
 		INT,
+		/** A position in text: an {@code int}, as {@link #INT}, and a literal is never negative. */
+		POSITION,
 		/**
 		 * A Skyve decimal, at a scale no larger than the receiver's: a larger one is rounded silently, which the
 		 * narrowing-scale rule refuses.
 		 */
 		DECIMAL,
-		/** A whole number, a Skyve decimal of any scale or a geometry's measure, compared exactly (decisions 141, 152). */
+		/** A whole number, a Skyve decimal of any scale or a geometry's measure, compared exactly. */
 		NUMBER,
 		/** A distance: a whole number, a Skyve decimal or a geometry's measure. */
 		DISTANCE,
@@ -129,7 +131,7 @@ public final class MethodAllowList {
 	private static final String MINUS = "minus";
 	private static final Set<Receiver> SKYVE_TEMPORALS = Set.of(Receiver.DATE, Receiver.TIME, Receiver.DATE_TIME, Receiver.TIMESTAMP);
 
-	/** Every entry, in the order of the plan's lists. */
+	/** Every entry, grouped by receiver. */
 	private static final List<Entry> ENTRIES = entries(new ArrayList<>());
 
 	/** The text methods full EL would run that the gate refuses, with the reason, by name. */
@@ -145,12 +147,14 @@ public final class MethodAllowList {
 	/** The methods that change a geometry, never allowed. */
 	private static final Set<String> GEOMETRY_MUTATORS = Set.of("apply", "setSRID", "setUserData", "normalize", "geometryChanged");
 
+	/**
+	 * Disallows instances: the allow-list is static.
+	 */
 	private MethodAllowList() {
-		// static methods only
 	}
 
 	/**
-	 * Returns every method of the list, in the order of the plan's lists, for the expression guide.
+	 * Returns every method of the list, grouped by receiver, for the expression guide.
 	 *
 	 * @return the entries; unmodifiable
 	 */
@@ -310,8 +314,8 @@ public final class MethodAllowList {
 		for (String name : List.of("toUpperCase", "toLowerCase", "trim", "strip")) {
 			add(result, r, name, Result.TEXT);
 		}
-		add(result, r, "substring", Result.TEXT, Parameter.INT);
-		add(result, r, "substring", Result.TEXT, Parameter.INT, Parameter.INT);
+		add(result, r, "substring", Result.TEXT, Parameter.POSITION);
+		add(result, r, "substring", Result.TEXT, Parameter.POSITION, Parameter.POSITION);
 		add(result, r, "length", Result.INTEGER);
 		add(result, r, "isEmpty", Result.BOOLEAN);
 		add(result, r, "isBlank", Result.BOOLEAN);
@@ -449,7 +453,7 @@ public final class MethodAllowList {
 	}
 
 	/**
-	 * Adds the geometry methods: relations, checks, parts, the measures (E5) and the constructive operations (E6).
+	 * Adds the geometry methods: relations, checks, parts, the measures and the constructive operations.
 	 *
 	 * @param result the list
 	 */

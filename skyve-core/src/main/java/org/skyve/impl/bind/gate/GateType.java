@@ -68,7 +68,6 @@ public sealed interface GateType permits GateType.Value, GateType.Java, GateType
 	 * @param enumeration the enumeration's metadata, with its values, when {@code type} is {@code enumeration}
 	 */
 	record Value(@Nonnull AttributeType type, @Nullable Enumeration enumeration) implements GateType {
-		// a record
 	}
 
 	/**
@@ -78,7 +77,6 @@ public sealed interface GateType permits GateType.Value, GateType.Java, GateType
 	 * @param type the Java type, never a primitive (see {@link GateType#of(Class)})
 	 */
 	record Java(@Nonnull Class<?> type) implements GateType {
-		// a record
 	}
 
 	/**
@@ -88,12 +86,11 @@ public sealed interface GateType permits GateType.Value, GateType.Java, GateType
 	 * @param many {@code true} for a collection or an inverse many, {@code false} for an association or an inverse one
 	 */
 	record Beans(@Nonnull Document document, boolean many) implements GateType {
-		// a record
 	}
 
 	/**
 	 * The task mode's {@code bean}, or a task collection's rows: a map of fields by binding. A dotted binding
-	 * (<code>contact.name</code>) is one key, read longest key first, as 3a's <code>bean['a.b']</code> rewrite reads it.
+	 * (<code>contact.name</code>) is one key, read longest key first, as the task evaluator's <code>bean['a.b']</code> rewrite reads it.
 	 * A binding not among the fields is resolved by walking {@code document} with the task reading.
 	 *
 	 * @param fields the fields' types by binding, in a stable order (the current view's visible fields at run time;
@@ -119,27 +116,23 @@ public sealed interface GateType permits GateType.Value, GateType.Java, GateType
 	 * @param enumeration the enumeration's metadata for an enumeration's name, or {@code null}
 	 */
 	record Statics(@Nonnull String name, @Nullable Class<?> type, @Nullable Enumeration enumeration) implements GateType {
-		// a record
 	}
 
 	/**
 	 * See {@link GateType#UNTYPED}.
 	 */
 	record Untyped() implements GateType {
-		// a record
 	}
 
 	/**
 	 * See {@link GateType#UNKNOWN}.
 	 */
 	record Unknown() implements GateType {
-		// a record
 	}
 
 	/**
 	 * See {@link GateType#NULL}.
 	 */
 	record Null() implements GateType {
-		// a record
 	}
 }

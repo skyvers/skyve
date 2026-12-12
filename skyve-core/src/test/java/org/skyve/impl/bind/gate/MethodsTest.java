@@ -41,15 +41,15 @@ class MethodsTest {
 					refused("bean.name.substring(1, 2, 3)", data, GateRules.ARGUMENT_TYPE,
 							"At line 1, column 11: `substring` takes 1 or 2 arguments, not 3."),
 					refused("bean.name.substring('a')", data, GateRules.ARGUMENT_TYPE,
-							"At line 1, column 21: `substring` takes a whole number within an int, not text."),
+							"At line 1, column 21: `substring` takes a whole number from 0 within an int, not text."),
 					refused("bean.name.toUppercase()", data, GateRules.UNKNOWN_METHOD,
 							"At line 1, column 11: `toUppercase` is not on the list of methods of text; did you mean `toUpperCase`?"));
 	}
 
 	/**
 	 * Any whole-number expression reaches an {@code int} parameter or an index, such as a {@code long} attribute,
-	 * {@code Long} arithmetic or {@code size(...)}, as the evaluator refuses a value beyond the range when it runs
-	 * (decision D34); only a literal beyond the range is lossy, as is a decimal for any whole parameter (Q2 a). A
+	 * {@code Long} arithmetic or {@code size(...)}, as the evaluator refuses a value beyond the range when it runs;
+	 * only a literal beyond the range is lossy, as is a decimal for any whole parameter. A
 	 * {@code long} parameter takes any whole number.
 	 */
 	@Test
@@ -62,7 +62,18 @@ class MethodsTest {
 					accepted("bean.lines[bean.quantity]", data, null),
 					accepted("bean.lines[bean.total]", data, null),
 					accepted("bean.lines[size(bean.lines) - 1]", data, null),
-					accepted("bean.lines[-2147483648]", data, null),
+					accepted("bean.lines[2147483647]", data, null),
+					refused("bean.lines[-1]", data, GateRules.INDEX_TYPE,
+							"At line 1, column 12: an index is never negative, and EL reads nothing at one."),
+					refused("bean.lines[- 2147483648]", data, GateRules.INDEX_TYPE,
+							"At line 1, column 12: an index is never negative, and EL reads nothing at one."),
+					accepted("bean.lines[-(-1)]", data, null),
+					accepted("bean.name.substring(0)", data, GateType.STRING),
+					refused("bean.name.substring(-1)", data, GateRules.ARGUMENT_TYPE,
+							"At line 1, column 21: `substring` takes a position in the text, and throws for a negative one."),
+					refused("bean.name.substring(0, -2)", data, GateRules.ARGUMENT_TYPE,
+							"At line 1, column 24: `substring` takes a position in the text, and throws for a negative one."),
+					accepted("bean.due.toLocalDate().withYear(-5)", data, GateType.of(LocalDate.class)),
 					accepted("bean.due.toLocalDate().plusDays(bean.total)", data, GateType.of(LocalDate.class)),
 					accepted("bean.due.toLocalDate().withMonth(bean.total)", data, GateType.of(LocalDate.class)),
 					accepted("bean.sized(bean.quantity)", data, GateType.STRING),
@@ -174,11 +185,35 @@ class MethodsTest {
 
 	/**
 	 * The {@code Decimal} constructors take a string literal in plain notation, as {@code new BigDecimal(String)} reads it
-	 * and untrimmed, no wider than the type keeps.
+	 * and untrimmed, no wider than the type keeps: no more places, and no more digits before the point than its
+	 * significant digits leave beside its places. {@code newDecimalNFromString} takes the same digits.
 	 */
 	@Test
 	void decimalConstructors() {
 		assertAll(accepted("Decimal2('1.50')", data, GateFixture.value(AttributeType.decimal2)),
+					accepted("Decimal2('123456789012345678.12')", data, GateFixture.value(AttributeType.decimal2)),
+					refused("Decimal2('0.12345678901')", data, GateRules.LITERAL_SCALE,
+							"At line 1, column 1: `Decimal2` keeps 2 places, so '0.12345678901' would be rounded, and no decimal keeps 11."),
+					refused("Decimal2('12345678901234567890.12')", data, GateRules.FUNCTION_LITERAL,
+							"At line 1, column 10: `Decimal2` keeps 20 significant digits, 2 of them places, so '12345678901234567890.12' would be rounded."),
+					refused("Decimal2('1234567890123456789')", data, GateRules.FUNCTION_LITERAL,
+							"At line 1, column 10: `Decimal2` keeps 20 significant digits, 2 of them places, so '1234567890123456789' would be rounded."),
+					refused("Decimal10('1234567890123456789.0123456789')", data, GateRules.FUNCTION_LITERAL,
+							"At line 1, column 11: `Decimal10` keeps 28 significant digits, 10 of them places, so '1234567890123456789.0123456789' would be rounded."),
+					accepted("newDecimal10FromString('123456789012345678.0123456789')", data, GateFixture.value(AttributeType.decimal10)),
+					refused("newDecimal2FromString('12345678901234567890.12')", data, GateRules.FUNCTION_LITERAL,
+							"At line 1, column 23: `newDecimal2FromString` keeps 20 significant digits, 2 of them places, so '12345678901234567890.12' would be rounded."),
+					refused("newDecimal5FromString('1234567890123456789.12345')", data, GateRules.FUNCTION_LITERAL,
+							"At line 1, column 23: `newDecimal5FromString` keeps 23 significant digits, 5 of them places, so '1234567890123456789.12345' would be rounded."),
+					refused("newDecimal2FromString('123456789012345678901234')", data, GateRules.FUNCTION_LITERAL,
+							"At line 1, column 23: `newDecimal2FromString` keeps 20 significant digits, 2 of them places, so '123456789012345678901234' would be rounded."),
+					refused("Decimal2('1234567890123456789.505')", data, GateRules.LITERAL_SCALE,
+							"At line 1, column 1: `Decimal2` keeps 2 places, so '1234567890123456789.505' would be rounded, and a decimal5 keeps too few digits for it."),
+					problems("12345678901234567890.12 + bean.amount", data,
+								GateRules.DECIMAL_LITERAL,
+								"At line 1, column 1: a decimal literal is a binary fraction in EL, and this one has more digits than a decimal2 keeps.",
+								GateRules.DECIMAL_OPERATOR,
+								"At line 1, column 25: `+` with a `decimal2` side gives a wrong answer in EL."),
 					accepted("Decimal10('-0.1234567890')", data, GateFixture.value(AttributeType.decimal10)),
 					refused("Decimal2('1.505')", data, GateRules.LITERAL_SCALE,
 							"At line 1, column 1: `Decimal2` keeps 2 places, so '1.505' would be rounded. Write `newDecimal5FromString('1.505')`."),
@@ -227,7 +262,9 @@ class MethodsTest {
 			}
 		}
 		checks.add(refused("1e63", data, GateRules.DECIMAL_LITERAL,
-							"At line 1, column 1: a decimal literal is a binary fraction in EL. Write `newDecimal2FromString('1" + "0".repeat(63) + "')`."));
+							"At line 1, column 1: a decimal literal is a binary fraction in EL, and this one has more digits than a decimal2 keeps."));
+		checks.add(refused("1e17", data, GateRules.DECIMAL_LITERAL,
+							"At line 1, column 1: a decimal literal is a binary fraction in EL. Write `newDecimal2FromString('1" + "0".repeat(17) + "')`."));
 		checks.add(refused("1e-64", data, GateRules.DECIMAL_LITERAL,
 							"At line 1, column 1: a decimal literal is a binary fraction in EL, and this one has 64 places, more than any decimal keeps."));
 		assertAll(checks);

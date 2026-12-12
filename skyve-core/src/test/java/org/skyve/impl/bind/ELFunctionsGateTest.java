@@ -44,7 +44,7 @@ import org.skyve.metadata.user.User;
 
 /**
  * The EL gate's functions on {@link ELFunctions}: {@code today}, {@code now}, {@code format}, the time functions and the
- * list functions, with their null handling and the types they take (seam rule 8).
+ * list functions, with their null handling and the types they take.
  */
 class ELFunctionsGateTest {
 	private User user;

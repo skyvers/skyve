@@ -14,7 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.skyve.metadata.model.Attribute.AttributeType;
 
 /**
- * The metadata mode (E2, seam rule 2): only the wrong-answer rules ({@link GateRules#WRONG_ANSWER}) and the
+ * The metadata mode: only the wrong-answer rules ({@link GateRules#WRONG_ANSWER}) and the
  * always-fails rule ({@link GateRules#ALWAYS_FAILS}) are reported, as warnings; typing goes on with the type EL gives; anything full EL allows but the gate's lists do not types as
  * unknown, never a false warning.
  */
@@ -22,7 +22,7 @@ class MetadataModeTest {
 	private final GateFixture fixture = new GateFixture();
 	private final GateContext metadata = fixture.metadata(null);
 
-	/** The wrong-answer rules are the five the plan names and the lossy argument (Q2 a). */
+	/** The wrong-answer rules are the five that give a wrong answer silently, and the lossy argument. */
 	@Test
 	@SuppressWarnings("static-method") // JUnit runs instance methods
 	void wrongAnswerRules() {
@@ -33,11 +33,11 @@ class MetadataModeTest {
 
 	/**
 	 * The always-fails rule, a {@code Decimal} constructor beside a function, warns too, whatever the constructor's
-	 * argument (decision D35); a constructor with no function beside it runs, and is not reported.
+	 * argument; a constructor with no function beside it runs, and is not reported.
 	 */
 	@Test
 	void alwaysFails() {
-		assertAll(() -> assertEquals(Set.of(GateRules.CONSTRUCTOR_WITH_FUNCTION), GateRules.ALWAYS_FAILS),
+		assertAll(() -> assertEquals(GateRules.ALWAYS_FAILS, Set.of(GateRules.CONSTRUCTOR_WITH_FUNCTION)),
 					() -> assertEquals(GateRules.METADATA_WARNINGS,
 										Stream.concat(GateRules.WRONG_ANSWER.stream(), GateRules.ALWAYS_FAILS.stream()).collect(Collectors.toSet())),
 					refused("Decimal2('1').add(newDecimal2(1))", metadata, GateRules.CONSTRUCTOR_WITH_FUNCTION,
@@ -89,6 +89,7 @@ class MetadataModeTest {
 	@Test
 	void noFalseWarnings() {
 		assertAll(accepted("bean.name + 1", metadata, GateType.UNKNOWN),
+					accepted("bean.quantity mod 0", metadata, GateType.LONG),
 					accepted("bean.amount.foo()", metadata, GateType.UNKNOWN),
 					accepted("(bean.quantity + 1).intValue()", metadata, GateType.UNKNOWN),
 					accepted("bean.amount.add(1)", metadata, GateFixture.value(AttributeType.decimal2)),
@@ -114,8 +115,8 @@ class MetadataModeTest {
 	}
 
 	/**
-	 * A {@code count} condition over beans runs through the gate, so in the metadata mode every rule is reported for it
-	 * (decision D17); with an unknown list it stays the metadata mode, and a list function's attribute keeps to the
+	 * A {@code count} condition over beans runs through the gate, so in the metadata mode every rule is reported for it;
+	 * with an unknown list it stays the metadata mode, and a list function's attribute keeps to the
 	 * wrong-answer rules.
 	 */
 	@Test

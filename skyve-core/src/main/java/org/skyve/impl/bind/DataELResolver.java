@@ -350,7 +350,7 @@ final class DataELResolver extends ELResolver {
 	 * @return	{@code true} when the application allows the call
 	 */
 	private boolean isApplicationAllowed(@Nonnull Object base, @Nonnull String name, @Nullable Object[] params) {
-		if ((taskNames != null) || (! AllowedMethods.allowedMethodNames().contains(name))) {
+		if ((taskNames != null) || (! AllowedMethods.isNameAllowed(name))) {
 			return false; // a task has no beans; or allowed on no class, so no bean class need be loaded
 		}
 		if (validation && Bean.class.equals(base)) {

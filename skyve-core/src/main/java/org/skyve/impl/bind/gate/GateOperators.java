@@ -15,7 +15,7 @@ import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 
 /**
- * Types the arithmetic and comparison operators by the plan's per-type table: every operator with a Skyve decimal side
+ * Types the arithmetic and comparison operators by type: every operator with a Skyve decimal side
  * is refused with its {@code Decimal} method, {@code /} of two whole numbers with a decimal division, an enumeration
  * compared with a string that is not one of its constants with the constant meant, and every other operator on a type
  * the table does not allow it on with the way the type is written instead.
@@ -25,6 +25,8 @@ import jakarta.annotation.Nullable;
 final class GateOperators {
 	/** Arithmetic operators. */
 	static final Set<String> ARITHMETIC = Set.of("+", "-", "*", "/", "div", "%", "mod");
+	/** The division operators, which no literal 0 may divide by. */
+	private static final Set<String> DIVISIONS = Set.of("/", "div", "%", "mod");
 	/** Ordering comparisons. */
 	static final Set<String> ORDERING = Set.of("<", ">", "<=", ">=", "lt", "gt", "le", "ge");
 
@@ -86,12 +88,16 @@ final class GateOperators {
 	 */
 	private @Nonnull Typed arithmetic(@Nonnull Node.Binary binary, @Nonnull Typed left, @Nonnull Typed right, @Nullable String spliced) {
 		String operator = binary.operator();
+		Node rightNode = binary.right();
+		if (DIVISIONS.contains(operator) && GateTypes.zeroLiteral(rightNode) && divisionByZero(binary, operator)) {
+			return new Typed(GateType.UNKNOWN, spliced, true);
+		}
 		GateType leftType = left.type();
 		GateType rightType = right.type();
 		Kind leftKind = GateTypes.kind(leftType);
 		Kind rightKind = GateTypes.kind(rightType);
 		if ((leftKind == Kind.UNTYPED) || (rightKind == Kind.UNTYPED)) {
-			return typer.untypedOperand(binary, (leftKind == Kind.UNTYPED) ? binary.left() : binary.right(), spliced, GateType.UNKNOWN);
+			return typer.untypedOperand(binary, (leftKind == Kind.UNTYPED) ? binary.left() : rightNode, spliced, GateType.UNKNOWN);
 		}
 		if ((leftKind == Kind.DECIMAL) || (rightKind == Kind.DECIMAL)) {
 			return decimalArithmetic(binary, left, right, spliced);
@@ -106,6 +112,22 @@ final class GateOperators {
 			return typer.operandRefusal(binary, operator, Kind.MEASURE, GateType.of(Double.class), fix, spliced, decimalOrUnknown(fix));
 		}
 		return otherArithmetic(binary, left, right, spliced, leftWhole);
+	}
+
+	/**
+	 * Refuses a division by a literal 0, which has no answer: {@code mod} and a decimal's {@code divide} throw, and EL's
+	 * {@code /} gives infinity. The refusal has no fix, as only the writer knows what was meant.
+	 *
+	 * @param binary the division
+	 * @param operator its operator
+	 * @return {@code true} when the mode reports it, so that the division is typed no further
+	 */
+	private boolean divisionByZero(@Nonnull Node.Binary binary, @Nonnull String operator) {
+		String what = "`" + operator + "` by 0 has no answer: " + (("/".equals(operator) || "div".equals(operator)) ?
+																		"EL gives infinity, and a decimal throws" :
+																		"it throws when it runs");
+		return typer.report(new ExpressionTyper.Pending(binary.start(), binary.end(), binary.offset(), GateRules.OPERAND_TYPE,
+														"`" + operator + "` by 0", "a divisor other than 0", null, what));
 	}
 
 	/**
@@ -283,7 +305,7 @@ final class GateOperators {
 
 	/**
 	 * Tells whether an operand is a decimal literal, or a negated one, that has no fix, as one too large or too small to
-	 * write in plain notation has none (decision D21): it is not spliced into an operator's fix.
+	 * write in plain notation has none: it is not spliced into an operator's fix.
 	 *
 	 * @param node the operand
 	 * @param typed its type
@@ -491,7 +513,7 @@ final class GateOperators {
 
 	/**
 	 * Refuses a comparison with a Skyve decimal side, steering to the comparison methods, which compare a whole number,
-	 * a decimal or a measure exactly (decisions 141 and 152), or to {@code compareTo} for equality.
+	 * a decimal or a measure exactly, or to {@code compareTo} for equality.
 	 *
 	 * @param binary the operation
 	 * @param left the left operand's type
@@ -508,33 +530,41 @@ final class GateOperators {
 		Typed receiver = leftDecimal ? left : right;
 		Node argumentNode = leftDecimal ? rightNode : leftNode;
 		Typed argument = leftDecimal ? right : left;
-		Kind argumentKind = GateTypes.kind(argument.type());
-		boolean number = (argumentKind == Kind.WHOLE) || (argumentKind == Kind.DECIMAL) || (argumentKind == Kind.MEASURE) || (argumentKind == Kind.UNKNOWN);
 		String side = GateTypes.describe(receiver.type());
-		// a decimal literal with no fix is not spliced into the fix (decision D21)
-		boolean written = (! unfixedLiteral(receiverNode, receiver)) && (! unfixedLiteral(argumentNode, argument));
-		String fix = null;
-		boolean compound = false;
-		String what;
 		String method = COMPARISON_METHODS.get(operator);
-		if (method != null) {
-			if (number && written) {
-				fix = typer.receiver(receiverNode, receiver) + '.' + (leftDecimal ? method : FLIPPED.get(method)) + '(' + text(argumentNode, argument) + ')';
-			}
-			what = "`" + operator + WITH_A + side + "` side truncates in EL";
+		String fix = null;
+		if (comparable(receiverNode, receiver, argumentNode, argument)) {
+			String called = typer.receiver(receiverNode, receiver);
+			String compared = text(argumentNode, argument);
+			fix = (method == null) ?
+					called + ".compareTo(" + compared + ") " + operator + " 0" :
+					called + '.' + (leftDecimal ? method : FLIPPED.get(method)) + '(' + compared + ')';
 		}
-		else {
-			if (number && written) {
-				fix = typer.receiver(receiverNode, receiver) + ".compareTo(" + text(argumentNode, argument) + ") " + operator + " 0";
-				compound = true;
-			}
-			what = "`" + operator + WITH_A + side + "` side compares wrongly in EL, as a whole number or by scale";
-		}
+		boolean compound = (method == null) && (fix != null);
+		String what = "`" + operator + WITH_A + side + ((method == null) ?
+															"` side compares wrongly in EL, as a whole number or by scale" :
+															"` side truncates in EL");
 		if (fix != null) {
 			what += ExpressionTyper.COMPARISON_NULL_GUARD;
 		}
 		return typer.refuse(binary, binary.offset(), GateRules.DECIMAL_OPERATOR, "`" + operator + WITH_A + side + "` side",
 							(method == null) ? "compareTo" : method, what, fix, compound, GateType.BOOLEAN, GateType.BOOLEAN, spliced);
+	}
+
+	/**
+	 * Tells whether a comparison with a decimal side can be written as a method: the other side is a number, and
+	 * neither side is a decimal literal with no fix, which is not spliced into the fix.
+	 *
+	 * @param receiverNode the decimal side
+	 * @param receiver its type
+	 * @param argumentNode the other side
+	 * @param argument its type
+	 * @return {@code true} when the comparison has a method form
+	 */
+	private static boolean comparable(@Nonnull Node receiverNode, @Nonnull Typed receiver, @Nonnull Node argumentNode, @Nonnull Typed argument) {
+		Kind kind = GateTypes.kind(argument.type());
+		boolean number = (kind == Kind.WHOLE) || (kind == Kind.DECIMAL) || (kind == Kind.MEASURE) || (kind == Kind.UNKNOWN);
+		return number && (! unfixedLiteral(receiverNode, receiver)) && (! unfixedLiteral(argumentNode, argument));
 	}
 
 	/**

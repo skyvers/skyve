@@ -14,7 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.skyve.metadata.model.Attribute.AttributeType;
 
 /**
- * Conditions, conditionals and the result checked against the context's target (seam rule 7).
+ * Conditions, conditionals and the result checked against the context's target.
  */
 class TargetsTest {
 	private final GateFixture fixture = new GateFixture();
@@ -54,7 +54,7 @@ class TargetsTest {
 							"At line 1, column 12: the branches of `?` give whole number and text: make them one type."));
 	}
 
-	/** A task's {@code set} target takes its attribute's type and 3a's conversions. */
+	/** A task's {@code set} target takes its attribute's type and the task conversions. */
 	@Test
 	void setTargets() {
 		GateContext decimal2 = fixture.data(GateFixture.value(AttributeType.decimal2));
@@ -79,6 +79,8 @@ class TargetsTest {
 							"At line 1, column 6: the expression gives text, where decimal2 is needed."),
 					refused("'1.50'", decimal2, GateRules.RESULT_TYPE,
 							"At line 1, column 1: the expression gives text, where decimal2 is needed. Write `newDecimal2FromString('1.50')`."),
+					refused("'12345678901234567890'", decimal2, GateRules.RESULT_TYPE,
+							"At line 1, column 1: the expression gives text, where decimal2 is needed."),
 					refused("bean.at", date, GateRules.RESULT_TYPE,
 							"At line 1, column 6: the expression gives dateTime, where date is needed."),
 					refused("bean.shape.getArea()", decimal2, GateRules.MEASURE_OPERATOR,
