@@ -47,7 +47,7 @@ class MetadataModeTest {
 					refused("size(bean.lines) > 0 ? Decimal2(1) : null", metadata, GateRules.CONSTRUCTOR_WITH_FUNCTION,
 							"At line 1, column 24: `Decimal2(...)` throws when it runs in an expression that also calls a function, as EL looks it up among the functions. Write `size(bean.lines) > 0 ? newDecimal2FromString('1') : null`."),
 					refused("Decimal2('0.125').add(newDecimal2(1))", metadata, GateRules.CONSTRUCTOR_WITH_FUNCTION,
-							"At line 1, column 1: `Decimal2(...)` throws when it runs in an expression that also calls a function, as EL looks it up among the functions. Write `newDecimal5FromString('0.125').add(newDecimal2(1))`."),
+							"At line 1, column 1: `Decimal2(...)` throws when it runs in an expression that also calls a function, as EL looks it up among the functions, and '0.125' has 3 places, more than `Decimal2` keeps, so it is written as a decimal5, which keeps them. Write `newDecimal5FromString('0.125').add(newDecimal2(1))`."),
 					accepted("Decimal2('1').add(Decimal2(bean.name))", metadata, GateFixture.value(AttributeType.decimal2)));
 	}
 
@@ -55,9 +55,9 @@ class MetadataModeTest {
 	@Test
 	void warnings() {
 		assertAll(refused("bean.amount + 1", metadata, GateRules.DECIMAL_OPERATOR,
-							"At line 1, column 13: `+` with a `decimal2` side gives a wrong answer in EL, and the method throws for a null value where EL would take 0: guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`. Write `bean.amount.add(newDecimal2(1))`."),
+							"At line 1, column 13: `+` with a `decimal2` side gives a wrong answer in EL, and the method gives null for a null decimal and throws for a null argument, where EL takes null as 0: guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`. Write `bean.amount.add(newDecimal2(1))`."),
 					refused("bean.amount == bean.amount", metadata, GateRules.DECIMAL_OPERATOR,
-							"At line 1, column 13: `==` with a `decimal2` side compares wrongly in EL, as a whole number or by scale, and the method throws for a null value where EL would take 0: guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`. Write `bean.amount.compareTo(bean.amount) == 0`."),
+							"At line 1, column 13: `==` with a `decimal2` side compares wrongly in EL, as a whole number or by scale, and the method throws for a null argument: guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`. Write `bean.amount.compareTo(bean.amount) == 0`."),
 					refused("7 / 2", metadata, GateRules.WHOLE_DIVISION,
 							"At line 1, column 3: `/` of two whole numbers gives a binary double in EL: divide decimals, or use `mod` for the remainder. Write `newDecimal2(7).divide(newDecimal2(2))`."),
 					refused("bean.status == 'Open'", metadata, GateRules.ENUM_STRING,
@@ -110,7 +110,7 @@ class MetadataModeTest {
 		GateContext condition = fixture.metadata(GateType.BOOLEAN);
 		assertAll(accepted("bean.name", condition, null),
 					refused("bean.amount > 0", condition, GateRules.DECIMAL_OPERATOR,
-							"At line 1, column 13: `>` with a `decimal2` side truncates in EL, and the method throws for a null value where EL would take 0: guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`. Write `bean.amount.greaterThan(0)`."));
+							"At line 1, column 13: `>` with a `decimal2` side truncates in EL, and the method throws for a null argument: guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`. Write `bean.amount.greaterThan(0)`."));
 	}
 
 	/**
@@ -121,7 +121,7 @@ class MetadataModeTest {
 	@Test
 	void countConditions() {
 		assertAll(refused("count(bean.lines, 'bean.amount > 0')", metadata, GateRules.DECIMAL_OPERATOR,
-							"At line 1, column 19: in the count argument, at its column 13: `>` with a `decimal2` side truncates in EL, and the method throws for a null value where EL would take 0: guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`. Write `count(bean.lines, 'bean.amount.greaterThan(0)')`."),
+							"At line 1, column 19: in the count argument, at its column 13: `>` with a `decimal2` side truncates in EL, and the method throws for a null argument: guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`. Write `count(bean.lines, 'bean.amount.greaterThan(0)')`."),
 					refused("count(bean.lines, 'bean.qty > 5')", metadata, GateRules.UNKNOWN_ATTRIBUTE,
 							"At line 1, column 19: in the count argument, at its column 6: test.Line has no attribute `qty`."),
 					refused("count(bean.lines, 'bean.quantity >')", metadata, GateRules.SYNTAX,

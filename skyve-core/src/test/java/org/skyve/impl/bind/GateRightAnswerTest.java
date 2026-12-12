@@ -2,6 +2,7 @@ package org.skyve.impl.bind;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -11,6 +12,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+
+import jakarta.el.ELException;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -59,7 +62,7 @@ class GateRightAnswerTest {
 		document = new DocumentImpl();
 		document.setOwningModuleName("test");
 		document.setName("Amounts");
-		for (String name : List.of("h", "h2", "half", "one", "ten", "three")) {
+		for (String name : List.of("h", "h2", "half", "one", "ten", "three", "none")) {
 			document.putAttribute(field(new org.skyve.impl.metadata.model.document.field.Decimal2(), name));
 		}
 		document.putAttribute(field(new org.skyve.impl.metadata.model.document.field.Decimal5(), "rate"));
@@ -128,6 +131,7 @@ class GateRightAnswerTest {
 		values.put("ten", new Decimal2("10.00"));
 		values.put("three", new Decimal2("3.00"));
 		values.put("rate", new Decimal5("0.12345"));
+		values.put("none", null);
 		values.put("count", java.lang.Integer.valueOf(7));
 		values.put("status", MetadataDecimalBehaviourTest.Amounts.Status.open);
 		return new DynamicBean("test", "Amounts", values);
@@ -204,6 +208,55 @@ class GateRightAnswerTest {
 	 */
 	private @Nonnull GateContext data() {
 		return GateContext.data(customer, document, null);
+	}
+
+	/**
+	 * What the decimal operators' messages say of null, run through full EL with {@code none} a null decimal: EL's
+	 * arithmetic takes null as 0, where the method fix gives null for a null decimal and throws for a null argument; a
+	 * comparison fix throws for a null argument, where EL compares null as false.
+	 */
+	@Test
+	void nullDecimals() {
+		String arithmetic = "the method gives null for a null decimal and throws for a null argument, where EL takes null as 0";
+		String negate = "the method gives null for a null decimal, where EL takes null as 0";
+		String comparison = "the method throws for a null argument:";
+		assertAll(() -> assertEquals(Long.valueOf(1), eval("bean.none + 1")),
+					() -> assertEquals("bean.none.add(newDecimal2(1))", fix("bean.none + 1")),
+					() -> assertNull(eval("bean.none.add(newDecimal2(1))")),
+					() -> assertThrowsNull("bean.one.add(bean.none)"),
+					() -> assertEquals(Long.valueOf(0), eval("-bean.none")),
+					() -> assertEquals("bean.none.negate()", fix("-bean.none")),
+					() -> assertNull(eval("bean.none.negate()")),
+					() -> assertEquals(Boolean.FALSE, eval("bean.none > bean.one")),
+					() -> assertEquals("bean.none.greaterThan(bean.one)", fix("bean.none > bean.one")),
+					() -> assertThrowsNull("bean.one.greaterThan(bean.none)"),
+					() -> assertThrowsNull("bean.one.compareTo(bean.none) == 0"),
+					() -> assertMessage("bean.none + 1", arithmetic),
+					() -> assertMessage("-bean.none", negate),
+					() -> assertMessage("bean.none > bean.one", comparison),
+					() -> assertMessage("bean.none == bean.one", comparison));
+	}
+
+	/**
+	 * Asserts that an expression throws in EL for a null value: a {@code NullPointerException} in the method EL calls,
+	 * which EL wraps.
+	 *
+	 * @param text the expression
+	 */
+	private static void assertThrowsNull(@Nonnull String text) {
+		ELException e = assertThrows(ELException.class, () -> eval(text), text);
+		assertEquals(NullPointerException.class, e.getCause().getClass(), text);
+	}
+
+	/**
+	 * Asserts that an expression's first problem's message says something.
+	 *
+	 * @param text the expression
+	 * @param said what the message says
+	 */
+	private void assertMessage(@Nonnull String text, @Nonnull String said) {
+		String message = problems(text, data()).get(0).message();
+		assertEquals(Boolean.TRUE, Boolean.valueOf(message.contains(said)), message);
 	}
 
 	/**

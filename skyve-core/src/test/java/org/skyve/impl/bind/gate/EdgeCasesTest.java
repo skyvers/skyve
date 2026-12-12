@@ -150,18 +150,18 @@ class EdgeCasesTest {
 							"At line 1, column 1: `-` on bool: a boolean has no arithmetic: use `and`, `or` and `not`."),
 					problems("bean.amount + 1.5", data,
 								GateRules.DECIMAL_OPERATOR,
-								"At line 1, column 13: `+` with a `decimal2` side gives a wrong answer in EL, and the method throws for a null value where EL would take 0: guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`. Write `bean.amount.add(newDecimal2FromString('1.5'))`.",
+								"At line 1, column 13: `+` with a `decimal2` side gives a wrong answer in EL, and the method gives null for a null decimal and throws for a null argument, where EL takes null as 0: guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`. Write `bean.amount.add(newDecimal2FromString('1.5'))`.",
 								GateRules.DECIMAL_LITERAL,
 								"At line 1, column 15: a decimal literal is a binary fraction in EL. Write `bean.amount.add(newDecimal2FromString('1.5'))`."),
 					problems("1.5 + bean.amount", data,
 								GateRules.DECIMAL_LITERAL,
 								"At line 1, column 1: a decimal literal is a binary fraction in EL. Write `newDecimal2FromString('1.5').add(bean.amount)`.",
 								GateRules.DECIMAL_OPERATOR,
-								"At line 1, column 5: `+` with a `decimal2` side gives a wrong answer in EL, and the method throws for a null value where EL would take 0: guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`. Write `newDecimal2FromString('1.5').add(bean.amount)`."),
+								"At line 1, column 5: `+` with a `decimal2` side gives a wrong answer in EL, and the method gives null for a null decimal and throws for a null argument, where EL takes null as 0: guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`. Write `newDecimal2FromString('1.5').add(bean.amount)`."),
 					refused("bean.amount + bean.rate", data, GateRules.DECIMAL_OPERATOR,
-							"At line 1, column 13: `+` with a `decimal5` side gives a wrong answer in EL, and the method throws for a null value where EL would take 0: guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`. Write `newDecimal5FromDecimal(bean.amount).add(bean.rate)`."),
+							"At line 1, column 13: `+` with a `decimal5` side gives a wrong answer in EL, and the method gives null for a null decimal and throws for a null argument, where EL takes null as 0: guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`. Write `newDecimal5FromDecimal(bean.amount).add(bean.rate)`."),
 					refused("bean.quantity + bean.amount", data, GateRules.DECIMAL_OPERATOR,
-							"At line 1, column 15: `+` with a `decimal2` side gives a wrong answer in EL, and the method throws for a null value where EL would take 0: guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`. Write `newDecimal2(bean.quantity).add(bean.amount)`."),
+							"At line 1, column 15: `+` with a `decimal2` side gives a wrong answer in EL, and the method gives null for a null decimal and throws for a null argument, where EL takes null as 0: guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`. Write `newDecimal2(bean.quantity).add(bean.amount)`."),
 					refused("bean.shape.getArea() + 1", data, GateRules.MEASURE_OPERATOR,
 							"At line 1, column 22: `+` on double: a geometry's measure is a binary double, allowed only in comparisons: convert it with `newDecimal2(...)`. Write `newDecimal2(bean.shape.getArea()).add(newDecimal2(1))`."),
 					refused("bean.due + bean.due", data, GateRules.TEMPORAL_OPERATOR,
@@ -179,7 +179,7 @@ class EdgeCasesTest {
 					refused("bean.photo + 1", data, GateRules.CONTENT_OPERATOR,
 							"At line 1, column 12: `+` on image: content is an id: test it with `empty`."),
 					refused("bean.lines[0].amount + 1", data, GateRules.DECIMAL_OPERATOR,
-							"At line 1, column 22: `+` with a `decimal2` side gives a wrong answer in EL, and the method throws for a null value where EL would take 0: guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`. Write `bean.lines[0].amount.add(newDecimal2(1))`."),
+							"At line 1, column 22: `+` with a `decimal2` side gives a wrong answer in EL, and the method gives null for a null decimal and throws for a null argument, where EL takes null as 0: guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`. Write `bean.lines[0].amount.add(newDecimal2(1))`."),
 					refused("bean.contact.name.length() / 2", data, GateRules.WHOLE_DIVISION,
 							"At line 1, column 28: `/` of two whole numbers gives a binary double in EL: divide decimals, or use `mod` for the remainder. Write `newDecimal2(bean.contact.name.length()).divide(newDecimal2(2))`."),
 					refused("bean.total / bean.quantity", data, GateRules.WHOLE_DIVISION,
@@ -304,16 +304,16 @@ class EdgeCasesTest {
 								GateRules.DECIMAL_LITERAL,
 								"At line 1, column 7: a decimal literal is a binary fraction in EL. Write `newDecimal2FromString('0.1').add(newDecimal2FromString('0.2')).add(bean.amount)`.",
 								GateRules.DECIMAL_OPERATOR,
-								"At line 1, column 11: `+` with a `decimal2` side gives a wrong answer in EL, and the method throws for a null value where EL would take 0: guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`. Write `newDecimal2FromString('0.1').add(newDecimal2FromString('0.2')).add(bean.amount)`."),
+								"At line 1, column 11: `+` with a `decimal2` side gives a wrong answer in EL, and the method gives null for a null decimal and throws for a null argument, where EL takes null as 0: guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`. Write `newDecimal2FromString('0.1').add(newDecimal2FromString('0.2')).add(bean.amount)`."),
 					problems("bean.amount > 0.5", metadata,
 								GateRules.DECIMAL_OPERATOR,
-								"At line 1, column 13: `>` with a `decimal2` side truncates in EL, and the method throws for a null value where EL would take 0: guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`. Write `bean.amount.greaterThan(newDecimal2FromString('0.5'))`.",
+								"At line 1, column 13: `>` with a `decimal2` side truncates in EL, and the method throws for a null argument: guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`. Write `bean.amount.greaterThan(newDecimal2FromString('0.5'))`.",
 								GateRules.DECIMAL_LITERAL,
 								"At line 1, column 15: a decimal literal is a binary fraction in EL. Write `bean.amount.greaterThan(newDecimal2FromString('0.5'))`."),
 					refused("bean.amount.add(0.5)", metadata, GateRules.DECIMAL_LITERAL,
 							"At line 1, column 17: a decimal literal is a binary fraction in EL. Write `bean.amount.add(newDecimal2FromString('0.5'))`."),
 					refused("bean.amount * 2 > 1", metadata, GateRules.DECIMAL_OPERATOR,
-							"At line 1, column 13: `*` with a `decimal2` side gives a wrong answer in EL, and the method throws for a null value where EL would take 0: guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`. Write `bean.amount.multiply(newDecimal2(2)).greaterThan(1)`."));
+							"At line 1, column 13: `*` with a `decimal2` side gives a wrong answer in EL, and the method gives null for a null decimal and throws for a null argument, where EL takes null as 0: guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`. Write `bean.amount.multiply(newDecimal2(2)).greaterThan(1)`."));
 	}
 
 	/**
@@ -330,7 +330,7 @@ class EdgeCasesTest {
 							"At line 1, column 18: test.Order has no attribute `zzz`."),
 					problems("bean.amount + bean.zzz", data,
 								GateRules.DECIMAL_OPERATOR,
-								"At line 1, column 13: `+` with a `decimal2` side gives a wrong answer in EL, and the method throws for a null value where EL would take 0: guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`. Write `bean.amount.add(bean.zzz)` there.",
+								"At line 1, column 13: `+` with a `decimal2` side gives a wrong answer in EL, and the method gives null for a null decimal and throws for a null argument, where EL takes null as 0: guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`. Write `bean.amount.add(bean.zzz)` there.",
 								GateRules.UNKNOWN_ATTRIBUTE,
 								"At line 1, column 20: test.Order has no attribute `zzz`."),
 					refused("bean.zzz < 1", data, GateRules.UNKNOWN_ATTRIBUTE,
@@ -354,8 +354,8 @@ class EdgeCasesTest {
 	}
 
 	/**
-	 * A decimal literal too large or too small to write plainly has no fix; a pattern is checked whatever the value's
-	 * type.
+	 * A decimal literal too large or too small to write plainly has no fix, and is not spliced into an operator's fix,
+	 * arithmetic or comparison (decision D21); a pattern is checked whatever the value's type.
 	 */
 	@Test
 	void literalsAndPatterns() {
@@ -366,6 +366,16 @@ class EdgeCasesTest {
 								"At line 1, column 1: a decimal literal is a binary fraction in EL, and this one has more than 64 digits before or after the point, which no decimal takes.",
 								GateRules.DECIMAL_OPERATOR,
 								"At line 1, column 7: `+` with a `decimal2` side gives a wrong answer in EL."),
+					problems("bean.amount > 1e-999999999", data,
+								GateRules.DECIMAL_OPERATOR,
+								"At line 1, column 13: `>` with a `decimal2` side truncates in EL.",
+								GateRules.DECIMAL_LITERAL,
+								"At line 1, column 15: a decimal literal is a binary fraction in EL, and this one has more than 64 digits before or after the point, which no decimal takes."),
+					problems("-1e999999999 == bean.amount", data,
+								GateRules.DECIMAL_LITERAL,
+								"At line 1, column 2: a decimal literal is a binary fraction in EL, and this one has more than 64 digits before or after the point, which no decimal takes.",
+								GateRules.DECIMAL_OPERATOR,
+								"At line 1, column 14: `==` with a `decimal2` side compares wrongly in EL, as a whole number or by scale."),
 					accepted("format(null, 'd MMM yyyy')", data, null),
 					problems("format(bean.zzz, '#.#.#')", data,
 								GateRules.UNKNOWN_ATTRIBUTE,

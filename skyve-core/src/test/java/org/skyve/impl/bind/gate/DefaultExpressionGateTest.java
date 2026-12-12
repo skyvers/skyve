@@ -39,7 +39,7 @@ class DefaultExpressionGateTest {
 		GateResult result = gate.check("bean.amount + 1", data);
 		GateProblem problem = result.problems().get(0);
 		assertAll(() -> assertEquals("bean.amount.add(newDecimal2(1))", problem.replacement()),
-					() -> assertEquals("At line 1, column 13: `+` with a `decimal2` side gives a wrong answer in EL, and the method throws for a null value where EL would take 0: guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`. Write `bean.amount.add(newDecimal2(1))`.",
+					() -> assertEquals("At line 1, column 13: `+` with a `decimal2` side gives a wrong answer in EL, and the method gives null for a null decimal and throws for a null argument, where EL takes null as 0: guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`. Write `bean.amount.add(newDecimal2(1))`.",
 										problem.message()));
 	}
 

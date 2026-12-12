@@ -38,8 +38,13 @@ final class GateCalls {
 	private static final String NEW_DECIMAL = "newDecimal";
 	/** The most characters a pattern of {@code format} has. */
 	private static final int MAX_PATTERN = 100;
-	/** The date-time {@code format}'s patterns are checked by formatting, every field set. */
-	private static final LocalDateTime SAMPLE = LocalDateTime.of(2000, 1, 31, 13, 45, 30, 123_000_000);
+	/**
+	 * The date-times {@code format}'s patterns are checked by formatting, every field set: year 2000, and the first and
+	 * a five-digit year, which a fixed width or a pad too narrow for the year fails on.
+	 */
+	private static final List<LocalDateTime> SAMPLES = List.of(LocalDateTime.of(2000, 1, 31, 13, 45, 30, 123_000_000),
+																LocalDateTime.of(1, 1, 1, 0, 0),
+																LocalDateTime.of(10_000, 12, 31, 23, 59, 59, 999_999_999));
 
 	private final ExpressionTyper typer;
 
@@ -152,10 +157,11 @@ final class GateCalls {
 	}
 
 	/**
-	 * Checks a pattern of {@code format} against its value's type by formatting a sample of the type with it, as
+	 * Checks a pattern of {@code format} against its value's type by formatting samples of the type with it, as
 	 * {@code format} does: a temporal value with a {@code DateTimeFormatter} pattern that has a field of the value and
-	 * no field it lacks, a number with a {@code DecimalFormat} pattern that has a digit and no date or time field. For a
-	 * value of unknown type, either kind of pattern will do.
+	 * no field it lacks, a number with a {@code DecimalFormat} pattern that has a digit (other letters in a number's
+	 * pattern are printed as they are, as in {@code '0.00 kg'}). For a value of unknown type, either kind of pattern
+	 * will do.
 	 *
 	 * @param pattern the pattern
 	 * @param type the value's type
@@ -165,23 +171,22 @@ final class GateCalls {
 	 */
 	private static @Nullable String formatError(@Nonnull String pattern, @Nonnull GateType type, boolean temporal, boolean number) {
 		String fields = unquoted(pattern);
-		boolean hasField = fields.chars().anyMatch(Character::isLetter);
 		if (temporal) {
 			try {
-				DateTimeFormatter.ofPattern(pattern, Locale.ROOT).format(temporalSample(type));
+				DateTimeFormatter formatter = DateTimeFormatter.ofPattern(pattern, Locale.ROOT);
+				for (LocalDateTime sample : SAMPLES) {
+					formatter.format(temporalSample(type, sample));
+				}
 			}
 			catch (IllegalArgumentException | DateTimeException e) {
 				return String.valueOf(e.getMessage());
 			}
-			return hasField ? null : "it has no date or time field";
+			return fields.chars().anyMatch(Character::isLetter) ? null : "it has no date or time field";
 		}
 		if (number) {
 			String error = ExpressionTyper.patternError(pattern, false);
 			if (error != null) {
 				return error;
-			}
-			if (hasField && (fields.replace("E", "").chars().anyMatch(Character::isLetter))) {
-				return "it has a date or time field, and a number has none";
 			}
 			return ((fields.indexOf('0') >= 0) || (fields.indexOf('#') >= 0)) ? null : "it has no digit";
 		}
@@ -194,18 +199,19 @@ final class GateCalls {
 	 * {@code LocalTime}, and a date-time or timestamp as a {@code LocalDateTime}.
 	 *
 	 * @param type the type, a Skyve temporal type or a {@code java.time} one
+	 * @param sample the date-time the sample is taken from
 	 * @return the sample
 	 */
-	private static @Nonnull TemporalAccessor temporalSample(@Nonnull GateType type) {
+	private static @Nonnull TemporalAccessor temporalSample(@Nonnull GateType type, @Nonnull LocalDateTime sample) {
 		AttributeType skyve = GateTypes.temporal(type);
 		Class<?> java = GateTypes.javaTime(type);
 		if ((skyve == AttributeType.date) || LocalDate.class.equals(java)) {
-			return SAMPLE.toLocalDate();
+			return sample.toLocalDate();
 		}
 		if ((skyve == AttributeType.time) || LocalTime.class.equals(java)) {
-			return SAMPLE.toLocalTime();
+			return sample.toLocalTime();
 		}
-		return SAMPLE;
+		return sample;
 	}
 
 	/**

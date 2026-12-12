@@ -247,7 +247,7 @@ class MethodsTest {
 							"At line 1, column 1: a decimal literal is a binary fraction in EL. Write `newDecimal5FromString('0.5')`."),
 					problems("bean.rate > 0.5", data,
 								GateRules.DECIMAL_OPERATOR,
-								"At line 1, column 11: `>` with a `decimal5` side truncates in EL, and the method throws for a null value where EL would take 0: guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`. Write `bean.rate.greaterThan(newDecimal5FromString('0.5'))`.",
+								"At line 1, column 11: `>` with a `decimal5` side truncates in EL, and the method throws for a null argument: guard a value that may be null, as in `empty bean.tax ? bean.amount : bean.amount.add(bean.tax)`. Write `bean.rate.greaterThan(newDecimal5FromString('0.5'))`.",
 								GateRules.DECIMAL_LITERAL,
 								"At line 1, column 13: a decimal literal is a binary fraction in EL. Write `bean.rate.greaterThan(newDecimal5FromString('0.5'))`."));
 	}
