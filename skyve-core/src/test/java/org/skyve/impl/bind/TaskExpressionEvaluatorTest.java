@@ -513,35 +513,6 @@ class TaskExpressionEvaluatorTest {
 	}
 
 	/**
-	 * A chain through parentheses keeps them closed before its key, and runs: <code>(bean.contact).name</code> and
-	 * <code>(bean).contact.name</code> become <code>(bean)['contact.name']</code>, whether the chain's text is taken
-	 * from after {@code bean} or from the outermost parenthesis; white space between the names goes. A chain whose text
-	 * does not end with the binding's names fails loudly.
-	 */
-	@Test
-	void aChainThroughParenthesesIsBracketed() {
-		Map<String, Object> fields = new LinkedHashMap<>();
-		fields.put(CONTACT, "c1");
-		fields.put(CONTACT_NAME, FRED);
-		GateContext context = context(fields);
-		String inner = "(bean.contact).name";
-		assertAll(() -> assertEquals("(bean)['contact.name']", TaskExpressionEvaluator.bracketBeanBindings(inner, context)),
-					() -> assertEquals("(bean)['contact.name']", TaskExpressionEvaluator.bracketBeanBindings("(bean).contact.name", context)),
-					() -> assertEquals("((bean))['contact.name']", TaskExpressionEvaluator.bracketBeanBindings("((bean).contact).name", context)),
-					() -> assertEquals("bean ['contact.name']", TaskExpressionEvaluator.bracketBeanBindings("bean . contact . name", context)),
-					() -> assertEquals("(bean)['contact.name']", TaskExpressionEvaluator.bracketedChain(inner, 0, inner.length(), CONTACT_NAME)),
-					() -> assertEquals(")['contact.name']", TaskExpressionEvaluator.bracketedChain(inner, 5, inner.length(), CONTACT_NAME)),
-					() -> assertEquals(FRED, TaskExpressionEvaluator.evaluate("{el:" + inner + "}", Map.of(), fields)),
-					() -> assertEquals(FRED, TaskExpressionEvaluator.evaluate("{el:(bean).contact.name}", Map.of(), fields)),
-					() -> assertEquals(FRED, TaskExpressionEvaluator.evaluate("{el:((bean).contact).name}", Map.of(), fields)),
-					() -> assertEquals(FRED, TaskExpressionEvaluator.evaluate("{el:bean . contact . name}", Map.of(), fields)),
-					() -> assertTrue(assertThrows(IllegalStateException.class, () -> TaskExpressionEvaluator.bracketedChain("bean.x", 0, 6, CONTACT_NAME))
-										.getMessage().contains("does not end with its names")),
-					() -> assertTrue(assertThrows(IllegalStateException.class, () -> TaskExpressionEvaluator.bracketedChain("contact.name", 0, 12, CONTACT_NAME))
-										.getMessage().contains("has no dot before contact")));
-	}
-
-	/**
 	 * The rewrite of {@code bean.a.b} as <code>bean['a.b']</code> reads what Expressly reads: for chains
 	 * of names with {@code $}, {@code _}, digits and letters beyond ASCII, Expressly evaluates the original over nested
 	 * maps and the rewrite over the flat map to the same value. A keyword, or {@code #}, in a chain is no name to

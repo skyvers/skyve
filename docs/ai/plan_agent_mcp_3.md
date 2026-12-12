@@ -745,8 +745,9 @@ Statements not taken: `navigateMenu`, `tabSelect`, `dataEnter` and every other S
   task rules (P5, P23). Identifiers are the task's inputs, its variables, `bean` and the gate's functions; `bean` is a
   map of the current frame's visible fields, by binding, typed as the wire types decode them (`AgentValues.decode`),
   and a decimal input or variable stays its Skyve `Decimal` type. Stock EL does not walk dots in a flat map, so each
-  chain the gate reads as one binding, `bean.a.b` or a parenthesised `(bean.a).b`, is rewritten to `bean['a.b']`
-  (`(bean)['a.b']`) from the gate's own reading before it runs. A refused form fails at validation with the
+  chain the gate reads as one binding, such as `bean.a.b` or `(bean).a.b`, is rewritten to `bean['a.b']`
+  (`(bean)['a.b']`) from the gate's own reading before it runs; `(bean.a).b` reads the group first, as EL does, so it
+  is refused unless the view shows `a` as a map. A refused form fails at validation with the
   expression's path, and at run with `taskExpression`. Names `bean`, `user` and `stash` are reserved for inputs and
   variables, as are the names of the conversion functions (those starting `new`); the gate's other functions
   (`count`, `today` and the rest) may share a name with an input or variable.

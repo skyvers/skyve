@@ -600,7 +600,7 @@ public final class TaskExpressionEvaluator {
 	 * Writes each chain of names after {@code bean} (or a row) that reads one binding of the view's fields as one key,
 	 * <code>bean['contact.name']</code>, so that EL reads the binding as the map's key: the chains are
 	 * the gate's ({@link ExpressionTyper#beanBindings}), and a binding's {@code '} and {@code \} are escaped. A chain
-	 * through parentheses keeps them closed before the key, so that <code>(bean.contact).name</code> becomes
+	 * after parentheses around {@code bean} starts after them, so that <code>(bean).contact.name</code> becomes
 	 * <code>(bean)['contact.name']</code>.
 	 *
 	 * @param text the EL expression, which the gate accepted in the context
@@ -615,69 +615,10 @@ public final class TaskExpressionEvaluator {
 		StringBuilder result = new StringBuilder(text.length() + (bindings.size() * 4));
 		int at = 0;
 		for (ExpressionTyper.BeanBinding binding : bindings) {
-			int start = binding.start();
-			int end = binding.end();
-			result.append(text, at, start).append(bracketedChain(text, start, end, binding.binding()));
-			at = end;
+			result.append(text, at, binding.start()).append(bracketed(binding.binding()));
+			at = binding.end();
 		}
 		return result.append(text, at, text.length()).toString();
-	}
-
-	/**
-	 * Rewrites the text of a chain that reads one binding: the binding's names and the dots before them are taken out
-	 * from the end of the chain, the closing parentheses between them are kept, and the binding is written after them
-	 * as one key. Whatever comes before the first name's dot, such as <code>(bean</code>, is kept as it is.
-	 *
-	 * @param text the EL expression
-	 * @param start where the chain's text starts
-	 * @param end where it ends, after the binding's last name
-	 * @param binding the binding: the names, separated by dots
-	 * @return the chain's text with the binding as one key
-	 * @throws IllegalStateException if the text does not end with the binding's names, which the gate found there
-	 */
-	static @Nonnull String bracketedChain(@Nonnull String text, int start, int end, @Nonnull String binding) {
-		String[] names = binding.split("\\.");
-		StringBuilder closings = new StringBuilder();
-		int i = end;
-		for (int n = names.length - 1; n >= 0; n--) {
-			String name = names[n];
-			i -= name.length();
-			if ((i < start) || (! text.startsWith(name, i))) {
-				throw new IllegalStateException("The chain of " + binding + " in " + text + " does not end with its names");
-			}
-			i = skipBack(text, start, i, false);
-			if ((i == start) || (text.charAt(i - 1) != '.')) {
-				throw new IllegalStateException("The chain of " + binding + " in " + text + " has no dot before " + name);
-			}
-			i--;
-			if (n > 0) {
-				int dot = i;
-				i = skipBack(text, start, i, true);
-				for (int c = i; c < dot; c++) {
-					if (text.charAt(c) == ')') {
-						closings.append(')');
-					}
-				}
-			}
-		}
-		return text.substring(start, i) + closings + bracketed(binding);
-	}
-
-	/**
-	 * Moves back from a position over white space, and closing parentheses when asked, but not before a start.
-	 *
-	 * @param text the text
-	 * @param start the furthest back to move
-	 * @param from the position to move back from
-	 * @param closings {@code true} to move over closing parentheses too
-	 * @return the position moved back to
-	 */
-	private static int skipBack(@Nonnull String text, int start, int from, boolean closings) {
-		int result = from;
-		while ((result > start) && (Character.isWhitespace(text.charAt(result - 1)) || (closings && (text.charAt(result - 1) == ')')))) {
-			result--;
-		}
-		return result;
 	}
 
 	/**

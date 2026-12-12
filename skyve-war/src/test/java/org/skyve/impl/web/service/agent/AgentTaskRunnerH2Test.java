@@ -554,26 +554,38 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 	}
 
 	/**
-	 * A chain through parentheses reads the view's field of its binding in a run: on the user dashboard, whose view
-	 * shows {@code currentUser.contact.name}, <code>(bean.currentUser.contact).name</code> and
-	 * <code>(bean).currentUser.contact.name</code> read the same name as the chain without them. The agent's user is a
-	 * basic user too, who may open the dashboard.
+	 * A chain after parentheses reads the view's field of its binding in a run, as it validates: on the user
+	 * dashboard, whose view shows {@code currentUser.contact.name}, <code>(bean).currentUser.contact.name</code> reads
+	 * the same name as the chain without them. <code>(bean.currentUser.contact).name</code> reads the group first, as
+	 * EL does, and the view shows no {@code currentUser.contact}, so the task does not validate and never runs. The
+	 * agent's user is a basic user too, who may open the dashboard.
 	 */
 	@Test
-	void aChainThroughParenthesesReadsTheViewsField() {
+	void aChainAfterParenthesesReadsTheViewsField() {
 		client = new AgentConversationClient(u, agentUser(AGENT_USER, DEV, "admin.BasicUser"));
 		tasks.put("Parenthesised", task("Parenthesised", "reads", null, """
-				<description>Reads the user's name through parentheses.</description>
+				<description>Reads the user's name after parentheses.</description>
 				<steps>
 					<new module="admin" document="UserDashboard" />
-					<if condition="{el:not empty (bean.currentUser.contact).name and (bean.currentUser.contact).name == bean.currentUser.contact.name and (bean).currentUser.contact.name == bean.currentUser.contact.name}">
+					<if condition="{el:not empty (bean).currentUser.contact.name and (bean).currentUser.contact.name == bean.currentUser.contact.name}">
+						<then><cancel /></then>
+						<else><fail message="Not read" /></else>
+					</if>
+				</steps>
+				"""));
+		tasks.put("Grouped", task("Grouped", "reads", null, """
+				<description>Reads the user's name through a group the view does not show.</description>
+				<steps>
+					<new module="admin" document="UserDashboard" />
+					<if condition="{el:not empty (bean.currentUser.contact).name}">
 						<then><cancel /></then>
 						<else><fail message="Not read" /></else>
 					</if>
 				</steps>
 				"""));
 
-		done(run("Parenthesised", Map.of()));
+		assertAll(() -> done(run("Parenthesised", Map.of())),
+					() -> assertRefused(run("Grouped", Map.of()), DefaultTaskRunner.TASK_INVALID));
 	}
 
 	/**
