@@ -37,6 +37,7 @@ import org.skyve.domain.types.TimeOnly;
 import org.skyve.domain.types.Timestamp;
 import org.skyve.impl.bind.gate.ExpressionGate;
 import org.skyve.impl.bind.gate.GateContext;
+import org.skyve.impl.bind.gate.GateFunctions;
 import org.skyve.impl.bind.gate.GateResult;
 import org.skyve.impl.bind.gate.GateType;
 import org.skyve.impl.metadata.model.document.AssociationImpl;
@@ -93,8 +94,7 @@ class TaskExpressionEvaluatorTest {
 
 	/**
 	 * The forms the gate refuses in the task mode, each with what the refusal holds when evaluated and, where typing
-	 * by declared types words it otherwise, when typed (else {@code null}). Replaces 3a's forms, whose reasons were
-	 * TaskExpressionText's lexical check, the task resolver's refusals and the D-G run-time scale check.
+	 * by declared types words it otherwise, when typed (else {@code null}).
 	 */
 	private static final String[][] REFUSED_FORMS = {
 		// the probe's three
@@ -120,7 +120,7 @@ class TaskExpressionEvaluatorTest {
 		{"{el:(f -> f(f))(f -> f(f))}", LAMBDA, null},
 		{"{el:1; 2}", STATEMENTS, null},
 		{"{el:quantity; Runtime.getRuntime()}", STATEMENTS, null},
-		// text that leaves the ${} that wraps the expression (safe-el re-check 1 M1)
+		// text that leaves the ${} that wraps the expression
 		{"{el:'}'${(f -> f(f))(f -> f(f))}'${'}", "`${` " + NESTED, null},
 		{"{el:'a' + #{1}}", "`#{` " + NESTED, null},
 		// what a task does not have
@@ -133,7 +133,7 @@ class TaskExpressionEvaluatorTest {
 		{"{el:2E+3}", DECIMAL_LITERAL, null},
 		{"{el:1.eq 1}", DECIMAL_LITERAL, null},
 		{"{el:Decimal2(0.5)}", DECIMAL_LITERAL, null},
-		// a division of whole numbers, which gives a binary double, and a decimal's operators (checklist 3)
+		// a division of whole numbers, which gives a binary double, and a decimal's operators
 		{"{el:quantity / 2}", WHOLE_DIVISION, null},
 		{"{el:Decimal5(1 / 3)}", WHOLE_DIVISION, null},
 		{"{el:quantity / 7 * amount}", WHOLE_DIVISION, null},
@@ -278,10 +278,10 @@ class TaskExpressionEvaluatorTest {
 			{"{el:Decimal10('1.5')}", new Decimal10("1.5000000000"), Decimal10.class},
 			{"{el:rate.divide(newDecimal10(3))}", new Decimal10("0.5000000000"), Decimal10.class},
 			{"{el:quantity mod 2}", Long.valueOf(1), Long.class},
-			// comparison by method, as NewAgentFixture's claim task does (G3's compareTo of a number)
+			// comparison by method, as NewAgentFixture's claim task does, with a decimal's compareTo of a number
 			{"{el:amount.lessThan(0)}", Boolean.FALSE, Boolean.class},
 			{"{el:bean.amount.compareTo(22) == 0}", Boolean.TRUE, Boolean.class},
-			// a text method the gate allows, which 3a's task resolver refused (evaluator alignment)
+			// a text method the gate allows
 			{"{el:'abc'.length()}", Integer.valueOf(3), Integer.class},
 			{"{el:bean.text.toUpperCase()}", "HELLO", String.class},
 			// a row of a data grid
@@ -443,7 +443,7 @@ class TaskExpressionEvaluatorTest {
 
 	/**
 	 * Literal text needs no user, and a part does: the gate types it against the user's customer, and a task always runs
-	 * as a user, so without one it fails loudly (replaces 3a's literalTextNeedsNoUser, where a single part needed none).
+	 * as a user, so without one it fails loudly.
 	 *
 	 * @throws Exception if the persistence cannot be cleared
 	 */
@@ -459,10 +459,8 @@ class TaskExpressionEvaluatorTest {
 	}
 
 	/**
-	 * Checklist 3 in the task mode: a Skyve decimal given as a variable stays one, so the gate refuses EL's
-	 * operators on it, which would coerce it to a whole number, and names the method that replaces each; the method
-	 * gives the right answer. Replaces 3a's decimalVariablesAreBigDecimals, where a decimal was a BigDecimal so that EL's
-	 * operators kept its scale.
+	 * A Skyve decimal given to a task as a variable stays one, so the gate refuses EL's operators on it, which would
+	 * coerce it to a whole number, and names the method that replaces each; the method gives the right answer.
 	 */
 	@Test
 	void decimalOperatorsAreRefusedForTheirMethods() {
@@ -476,8 +474,7 @@ class TaskExpressionEvaluatorTest {
 
 	/**
 	 * A dotted read past a field the view shows as one value, such as {@code bean.contact.name} when the view shows the
-	 * contact but not its name, is refused as a property of text; past a value that is a map, it reads the map (Opus
-	 * NIT 3).
+	 * contact but not its name, is refused as a property of text; past a value that is a map, it reads the map.
 	 */
 	@Test
 	void aChainPastAShownValueIsRefused() {
@@ -490,8 +487,7 @@ class TaskExpressionEvaluatorTest {
 	/**
 	 * Each chain of names after {@code bean} that the gate reads as one binding becomes that binding in brackets; a
 	 * method ends the chain; string literals, a property called {@code bean} and the bracket form are left alone; a row
-	 * of a grid reads its own bindings. Replaces 3a's dottedBindingsAreBracketed, whose chains were TaskExpressionText's
-	 * own longest-key scan.
+	 * of a grid reads its own bindings.
 	 */
 	@Test
 	void theGatesBeanChainsAreBracketed() {
@@ -517,7 +513,36 @@ class TaskExpressionEvaluatorTest {
 	}
 
 	/**
-	 * The rewrite of {@code bean.a.b} as <code>bean['a.b']</code> reads what Expressly reads (G1's review): for chains
+	 * A chain through parentheses keeps them closed before its key, and runs: <code>(bean.contact).name</code> and
+	 * <code>(bean).contact.name</code> become <code>(bean)['contact.name']</code>, whether the chain's text is taken
+	 * from after {@code bean} or from the outermost parenthesis; white space between the names goes. A chain whose text
+	 * does not end with the binding's names fails loudly.
+	 */
+	@Test
+	void aChainThroughParenthesesIsBracketed() {
+		Map<String, Object> fields = new LinkedHashMap<>();
+		fields.put(CONTACT, "c1");
+		fields.put(CONTACT_NAME, FRED);
+		GateContext context = context(fields);
+		String inner = "(bean.contact).name";
+		assertAll(() -> assertEquals("(bean)['contact.name']", TaskExpressionEvaluator.bracketBeanBindings(inner, context)),
+					() -> assertEquals("(bean)['contact.name']", TaskExpressionEvaluator.bracketBeanBindings("(bean).contact.name", context)),
+					() -> assertEquals("((bean))['contact.name']", TaskExpressionEvaluator.bracketBeanBindings("((bean).contact).name", context)),
+					() -> assertEquals("bean ['contact.name']", TaskExpressionEvaluator.bracketBeanBindings("bean . contact . name", context)),
+					() -> assertEquals("(bean)['contact.name']", TaskExpressionEvaluator.bracketedChain(inner, 0, inner.length(), CONTACT_NAME)),
+					() -> assertEquals(")['contact.name']", TaskExpressionEvaluator.bracketedChain(inner, 5, inner.length(), CONTACT_NAME)),
+					() -> assertEquals(FRED, TaskExpressionEvaluator.evaluate("{el:" + inner + "}", Map.of(), fields)),
+					() -> assertEquals(FRED, TaskExpressionEvaluator.evaluate("{el:(bean).contact.name}", Map.of(), fields)),
+					() -> assertEquals(FRED, TaskExpressionEvaluator.evaluate("{el:((bean).contact).name}", Map.of(), fields)),
+					() -> assertEquals(FRED, TaskExpressionEvaluator.evaluate("{el:bean . contact . name}", Map.of(), fields)),
+					() -> assertTrue(assertThrows(IllegalStateException.class, () -> TaskExpressionEvaluator.bracketedChain("bean.x", 0, 6, CONTACT_NAME))
+										.getMessage().contains("does not end with its names")),
+					() -> assertTrue(assertThrows(IllegalStateException.class, () -> TaskExpressionEvaluator.bracketedChain("contact.name", 0, 12, CONTACT_NAME))
+										.getMessage().contains("has no dot before contact")));
+	}
+
+	/**
+	 * The rewrite of {@code bean.a.b} as <code>bean['a.b']</code> reads what Expressly reads: for chains
 	 * of names with {@code $}, {@code _}, digits and letters beyond ASCII, Expressly evaluates the original over nested
 	 * maps and the rewrite over the flat map to the same value. A keyword, or {@code #}, in a chain is no name to
 	 * Expressly or the gate: both refuse it, so it never reaches the rewrite. A binding's {@code '} and {@code \} are
@@ -590,8 +615,7 @@ class TaskExpressionEvaluatorTest {
 
 	/**
 	 * A <code>}</code> that would end the <code>${...}</code> wrapping the text is refused by the gate, and one inside a
-	 * string literal is text. Replaces 3a's theScanRefusesABraceThatEndsTheWrapper, whose refusal was
-	 * TaskExpressionText's lexical check.
+	 * string literal is text.
 	 */
 	@Test
 	void aBraceThatEndsTheWrapperIsRefused() {
@@ -603,8 +627,8 @@ class TaskExpressionEvaluatorTest {
 
 	/**
 	 * A chain as long as the gate's limits allow is bracketed right whichever binding the gate finds: the shortest, a
-	 * longer one, or the whole chain. Replaces 3a's aLongChainIsBracketedInOnePass over 2000 names, which the gate's
-	 * height of 128 now refuses before any rewrite.
+	 * longer one, or the whole chain. A chain of 200 names is higher than the gate allows, so it is refused before any
+	 * rewrite.
 	 */
 	@Test
 	void aLongChainIsBracketed() {
@@ -619,8 +643,7 @@ class TaskExpressionEvaluatorTest {
 
 	/**
 	 * A decimal's {@code equals} compares its value and scale, and its {@code compareTo} by value: a task compares
-	 * decimals by method, since the gate refuses {@code ==}. Replaces 3a's decimalEqualityComparesScale, which pinned EL's
-	 * {@code ==} over BigDecimals.
+	 * decimals by method, since the gate refuses {@code ==}.
 	 */
 	@Test
 	void decimalEqualityIsByMethod() {
@@ -632,9 +655,7 @@ class TaskExpressionEvaluatorTest {
 	}
 
 	/**
-	 * Decimal division keeps the dividend's type and rounds half up to its scale: pinned, as the release note says so
-	 * (Opus NIT 5). Replaces 3a's decimalDivisionRoundsHalfUpToTheDividendsScale, which divided BigDecimals with EL's
-	 * {@code /}.
+	 * Decimal division keeps the dividend's type and rounds half up to its scale: pinned, as the release note says so.
 	 */
 	@Test
 	void decimalDivisionRoundsHalfUpToTheDividendsScale() {
@@ -647,7 +668,7 @@ class TaskExpressionEvaluatorTest {
 
 	/**
 	 * Whole numbers are {@code long}s, whose arithmetic wraps past {@link Long#MAX_VALUE} as EL computes it: pinned, as
-	 * the release note says so (Opus NIT 2); a decimal does not wrap.
+	 * the release note says so; a decimal does not wrap.
 	 */
 	@Test
 	void wholeArithmeticWrapsPastTheLongRange() {
@@ -659,8 +680,8 @@ class TaskExpressionEvaluatorTest {
 	}
 
 	/**
-	 * A decimal is made from a Skyve decimal of another scale and from text, each to its own type's scale. Replaces 3a's
-	 * aDecimalTakesEveryExactNumberType, whose BigInteger and BigDecimal values a task no longer gives.
+	 * A decimal is made from a Skyve decimal of another scale and from text, each to its own type's scale; a task gives
+	 * no BigInteger or BigDecimal values.
 	 */
 	@Test
 	void aDecimalTakesOtherDecimalsAndText() {
@@ -778,22 +799,25 @@ class TaskExpressionEvaluatorTest {
 	/**
 	 * The functions an input or variable may be named like, such as {@code count}, are not reserved: an input named
 	 * {@code count} and a call of {@code count(...)} work in one expression, as EL resolves a call through its functions
-	 * and a name through its names.
+	 * and a name through its names. Every function of the gate is reserved exactly when it is a conversion, whose name
+	 * starts {@code new}; the other fixed functions, such as {@code newDateOnly}, are all conversions too.
 	 */
 	@Test
 	void anInputNamedLikeAFunctionWorksWithTheFunction() {
 		Map<String, Object> variables = Map.of("count", Long.valueOf(2));
 		Map<String, Object> bean = Map.of(ITEMS, List.of(Map.of(NAME, FRED), Map.of(NAME, "Ann")));
+		assertAll(GateFunctions.names().stream()
+						.map(name -> (Executable) () -> assertEquals(Boolean.valueOf(name.startsWith("new")), Boolean.valueOf(TaskExpressionEvaluator.isFunctionName(name)), name)));
 		assertAll(() -> assertFalse(TaskExpressionEvaluator.isFunctionName("count")),
 					() -> assertTrue(TaskExpressionEvaluator.isFunctionName("newDecimal2")),
+					() -> assertTrue(TaskExpressionEvaluator.isFunctionName("newDateOnly")),
 					() -> assertEquals(Long.valueOf(3), TaskExpressionEvaluator.evaluate("{el:count + count(bean.items, 'bean.name == \\'Fred\\'')}", variables, bean)),
 					() -> assertEquals(Long.class, TaskExpressionEvaluator.typeOf("{el:count + 1}", Map.of("count", Long.class), customer, document)));
 	}
 
 	/**
-	 * Every gate type has a class in a task (rule 17: each of {@link GateType}'s permitted kinds is covered), and each
-	 * attribute type of a value its class. Replaces 3a's aTypedFunctionGivesItsPlaceholder, whose placeholders typing by
-	 * the gate no longer needs.
+	 * Every gate type has a class in a task (each of {@link GateType}'s permitted kinds is covered), and each attribute
+	 * type of a value its class.
 	 */
 	@Test
 	void everyGateTypeHasAClass() {
@@ -862,6 +886,22 @@ class TaskExpressionEvaluatorTest {
 				return gate.functions();
 			}
 		};
+	}
+
+	/**
+	 * A task's {@code replace} is bounded as in the data mode: the chains of five calls 313 and 443 characters long are
+	 * refused within a second, before the call that would grow text past {@link DataELResolver#MAX_TEXT_LENGTH}
+	 * characters, and a replace within the bound runs.
+	 */
+	@Test
+	void textGrowthIsBoundedInTasks() {
+		Map<String, Object> bean = Map.of();
+		String grows = "the method replace on text of ";
+		assertAll(() -> DataELResolverTest.assertRefusedWithinASecond(grows + "97336 characters",
+																		() -> TaskExpressionEvaluator.evaluate("{el:" + DataELResolverTest.replaceChain(46) + "}", Map.of(), bean)),
+					() -> DataELResolverTest.assertRefusedWithinASecond(grows + "373248 characters",
+																		() -> TaskExpressionEvaluator.evaluate("{el:" + DataELResolverTest.replaceChain(72) + "}", Map.of(), bean)),
+					() -> assertEquals("xxaxxbxxcxx", TaskExpressionEvaluator.evaluate("{el:'abc'.replace('', 'xx')}", Map.of(), bean)));
 	}
 
 	/**

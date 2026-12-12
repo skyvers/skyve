@@ -31,10 +31,10 @@ import jakarta.el.ELException;
 import jakarta.el.MethodNotFoundException;
 
 /**
- * Pins what metadata EL gives today with real Skyve decimals read through {@link BindingELResolver}: every row of the
- * EL gate plan's operator table and decimal-methods table ("What EL does today", step 0 fact 1). Metadata keeps full EL
- * and its results (decisions 140 and 141 as revised), so these results must not change, apart from the one row that
- * decision 141's {@code Decimal.compareTo} fix changes on purpose ({@link #aComparisonMethodTakesAWholeNumberOrADouble()}).
+ * Pins what metadata EL gives today with real Skyve decimals read through {@link BindingELResolver}: every operator
+ * and decimal method EL applies to them. Metadata keeps full EL and its results, so these results must not change,
+ * apart from the one that {@code Decimal.compareTo} taking a whole number or a double changes on purpose
+ * ({@link #aComparisonMethodTakesAWholeNumberOrADouble()}).
  * The gate's own tests pin the right answers the methods give.
  */
 @SuppressWarnings("static-method")

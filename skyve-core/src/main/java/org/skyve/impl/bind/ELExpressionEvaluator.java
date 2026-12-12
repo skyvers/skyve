@@ -796,27 +796,39 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 	private static void newExpression(@Nonnull ExpressionGate gate, @Nonnull String input, @Nonnull List<String> completions) {
 		int i = input.length();
 		char lastChar = input.isEmpty() ? '\0' : input.charAt(i - 1);
-		if (lastChar != ']' && lastChar != ')') {
-			while ((i > 0) && Character.isLetterOrDigit(input.charAt(i - 1))) {
-				i--;
-			}
-			if ((i > 0) && (input.charAt(i - 1) == '.')) {
-				return;
-			}
-			String match = input.substring(i);
-			String prefix = input.substring(0, i);
-			List<String> commencing = new ArrayList<>(List.of(COMMENCING_COMPLETES));
-			for (String function : new TreeSet<>(gate.functions())) {
-				addFunction(commencing, function + '(');
-			}
-			for (String commencingComplete : commencing) {
-				if (commencingComplete.startsWith(match)) {
-					completions.add(prefix + commencingComplete);
-				}
+		if ((lastChar == ']') || (lastChar == ')')) {
+			return;
+		}
+		while ((i > 0) && Character.isLetterOrDigit(input.charAt(i - 1))) {
+			i--;
+		}
+		if ((i > 0) && (input.charAt(i - 1) == '.')) {
+			return;
+		}
+		String match = input.substring(i);
+		String prefix = input.substring(0, i);
+		for (String commencingComplete : commencingCompletes(gate)) {
+			if (commencingComplete.startsWith(match)) {
+				completions.add(prefix + commencingComplete);
 			}
 		}
 	}
-	
+
+	/**
+	 * Lists what can start an expression: the fixed completions, then each of the gate's functions not already among
+	 * them, by name.
+	 *
+	 * @param gate the gate whose functions are offered
+	 * @return the completions
+	 */
+	private static @Nonnull List<String> commencingCompletes(@Nonnull ExpressionGate gate) {
+		List<String> result = new ArrayList<>(List.of(COMMENCING_COMPLETES));
+		for (String function : new TreeSet<>(gate.functions())) {
+			addFunction(result, function + '(');
+		}
+		return result;
+	}
+
 	/**
 	 * Adds a function's call to the commencing completions, unless one of them already starts with it, as
 	 * <code>newDateOnly()</code> does <code>newDateOnly(</code>.

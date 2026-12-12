@@ -12,6 +12,7 @@ import org.slf4j.Logger;
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 import jakarta.el.ELContext;
+import jakarta.el.ELManager;
 import jakarta.el.ExpressionFactory;
 import jakarta.el.FunctionMapper;
 import jakarta.el.StandardELContext;
@@ -32,7 +33,8 @@ import jakarta.el.VariableMapper;
  * every expression from data or a task ({@link ELExpressionEvaluator}); metadata EL is not affected and the application
  * starts. A run that agrees clears a failure.
  *
- * <p>Threading: {@link #run(ExpressionFactory)} runs once at startup; {@link #failure()} may be read from any thread.
+ * <p>Threading: {@link #run(ExpressionFactory)} runs once at startup; {@link #failure()} may be read from any thread,
+ * and runs the self-test once itself when startup did not.
  */
 public final class ExpressionSelfTest {
 	private static final Logger LOGGER = SkyveLoggerFactory.getLogger(ExpressionSelfTest.class);
@@ -61,70 +63,70 @@ public final class ExpressionSelfTest {
 	 * gives with {@code t} true and {@code x} the text {@code x}.
 	 */
 	private static final Object[][] PROBES = {
-		// 1: the ternary's middle name with a call after it reads as a namespaced function
+		// the ternary's middle name with a call after it reads as a namespaced function
 		{"a ? b : c(1)", REFUSED},
 		{"a ? b : (c(1))", PARSES},
-		// 2: a keyword is no name after a dot
+		// a keyword is no name after a dot
 		{"bean.empty", REFUSED},
 		{"bean.and", REFUSED},
 		{"bean.instanceof", REFUSED},
 		{"bean.nonempty", PARSES},
-		// 3: identifier characters are Expressly's own table, not Java's
+		// identifier characters are Expressly's own table, not Java's
 		{"#a", PARSES},
 		{"été", PARSES},
 		{"€", REFUSED},
 		{"ª", REFUSED},
-		// 4: a string escapes only a backslash and its own quote
+		// a string escapes only a backslash and its own quote
 		{"'a\\\"b'", REFUSED},
 		{"'a\\nb'", REFUSED},
 		{"'it\\'s'", "it's"},
 		{"'a\\\\b'", "a\\b"},
-		// 5: numbers
+		// numbers
 		{"1.e2", Double.valueOf(100)},
 		{"007", Long.valueOf(7)},
 		{"1_000", REFUSED},
 		{"0x1", REFUSED},
 		{"1L", REFUSED},
 		{"9223372036854775808", PARSES},
-		// 6: whitespace around a dot and a call's parenthesis, but no form feed
+		// whitespace around a dot and a call's parenthesis, but no form feed
 		{"x . length()", Integer.valueOf(1)},
 		{"x\f.length()", REFUSED},
-		// 7: += is its own operator, between the comparisons and +
+		// += is its own operator, between the comparisons and +
 		{"'a' + = 'b'", REFUSED},
 		{"'a' += 'b' += 'c'", "abc"},
 		{"x += 1 + 2", "x3"},
 		{"'a' += 'b' == 'ab'", Boolean.TRUE},
-		// 8: prefix operators bind tighter than every binary operator and chain, and there is no unary +
+		// prefix operators bind tighter than every binary operator and chain, and there is no unary +
 		{"- 2 - 2", Long.valueOf(-4)},
 		{"!not t", Boolean.TRUE},
 		{"not t == false", Boolean.TRUE},
 		{"+1", REFUSED},
-		// 9: names lex by the longest match
+		// names lex by the longest match
 		{"andy", PARSES},
 		{"aand b", REFUSED},
 		{"t and(t)", Boolean.TRUE},
-		// 10: function forms the gate refuses still parse
+		// function forms the gate refuses still parse
 		{"a:f(1)", PARSES},
 		{"f(1)(2)", PARSES},
-		// 11: calls on anything, but not a second argument list after a method call
+		// calls on anything, but not a second argument list after a method call
 		{"('abc').length()", Integer.valueOf(3)},
 		{"'abc'.substring(1)", "bc"},
 		{"a.b(c)(d)", REFUSED},
-		// 12: only a name follows a dot
+		// only a name follows a dot
 		{"a.(b)", REFUSED},
 		{"a.[b]", REFUSED},
 		{"a.1", REFUSED},
 		{"a?.b", REFUSED},
-		// 13: a } in a string is text, and one outside ends the wrapping ${
+		// a } in a string is text, and one outside ends the wrapping ${
 		{"'}'", "}"},
 		{"1 } + 1", "1 + 1}"},
-		// 14: nesting as deep as the gate allows
+		// nesting as deep as the gate allows
 		{"(".repeat(64) + "1" + ")".repeat(64), Long.valueOf(1)},
-		// 15: assignments, statements and lambdas parse inside brackets and arguments
+		// assignments, statements and lambdas parse inside brackets and arguments
 		{"f(a = b)", PARSES},
 		{"a[b; c]", PARSES},
 		{"a[y -> y]", PARSES},
-		// 16: comparisons nest to the left
+		// comparisons nest to the left
 		{"a < b < c", PARSES},
 		{"1 == 1 == t", Boolean.TRUE},
 		// the shape of the tree, by value
@@ -144,6 +146,9 @@ public final class ExpressionSelfTest {
 	};
 
 	private static volatile @Nullable String failure;
+
+	/** Whether the self-test has run in this JVM, so that one that never ran is not read as passed. */
+	private static volatile boolean ran;
 
 	/** How many errors the self-test has logged, one per failing run. */
 	private static final AtomicInteger ERRORS_LOGGED = new AtomicInteger();
@@ -176,13 +181,15 @@ public final class ExpressionSelfTest {
 		}
 		long millis = (System.nanoTime() - start) / 1_000_000L;
 		Class<?> type = factory.getClass();
+		String typeName = type.getName();
+		ran = true;
 		if (disagreements.isEmpty()) {
 			failure = null;
-			LOGGER.info("The EL implementation {} passed Skyve's expression self-test of {} probes in {} ms", type.getName(), Integer.valueOf(PROBES.length), Long.valueOf(millis));
+			LOGGER.info("The EL implementation {} passed Skyve's expression self-test of {} probes in {} ms", typeName, Integer.valueOf(PROBES.length), Long.valueOf(millis));
 			return null;
 		}
 		String version = type.getPackage().getImplementationVersion();
-		String error = "The EL implementation " + type.getName() + " (version " + ((version == null) ? "unknown" : version) +
+		String error = "The EL implementation " + typeName + " (version " + ((version == null) ? "unknown" : version) +
 						") disagrees with " + disagreements.size() + " of Skyve's " + PROBES.length +
 						" expression self-test probes, so no expression from data or a task will be evaluated: " +
 						String.join("; ", disagreements.subList(0, Math.min(NAMED, disagreements.size())));
@@ -202,12 +209,26 @@ public final class ExpressionSelfTest {
 	}
 
 	/**
-	 * Returns why expressions from data and tasks are refused: the last run's error.
+	 * Returns why expressions from data and tasks are refused: the last run's error. When the self-test has not run,
+	 * as when startup did not run it, it runs first, once, through the default expression factory
+	 * ({@link ELManager#getExpressionFactory()}), so that a self-test that never ran is not read as passed.
 	 *
-	 * @return the error, or {@code null} when the last run agreed, or none has run
+	 * @return the error, or {@code null} when the last run agreed
 	 */
 	public static @Nullable String failure() {
+		if (! ran) {
+			runOnce();
+		}
 		return failure;
+	}
+
+	/**
+	 * Runs the self-test through the default expression factory, unless it has run meanwhile.
+	 */
+	private static synchronized void runOnce() {
+		if (! ran) {
+			run(ELManager.getExpressionFactory());
+		}
 	}
 
 	/**

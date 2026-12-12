@@ -56,8 +56,9 @@ validate before, and the startup job, which does nothing for a customer with no 
 3. **Behaviour `forEach`** (R1.4.2; P4). Over a collection binding of the current bean; each element becomes the
    current bean of the body. In `behaviour.xsd` on the `cockpit`/`skyve12` line, with its fluent class.
 4. **The task expression language** (R2.2, R3 risks; P5). Inputs and variables by name in `{el:...}`, `bean` as the
-   fields the current view shows, and no method calls, static classes or Java imports, for every task in either
-   store.
+   fields the current view shows, checked by the EL gate in its task mode before anything runs: the methods and
+   functions the gate allows, no static classes or Java imports but the `Decimal` types, and none of the methods an
+   application allows on its beans, for every task in either store (*as built:* see [Expressions](#expressions)).
 5. **The validator** (R1.5, R3.4; P6). One `TaskValidator` in skyve-core, returning every problem, used by
    `generateDomain` (which loads every task of every customer, referenced or not), by the stored-task editor, at
    startup and before a run. It interprets the steps to track the current document through `new`, `open`, `zoomIn`,
@@ -726,7 +727,7 @@ moved to) and its current frame.
 | `select` | `binding`, `row?` | `select` | No `row` clears the selection (decision 94) |
 | `set` | `binding`, `expression`; `grid` and `row` for an inline cell | `set` (one binding per call); `attach` for a content input | The value is typed by the target attribute and sent as wire JSON |
 | `get` | `binding`, `variable` | `get` | |
-| `find` | `binding`, `search`, `variable` (a lookup); or `document`/`query`, `variable` with `<where column op expression/>` children (a list); a `where`'s value is its `expression` or one `<value expression/>` or `<value>plain text</value>` child, and `in` takes one or more `<value>` children (FOR-MIKE-3a 8 (b)) | `find`, or `query` (only a model or query the user's menu offers, decisions 95 and FOR-MIKE-2c 16) | Exactly one row sets the variable to its bizId; none fails `noMatch`; 2 to 20 ask with the candidates' descriptions as labels (3b; in 3a, `ambiguous`); more fails `tooMany` (P12), each inside `taskFailed`. *As built:* the validator counts each `where`'s values (`null` and `notNull` none, `in` at least one, the others one; the attribute and `<value>` children not both) and types each value in the task mode against the column, refusing one the column cannot take at its position (`where[i].value[j]`); a plain-text value is a literal, never evaluated, and a list literal is refused as ever. The query tool keeps its limit of 100 `in` values at run time |
+| `find` | `binding`, `search`, `variable` (a lookup); or `document`/`query`, `variable` with `<where column op expression/>` children (a list); a `where`'s value is its `expression` or one `<value expression/>` or `<value>plain text</value>` child, and `in` takes one or more `<value>` children (the EL gate run's FOR-MIKE 8 (b)) | `find`, or `query` (only a model or query the user's menu offers, decisions 95 and FOR-MIKE-2c 16) | Exactly one row sets the variable to its bizId; none fails `noMatch`; 2 to 20 ask with the candidates' descriptions as labels (3b; in 3a, `ambiguous`); more fails `tooMany` (P12), each inside `taskFailed`. *As built:* the validator counts each `where`'s values (`null` and `notNull` none, `in` at least one, the others one; the attribute and `<value>` children not both) and types each value in the task mode against the column, refusing one the column cannot take at its position (`where[i].value[j]`); a plain-text value is a literal, never evaluated, and a list literal is refused as ever. The query tool keeps its limit of 100 `in` values at run time |
 | `action` | `name`, `confirmed?` (files only) | `action` | |
 | `if` | `condition`; `then`, `else` | none | |
 | `forEach` | one of `input`, `variable`, `binding`; `var`; `max?` | none, or `rows` to snapshot a grid's bizIds | Over a collection input: an item per iteration; over a grid: its rows by bizId, snapshot first. *As built:* over a grid, `var` is the row's bizId and nothing is made current; the body zooms itself (`zoomIn row="{el:var}"`) |
@@ -740,35 +741,40 @@ Statements not taken: `navigateMenu`, `tabSelect`, `dataEnter` and every other S
 <a id="expressions"></a>
 #### Expressions
 
-- `{el:...}` is evaluated by a restricted EL context (P5, P23): identifiers are the task's inputs, its variables,
-  `bean` and the fixed Skyve functions; `bean` is a map of the current frame's visible fields, by binding, walking
-  dotted bindings (*as built:* stock EL does not walk dots in a flat map, so the task mode rewrites `bean.a.b` to
-  `bean['a.b']` before evaluating; facts item 1); values are typed as the wire types decode them (`AgentValues.decode`), decimals as `BigDecimal`. A
-  refused form fails at validation with the expression's path, and at run with `taskExpression`. Names `bean`, `user`
-  and `stash` are reserved for inputs and variables.
+- `{el:...}` is checked by the EL gate in its task mode, then evaluated in skyve-core's restricted data mode with the
+  task rules (P5, P23). Identifiers are the task's inputs, its variables, `bean` and the gate's functions; `bean` is a
+  map of the current frame's visible fields, by binding, typed as the wire types decode them (`AgentValues.decode`),
+  and a decimal input or variable stays its Skyve `Decimal` type. Stock EL does not walk dots in a flat map, so each
+  chain the gate reads as one binding, `bean.a.b` or a parenthesised `(bean.a).b`, is rewritten to `bean['a.b']`
+  (`(bean)['a.b']`) from the gate's own reading before it runs. A refused form fails at validation with the
+  expression's path, and at run with `taskExpression`. Names `bean`, `user` and `stash` are reserved for inputs and
+  variables, as are the names of the conversion functions (those starting `new`); the gate's other functions
+  (`count`, `today` and the rest) may share a name with an input or variable.
 - **Where the task rules differ from the data mode** (the one list; P5 and facts item 1 refer to it):
   1. `bean` is a map of the view's visible fields, never the bean (the binding resolver would read the real bean past
      the guard, which decision 15 forbids), so the task processor does not add `BINDING_RESOLVER`.
   2. `user` and `stash` are not defined.
-  3. No method call at all, where the data mode allows harmless methods on strings, numbers and dates, and a
-     collection's `size()`. A task therefore cannot call `size()` or `length()`. `empty` covers emptiness, and phase 3
-     adds no counting function: a task that needs a count uses a Java task.
+  3. Methods are those the gate's allow-list permits on the value's type (text, the `Decimal` methods, dates and
+     times, and a list's size through the `size` function), never one an application allows on its beans through
+     `AllowedMethods`, as a task has no beans. The second layer refuses at run time what can exhaust memory or time:
+     text's `repeat`, `indent`, `formatted` and the regular-expression methods, a `replace` that would grow text past
+     a million characters, a number's `pow`, a constructive spatial operation on more than 10,000 points, a decimal
+     beyond 64 digits, and a whole number beyond the range of the `int`, `short`, `byte` or `char` parameter EL would
+     narrow it to.
   4. No class name, import, static member or constructor, except the `Decimal` types' constructors and fields exactly
-     as the data mode allows them (`Decimal2(1)`, `Decimal2.ZERO`). A bare class name (`{el:Integer}`) is refused too,
-     not left to fail at encode; it gets a red test.
-  5. `->` and `;` outside quoted string literals are refused by a lexical check before parsing, with red tests: `'a;b'`
-     stays legal, and the self-applying lambda `(f -> f(f))(f -> f(f))` is refused before it can recurse (a
-     `StackOverflowError` is not caught by `catch (Exception)`, and the runner's budget is checked between steps, not
-     inside an expression).
-  6. Validation evaluates against typed placeholders inside this restricted context, and never calls the full-EL
-     `ExpressionEvaluator.validate`.
+     as the data mode allows them (`Decimal2('1.5')`, `Decimal2.ZERO`). A bare class name (`{el:Integer}`) is refused.
+  5. Lambdas, statements (`;`) and assignments are refused by the gate's parser, which reads the text as Expressly 6
+     does, so `'a;b'` stays legal and the self-applying lambda `(f -> f(f))(f -> f(f))` is refused before it can
+     recurse; the parser bounds the text's length, nesting and height, so no accepted expression can overflow the
+     stack.
+  6. Validation types each expression with the gate against the declared types of the inputs, variables and view
+     fields, and never calls the full-EL `ExpressionEvaluator.validate`.
 - `{binding}` and `{bean:binding}` read the current view's field, as `bean` does: the runner's guarded read of the
   last observation, never Skyve's `BindingExpressionEvaluator`.
-- The context is built as P5 says: skyve-core's restricted data mode (P23) with the rules listed above, through the seam
-  S2 adds in skyve-core. Inputs and variables of a Skyve `Decimal` type are turned into `BigDecimal`
-  before they are defined, because EL computes a `Number` that is not a `BigDecimal` as a `Long`, which truncates
-  (`Decimal2` 0.5 + 0.5 gives 0; facts item 2; review minor 7). Decimal literals and `Double` results are refused, and a
-  binary fraction part way through an expression is caught by a scale check (FOR-MIKE-3a 1, 4 and 7).
+- Decimals stay Skyve `Decimal` types and are computed by their methods (`add`, `subtract`, `multiply`, `divide`,
+  `compareTo`, `lessThan` and the rest), each at its own scale. EL's arithmetic and comparison operators on a decimal,
+  decimal literals (which EL reads as binary doubles) and the division of whole numbers are refused by the gate, which
+  names the method or function that gives the right answer (`Decimal2('0.5')`, `newDecimal2FromString`).
 - `{USER}`, `{USERID}`, `{USERNAME}`, `{CONTACTID}`, `{DATAGROUPID}`, `{CUSTOMER}`, `{DATE}`, `{TIME}`, `{DATETIME}`,
   `{TIMESTAMP}`, `{i18n:...}`, `{role:...}`: as today. Any other prefix is refused.
 - A literal without braces is a string, or the input's declared type for `default`.

@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import java.lang.reflect.Field;
 import java.util.Map;
 import java.util.TreeMap;
 
@@ -168,6 +169,27 @@ class ExpressionSelfTestTest {
 		assertAll(() -> assertNull(ExpressionSelfTest.run(ELManager.getExpressionFactory())),
 					() -> assertNull(ExpressionSelfTest.failure()),
 					() -> assertEquals(Long.valueOf(2), evaluator.evaluateDataWithoutPrefixOrSuffix("1 + 1", null)));
+	}
+
+	/**
+	 * A self-test that never ran is not read as passed: the first expression from data runs it, once, through the
+	 * default expression factory, and the failure it reads is that run's, not one left from before. The test forgets
+	 * a failing run, as though startup had never run the self-test.
+	 *
+	 * @throws Exception	never: reflection on the self-test's state
+	 */
+	@Test
+	@SuppressWarnings("static-method") // JUnit runs instance methods
+	void aSelfTestThatNeverRanRunsOnFirstUse() throws Exception {
+		Field ran = ExpressionSelfTest.class.getDeclaredField("ran");
+		ran.setAccessible(true);
+		String stale = ExpressionSelfTest.run(new WrongFactory(false));
+		ran.setBoolean(null, false);
+		ELExpressionEvaluator evaluator = new ELExpressionEvaluator(true);
+		assertAll(() -> assertTrue((stale != null) && stale.contains(" refused where Expressly 6 "), stale),
+					() -> assertEquals(Long.valueOf(2), evaluator.evaluateDataWithoutPrefixOrSuffix("1 + 1", null), "the self-test ran on first use and passed"),
+					() -> assertTrue(ran.getBoolean(null), "it ran"),
+					() -> assertNull(ExpressionSelfTest.failure()));
 	}
 
 	/**

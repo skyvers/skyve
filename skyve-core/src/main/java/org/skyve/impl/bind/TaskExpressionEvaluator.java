@@ -2,6 +2,7 @@ package org.skyve.impl.bind;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -23,6 +24,7 @@ import org.skyve.impl.bind.gate.ExpressionGate;
 import org.skyve.impl.bind.gate.ExpressionParser;
 import org.skyve.impl.bind.gate.ExpressionTyper;
 import org.skyve.impl.bind.gate.GateContext;
+import org.skyve.impl.bind.gate.GateFunctions;
 import org.skyve.impl.bind.gate.GateType;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.metadata.customer.Customer;
@@ -35,7 +37,7 @@ import jakarta.annotation.Nullable;
 
 /**
  * Evaluates and types the expressions of an agent's task in the task mode: skyve-core's restricted data mode with the
- * task rules on top (P5, P23). Neither ever uses the full EL, {@link ExpressionEvaluator#validate} or
+ * task rules on top. Neither ever uses the full EL, {@link ExpressionEvaluator#validate} or
  * {@link BindUtil#formatMessage}.
  *
  * <p>An expression is literal text, one <code>{...}</code> part, or both. Literal text alone is itself (a backslash
@@ -87,16 +89,14 @@ public final class TaskExpressionEvaluator {
 															ELExpressionEvaluator.USER_VARIABLE,
 															ELExpressionEvaluator.STASH_VARIABLE);
 	/**
-	 * The functions an input or variable of a task coexists with, as EL resolves a call and a name apart (seam rule 9):
-	 * the functions the EL gate added, which 3a's placeholder typing had reserved.
+	 * The functions an input or variable of a task coexists with, as EL resolves a call and a name apart: the gate's
+	 * functions ({@link GateFunctions#names()}) but its conversions, whose names start with {@code new}.
 	 */
-	private static final Set<String> UNRESERVED_FUNCTIONS = Set.of("today", "now", "format", "daysBetween", "weeksBetween",
-																	"monthsBetween", "yearsBetween", "hoursBetween",
-																	"minutesBetween", "size", "sum", "min", "max", "count");
+	private static final Set<String> UNRESERVED_FUNCTIONS = unreservedFunctionNames();
 	/**
-	 * The names of the task mode's fixed functions that no input or variable may have, such as {@code newDateOnly}: the
-	 * names reserved since agent phase 3, kept so that no task changes meaning; the gate's functions
-	 * ({@code count}, {@code today} and the rest) are not reserved.
+	 * The names of the task mode's fixed functions that no input or variable may have, such as {@code newDateOnly}:
+	 * the conversions, whose names tasks have always reserved, kept so that no task changes meaning; the gate's other
+	 * functions ({@code count}, {@code today} and the rest) are not reserved.
 	 */
 	private static final Set<String> FUNCTION_NAMES = reservedFunctionNames();
 	/** A binding the view can show: names separated by dots. */
@@ -312,7 +312,7 @@ public final class TaskExpressionEvaluator {
 								@Nonnull Customer customer,
 								@Nonnull Map<String, Object> names,
 								@Nonnull Map<String, Object> bean) {
-		// a record
+		// the components are all one expression's evaluation needs; it has no behaviour of its own
 	}
 
 	/**
@@ -392,7 +392,7 @@ public final class TaskExpressionEvaluator {
 	 * @param context the gate's context: the task mode, the customer, and the names typed by their declarations
 	 */
 	private record Typing(@Nonnull ExpressionGate gate, @Nonnull GateContext context) {
-		// a record
+		// the components are all one expression's typing needs; it has no behaviour of its own
 	}
 
 	/**
@@ -598,8 +598,10 @@ public final class TaskExpressionEvaluator {
 
 	/**
 	 * Writes each chain of names after {@code bean} (or a row) that reads one binding of the view's fields as one key,
-	 * <code>bean['contact.name']</code>, so that EL reads the binding as the map's key (seam rule 14): the chains are
-	 * the gate's ({@link ExpressionTyper#beanBindings}), and a binding's {@code '} and {@code \} are escaped.
+	 * <code>bean['contact.name']</code>, so that EL reads the binding as the map's key: the chains are
+	 * the gate's ({@link ExpressionTyper#beanBindings}), and a binding's {@code '} and {@code \} are escaped. A chain
+	 * through parentheses keeps them closed before the key, so that <code>(bean.contact).name</code> becomes
+	 * <code>(bean)['contact.name']</code>.
 	 *
 	 * @param text the EL expression, which the gate accepted in the context
 	 * @param context the task context it was checked in
@@ -613,10 +615,69 @@ public final class TaskExpressionEvaluator {
 		StringBuilder result = new StringBuilder(text.length() + (bindings.size() * 4));
 		int at = 0;
 		for (ExpressionTyper.BeanBinding binding : bindings) {
-			result.append(text, at, binding.start()).append(bracketed(binding.binding()));
-			at = binding.end();
+			int start = binding.start();
+			int end = binding.end();
+			result.append(text, at, start).append(bracketedChain(text, start, end, binding.binding()));
+			at = end;
 		}
 		return result.append(text, at, text.length()).toString();
+	}
+
+	/**
+	 * Rewrites the text of a chain that reads one binding: the binding's names and the dots before them are taken out
+	 * from the end of the chain, the closing parentheses between them are kept, and the binding is written after them
+	 * as one key. Whatever comes before the first name's dot, such as <code>(bean</code>, is kept as it is.
+	 *
+	 * @param text the EL expression
+	 * @param start where the chain's text starts
+	 * @param end where it ends, after the binding's last name
+	 * @param binding the binding: the names, separated by dots
+	 * @return the chain's text with the binding as one key
+	 * @throws IllegalStateException if the text does not end with the binding's names, which the gate found there
+	 */
+	static @Nonnull String bracketedChain(@Nonnull String text, int start, int end, @Nonnull String binding) {
+		String[] names = binding.split("\\.");
+		StringBuilder closings = new StringBuilder();
+		int i = end;
+		for (int n = names.length - 1; n >= 0; n--) {
+			String name = names[n];
+			i -= name.length();
+			if ((i < start) || (! text.startsWith(name, i))) {
+				throw new IllegalStateException("The chain of " + binding + " in " + text + " does not end with its names");
+			}
+			i = skipBack(text, start, i, false);
+			if ((i == start) || (text.charAt(i - 1) != '.')) {
+				throw new IllegalStateException("The chain of " + binding + " in " + text + " has no dot before " + name);
+			}
+			i--;
+			if (n > 0) {
+				int dot = i;
+				i = skipBack(text, start, i, true);
+				for (int c = i; c < dot; c++) {
+					if (text.charAt(c) == ')') {
+						closings.append(')');
+					}
+				}
+			}
+		}
+		return text.substring(start, i) + closings + bracketed(binding);
+	}
+
+	/**
+	 * Moves back from a position over white space, and closing parentheses when asked, but not before a start.
+	 *
+	 * @param text the text
+	 * @param start the furthest back to move
+	 * @param from the position to move back from
+	 * @param closings {@code true} to move over closing parentheses too
+	 * @return the position moved back to
+	 */
+	private static int skipBack(@Nonnull String text, int start, int from, boolean closings) {
+		int result = from;
+		while ((result > start) && (Character.isWhitespace(text.charAt(result - 1)) || (closings && (text.charAt(result - 1) == ')')))) {
+			result--;
+		}
+		return result;
 	}
 
 	/**
@@ -658,6 +719,22 @@ public final class TaskExpressionEvaluator {
 		GateContext context = GateContext.task(userCustomer(), types, null);
 		ELExpressionEvaluator.check(gate, expression, context, true);
 		return ELExpressionEvaluator.evaluateTask(bracketBeanBindings(expression, context), expression, names);
+	}
+
+	/**
+	 * Lists the gate's functions an input or variable may share a name with: all but the conversions, whose names start
+	 * with {@code new}.
+	 *
+	 * @return the names
+	 */
+	private static @Nonnull Set<String> unreservedFunctionNames() {
+		Set<String> result = new HashSet<>();
+		for (String name : GateFunctions.names()) {
+			if (! name.startsWith("new")) {
+				result.add(name);
+			}
+		}
+		return Set.copyOf(result);
 	}
 
 	/**

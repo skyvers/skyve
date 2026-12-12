@@ -27,7 +27,9 @@ import jakarta.annotation.Nullable;
  * {@value #MAX_ENTRIES} results are kept, and the least recently used is dropped when another is added. A metadata
  * change cannot give a stale result: outside dev mode metadata does not change once loaded, and a document that is
  * loaded again is a new object, so a new key; the results of the old one are dropped as they become the least recently
- * used. In dev mode, where metadata reloads, nothing is kept.
+ * used. In dev mode, where metadata reloads, nothing is kept. Nor is a text longer than the gate allows
+ * ({@value #MAX_TEXT_LENGTH} characters), which the gate refuses at once, so that the cache holds no more than
+ * {@value #MAX_ENTRIES} texts of at most that length.
  *
  * <p>Threading: thread-safe; lookups and additions synchronise on the results. Two threads that miss together both
  * check the expression, and the second result replaces the first, which is equal.
@@ -35,6 +37,8 @@ import jakarta.annotation.Nullable;
 final class CachedExpressionGate implements ExpressionGate {
 	/** The most results kept. */
 	static final int MAX_ENTRIES = 4096;
+	/** The most characters of a text whose result is kept: the gate's own limit, beyond which it refuses the text. */
+	static final int MAX_TEXT_LENGTH = 4096;
 
 	/**
 	 * What a result is kept by. The document is compared by identity, as documents do not override {@code equals}.
@@ -55,7 +59,7 @@ final class CachedExpressionGate implements ExpressionGate {
 						@Nonnull Map<String, GateType> names,
 						@Nullable GateType target,
 						int allowedMethods) {
-		// a record
+		// equals and hashCode compare every component, and the document by identity
 	}
 
 	private final ExpressionGate gate;
@@ -79,11 +83,11 @@ final class CachedExpressionGate implements ExpressionGate {
 
 	/**
 	 * Returns the result kept for the text and context, checking the expression with the gate when there is none, and
-	 * keeping its result outside dev mode.
+	 * keeping its result outside dev mode when the text is no longer than {@value #MAX_TEXT_LENGTH} characters.
 	 */
 	@Override
 	public @Nonnull GateResult check(@Nonnull String text, @Nonnull GateContext context) {
-		if (UtilImpl.DEV_MODE) {
+		if (UtilImpl.DEV_MODE || (text.length() > MAX_TEXT_LENGTH)) {
 			return gate.check(text, context);
 		}
 		Customer customer = context.customer();

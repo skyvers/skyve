@@ -210,7 +210,7 @@ class FreemarkerReportH2Test extends AbstractH2Test {
 		Exception e = assertThrows(Exception.class, () -> FreemarkerReportUtil.createReport(storedName, params));
 		Exception headed = assertThrows(Exception.class, () -> FreemarkerReportUtil.createReport(headedName, params));
 
-		// the EL gate refuses it, before it is evaluated (safe-el row 12; a template is not parsed when it is saved)
+		// the EL gate refuses it, before it is evaluated (a template is not parsed when it is saved)
 		String gated = "is refused in text from data: At line 1, column 6: ";
 		assertAll(() -> assertTrue(Stream.iterate((Throwable) e, Objects::nonNull, Throwable::getCause)
 											.anyMatch(t -> (t instanceof RefusedExpressionException refused) && refused.getReason().contains(gated)),

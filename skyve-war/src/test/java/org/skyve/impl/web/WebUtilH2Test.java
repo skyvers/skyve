@@ -161,8 +161,8 @@ class WebUtilH2Test extends AbstractH2Test {
 	}
 
 	/**
-	 * The reset subject is data, so a method call in it fails the request with the reason and sends nothing (safe-el
-	 * row 9; the body is formatted by the same call, and a second request in one test does not see a second update).
+	 * The reset subject is data, so a method call in it fails the request with the reason and sends nothing (the body
+	 * is formatted by the same call, and a second request in one test does not see a second update).
 	 */
 	@SuppressWarnings("null") // a null here fails the test
 	@Test

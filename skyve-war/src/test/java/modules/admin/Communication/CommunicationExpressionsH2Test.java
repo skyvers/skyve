@@ -34,8 +34,8 @@ import modules.admin.domain.Communication;
 import util.AbstractH2Test;
 
 /**
- * Each text of a communication that is formatted as data (safe-el inventory rows 1 to 5: the sender, the addressees
- * and their overrides, the subject and body, and the calendar texts) is refused by the EL gate when it is saved, when
+ * Each text of a communication that is formatted as data (the sender, the addressees and their overrides, the
+ * subject and body, and the calendar texts) is refused by the EL gate when it is saved, when
  * it is validated and when the communication is sent; the overrides are transient, so they have no save path.
  */
 class CommunicationExpressionsH2Test extends AbstractH2Test {
