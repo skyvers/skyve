@@ -425,8 +425,9 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 	 */
 	static @Nonnull GateResult check(@Nonnull ExpressionGate gate, @Nonnull String expression, @Nonnull GateContext context, boolean task) {
 		if (ExpressionSelfTest.failure() != null) {
-			String what = "an EL implementation that failed Skyve's expression self-test at startup (see the server log)";
-			throw task ? RefusedExpressionException.inTask(expression, what) : new RefusedExpressionException(expression, what);
+			throw RefusedExpressionException.because(expression,
+															"the server's EL implementation failed Skyve's expression self-test at startup (see the server log)",
+															task);
 		}
 		GateResult result = gate.check(expression, context);
 		if (! result.accepted()) {
@@ -785,7 +786,8 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 	/**
 	 * Commences a new expression, if the expression has not just been closed with <code>]</code> or <code>)</code>:
 	 * the word being typed at the end of the input is completed with the variables, the fixed functions and the gate's
-	 * functions it starts.
+	 * functions it starts. A word after a dot is a member of what is before the dot, which could not be typed, so
+	 * nothing can follow it and nothing is offered.
 	 *
 	 * @param gate the gate whose functions are offered
 	 * @param input the fragment
@@ -797,6 +799,9 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 		if (lastChar != ']' && lastChar != ')') {
 			while ((i > 0) && Character.isLetterOrDigit(input.charAt(i - 1))) {
 				i--;
+			}
+			if ((i > 0) && (input.charAt(i - 1) == '.')) {
+				return;
 			}
 			String match = input.substring(i);
 			String prefix = input.substring(0, i);
@@ -1358,25 +1363,48 @@ public class ELExpressionEvaluator extends ExpressionEvaluator {
 	}
 
 	/**
-	 * Describes a failure for a message: a {@link NullPointerException} anywhere in its causes, which EL throws when
-	 * it meets a {@code null} it does not take (such as a side of {@code +=}), as a value that is {@code null}, whatever
-	 * Java's own message names inside EL; otherwise the first message in its causes, or the kind of the last.
+	 * Describes a failure for a message: a {@link NullPointerException} that EL itself threw, when it met a
+	 * {@code null} it does not take (such as a side of {@code +=}), as a value that is {@code null}, whatever Java's own
+	 * message names inside EL; otherwise the first message in its causes, or the kind of the last, so that a
+	 * {@code NullPointerException} from a method the expression calls is described as itself.
 	 *
 	 * @param e the failure
 	 * @return the description
 	 */
 	static @Nonnull String describe(@Nonnull Throwable e) {
 		for (Throwable cause = e; cause != null; cause = cause.getCause()) {
-			if (cause instanceof NullPointerException) {
+			if ((cause instanceof NullPointerException) && thrownByEL(cause)) {
 				return "a value it uses is null";
 			}
 		}
 		Throwable cause = e;
-		while ((cause.getCause() != null) && (cause.getMessage() == null)) {
-			cause = cause.getCause();
-		}
 		String message = cause.getMessage();
-		return (message == null) ? "a " + cause.getClass().getSimpleName() : message;
+		Throwable next = cause.getCause();
+		while ((message == null) && (next != null)) {
+			cause = next;
+			message = cause.getMessage();
+			next = cause.getCause();
+		}
+		if (message != null) {
+			return message;
+		}
+		String kind = cause.getClass().getSimpleName();
+		return ("AEIOU".indexOf(kind.charAt(0)) >= 0) ? "an " + kind : "a " + kind;
+	}
+
+	/**
+	 * Determines whether EL itself threw a failure: the top of its stack is in the EL API or its implementation.
+	 *
+	 * @param failure the failure
+	 * @return {@code true} if it was thrown in {@code jakarta.el} or {@code org.glassfish.expressly}
+	 */
+	private static boolean thrownByEL(@Nonnull Throwable failure) {
+		StackTraceElement[] stack = failure.getStackTrace();
+		if (stack.length == 0) {
+			return false;
+		}
+		String thrower = stack[0].getClassName();
+		return thrower.startsWith("jakarta.el.") || thrower.startsWith("org.glassfish.expressly.");
 	}
 
 	/**

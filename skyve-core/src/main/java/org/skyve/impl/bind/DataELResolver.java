@@ -4,6 +4,7 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Date;
 import java.util.List;
@@ -48,7 +49,7 @@ import jakarta.el.ELResolver;
  * <li>a constructive spatial operation ({@code buffer}, {@code union}, {@code intersection}, {@code difference},
  * 		{@code symDifference} or {@code convexHull}) whose receiver and arguments have more than
  * 		{@value #MAX_SPATIAL_POINTS} points together, and a {@code buffer} with more than its distance, whose segments
- * 		could make any number of points (E6);</li>
+ * 		could make any number of points;</li>
  * <li>a static method, whatever the receiver, and a static field or constructor of a class, except the
  * 		constructors and static fields of the imported {@code Decimal2}, {@code Decimal5} and {@code Decimal10},
  * 		and the constants of an enumeration;</li>
@@ -95,9 +96,9 @@ final class DataELResolver extends ELResolver {
 	private static final Set<String> GEOMETRY_MUTATORS = Set.of("apply", "normalize", "geometryChanged", "geometryChangedAction");
 	/** The spatial operation whose arguments beyond its distance (its segments) are refused. */
 	private static final String BUFFER = "buffer";
-	/** The constructive spatial operations, whose input points are limited (E6). */
+	/** The constructive spatial operations, whose input points are limited. */
 	private static final Set<String> CONSTRUCTIVE_OPERATIONS = Set.of(BUFFER, "union", "intersection", "difference", "symDifference", "convexHull");
-	/** The most points the receiver and arguments of a constructive spatial operation may have together (E6). */
+	/** The most points the receiver and arguments of a constructive spatial operation may have together. */
 	static final int MAX_SPATIAL_POINTS = 10_000;
 	private static final Set<Class<?>> DECIMAL_TYPES = Set.of(Decimal2.class, Decimal5.class, Decimal10.class);
 	private static final Set<Class<?>> NUMBER_TYPES = Set.of(Integer.class, Long.class, Short.class, Byte.class,
@@ -114,6 +115,12 @@ final class DataELResolver extends ELResolver {
 	 * it.
 	 */
 	static final int MAX_DECIMAL_DIGITS = 64;
+	/**
+	 * The parameter types that take a whole number without narrowing it to another: a {@code long}, a {@code double}, their
+	 * boxes, and {@code Number}, {@code Object}, {@code BigInteger} and {@code BigDecimal}.
+	 */
+	private static final Set<Class<?>> WIDE_PARAMETERS = Set.of(long.class, Long.class, double.class, Double.class, Number.class,
+																Object.class, BigInteger.class, BigDecimal.class);
 	/** The range of each primitive whole-number parameter type that EL would narrow a whole number to. */
 	private static final Map<Class<?>, long[]> NARROW_RANGES = Map.of(int.class, new long[] {Integer.MIN_VALUE, Integer.MAX_VALUE},
 																	Integer.class, new long[] {Integer.MIN_VALUE, Integer.MAX_VALUE},
@@ -401,7 +408,7 @@ final class DataELResolver extends ELResolver {
 	}
 
 	/**
-	 * Refuses a constructive spatial operation whose input is beyond the limit (E6): the receiver's and the geometry
+	 * Refuses a constructive spatial operation whose input is beyond the limit: the receiver's and the geometry
 	 * arguments' points together more than {@link #MAX_SPATIAL_POINTS}, or a {@code buffer} with more than its distance.
 	 * When validating, the receiver is a placeholder, and nothing is refused here.
 	 *
@@ -513,46 +520,139 @@ final class DataELResolver extends ELResolver {
 	}
 
 	/**
-	 * Refuses an index of a list or array beyond the range of an {@code int}, which EL would otherwise narrow to
-	 * another index.
+	 * Refuses an index of a list or array that is not a whole number, or is beyond the range of an {@code int}, which
+	 * EL would otherwise narrow to another index.
 	 *
 	 * @param base	the list or array, or anything else, which is left alone
 	 * @param property	the index
-	 * @throws RefusedExpressionException	when the index is a number beyond the range
+	 * @throws RefusedExpressionException	when the index is a number beyond the range or not whole
 	 */
 	private void refuseIndexBeyondRange(@Nullable Object base, @Nullable Object property) {
 		if (((base instanceof List<?>) || ((base != null) && base.getClass().isArray())) &&
 				isBeyond(property, Integer.MIN_VALUE, Integer.MAX_VALUE)) {
-			throw refused("the index " + property + ", beyond the range of a whole number EL can index with");
+			throw refused("the index " + property + (isWhole(property) ?
+														", beyond the range of a whole number EL can index with" :
+														", which is not a whole number"));
 		}
 	}
 
 	/**
-	 * Refuses an argument beyond the range of an {@code int}, {@code short}, {@code byte} or {@code char} parameter
-	 * (or its box) that a method of the name and number of arguments on the receiver's type takes in its place, which
-	 * EL would otherwise narrow to another value.
+	 * Refuses an argument that EL would narrow to another value: one beyond the range of an {@code int}, {@code short},
+	 * {@code byte} or {@code char} parameter (or its box, or the component of such a variable arity parameter), or not a
+	 * whole number, in its place. EL picks among the methods of the name that take that many arguments (fixed, or
+	 * variable arity), so the argument is refused only when none of them takes it, at each such place, by a parameter
+	 * that does not narrow a whole number ({@link #WIDE_PARAMETERS}); otherwise EL calls the one that takes it whole.
 	 *
 	 * @param base	the receiver
 	 * @param name	the method name
 	 * @param params	the arguments, or {@code null} for none
-	 * @throws RefusedExpressionException	when an argument is a number beyond such a parameter's range
+	 * @throws RefusedExpressionException	when an argument is a number beyond such a parameter's range or not whole, and
+	 * 			no method of the name and number of arguments takes it widely
 	 */
 	private void refuseArgumentBeyondRange(@Nonnull Object base, @Nonnull String name, @Nullable Object[] params) {
 		if ((params == null) || (params.length == 0)) {
 			return;
 		}
+		List<Method> candidates = new ArrayList<>();
 		for (Method candidate : typeOf(base).getMethods()) {
-			Class<?>[] parameters = candidate.getParameterTypes();
-			if (name.equals(candidate.getName()) && (parameters.length == params.length)) {
-				for (int i = 0; i < parameters.length; i++) {
-					long[] range = NARROW_RANGES.get(parameters[i]);
-					if ((range != null) && isBeyond(params[i], range[0], range[1])) {
-						throw refused("the argument " + params[i] + " of " + name + ", beyond the range of its " +
-											parameters[i].getSimpleName() + " parameter");
+			if (name.equals(candidate.getName()) && takesArguments(candidate, params.length)) {
+				candidates.add(candidate);
+			}
+		}
+		String refusal = null;
+		boolean[] narrowed = new boolean[params.length];
+		for (Method candidate : candidates) {
+			for (int i = 0; i < params.length; i++) {
+				Class<?> parameter = parameterAt(candidate, i);
+				long[] range = NARROW_RANGES.get(parameter);
+				Object argument = params[i];
+				if ((range != null) && isBeyond(argument, range[0], range[1])) {
+					narrowed[i] = true;
+					if (refusal == null) {
+						refusal = "the argument " + argument + " of " + name + (isWhole(argument) ?
+																					", beyond the range of its " + parameter.getSimpleName() + " parameter" :
+																					", which is not a whole number");
 					}
 				}
 			}
 		}
+		if (refusal == null) {
+			return;
+		}
+		for (Method candidate : candidates) {
+			if (takesWidely(candidate, narrowed)) {
+				return;
+			}
+		}
+		throw refused(refusal);
+	}
+
+	/**
+	 * Determines whether a method takes a number of arguments: as many as its parameters, or for a variable arity
+	 * method, at least one fewer.
+	 *
+	 * @param method	the method
+	 * @param arguments	the number of arguments
+	 * @return	{@code true} if it does
+	 */
+	private static boolean takesArguments(@Nonnull Method method, int arguments) {
+		int parameters = method.getParameterCount();
+		return (parameters == arguments) || (method.isVarArgs() && (arguments >= parameters - 1));
+	}
+
+	/**
+	 * Returns the type of the parameter that takes an argument: the parameter in its place, or for an argument at or
+	 * beyond a variable arity method's last parameter, that parameter's component type.
+	 *
+	 * @param method	the method
+	 * @param index	the argument's index
+	 * @return	the type; never {@code null}
+	 */
+	private static @Nonnull Class<?> parameterAt(@Nonnull Method method, int index) {
+		Class<?>[] parameters = method.getParameterTypes();
+		int last = parameters.length - 1;
+		if (method.isVarArgs() && (index >= last)) {
+			return parameters[last].getComponentType();
+		}
+		return parameters[index];
+	}
+
+	/**
+	 * Determines whether a method takes the arguments at each of some places by a parameter that does not narrow a whole
+	 * number ({@link #WIDE_PARAMETERS}).
+	 *
+	 * @param method	the method
+	 * @param places	whether each argument, by index, is at such a place
+	 * @return	{@code true} if it does at every place
+	 */
+	private static boolean takesWidely(@Nonnull Method method, @Nonnull boolean[] places) {
+		for (int i = 0; i < places.length; i++) {
+			if (places[i] && (! WIDE_PARAMETERS.contains(parameterAt(method, i)))) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * Determines whether a value is a whole number, or not a number at all.
+	 *
+	 * @param value	the value
+	 * @return	{@code false} for a number with a fraction, NaN or an infinity; {@code true} for anything else
+	 */
+	private static boolean isWhole(@Nullable Object value) {
+		if ((value instanceof Double) || (value instanceof Float)) {
+			double number = ((Number) value).doubleValue();
+			return Double.isFinite(number) && (number == Math.rint(number));
+		}
+		BigDecimal number = null;
+		if (value instanceof Decimal decimal) {
+			number = decimal.bigDecimalValue();
+		}
+		else if (value instanceof BigDecimal decimal) {
+			number = decimal;
+		}
+		return (number == null) || (number.stripTrailingZeros().scale() <= 0);
 	}
 
 	/**

@@ -34,6 +34,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestFactory;
+import org.junit.jupiter.api.function.Executable;
 import org.skyve.CORE;
 import org.skyve.domain.Bean;
 import org.skyve.domain.DynamicBean;
@@ -123,14 +124,40 @@ import jakarta.el.ELProcessor;
 	}
 
 	/**
-	 * A failure is described by a null anywhere in its causes, else by its first message in its causes, else by the
-	 * kind of the last cause.
+	 * After a dot whose chain the gate cannot find or type (text, a doubled dot, a closing brace, brackets, nothing),
+	 * nothing can follow, so nothing is offered; a word after an opening bracket still commences a new expression.
+	 */
+	@Test
+	void completeOffersNothingAfterADotItCannotType() {
+		ELExpressionEvaluator evaluator = new ELExpressionEvaluator(false);
+		assertAll(Stream.of("'a.b'.", "bean..", "}.", "(((((.", ".", "'a'.b")
+						.map(fragment -> (Executable) () -> assertEquals(List.of(), evaluator.completeWithoutPrefixOrSuffix(fragment, null, null, null), fragment)));
+		List<String> commenced = evaluator.completeWithoutPrefixOrSuffix("(be", null, null, null);
+		assertTrue(commenced.contains("(bean"), commenced::toString);
+	}
+
+	/**
+	 * A failure is described by a null that EL itself met anywhere in its causes, else by its first message in its
+	 * causes, else by the kind of the last cause; a {@code NullPointerException} from anywhere else, such as a method
+	 * the expression calls, is described as itself.
 	 */
 	@Test
 	void aFailureIsDescribedByItsCauses() {
-		assertAll(() -> assertEquals("a value it uses is null", ELExpressionEvaluator.describe(new IllegalStateException("outer", new NullPointerException()))),
+		NullPointerException inEL = new NullPointerException("Cannot invoke \"Object.toString()\"");
+		inEL.setStackTrace(new StackTraceElement[] {new StackTraceElement("org.glassfish.expressly.parser.AstConcat", "getValue", "AstConcat.java", 33)});
+		NullPointerException inApi = new NullPointerException();
+		inApi.setStackTrace(new StackTraceElement[] {new StackTraceElement("jakarta.el.BeanELResolver", "invoke", "BeanELResolver.java", 1)});
+		NullPointerException inProject = new NullPointerException("the project's own");
+		NullPointerException noStack = new NullPointerException("no stack");
+		noStack.setStackTrace(new StackTraceElement[0]);
+		assertAll(() -> assertEquals("a value it uses is null", ELExpressionEvaluator.describe(new IllegalStateException("outer", inEL))),
+					() -> assertEquals("a value it uses is null", ELExpressionEvaluator.describe(inApi)),
+					() -> assertEquals("outer", ELExpressionEvaluator.describe(new IllegalStateException("outer", inProject))),
+					() -> assertEquals("the project's own", ELExpressionEvaluator.describe(new IllegalStateException(null, inProject))),
+					() -> assertEquals("no stack", ELExpressionEvaluator.describe(noStack)),
 					() -> assertEquals("inner", ELExpressionEvaluator.describe(new IllegalStateException(null, new IllegalArgumentException("inner")))),
-					() -> assertEquals("a IllegalArgumentException", ELExpressionEvaluator.describe(new IllegalStateException(null, new IllegalArgumentException()))));
+					() -> assertEquals("an IllegalArgumentException", ELExpressionEvaluator.describe(new IllegalStateException(null, new IllegalArgumentException()))),
+					() -> assertEquals("a NumberFormatException", ELExpressionEvaluator.describe(new NumberFormatException())));
 	}
 
 	// ---- prefixBindingWithoutPrefixOrSuffix ----

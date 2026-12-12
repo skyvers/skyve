@@ -16,6 +16,7 @@ import java.util.function.Consumer;
 
 import org.skyve.agent.TaskEntry;
 import org.skyve.domain.Bean;
+import org.skyve.impl.bind.TaskExpressionEvaluator;
 import org.skyve.impl.metadata.behaviour.StatementHost;
 import org.skyve.impl.metadata.repository.task.TaskConfirm;
 import org.skyve.impl.metadata.repository.task.TaskMetaData;
@@ -239,7 +240,7 @@ final class TaskInterpreter implements TaskStatementVisitor {
 				view = observation();
 			}
 			try {
-				return TaskExpressions.evaluate(expression, scope(), view);
+				return TaskExpressions.evaluate(expression, scope(), view, valueTypes);
 			}
 			catch (RuntimeException e) {
 				throw new ExpressionFailedException("The expression " + expression + " failed: " + e.getMessage(), null, null);
@@ -319,6 +320,8 @@ final class TaskInterpreter implements TaskStatementVisitor {
 	private final Deque<String> conversations = new ArrayDeque<>();
 	/** The problems of each task called so far, by key: a callee is checked once a run, as it cannot change in one. */
 	private final Map<String, List<TaskProblem>> calleeProblems = new HashMap<>();
+	/** The run's types of its list and map values, so that an expression types each once. */
+	private final TaskExpressionEvaluator.ValueTypes valueTypes = new TaskExpressionEvaluator.ValueTypes();
 	/** The host the running statement runs against, which knows its task level. */
 	private @Nullable Host host;
 	/** The path of the step running. */
@@ -893,12 +896,19 @@ final class TaskInterpreter implements TaskStatementVisitor {
 		}
 	}
 
+	/**
+	 * Reads a binding of the current view into a variable, of its attribute's type: a date, time, date-time, timestamp
+	 * or geometry on the wire is decoded to its Skyve type, as the validator types the variable.
+	 */
 	@Override
 	public void visit(@Nonnull TaskGetStatement step) {
+		String binding = step.getBinding();
 		Map<String, Object> arguments = onCurrent();
-		arguments.put(AgentToolNames.BINDING_KEY, step.getBinding());
+		arguments.put(AgentToolNames.BINDING_KEY, binding);
 		Map<String, Object> result = converse(AgentToolNames.GET, arguments);
-		host().assign(step.getVariable(), result.get(AgentToolNames.VALUE_KEY));
+		Object value = result.get(AgentToolNames.VALUE_KEY);
+		Attribute attribute = target(result, binding);
+		host().assign(step.getVariable(), (attribute == null) ? value : TaskValues.decode(attribute.getAttributeType(), value));
 	}
 
 	@Override
@@ -950,7 +960,8 @@ final class TaskInterpreter implements TaskStatementVisitor {
 		Map<String, Object> result = new LinkedHashMap<>(4);
 		result.put(AgentToolNames.BINDING_KEY, where.getColumn());
 		TaskWhereOperator op = where.getOp();
-		result.put(AgentToolNames.OP_KEY, op.code());
+		String code = op.code();
+		result.put(AgentToolNames.OP_KEY, code);
 		if ((op == TaskWhereOperator.NULL) || (op == TaskWhereOperator.NOT_NULL)) {
 			return result;
 		}
@@ -971,7 +982,7 @@ final class TaskInterpreter implements TaskStatementVisitor {
 		}
 		else {
 			// the validator refuses this, so a task that reaches here was not validated
-			throw new IllegalStateException(op.code() + " takes one value, not " + wire.size());
+			throw new IllegalStateException(code + " takes one value, not " + wire.size());
 		}
 		return result;
 	}

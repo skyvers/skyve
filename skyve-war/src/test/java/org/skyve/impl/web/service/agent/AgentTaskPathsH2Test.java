@@ -164,6 +164,30 @@ class AgentTaskPathsH2Test extends AbstractSkyveTest {
 	}
 
 	/**
+	 * A variable a {@code get} reads from a date field holds a date, as the validator types it, not its text on the
+	 * wire: the task validates and runs a date method on it.
+	 */
+	@Test
+	void aDateReadByAGetIsADate() {
+		tasks.put("NextDay", task("NextDay", "reads", null, """
+				<description>Reads a date and the month of the day after it.</description>
+				<outputs><output name="month" type="integer" /></outputs>
+				<steps>
+					<new document="KitchenSink" />
+					<set binding="date" expression="2026-01-31" />
+					<get binding="date" variable="day" />
+					<set binding="normalInteger" expression="{el:day.toLocalDate().plusDays(1).getMonthValue()}" />
+					<get binding="normalInteger" variable="month" />
+					<cancel />
+				</steps>
+				"""));
+
+		Map<String, Object> outputs = outputs(done(run("NextDay", Map.of())));
+
+		assertEquals(Long.valueOf(2), outputs.get("month"), outputs.toString());
+	}
+
+	/**
 	 * A category opened from the grid fixture's list grid opens in a conversation of its own, which the run carries
 	 * on in; once it is cancelled the run carries on in the grid fixture below, read again. With at most one
 	 * conversation open, the list grid's record is the run's limit.
