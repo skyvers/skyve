@@ -130,6 +130,7 @@ public final class ExpressionTyper {
 	private static final String THE_PROPERTY = "the property ";
 	private static final String A_DECIMAL = "a decimal";
 	private static final String PLACES = " places";
+	private static final String AT_MOST = "at most ";
 	private static final String BEAN = "bean";
 	private static final String USER = "user";
 	private static final String STASH = "stash";
@@ -1677,8 +1678,8 @@ public final class ExpressionTyper {
 		int places = decimal.scale();
 		if ((decimal.precision() - places > MAX_DECIMAL_DIGITS) || (places > MAX_DECIMAL_DIGITS)) {
 			return metadataBesideFunction(call, null, "", type,
-											refuse(call, literalOffset, GateRules.FUNCTION_LITERAL, "'" + value + '\'', "at most " + MAX_DECIMAL_DIGITS + " digits before and after the point",
-													"`" + name + "` takes at most " + MAX_DECIMAL_DIGITS + " digits before and after the point", null, false, type, type, spliced));
+											refuse(call, literalOffset, GateRules.FUNCTION_LITERAL, "'" + value + '\'', AT_MOST + MAX_DECIMAL_DIGITS + " digits before and after the point",
+													"`" + name + "` takes " + AT_MOST + MAX_DECIMAL_DIGITS + " digits before and after the point", null, false, type, type, spliced));
 		}
 		if (places > scale) {
 			return widerLiteral(call, decimal, value, scale, spliced);
@@ -1719,7 +1720,7 @@ public final class ExpressionTyper {
 		String why = (fix == null) ? "" : ", and '" + value + "' has " + places + " places, more than `" + name +
 											"` keeps, so it is written as a decimal" + wider + ", which keeps them";
 		return metadataBesideFunction(call, fix, why, widerType,
-										refuse(call, call.offset(), GateRules.LITERAL_SCALE, "'" + value + "' with " + places + PLACES, "at most " + scale + PLACES,
+										refuse(call, call.offset(), GateRules.LITERAL_SCALE, "'" + value + "' with " + places + PLACES, AT_MOST + scale + PLACES,
 												what, fix, false, widerType, decimalType(scale), spliced));
 	}
 
@@ -2000,22 +2001,32 @@ public final class ExpressionTyper {
 		if ((target == null) || GateTargets.accepts(target, type)) {
 			return result;
 		}
-		String fix = null;
-		GateType fixed = type;
-		if ((targetScale > 0) && (root instanceof Node.StringLiteral literal)) {
-			String value = literal.value();
-			// only text the target's decimal keeps unrounded
-			if (plainDecimal(value)) {
-				BigDecimal decimal = new BigDecimal(value);
-				if ((decimal.scale() <= targetScale) && keptWhole(decimal, targetScale)) {
-					fix = decimalText(targetScale, value);
-					fixed = target;
-				}
-			}
-		}
+		String fix = (targetScale > 0) ? textFix(root, targetScale) : null;
 		return refuse(root, offset, GateRules.RESULT_TYPE, GateTypes.describe(type), GateTypes.describe(target),
 						"the expression gives " + GateTypes.describe(type) + ", where " + GateTypes.describe(target) + " is needed",
-						fix, false, fixed, type, resultFix);
+						fix, false, (fix == null) ? type : target, type, resultFix);
+	}
+
+	/**
+	 * Returns the fix of text where a decimal is needed: the decimal made from it, when it is a string literal in plain
+	 * notation that the decimal keeps unrounded.
+	 *
+	 * @param root the tree
+	 * @param targetScale the scale of the decimal needed
+	 * @return the fix, or {@code null} when the text has none
+	 */
+	private static @Nullable String textFix(@Nonnull Node root, int targetScale) {
+		if (! (root instanceof Node.StringLiteral literal)) {
+			return null;
+		}
+		String value = literal.value();
+		if (plainDecimal(value)) {
+			BigDecimal decimal = new BigDecimal(value);
+			if ((decimal.scale() <= targetScale) && keptWhole(decimal, targetScale)) {
+				return decimalText(targetScale, value);
+			}
+		}
+		return null;
 	}
 
 	/**
@@ -2713,7 +2724,7 @@ public final class ExpressionTyper {
 	 * @return the text
 	 */
 	static @Nonnull String digitsKept(int scale) {
-		return "at most " + (precision(scale) - scale) + " digits before the point";
+		return AT_MOST + (precision(scale) - scale) + " digits before the point";
 	}
 
 	/**

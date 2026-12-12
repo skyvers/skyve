@@ -1,6 +1,5 @@
 package org.skyve.impl.bind.gate;
 
-import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -426,13 +425,11 @@ final class GateTypes {
 			return new BigInteger(whole.text()).signum() == 0;
 		}
 		if (literal instanceof Node.DecimalLiteral decimal) {
-			try {
-				// the sign of the unscaled value, which an exponent does not expand
-				return new BigDecimal(decimal.text()).signum() == 0;
-			}
-			catch (@SuppressWarnings("unused") NumberFormatException e) {
-				return false;
-			}
+			// zero whatever its exponent, which is not read: one beyond an int, such as 0e9999999999, is zero to EL too
+			String text = decimal.text();
+			int exponent = Math.max(text.indexOf('e'), text.indexOf('E'));
+			String digits = (exponent < 0) ? text : text.substring(0, exponent);
+			return digits.chars().allMatch(c -> (c == '0') || (c == '.'));
 		}
 		return false;
 	}
@@ -457,7 +454,8 @@ final class GateTypes {
 	 * Returns how many bits a whole class holds, its sign included.
 	 *
 	 * @param type the class, boxed or primitive
-	 * @return the bits, unbounded for {@code BigInteger} and any other class
+	 * @return the bits, unbounded for {@code long}, {@code BigInteger} and any other class, as the parser keeps a whole
+	 * 			literal within a {@code long}
 	 */
 	private static int bits(@Nonnull Class<?> type) {
 		if (Byte.class.equals(type) || byte.class.equals(type)) {
@@ -468,9 +466,6 @@ final class GateTypes {
 		}
 		if (Integer.class.equals(type) || int.class.equals(type)) {
 			return Integer.SIZE;
-		}
-		if (Long.class.equals(type) || long.class.equals(type)) {
-			return Long.SIZE;
 		}
 		return Integer.MAX_VALUE;
 	}
