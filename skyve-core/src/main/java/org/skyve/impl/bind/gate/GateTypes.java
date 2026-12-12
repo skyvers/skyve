@@ -457,6 +457,16 @@ final class GateTypes {
 	}
 
 	/**
+	 * Tells whether a node is a whole literal, negated or not, which EL reads as a {@code Long}.
+	 *
+	 * @param node the node
+	 * @return {@code true} for a whole literal
+	 */
+	static boolean wholeNumberLiteral(@Nonnull Node node) {
+		return unnegated(node) instanceof Node.WholeLiteral;
+	}
+
+	/**
 	 * Returns what a negation negates, or the node itself.
 	 *
 	 * @param node the node

@@ -147,11 +147,17 @@ final class GateOperators {
 		if ("/".equals(operator) || "div".equals(operator)) {
 			answer = "EL gives infinity, and a decimal throws";
 		}
-		else if (GateTypes.decimalLiteral(divisor) || doubled(binary.left(), left.type())) {
-			answer = "EL takes the sides as doubles and gives NaN";
-		}
 		else {
-			answer = "it throws when it runs";
+			Boolean doubled = GateTypes.decimalLiteral(divisor) ? Boolean.TRUE : doubled(binary.left(), left.type());
+			if (doubled == null) {
+				answer = "it throws when it runs on whole numbers, and gives NaN when EL takes a side as a double";
+			}
+			else if (doubled.booleanValue()) {
+				answer = "EL takes the sides as doubles and gives NaN";
+			}
+			else {
+				answer = "it throws when it runs";
+			}
 		}
 		String underflow = GateTypes.underflowText(divisor);
 		String read = (underflow == null) ? "" : " (EL reads " + underflow + " as 0, as it is too small for a double)";
@@ -161,18 +167,91 @@ final class GateOperators {
 	}
 
 	/**
-	 * Tells whether EL takes a dividend as a double for {@code mod}: a decimal literal, or a {@code Double},
-	 * {@code Float} or {@code BigDecimal} value.
+	 * Tells whether EL takes a dividend as a double for {@code mod}, following what EL computes: a decimal literal is a
+	 * double; {@code /} and {@code div} always give a double (or a {@code BigDecimal}, which {@code mod} takes as one);
+	 * {@code +}, {@code -}, {@code *}, {@code %} and {@code mod} give one when either side is one; a negation and
+	 * parentheses pass through; a conditional is one when both branches are, and cannot be told when they differ; a
+	 * whole literal is not one; and a value read, or a conditional whose branch is, is one when it is a
+	 * {@code Double}, {@code Float}, {@code BigDecimal} or a geometry's measure. A Skyve decimal and a whole number are
+	 * taken as whole numbers.
 	 *
 	 * @param node the dividend
-	 * @param type its type
-	 * @return {@code true} when EL takes it as a double
+	 * @param type its type as typed, used for a value read
+	 * @return {@code true} for a double, {@code false} for a whole number, or {@code null} when it cannot be told
 	 */
-	private static boolean doubled(@Nonnull Node node, @Nonnull GateType type) {
-		if (GateTypes.decimalLiteral(node) || (GateTypes.kind(type) == Kind.MEASURE)) {
-			return true;
+	private @Nullable Boolean doubled(@Nonnull Node node, @Nullable GateType type) {
+		if (GateTypes.decimalLiteral(node)) {
+			return Boolean.TRUE;
 		}
-		return (type instanceof GateType.Java java) && BigDecimal.class.equals(java.type());
+		if (GateTypes.wholeNumberLiteral(node)) {
+			return Boolean.FALSE;
+		}
+		if (node instanceof Node.Binary binary) {
+			return doubledOperation(binary);
+		}
+		if (node instanceof Node.Conditional conditional) {
+			Node whenTrueNode = conditional.whenTrue();
+			Node whenFalseNode = conditional.whenFalse();
+			Boolean whenTrue = doubled(whenTrueNode, typer.operandType(whenTrueNode));
+			Boolean whenFalse = doubled(whenFalseNode, typer.operandType(whenFalseNode));
+			if ((whenTrue != null) && (whenFalse != null)) {
+				// branches that differ leave it to the condition when it runs
+				return whenTrue.equals(whenFalse) ? whenTrue : null;
+			}
+		}
+		if ((node instanceof Node.Unary unary) && "-".equals(unary.operator())) {
+			Node operand = unary.operand();
+			Boolean negated = doubled(operand, typer.operandType(operand));
+			if (negated != null) {
+				return negated;
+			}
+		}
+		return doubledValue(type);
+	}
+
+	/**
+	 * Tells whether EL computes a binary operation as a double (see {@link #doubled(Node, GateType)}).
+	 *
+	 * @param binary the operation
+	 * @return {@code true} for a double, {@code false} for a whole number, or {@code null} when it cannot be told
+	 */
+	private @Nullable Boolean doubledOperation(@Nonnull Node.Binary binary) {
+		String operator = binary.operator();
+		if ("/".equals(operator) || "div".equals(operator)) {
+			return Boolean.TRUE;
+		}
+		if (! ARITHMETIC.contains(operator)) {
+			return null;
+		}
+		Node leftNode = binary.left();
+		Node rightNode = binary.right();
+		Boolean left = doubled(leftNode, typer.operandType(leftNode));
+		Boolean right = doubled(rightNode, typer.operandType(rightNode));
+		if (Boolean.TRUE.equals(left) || Boolean.TRUE.equals(right)) {
+			return Boolean.TRUE;
+		}
+		return (Boolean.FALSE.equals(left) && Boolean.FALSE.equals(right)) ? Boolean.FALSE : null;
+	}
+
+	/**
+	 * Tells whether EL takes a value read as a double for arithmetic.
+	 *
+	 * @param type the value's type, or {@code null} when it is not known
+	 * @return {@code true} for a {@code Double}, {@code Float}, {@code BigDecimal} or a measure, {@code false} for a
+	 * 			whole number, a Skyve decimal or null, and {@code null} otherwise
+	 */
+	private static @Nullable Boolean doubledValue(@Nullable GateType type) {
+		if (type == null) {
+			return null;
+		}
+		if ((type instanceof GateType.Java java) && BigDecimal.class.equals(java.type())) {
+			return Boolean.TRUE;
+		}
+		Kind kind = GateTypes.kind(type);
+		if (kind == Kind.MEASURE) {
+			return Boolean.TRUE;
+		}
+		return ((kind == Kind.WHOLE) || (kind == Kind.DECIMAL) || (kind == Kind.NULL)) ? Boolean.FALSE : null;
 	}
 
 	/**

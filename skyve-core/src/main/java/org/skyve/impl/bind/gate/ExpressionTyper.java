@@ -202,6 +202,11 @@ public final class ExpressionTyper {
 	private final List<Pending> problems = new ArrayList<>();
 	/** The problem of each decimal literal, by node, so that the parent can set the scale it meets. */
 	private final Map<Node, Integer> literalProblems = new IdentityHashMap<>();
+	/**
+	 * The type of each operand of a binary operation as it was typed, by node, so that an operator can tell what EL makes
+	 * of a value read below it, such as a dividend's attributes.
+	 */
+	private final Map<Node, GateType> operandTypes = new IdentityHashMap<>();
 	/** The conditionals whose value is displayed, not used, so that their branches may differ in type. */
 	private final Set<Node> displayed = Collections.newSetFromMap(new IdentityHashMap<>());
 	/** The bindings of the view's fields read, for the rewrite. */
@@ -437,6 +442,16 @@ public final class ExpressionTyper {
 	}
 
 	/**
+	 * Returns the type an operand of a binary operation was typed with.
+	 *
+	 * @param node the operand
+	 * @return its type, or {@code null} when the node is no operand typed so far
+	 */
+	@Nullable GateType operandType(@Nonnull Node node) {
+		return operandTypes.get(node);
+	}
+
+	/**
 	 * Types a node.
 	 *
 	 * @param node the node
@@ -484,7 +499,7 @@ public final class ExpressionTyper {
 
 	/**
 	 * Types a decimal literal, refused with a decimal of its text at the scale it meets (see {@link #decimalText}), or with
-	 * no fix when its exponent is beyond an int, it has more digits than a decimal takes or more places than a decimal
+	 * no fix when it has an exponent no decimal takes, it has more digits than a decimal takes or more places than a decimal
 	 * keeps.
 	 *
 	 * @param literal the literal
@@ -501,7 +516,7 @@ public final class ExpressionTyper {
 		String what = "a decimal literal is a binary fraction in EL";
 		String fix = null;
 		if (number == null) {
-			what += ", and this one has an exponent beyond an int, which no decimal takes";
+			what += ", and this one has an exponent no decimal takes";
 		}
 		else if (value == null) {
 			what += ", and this one has more than " + MAX_DECIMAL_DIGITS + " digits before or after the point, which no decimal takes";
@@ -1844,6 +1859,8 @@ public final class ExpressionTyper {
 		if ((rightNode instanceof Node.DecimalLiteral literal) && (leftScale > 0)) {
 			right = decimalLiteral(literal, leftScale);
 		}
+		operandTypes.put(leftNode, left.type());
+		operandTypes.put(rightNode, right.type());
 		String spliced = splice(binary, leftNode, left, rightNode, right);
 		if (LOGIC.contains(operator)) {
 			condition(leftNode, left, operator);
@@ -2769,7 +2786,8 @@ public final class ExpressionTyper {
 	 * Reads a decimal literal's number.
 	 *
 	 * @param written the literal as written, in the syntax {@code new BigDecimal(String)} reads, as the parser keeps it
-	 * @return its number, or {@code null} when its exponent is beyond an int, the one way such text does not read
+	 * @return its number, or {@code null} when its exponent, or the scale it makes, is beyond an int, the one way such
+	 * 			text does not read
 	 */
 	private static @Nullable BigDecimal literalNumber(@Nonnull String written) {
 		try {
