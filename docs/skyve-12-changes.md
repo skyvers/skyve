@@ -1618,8 +1618,22 @@ problem, the message ending with the gate's "Write ..." fix where it has one.
 `generateDomain` prints the warnings on standard output, as it always printed its validation. At startup, and when
 dev mode reloads metadata, they go to the server log, each at WARN and the count line at INFO.
 
-`generateDomain` over Skyve's own four customers (697 expressions and messages) gives no warning, and nor does Apps
-(5).
+**What an upgrade can expect.** Before the gate was written, every `{el:...}` and `{rtel:...}` part in Skyve's own
+metadata (skyve-war, its four customers) and in Apps was counted for the four forms that give a wrong answer:
+
+| Form | skyve-war (492 parts) | Apps (5 parts) |
+|---|---|---|
+| An operator with a decimal side | 1 | 0 |
+| A decimal literal | 0 | 0 |
+| A division of two whole numbers | 0 | 0 |
+| An enumeration compared with a string | 0 | 0 |
+
+The one hit, `{el:tax lt 0}` in the kitchen-sink task `NewAgentFixture.xml`, compared a `Decimal2` with `0` by
+operator. It was in a task file, which agent tasks check (where it is refused), not the metadata validation; it is
+now `{el:tax.lessThan(0)}`. So `generateDomain` over the four customers (697 places in views, documents and actions)
+gives no warning, and nor does Apps (4 places). A project's own metadata is likely to be the same: these forms are
+rare, and where one shows up, the warning names the place and the method to write instead. A warning changes
+nothing at run time, as metadata keeps full EL; fix it when convenient.
 
 #### The scan job
 
