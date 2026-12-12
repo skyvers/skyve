@@ -1429,13 +1429,13 @@ named `class` is refused. Prefixes that your application registers keep working 
 - lambdas, such as `bean.items.stream().map(x -> x.name)`: compute the value in a bean attribute;
 - `user.passwordHash`, `user.sessionId` and the other properties of `user` outside the list above.
 
-A refusal names the expression, then where each problem is and what to write instead, for example
-``Expression bean.getClass().getName() is refused in text from data: At line 1, column 6: an expression calls no method
-on a admin.User: read its attributes. At line 1, column 17: `getName` is on no type's list of methods; did you mean
-`getTime`?``. Saving such a text fails validation with that message, and sending or
-running it fails with it. A refusal is not logged as an error. A communication's templates are checked when it is
-saved for refusals and syntax only, as the beans it is sent with are known only when it is sent. Values that users
-type into fields are still shown as they are, never evaluated.
+A refusal names the expression, then each problem's rule in brackets, as the metadata warnings do, where it is and what
+to write instead, for example ``Expression bean.getClass().getName() is refused in text from data: [beanMethod] At line
+1, column 6: an expression calls no method on a admin.User: read its attributes. [unknownMethod] At line 1, column 17:
+`getName` is on no type's list of methods; did you mean `getTime`?``. Saving such a text fails validation with that
+message, and sending or running it fails with it. A refusal is not logged as an error. A communication's templates are
+checked when it is saved for refusals and syntax only, as the beans it is sent with are known only when it is sent.
+Values that users type into fields are still shown as they are, never evaluated.
 
 A stored template can read the current user's attributes (`{user:key}` and `user.attributes`), so do not keep secrets
 in user attributes.
@@ -1494,11 +1494,12 @@ Skyve 12 checks the expressions that people and agents type before EL runs them:
 parts of the texts in [Expressions in stored templates](#expressions-in-stored-templates), and an agent task's
 expressions. The gate is a parser and typer for a strict subset of EL, typed from the metadata: every binding gets its
 Skyve type from its document. What it accepts is handed to EL unchanged, so it means exactly what it means in EL. What
-it refuses throws `RefusedExpressionException`, whose message names the expression and gives each problem: where it is
-(line and column), what was found, what was expected, and how to write it instead, for example
+it refuses throws `RefusedExpressionException`, whose message names the expression and gives each problem: its rule in
+brackets, as the metadata warnings do, where it is (line and column), what was found, what was expected, and how to
+write it instead, for example
 
 ```
-Expression bean.total * 0.1 is refused in text from data: At line 1, column 12: ...
+Expression bean.total * 0.1 is refused in text from data: [decimalOperator] At line 1, column 12: ...
 ```
 
 Saving a refused text fails validation with that message, and sending or running it fails with it. Metadata keeps full

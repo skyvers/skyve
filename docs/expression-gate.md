@@ -153,11 +153,13 @@ metadata warning's rule, a list literal, a method off the list and arithmetic on
 
 A `GateProblem` gives the offset and length of the span, its line and column (from 1), the `rule` (the codes are in
 `GateRules`), what was `found` and `expected`, a `replacement` for the span where one fix applies, and the whole
-`message` for a person. Metadata reports the wrong-answer rules (`GateRules.WRONG_ANSWER`: an operator on a decimal,
-a decimal literal, a division of whole numbers, an enumeration compared with a string that is not one of its
-constants, a decimal argument with more places than its receiver, and an argument converted with a loss).
-`GateRules.METADATA_WARNINGS` also holds the rule for a form that always fails (`ALWAYS_FAILS`: a `Decimal`
-constructor beside a function call), which a warning reaches only if the metadata validation stops running the
-expressions it validates: today the validation fails on it first, with the gate's message and fix added.
+`message` for a person. A refusal's text (`RefusedExpressionException`) gives each problem as `[rule] message`, the rule
+in brackets before it, as the metadata warnings do: `Expression bean.amount * 0.1 is refused in text from data:
+[decimalOperator] At line 1, column 13: ...`. Metadata reports the wrong-answer rules (`GateRules.WRONG_ANSWER`: an
+operator on a decimal, a decimal literal, a division of whole numbers, an enumeration compared with a string that is not
+one of its constants, a decimal argument with more places than its receiver, and an argument converted with a loss).
+`GateRules.METADATA_WARNINGS` also holds the rule for a form that always fails (`ALWAYS_FAILS`: a `Decimal` constructor
+beside a function call), which a warning reaches only if the metadata validation stops running the expressions it
+validates: today the validation fails on it first, with the gate's message and fix added.
 `generateDomain` prints the warnings on standard output; at startup and on a dev-mode reload they go to the server
 log, at WARN, with the count line at INFO.
