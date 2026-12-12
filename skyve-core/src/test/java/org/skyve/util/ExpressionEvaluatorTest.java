@@ -866,7 +866,7 @@ class ExpressionEvaluatorTest {
 		withThreadLocalUserAndCustomer(user, () -> assertAll(
 			() -> assertThat(ExpressionEvaluator.evaluate("{el:bean.getBizKey()}", bean), is("Record 1")),
 			() -> assertThat(assertThrows(DomainException.class, () -> ExpressionEvaluator.evaluateData("{el:bean.getBizKey()}", bean)).getMessage(),
-								containsString("Expression bean.getBizKey() is refused in text from data: At line 1, column 6: `getBizKey` is on no type")),
+								containsString("Expression bean.getBizKey() is refused in text from data: [unknownMethod] At line 1, column 6: `getBizKey` is on no type")),
 			() -> assertThat(assertThrows(DomainException.class, () -> ExpressionEvaluator.formatData("{rtel:bean.getBizKey()}", bean)).getMessage(),
 								containsString("`getBizKey` is on no type")),
 			() -> assertThat(assertThrows(DomainException.class, () -> ExpressionEvaluator.evaluateData("{el:bean.getBizKey()|nonExistentFmt}", bean)).getMessage(),
@@ -889,7 +889,7 @@ class ExpressionEvaluatorTest {
 		Customer customer = mock(Customer.class);
 		assertAll(
 			() -> assertThat(ExpressionEvaluator.validateData("{el:bean.getClass()}", null, customer, null, null),
-								is("Expression bean.getClass() is refused in text from data: At line 1, column 6: `getClass` is on no type's list of methods.")),
+								is("Expression bean.getClass() is refused in text from data: [unknownMethod] At line 1, column 6: `getClass` is on no type's list of methods.")),
 			() -> assertThat(ExpressionEvaluator.validateData("{rtel:Runtime.getRuntime()}", null, customer, null, null),
 								containsString("`getRuntime` is on no type's list of methods")),
 			() -> assertThat(ExpressionEvaluator.validateData("{class}", null, customer, null, null),

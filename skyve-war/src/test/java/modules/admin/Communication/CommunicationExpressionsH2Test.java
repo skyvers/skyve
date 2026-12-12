@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.List;
 import java.util.Map;
 import java.util.function.BiConsumer;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -41,8 +42,11 @@ import util.AbstractH2Test;
 class CommunicationExpressionsH2Test extends AbstractH2Test {
 	/** A method call on the bean, which the gate refuses in text from data. */
 	private static final String REFUSED = "Dear {el:bean.getClass()}";
-	/** The start of the gate's refusal of {@link #REFUSED}. */
-	private static final String REFUSAL = "Expression bean.getClass() is refused in text from data: At line 1, column 6: ";
+	/**
+	 * The start of the gate's refusal of {@link #REFUSED}, with its rule: a method call on the bean where the text is
+	 * read against a document, and a method on no type's list where it is read against none.
+	 */
+	private static final Pattern REFUSAL = Pattern.compile("Expression bean\\.getClass\\(\\) is refused in text from data: \\[(beanMethod|unknownMethod)\\] At line 1, column 6: ");
 
 	/** The persistent texts, each with its setter. */
 	private static final Map<String, BiConsumer<CommunicationExtension, String>> SAVED =
@@ -102,7 +106,7 @@ class CommunicationExpressionsH2Test extends AbstractH2Test {
 			Message message = assertThrows(ValidationException.class, () -> persistence.save(communication), binding).getMessages().get(0);
 			String text = message.getText();
 			assertAll(() -> assertEquals(binding, message.getBindings().iterator().next(), binding),
-						() -> assertTrue(text.startsWith(REFUSAL), binding + ": " + text));
+						() -> assertTrue(REFUSAL.matcher(text).lookingAt(), binding + ": " + text));
 		}));
 	}
 
@@ -123,7 +127,7 @@ class CommunicationExpressionsH2Test extends AbstractH2Test {
 			String text = message.getText();
 			assertAll(() -> assertEquals(1, messages.size(), binding),
 						() -> assertEquals(binding, message.getBindings().iterator().next(), binding),
-						() -> assertTrue(text.startsWith(REFUSAL), binding + ": " + text));
+						() -> assertTrue(REFUSAL.matcher(text).lookingAt(), binding + ": " + text));
 		}));
 	}
 
@@ -143,7 +147,7 @@ class CommunicationExpressionsH2Test extends AbstractH2Test {
 			String message = assertThrows(DomainException.class,
 											() -> CommunicationUtil.send(communication, RunMode.TEST, ResponseMode.EXPLICIT, null, contact),
 											binding).getMessage();
-			assertTrue(message.startsWith(REFUSAL), binding + ": " + message);
+			assertTrue(REFUSAL.matcher(message).lookingAt(), binding + ": " + message);
 		}));
 	}
 

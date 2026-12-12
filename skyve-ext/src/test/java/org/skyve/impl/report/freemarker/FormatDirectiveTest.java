@@ -53,7 +53,7 @@ import freemarker.template.TemplateScalarModel;
 @SuppressWarnings({"static-method", "unchecked"})
 class FormatDirectiveTest {
 	private static final String CALL = "<@format bean=bean expression=\"{el:bean.getClass().getSimpleName()}\" />";
-	private static final String REFUSAL = "Expression bean.getClass().getSimpleName() is refused in text from data: At line 1, column 6: an expression calls no method on a sales.Order: read its attributes. At line 1, column 17: `getSimpleName` is on no type's list of methods.";
+	private static final String REFUSAL = "Expression bean.getClass().getSimpleName() is refused in text from data: [beanMethod] At line 1, column 6: an expression calls no method on a sales.Order: read its attributes. [unknownMethod] At line 1, column 17: `getSimpleName` is on no type's list of methods.";
 
 	@AfterEach
 	void tearDown() throws Exception {
