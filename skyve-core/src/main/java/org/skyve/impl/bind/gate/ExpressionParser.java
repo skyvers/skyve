@@ -50,12 +50,13 @@ public final class ExpressionParser {
 	/**
 	 * The most nodes a path from the tree's root to a leaf may hold. The parser builds chains of binary operators,
 	 * <code>.name</code>, <code>.name(...)</code> and <code>[...]</code> by iteration, so {@link #MAX_DEPTH} does not
-	 * bound them, but each link is one more level of the tree, which the records' {@code toString}, {@code equals} and
-	 * {@code hashCode}, and the typer, walk by recursion. Every node counts, so a chain adds to the height of the
-	 * nesting around it. The limit keeps that recursion, and Expressly's when it evaluates the text, far from the end of
-	 * a 512 KB stack; a real expression is under 20 nodes high.
+	 * bound them, but each link is one more level of the tree, which the typer walks by recursion. Every node counts, so a
+	 * chain adds to the height of the nesting around it. The records' {@code toString}, {@code equals} and
+	 * {@code hashCode} use the same stack at any height ({@link NodeMethods}); the limit keeps recursion over the tree
+	 * far from the end of a 512 KB stack, even interpreted, where each level can cost about 2 KB. A real expression is
+	 * under 20 nodes high.
 	 */
-	static final int MAX_HEIGHT = 256;
+	static final int MAX_HEIGHT = 128;
 
 	/** The digits of {@link Long#MAX_VALUE}. */
 	private static final String LONG_MAX_DIGITS = String.valueOf(Long.MAX_VALUE);
