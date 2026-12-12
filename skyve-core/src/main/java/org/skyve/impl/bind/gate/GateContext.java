@@ -22,7 +22,7 @@ import jakarta.annotation.Nullable;
  * 			types: in the task mode {@code bean} (a {@link GateType.Fields}) and the task's inputs and variables, typed
  * 			by their declarations; empty in the other modes
  * @param target the type the result must have, or {@code null} for any: {@link GateType#BOOLEAN} for a condition,
- * 			the attribute's type for a task's {@code set} (the typer applies 3a's task conversions)
+ * 			the attribute's type for a task's {@code set} (the typer applies the task conversions)
  */
 public record GateContext(@Nonnull Mode mode,
 							@Nullable Customer customer,
@@ -37,12 +37,13 @@ public record GateContext(@Nonnull Mode mode,
 		TASK,
 		/** A user-entered {@code el} or {@code rtel} expression (data mode): every rule, refusals are errors. */
 		DATA,
-		/** A metadata expression: full EL stays, and only the wrong-answer rules are reported, as warnings (E2). */
+		/** A metadata expression: full EL stays, and only the wrong-answer rules are reported, as warnings. */
 		METADATA
 	}
 
 	/**
-	 * Makes the names unmodifiable, in their given order.
+	 * Copies the names into an unmodifiable map, in their given order, as {@code CachedExpressionGate} keeps results
+	 * by them: a caller changing its map afterwards would otherwise change a key the cache holds.
 	 */
 	public GateContext {
 		names = Collections.unmodifiableMap(new LinkedHashMap<>(names));

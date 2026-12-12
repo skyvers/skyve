@@ -58,6 +58,7 @@ import org.skyve.impl.persistence.AbstractPersistence;
 import org.locationtech.jts.geom.Coordinate;
 import org.locationtech.jts.geom.Geometry;
 import org.locationtech.jts.geom.GeometryFactory;
+import org.skyve.metadata.MetaDataException;
 import org.skyve.metadata.controller.AllowedMethods;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.model.Attribute.AttributeType;
@@ -785,10 +786,10 @@ class DataELResolverTest {
 	}
 
 	/**
-	 * When validated, a document stands for its bean class. The gate allows no method on a document whose class
-	 * cannot be loaded, nor on a bean of no known document; behind a gate that accepts everything, the second layer
-	 * fails loudly on a document whose class cannot be loaded, and lets a method allowed on some class through a bean
-	 * of no known document, which evaluation checks precisely.
+	 * When validated, a document stands for its bean class: a document whose class cannot be loaded fails loudly, in
+	 * the gate and, behind a gate that accepts everything, in the second layer, whose message names the document; a
+	 * bean of no known document allows nothing in the gate, and the second layer lets a method allowed on some class
+	 * through it, which evaluation checks precisely.
 	 *
 	 * @throws Exception	never: getBeanClass's checked exception, for the spies
 	 */
@@ -804,7 +805,7 @@ class DataELResolverTest {
 		assertAll(() -> assertNull(el.validateDataWithoutPrefixOrSuffix("bean.greet()", null, customer, null, typed)),
 					() -> assertNull(el.validateDataWithoutPrefixOrSuffix("bean.greet('Mike')", String.class, customer, null, typed)),
 					() -> assertTrue(el.validateDataWithoutPrefixOrSuffix("bean.secret()", null, customer, null, typed).contains("calls no method on a test.Data"), "not allowed"),
-					() -> assertTrue(el.validateDataWithoutPrefixOrSuffix("bean.greet()", null, customer, null, classless).contains("calls no method on a test.Data"), "no bean class"),
+					() -> assertThrows(MetaDataException.class, () -> el.validateDataWithoutPrefixOrSuffix("bean.greet()", null, customer, null, classless), "no bean class"),
 					() -> assertTrue(el.validateData(ACCEPTING, "bean.greet()", null, customer, classless).contains("The bean class of document test.Data cannot be loaded"), "no bean class, second layer"),
 					() -> assertTrue(rtel.validateDataWithoutPrefixOrSuffix("bean.greet()", null, customer, null, null).contains("`greet`"), "no document"),
 					() -> assertNull(rtel.validateData(ACCEPTING, "bean.greet()", null, customer, null)),
@@ -981,13 +982,13 @@ class DataELResolverTest {
 		}));
 		String max = "1" + "0".repeat(63);
 		assertAll(() -> assertEquals(new Decimal2(max), second("Decimal2('1e63')", bean)),
-					() -> assertEquals(new Decimal2(max), evaluator.evaluateDataWithoutPrefixOrSuffix("newDecimal2FromString('" + max + "')", bean)),
+					() -> assertEquals(new Decimal2(max), second("newDecimal2FromString('" + max + "')", bean)),
 					() -> assertEquals(new Decimal5("1.5"), second("newDecimal5FromBigDecimal(1.5)", bean)),
 					() -> assertEquals(new Decimal10("1.5"), evaluator.evaluateDataWithoutPrefixOrSuffix("newDecimal10FromString('1.5')", bean)),
 					() -> assertEquals(new Decimal2("1e-64"), second("newDecimal2FromString('1e-64')", bean)),
 					() -> assertTrue(assertThrows(DomainException.class, () -> second("newDecimal2FromString('x')", bean))
 										.getMessage().startsWith("Expression newDecimal2FromString('x') cannot be evaluated: "), "text that is not a number"),
-					() -> assertNull(evaluator.validateDataWithoutPrefixOrSuffix("newDecimal2FromString('" + max + "')", null, customer, null, document)));
+					() -> assertNull(evaluator.validateData(ACCEPTING, "newDecimal2FromString('" + max + "')", null, customer, document)));
 	}
 
 	/**

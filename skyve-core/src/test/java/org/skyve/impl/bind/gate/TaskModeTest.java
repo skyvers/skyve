@@ -14,7 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.skyve.metadata.model.Attribute.AttributeType;
 
 /**
- * The task mode (seam rule 4): {@code bean} is the view's fields, read longest binding first, else by walking the
+ * The task mode: {@code bean} is the view's fields, read longest binding first, else by walking the
  * document as a task reads it; the task's inputs and variables are names; {@code user} and {@code stash} are not.
  */
 class TaskModeTest {

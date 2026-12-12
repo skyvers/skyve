@@ -67,7 +67,7 @@ public final class GateRules {
 	/** A call on a bean, a list of beans, or the task mode's fields or rows. */
 	public static final String BEAN_METHOD = "beanMethod";
 
-	/** A call on an enumeration value (safe-el, FOR-MIKE answer (a)). */
+	/** A call on an enumeration value. */
 	public static final String ENUM_METHOD = "enumMethod";
 
 	/** A function that is not on the gate's list. */
@@ -170,18 +170,17 @@ public final class GateRules {
 	public static final String STACK_OVERFLOW = "stackOverflow";
 
 	/**
-	 * The rules that find a wrong answer EL would give, reported, as warnings, in {@link GateContext.Mode#METADATA}
-	 * (decision 144, E2), with {@link #ALWAYS_FAILS}: together, {@link #METADATA_WARNINGS}. In that mode a text the gate
+	 * The rules that find a wrong answer EL would give, reported, as warnings, in {@link GateContext.Mode#METADATA},
+	 * with {@link #ALWAYS_FAILS}: together, {@link #METADATA_WARNINGS}. In that mode a text the gate
 	 * cannot parse, or one outside its subset, is not reported: full EL stays for metadata. The one exception is a
-	 * {@code count} condition over beans or a task's rows: it runs through the gate, so every rule is reported for it
-	 * (decision D17 of the types stream).
+	 * {@code count} condition over beans or a task's rows: it runs through the gate, so every rule is reported for it.
 	 */
 	public static final Set<String> WRONG_ANSWER = Set.of(DECIMAL_OPERATOR, DECIMAL_LITERAL, WHOLE_DIVISION, ENUM_STRING,
 															NARROWING_SCALE, LOSSY_ARGUMENT);
 
 	/**
 	 * The rules that find a text which fails every time it runs, rather than giving a wrong answer: reported, as
-	 * warnings, in {@link GateContext.Mode#METADATA} beside {@link #WRONG_ANSWER} (decision D35).
+	 * warnings, in {@link GateContext.Mode#METADATA} beside {@link #WRONG_ANSWER}.
 	 */
 	public static final Set<String> ALWAYS_FAILS = Set.of(CONSTRUCTOR_WITH_FUNCTION);
 
@@ -252,7 +251,9 @@ public final class GateRules {
 	/** An expression nested more than 64 levels deep. */
 	public static final String TOO_DEEP = "tooDeep";
 
+	/**
+	 * Disallows instances: the rule codes are constants.
+	 */
 	private GateRules() {
-		// constants only
 	}
 }

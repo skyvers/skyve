@@ -18,7 +18,7 @@ public final class GateSyntaxException extends RuntimeException {
 	static final int MAX_SHOWN = 40;
 
 	/**
-	 * The problem. It is {@code transient} because {@link GateProblem} is a record of the seam that is not
+	 * The problem. It is {@code transient} because {@link GateProblem} is a record that is not
 	 * {@link java.io.Serializable}. The exception is never serialised: the gate turns it into a result in the same call
 	 * that parses.
 	 */

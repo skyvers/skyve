@@ -113,6 +113,8 @@ class AllowedMethodsTest {
 					() -> assertFalse(AllowedMethods.isAllowed(Unrelated.class, unrelated)),
 					() -> assertFalse(AllowedMethods.isAllowed(Object.class, object)),
 					() -> assertTrue(AllowedMethods.allowedMethodNames().contains("rangeForAllowedMethodsTest")),
+					() -> assertTrue(AllowedMethods.isNameAllowed("rangeForAllowedMethodsTest")),
+					() -> assertTrue(AllowedMethods.hasAny()),
 					() -> assertEquals(version + 1, allowedVersion, "allowing a method changes the version"),
 					() -> assertEquals(allowedVersion, AllowedMethods.version(), "allowing it again does not"));
 	}
@@ -167,6 +169,7 @@ class AllowedMethodsTest {
 										missing.getMessage()),
 					() -> assertTrue(statics.getMessage().contains("staticForAllowedMethodsTest"), statics::getMessage),
 					() -> assertFalse(AllowedMethods.isAllowed(Agreement.class, staticMethod)),
-					() -> assertFalse(AllowedMethods.allowedMethodNames().contains("missingForAllowedMethodsTest")));
+					() -> assertFalse(AllowedMethods.allowedMethodNames().contains("missingForAllowedMethodsTest")),
+					() -> assertFalse(AllowedMethods.isNameAllowed("missingForAllowedMethodsTest")));
 	}
 }

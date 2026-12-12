@@ -27,15 +27,15 @@ import org.junit.jupiter.api.function.Executable;
 import org.w3c.dom.NamedNodeMap;
 
 /**
- * The EL gate's corpus test (acceptance checklist item 2): every text of the corpus that the gate's parser accepts
+ * The EL gate's corpus test: every text of the corpus that the gate's parser accepts
  * parses in Expressly, the EL implementation Skyve ships, to the same tree shape, and every text it refuses either
- * fails to parse in Expressly or uses a form on the plan's refused list ({@link #REFUSED_FORMS}). Each accepted tree's
+ * fails to parse in Expressly or uses a form the gate refuses on purpose ({@link #REFUSED_FORMS}). Each accepted tree's
  * spans and offsets are checked too: each node's span parses by itself to the same shape.
  *
  * <p>The corpus is read when the test runs:
  * <ul>
  * <li>this class's own hostile cases ({@link #ownCases()});</li>
- * <li>every case of the EL gate's step 0 probes of Expressly 6.0.0, copied into {@code expressly-probes.txt}
+ * <li>every probe of Expressly 6.0.0 run while the gate was built, kept in {@code expressly-probes.txt}
  * 		({@code <NL>}, {@code <TAB>} and {@code <0x0c>} stand for a new line, a tab and a form feed);</li>
  * <li>every Java string literal of the expression tests in {@code src/test/java/org/skyve/impl/bind} and below (the
  * 		gate's tests included), and every <code>{el:}</code> and <code>{rtel:}</code> body in them;</li>
@@ -48,8 +48,9 @@ import org.w3c.dom.NamedNodeMap;
 @SuppressWarnings("static-method")
 class ExpressionParserCorpusTest {
 	/**
-	 * The rules for forms Expressly parses that the gate refuses all the same: the plan's refused list, a whole literal
-	 * EL fails on only when it runs, and the limits.
+	 * The rules for forms Expressly parses that the gate refuses all the same: statements, assignment, lambdas,
+	 * collection literals, functions from a namespace, repeated calls, calls on brackets, nested and stray braces, a
+	 * whole literal EL fails on only when it runs, and the limits.
 	 */
 	static final Set<String> REFUSED_FORMS = Set.of(GateRules.SEMICOLON,
 													GateRules.ASSIGNMENT,
@@ -100,7 +101,7 @@ class ExpressionParserCorpusTest {
 		List<String> own = ownCases();
 		List<String> probes = probes();
 		add(corpus, own, "own case");
-		add(corpus, probes, "step 0 probe");
+		add(corpus, probes, "Expressly probe");
 		List<String> literals = new ArrayList<>();
 		try (Stream<Path> files = Files.walk(EXPRESSION_TESTS)) {
 			for (Path file : files.filter(f -> f.toString().endsWith(".java")).toList()) {
@@ -125,9 +126,9 @@ class ExpressionParserCorpusTest {
 
 		List<Executable> checks = new ArrayList<>(corpus.size() + 4);
 		checks.add(() -> assertTrue(own.size() >= 500, own.size() + " own cases"));
-		checks.add(() -> assertEquals(518, probes.size(), "step 0 probes"));
+		checks.add(() -> assertEquals(518, probes.size(), "Expressly probes"));
 		checks.add(() -> assertTrue(literals.size() >= 1500, literals.size() + " test literals"));
-		checks.add(() -> assertTrue(metadata.size() >= 480, metadata.size() + " skyve-war expressions (step 0 counted 492)"));
+		checks.add(() -> assertTrue(metadata.size() >= 480, metadata.size() + " skyve-war expressions (492 when the test was written)"));
 		corpus.forEach((text, source) -> checks.add(() -> assertNull(check(text), () -> source + ": " + text)));
 		assertAll(checks);
 	}
@@ -314,7 +315,7 @@ class ExpressionParserCorpusTest {
 	}
 
 	/**
-	 * Returns the step 0 probes.
+	 * Returns the Expressly probes.
 	 *
 	 * @return the probes' texts
 	 */
@@ -336,7 +337,7 @@ class ExpressionParserCorpusTest {
 	}
 
 	/**
-	 * Returns this class's own cases: hostile text of every kind the plan names, and text at the limits.
+	 * Returns this class's own cases: hostile text of every kind the gate refuses, and text at the limits.
 	 *
 	 * @return the cases
 	 */
@@ -523,7 +524,8 @@ class ExpressionParserCorpusTest {
 				result.addAll(expressions(attributes.item(i).getNodeValue()));
 			}
 		}
-		if ((node.getNodeType() == org.w3c.dom.Node.TEXT_NODE) || (node.getNodeType() == org.w3c.dom.Node.CDATA_SECTION_NODE)) {
+		short type = node.getNodeType();
+		if ((type == org.w3c.dom.Node.TEXT_NODE) || (type == org.w3c.dom.Node.CDATA_SECTION_NODE)) {
 			result.addAll(expressions(node.getNodeValue()));
 		}
 		for (org.w3c.dom.Node child = node.getFirstChild(); child != null; child = child.getNextSibling()) {

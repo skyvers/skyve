@@ -12,7 +12,7 @@ import org.skyve.metadata.model.Attribute.AttributeType;
 import jakarta.annotation.Nonnull;
 
 /**
- * What a target type takes, as the gate checks an expression's result (seam rule 7), with 3a's task conversions:
+ * What a target type takes, as the gate checks an expression's result, with the task conversions:
  * <table>
  * <caption>The result types each target takes</caption>
  * <tr><th>Target</th><th>Takes</th></tr>
@@ -41,8 +41,10 @@ final class GateTargets {
 					AttributeType.timestamp, Set.of(LocalDate.class, LocalDateTime.class),
 					AttributeType.time, Set.of(LocalTime.class, LocalDateTime.class));
 
+	/**
+	 * Disallows instances: the target checks are static.
+	 */
 	private GateTargets() {
-		// static methods only
 	}
 
 	/**

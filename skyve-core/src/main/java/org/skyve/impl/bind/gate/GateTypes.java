@@ -1,5 +1,6 @@
 package org.skyve.impl.bind.gate;
 
+import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -22,13 +23,13 @@ import jakarta.annotation.Nullable;
 
 /**
  * Sorts the gate's types into the kinds its rules are written for, treating a {@link GateType.Value} and the
- * {@link GateType.Java} type EL gives it as one kind (seam rule 5), and names types for messages.
+ * {@link GateType.Java} type EL gives it as one kind, and names types for messages.
  *
  * <p>Threading: thread-safe; stateless.
  */
 final class GateTypes {
 	/**
-	 * The kinds the per-type table of the plan is written for.
+	 * The kinds the gate's type rules are written for.
 	 */
 	enum Kind {
 		/** Text, memo, markup, colour, id, and {@code String}. */
@@ -71,8 +72,10 @@ final class GateTypes {
 		OTHER
 	}
 
+	/**
+	 * Disallows instances: the type helpers are static.
+	 */
 	private GateTypes() {
-		// static methods only
 	}
 
 	/**
@@ -388,7 +391,7 @@ final class GateTypes {
 	 * Tells whether a whole-number argument reaches a whole parameter without wrapping, as EL narrows a whole number by
 	 * dropping its high bits. Only a literal, or a negated one, is checked: it must be within the parameter's range. Any
 	 * other whole number is accepted, such as a {@code long} attribute, {@code Long} arithmetic or {@code size(...)}, as
-	 * the evaluator refuses a value beyond the parameter's range when it runs, before EL narrows it (decision D34).
+	 * the evaluator refuses a value beyond the parameter's range when it runs, before EL narrows it.
 	 *
 	 * @param parameter the parameter's class, boxed: {@code Byte}, {@code Short}, {@code Integer}, {@code Long} or
 	 * 			{@code BigInteger}
@@ -398,6 +401,40 @@ final class GateTypes {
 	static boolean wholeFits(@Nonnull Class<?> parameter, @Nonnull Node node) {
 		BigInteger literal = wholeLiteral(node);
 		return (literal == null) || (literal.bitLength() < bits(parameter));
+	}
+
+	/**
+	 * Tells whether a node is a whole literal below zero, written negated.
+	 *
+	 * @param node the node
+	 * @return {@code true} for a negative whole literal
+	 */
+	static boolean negativeLiteral(@Nonnull Node node) {
+		BigInteger literal = wholeLiteral(node);
+		return (literal != null) && (literal.signum() < 0);
+	}
+
+	/**
+	 * Tells whether a node is a number literal of zero, whole or decimal, negated or not.
+	 *
+	 * @param node the node
+	 * @return {@code true} for a literal zero
+	 */
+	static boolean zeroLiteral(@Nonnull Node node) {
+		Node literal = ((node instanceof Node.Unary unary) && "-".equals(unary.operator())) ? unary.operand() : node;
+		if (literal instanceof Node.WholeLiteral whole) {
+			return new BigInteger(whole.text()).signum() == 0;
+		}
+		if (literal instanceof Node.DecimalLiteral decimal) {
+			try {
+				// the sign of the unscaled value, which an exponent does not expand
+				return new BigDecimal(decimal.text()).signum() == 0;
+			}
+			catch (@SuppressWarnings("unused") NumberFormatException e) {
+				return false;
+			}
+		}
+		return false;
 	}
 
 	/**

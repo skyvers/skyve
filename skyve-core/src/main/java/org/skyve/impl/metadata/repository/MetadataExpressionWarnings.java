@@ -24,7 +24,7 @@ import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 
 /**
- * The EL gate's warnings about metadata expressions (decisions 140, 143 and 144). Where {@code generateDomain}'s
+ * The EL gate's warnings about metadata expressions. Where {@code generateDomain}'s
  * validation, which the startup validation runs too, validates a metadata {@code {el:...}} or {@code {rtel:...}}
  * expression (a document's conditions, bizKey, default values and unique constraint messages, a view's conditions and
  * messages, and a behaviour action file's expressions), the gate also checks it in its metadata mode
@@ -193,12 +193,131 @@ public final class MetadataExpressionWarnings {
 										@Nullable Class<?> returnType) {
 		MetadataExpressionWarnings current = current();
 		if (current != null) {
-			Map<String, GateType> names = new LinkedHashMap<>();
-			variables.forEach((name, element) -> names.put(name, new GateType.Beans(element, false)));
-			GateType target = (returnType == null) ? null : GateType.of(returnType);
 			String where = (current.file == null) ? path : (current.file + ", " + path);
-			current.check(where, expression, new GateContext(Mode.METADATA, customer, document, names, target));
+			current.check(where, expression, behaviourContext(customer, document, variables, returnType));
 		}
+	}
+
+	/**
+	 * Adds what the EL gate says about a whole metadata expression to the error its validation found, so that an
+	 * expression the validation's own evaluation refuses, such as a {@code Decimal2(...)} constructor beside a function
+	 * call (which EL fails to run), fails with the gate's explanation and fix beside EL's error.
+	 *
+	 * @param error the validation's error, or {@code null} when the expression is valid
+	 * @param expression the expression with its braces
+	 * @param customer the customer
+	 * @param document the document that types {@code bean}
+	 * @param type the type the expression must have, or {@code null} for any
+	 * @return the error with the gate's problems added, or {@code null} when there is no error
+	 */
+	static @Nullable String advise(@Nullable String error,
+									@Nonnull String expression,
+									@Nonnull Customer customer,
+									@Nonnull Document document,
+									@Nullable Class<?> type) {
+		if (error == null) {
+			return null;
+		}
+		return advised(error, List.of(expression), GateContext.metadata(customer, document, (type == null) ? null : GateType.of(type)));
+	}
+
+	/**
+	 * Adds what the EL gate says about each expression of a message to the error its validation found, as
+	 * {@link #advise(String, String, Customer, Document, Class)} does for a whole expression.
+	 *
+	 * @param error the validation's error, or {@code null} when the message is valid
+	 * @param message the message
+	 * @param customer the customer
+	 * @param document the document that types {@code bean}
+	 * @return the error with the gate's problems added, or {@code null} when there is no error
+	 */
+	static @Nullable String adviseMessage(@Nullable String error,
+											@Nonnull String message,
+											@Nonnull Customer customer,
+											@Nonnull Document document) {
+		if (error == null) {
+			return null;
+		}
+		return advised(error, messageParts(message), GateContext.metadata(customer, document, null));
+	}
+
+	/**
+	 * Adds what the EL gate says about an expression of a behaviour action file, with the variables of the
+	 * {@code forEach}es around it, to the error its validation found, as
+	 * {@link #advise(String, String, Customer, Document, Class)} does for a document's expression.
+	 *
+	 * @param error the validation's error, or {@code null} when the expression is valid
+	 * @param expression the expression with its braces
+	 * @param customer the customer
+	 * @param document the current document, which types {@code bean}
+	 * @param variables the element documents of the enclosing {@code forEach}es' variables, by name
+	 * @param returnType the type the expression must have, or {@code null} for any
+	 * @return the error with the gate's problems added, or {@code null} when there is no error
+	 */
+	public static @Nullable String adviseBehaviour(@Nullable String error,
+													@Nonnull String expression,
+													@Nonnull Customer customer,
+													@Nonnull Document document,
+													@Nonnull Map<String, Document> variables,
+													@Nullable Class<?> returnType) {
+		if (error == null) {
+			return null;
+		}
+		return advised(error, List.of(expression), behaviourContext(customer, document, variables, returnType));
+	}
+
+	/**
+	 * Makes the metadata context of a behaviour action file's expression: each {@code forEach} variable named as the
+	 * bean of its element document.
+	 *
+	 * @param customer the customer
+	 * @param document the current document, which types {@code bean}
+	 * @param variables the element documents of the enclosing {@code forEach}es' variables, by name
+	 * @param returnType the type the expression must have, or {@code null} for any
+	 * @return the context
+	 */
+	private static @Nonnull GateContext behaviourContext(@Nonnull Customer customer,
+															@Nonnull Document document,
+															@Nonnull Map<String, Document> variables,
+															@Nullable Class<?> returnType) {
+		Map<String, GateType> names = new LinkedHashMap<>();
+		variables.forEach((name, element) -> names.put(name, new GateType.Beans(element, false)));
+		GateType target = (returnType == null) ? null : GateType.of(returnType);
+		return new GateContext(Mode.METADATA, customer, document, names, target);
+	}
+
+	/**
+	 * Adds the gate's problems with {@code el} and {@code rtel} expressions to an error, each as
+	 * <code> (EL gate [rule] on {el:...}: message)</code>, the message ending with the fix where the gate has one. The
+	 * gate is the one of the collection started on the thread, or {@link ExpressionGate#get()}; a gate that throws adds
+	 * nothing, as the error stands without its advice.
+	 *
+	 * @param error the validation's error
+	 * @param expressions the expressions, each with its braces
+	 * @param context the context to check them in
+	 * @return the error, with the problems added
+	 */
+	static @Nonnull String advised(@Nonnull String error, @Nonnull List<String> expressions, @Nonnull GateContext context) {
+		MetadataExpressionWarnings current = current();
+		ExpressionGate gate = (current == null) ? ExpressionGate.get() : current.gate;
+		StringBuilder result = new StringBuilder(error);
+		for (String expression : expressions) {
+			String body = elBody(expression);
+			if (body != null) {
+				List<GateProblem> problems;
+				try {
+					problems = gate.check(body, context).problems();
+				}
+				catch (@SuppressWarnings("unused") RuntimeException e) {
+					problems = List.of();
+				}
+				for (GateProblem problem : problems) {
+					result.append(" (EL gate [").append(problem.rule()).append("] on ").append(expression).append(": ");
+					result.append(problem.message()).append(')');
+				}
+			}
+		}
+		return result.toString();
 	}
 
 	/**

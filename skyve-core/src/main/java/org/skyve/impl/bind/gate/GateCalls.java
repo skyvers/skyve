@@ -1,9 +1,11 @@
 package org.skyve.impl.bind.gate;
 
+import java.math.BigDecimal;
 import java.time.DateTimeException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.Month;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.TemporalAccessor;
 import java.util.ArrayList;
@@ -25,7 +27,7 @@ import jakarta.annotation.Nullable;
  * Types the calls of the gate's functions ({@link GateFunctions}): each argument checked against what the function
  * takes, the {@code 'attr'} of {@code sum}, {@code min} and {@code max} against the list's element document, and the
  * {@code 'condition'} of {@code count} as a boolean expression with {@code bean} as the element, in the data mode for
- * beans and the task mode for a task's rows. A problem inside a literal is reported at the literal (seam rule 16).
+ * beans and the task mode for a task's rows. A problem inside a literal is reported at the literal.
  *
  * <p>Threading: not thread-safe; one instance belongs to one typer.
  */
@@ -42,9 +44,9 @@ final class GateCalls {
 	 * The date-times {@code format}'s patterns are checked by formatting, every field set: year 2000, and the first and
 	 * a five-digit year, which a fixed width or a pad too narrow for the year fails on.
 	 */
-	private static final List<LocalDateTime> SAMPLES = List.of(LocalDateTime.of(2000, 1, 31, 13, 45, 30, 123_000_000),
-																LocalDateTime.of(1, 1, 1, 0, 0),
-																LocalDateTime.of(10_000, 12, 31, 23, 59, 59, 999_999_999));
+	private static final List<LocalDateTime> SAMPLES = List.of(LocalDateTime.of(2000, Month.JANUARY, 31, 13, 45, 30, 123_000_000),
+																LocalDateTime.of(1, Month.JANUARY, 1, 0, 0),
+																LocalDateTime.of(10_000, Month.DECEMBER, 31, 23, 59, 59, 999_999_999));
 
 	private final ExpressionTyper typer;
 
@@ -132,28 +134,41 @@ final class GateCalls {
 							GateType.UNKNOWN, GateType.UNKNOWN, null);
 		}
 		if (patternNode instanceof Node.StringLiteral literal) {
-			String pattern = literal.value();
-			int length = pattern.length();
-			String error;
-			String what;
-			if (length > MAX_PATTERN) {
-				error = "the pattern has " + length + " characters";
-				what = "a pattern of `format` has at most " + MAX_PATTERN + " characters, not " + length;
-			}
-			else {
-				error = formatError(pattern, type, temporal, number);
-				what = "'" + pattern + "' is not a pattern" + ((temporal || number) ? " for " + GateTypes.describe(type) : "") + ": " + error;
-			}
-			if (error != null) {
-				typer.refuse(literal, literal.offset(), GateRules.FUNCTION_LITERAL, "the pattern '" + pattern + '\'',
-								temporal ? "a DateTimeFormatter pattern" : "a DecimalFormat pattern", what, null, false,
-								GateType.UNKNOWN, GateType.UNKNOWN, null);
-			}
+			pattern(literal, type, temporal, number);
 		}
 		else {
 			notLiteral(patternNode, "format", "pattern");
 		}
 		return new Typed(GateType.STRING, spliced, false);
+	}
+
+	/**
+	 * Checks the pattern literal of {@code format}: at most {@value #MAX_PATTERN} characters, and a pattern that
+	 * formats the value's type.
+	 *
+	 * @param literal the pattern
+	 * @param type the value's type
+	 * @param temporal {@code true} for a temporal value
+	 * @param number {@code true} for a whole number or a decimal
+	 */
+	private void pattern(@Nonnull Node.StringLiteral literal, @Nonnull GateType type, boolean temporal, boolean number) {
+		String pattern = literal.value();
+		int length = pattern.length();
+		String error;
+		String what;
+		if (length > MAX_PATTERN) {
+			error = "the pattern has " + length + " characters";
+			what = "a pattern of `format` has at most " + MAX_PATTERN + " characters, not " + length;
+		}
+		else {
+			error = formatError(pattern, type, temporal, number);
+			what = "'" + pattern + "' is not a pattern" + ((temporal || number) ? " for " + GateTypes.describe(type) : "") + ": " + error;
+		}
+		if (error != null) {
+			typer.refuse(literal, literal.offset(), GateRules.FUNCTION_LITERAL, "the pattern '" + pattern + '\'',
+							temporal ? "a DateTimeFormatter pattern" : "a DecimalFormat pattern", what, null, false,
+							GateType.UNKNOWN, GateType.UNKNOWN, null);
+		}
 	}
 
 	/**
@@ -479,7 +494,7 @@ final class GateCalls {
 	 * Returns the context a list function's condition or attribute is checked in: the data mode with the element's
 	 * document for beans, the task mode with the row as {@code bean} for a task's rows, and in the metadata mode, the
 	 * metadata mode. A {@code count} condition is evaluated through the gate at run time, so in the metadata mode it is
-	 * checked in the mode it runs in when its elements' type is known (decision D17).
+	 * checked in the mode it runs in when its elements' type is known.
 	 *
 	 * @param element the element's type, or {@code null} when it is not known
 	 * @param target the result's type, or {@code null}
@@ -590,10 +605,16 @@ final class GateCalls {
 		}
 		if (argument instanceof Node.StringLiteral literal) {
 			String value = literal.value();
+			int literalOffset = literal.offset();
 			if (! ExpressionTyper.plainDecimal(value)) {
-				return typer.refuse(literal, literal.offset(), GateRules.FUNCTION_LITERAL, "'" + value + '\'', "a decimal in plain notation",
+				return typer.refuse(literal, literalOffset, GateRules.FUNCTION_LITERAL, "'" + value + '\'', "a decimal in plain notation",
 									"`" + name + "` needs a decimal in plain notation with at most 64 digits before and after the point, such as '1.50'",
 									null, false, result, result, spliced);
+			}
+			int scale = GateTypes.decimalScale(result);
+			if (! ExpressionTyper.keptWhole(new BigDecimal(value), scale)) {
+				return typer.refuse(literal, literalOffset, GateRules.FUNCTION_LITERAL, "'" + value + '\'', ExpressionTyper.digitsKept(scale),
+									ExpressionTyper.roundsDigits(name, scale, value), null, false, result, result, spliced);
 			}
 		}
 		return new Typed(result, spliced, false);

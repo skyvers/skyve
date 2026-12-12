@@ -116,6 +116,32 @@ public final class AllowedMethods {
 	}
 
 	/**
+	 * Determines whether a method of a name is allowed on any class, without copying the names.
+	 *
+	 * <p>Complexity: O(n) in the number of allowed methods.
+	 *
+	 * @param methodName	The method's name.
+	 * @return	{@code true} when some class has an allowed method of that name.
+	 */
+	public static boolean isNameAllowed(@Nonnull String methodName) {
+		for (Allowed allowed : ALLOWED) {
+			if (allowed.methodName().equals(methodName)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Determines whether any method is allowed.
+	 *
+	 * @return	{@code true} when the application has allowed at least one method.
+	 */
+	public static boolean hasAny() {
+		return ! ALLOWED.isEmpty();
+	}
+
+	/**
 	 * Returns a number that changes whenever a method is allowed, so that a cache of what a class exposes can tell
 	 * that it is out of date.
 	 *

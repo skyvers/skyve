@@ -31,9 +31,9 @@ import jakarta.el.ELException;
 import jakarta.el.MethodNotFoundException;
 
 /**
- * Pins what metadata EL gives today with real Skyve decimals read through {@link BindingELResolver}: every operator
- * and decimal method EL applies to them. Metadata keeps full EL and its results, so these results must not change,
- * apart from the one that {@code Decimal.compareTo} taking a whole number or a double changes on purpose
+ * Pins what metadata EL gives with real Skyve decimals read through {@link BindingELResolver}: each operator on
+ * decimals, and each decimal method. Metadata keeps full EL and its results, so these results must not change, apart
+ * from the one row that the {@code Decimal.compareTo} fix changes on purpose
  * ({@link #aComparisonMethodTakesAWholeNumberOrADouble()}).
  * The gate's own tests pin the right answers the methods give.
  */
@@ -159,9 +159,9 @@ class MetadataDecimalBehaviourTest {
 	}
 
 	/**
-	 * Decision 141's {@code Decimal.compareTo} fix (and 152's): the comparison methods take a whole number exactly and a
-	 * double as its shortest decimal, where they threw before, so {@code h.greaterThan(0)} is true. This is the one row
-	 * of these tables that the EL gate run changes on purpose. NaN still throws.
+	 * The {@code Decimal.compareTo} fix: the comparison methods take a whole number exactly and a double as the decimal
+	 * {@code Double.toString} writes, where they threw before, so {@code h.greaterThan(0)} is true. This is the one row
+	 * of these tables that changes on purpose. NaN still throws.
 	 */
 	@Test
 	void aComparisonMethodTakesAWholeNumberOrADouble() {

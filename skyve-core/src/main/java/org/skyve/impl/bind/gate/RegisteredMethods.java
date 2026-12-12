@@ -30,6 +30,7 @@ import org.skyve.domain.types.Timestamp;
 import org.skyve.impl.bind.gate.ExpressionTyper.Typed;
 import org.skyve.impl.bind.gate.GateTypes.Kind;
 import org.skyve.impl.metadata.model.document.DocumentImpl;
+import org.skyve.metadata.MetaDataException;
 import org.skyve.metadata.controller.AllowedMethods;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.model.document.Document;
@@ -38,7 +39,7 @@ import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 
 /**
- * Types the calls of methods an application registered with {@link AllowedMethods} (seam rule 18), on a bean (through
+ * Types the calls of methods an application registered with {@link AllowedMethods}, on a bean (through
  * its document's domain class, extension included) or a Java value, in the data and metadata modes. The overload is
  * the one EL would call, by the number and the types of the arguments: one whose every argument is of its parameter's
  * class, else one whose every argument EL converts without loss, the most specific of them; the call is refused when
@@ -122,10 +123,9 @@ final class RegisteredMethods {
 	 */
 	static @Nonnull Set<String> members(@Nonnull Class<?> receiverClass) {
 		Set<String> result = new TreeSet<>();
-		Set<String> names = AllowedMethods.allowedMethodNames();
 		for (Method method : receiverClass.getMethods()) {
 			String name = method.getName();
-			if ((! method.isBridge()) && names.contains(name) && AllowedMethods.isAllowed(receiverClass, method)) {
+			if ((! method.isBridge()) && AllowedMethods.isNameAllowed(name) && AllowedMethods.isAllowed(receiverClass, method)) {
 				result.add((method.getParameterCount() == 0) ? name + "()" : name + '(');
 			}
 		}
@@ -277,28 +277,17 @@ final class RegisteredMethods {
 	private @Nonnull Typed refuseArgument(@Nonnull Node.MethodCall call, @Nonnull Node node, @Nonnull Typed typed, @Nonnull Class<?> parameter) {
 		GateType type = typed.type();
 		Kind kind = GateTypes.kind(type);
-		String text = typer.text(node, typed);
 		String name = call.name();
 		int scale = GateTypes.decimalScale(parameter);
 		String expected = describe(parameter);
 		String found = GateTypes.describe(type);
 		String rule = GateRules.ARGUMENT_TYPE;
 		String what = "`" + name + TAKES + expected + ", not " + found;
-		String fix = null;
-		if (kind == Kind.UNTYPED) {
-			rule = GateRules.UNTYPED_VALUE;
-			fix = (scale > 0) ? ExpressionTyper.toDecimal(scale, kind, text) : null;
-			what = typer.untyped(node, fix);
-		}
-		else if (kind == Kind.NULL) {
+		if (kind == Kind.NULL) {
 			what = "`" + name + TAKES + expected + ", which EL would pass as zero or false for a null value";
 		}
-		else if (scale > 0) {
-			fix = (kind == Kind.UNKNOWN) ? null : ExpressionTyper.toDecimal(scale, kind, text);
-			if ((kind == Kind.DECIMAL) && (GateTypes.decimalScale(type) > scale)) {
-				rule = GateRules.NARROWING_SCALE;
-				what = "`" + name + TAKES + expected + ": narrow the " + found + " explicitly";
-			}
+		else if ((kind == Kind.UNTYPED) || (scale > 0)) {
+			return refuseForDecimal(node, typed, name, scale, expected);
 		}
 		else if ((kind == Kind.DECIMAL) && EL_NUMBERS.contains(wrap(parameter))) {
 			rule = GateRules.LOSSY_ARGUMENT;
@@ -307,7 +296,42 @@ final class RegisteredMethods {
 		else if ((kind == Kind.WHOLE) && WHOLE_NUMBERS.contains(wrap(parameter))) {
 			String narrow = parameter.isPrimitive() ? parameter.getName() : parameter.getSimpleName();
 			rule = GateRules.LOSSY_ARGUMENT;
-			what = "`" + name + "` takes " + ("aeiouAEIOU".indexOf(narrow.charAt(0)) >= 0 ? "an " : "a ") + narrow + ", and EL wraps a literal beyond its range silently:" + ExpressionTyper.INT_VALUES;
+			what = "`" + name + TAKES + (("aeiouAEIOU".indexOf(narrow.charAt(0)) >= 0) ? "an " : "a ") + narrow +
+					", and EL wraps a literal beyond its range silently:" + ExpressionTyper.INT_VALUES;
+		}
+		return typer.refuse(node, node.offset(), rule, found, expected, what, null, false, GateType.UNKNOWN, GateType.UNKNOWN, null);
+	}
+
+	/**
+	 * Refuses an untyped argument, or one that does not fit a Skyve decimal parameter, with the parameter's decimal
+	 * made from it where there is one.
+	 *
+	 * @param node the argument
+	 * @param typed its type
+	 * @param name the method's name
+	 * @param scale the parameter's scale, or 0 when it is no Skyve decimal
+	 * @param expected the parameter, described
+	 * @return the argument's type, with its fix
+	 */
+	private @Nonnull Typed refuseForDecimal(@Nonnull Node node, @Nonnull Typed typed, @Nonnull String name, int scale, @Nonnull String expected) {
+		GateType type = typed.type();
+		Kind kind = GateTypes.kind(type);
+		String text = typer.text(node, typed);
+		String found = GateTypes.describe(type);
+		String rule = GateRules.ARGUMENT_TYPE;
+		String what = "`" + name + TAKES + expected + ", not " + found;
+		String fix;
+		if (kind == Kind.UNTYPED) {
+			rule = GateRules.UNTYPED_VALUE;
+			fix = (scale > 0) ? ExpressionTyper.toDecimal(scale, kind, text) : null;
+			what = typer.untyped(node, fix);
+		}
+		else {
+			fix = (kind == Kind.UNKNOWN) ? null : ExpressionTyper.toDecimal(scale, kind, text);
+			if ((kind == Kind.DECIMAL) && (GateTypes.decimalScale(type) > scale)) {
+				rule = GateRules.NARROWING_SCALE;
+				what = "`" + name + TAKES + expected + ": narrow the " + found + " explicitly";
+			}
 		}
 		GateType fixedType = (fix == null) ? GateType.UNKNOWN : ExpressionTyper.decimalType(scale);
 		return typer.refuse(node, node.offset(), rule, found, expected, what, fix, false, fixedType, GateType.UNKNOWN, null);
@@ -513,7 +537,9 @@ final class RegisteredMethods {
 	 *
 	 * @param document the document
 	 * @param customer the customer, or {@code null}
-	 * @return the class, or {@code null} when it cannot be loaded or the document has no class
+	 * @return the class, or {@code null} without a customer or for a document that is not a {@link DocumentImpl}
+	 * @throws MetaDataException when the document's domain class cannot be loaded, as its metadata names a class
+	 * 			that is not there
 	 */
 	private static @Nullable Class<?> beanClass(@Nonnull Document document, @Nullable Customer customer) {
 		if ((customer == null) || (! (document instanceof DocumentImpl impl))) {
@@ -522,8 +548,9 @@ final class RegisteredMethods {
 		try {
 			return impl.getBeanClass(customer);
 		}
-		catch (@SuppressWarnings("unused") ClassNotFoundException e) {
-			return null;
+		catch (ClassNotFoundException e) {
+			throw new MetaDataException("The domain class of document " + impl.getOwningModuleName() + '.' + impl.getName() +
+											" cannot be loaded for customer " + customer.getName(), e);
 		}
 	}
 

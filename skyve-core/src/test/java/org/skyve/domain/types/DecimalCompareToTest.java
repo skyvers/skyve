@@ -18,8 +18,8 @@ import org.junit.jupiter.api.function.Executable;
 import jakarta.annotation.Nonnull;
 
 /**
- * {@link Decimal#compareTo} and its {@code lessThan} family take whole numbers exactly, and doubles and floats as their
- * shortest decimal (decisions 141 and 152), and still refuse NaN, the infinities and every other {@link Number} type.
+ * {@link Decimal#compareTo} and its {@code lessThan} family take whole numbers exactly, and doubles and floats as the
+ * decimal their {@code toString} writes, and still refuse NaN, the infinities and every other {@link Number} type.
  * {@link Decimal#equals} and {@link Decimal#hashCode} do not change.
  */
 @SuppressWarnings("static-method")

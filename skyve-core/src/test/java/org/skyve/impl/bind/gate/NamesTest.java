@@ -88,7 +88,7 @@ class NamesTest {
 							"At line 1, column 1: `Decimal3` is not one of the functions an expression may call; did you mean `Decimal2` or `Decimal5`?"));
 	}
 
-	/** With no document or customer, {@code bean} is unknown and only the allowed forms are checked (seam rule 3). */
+	/** With no document or customer, {@code bean} is unknown and only the allowed forms are checked. */
 	@Test
 	@SuppressWarnings("static-method") // JUnit runs instance methods
 	void noDocument() {

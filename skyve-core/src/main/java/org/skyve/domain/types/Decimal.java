@@ -28,11 +28,13 @@ import jakarta.annotation.Nullable;
  *
  * <p>Comparison: implements {@link Comparable}{@code <Number>}. {@link #compareTo} and the
  * {@link #lessThan} family accept a {@link Decimal} or {@link BigDecimal}; an {@link Integer},
- * {@link Long}, {@link Short}, {@link Byte} or {@link BigInteger}, compared exactly; and a
- * {@link Double} or {@link Float}, compared as the decimal {@link Double#toString(double)} or
- * {@link Float#toString(float)} writes for it (so {@code 0.1} and {@code 0.1f} are 0.1; the shortest
- * decimal for a double on JDK 19 and later). NaN, an infinity, or any other {@link Number} subtype
- * (a mutable one such as {@code AtomicInteger} among them) throws {@link IllegalArgumentException}.
+ * {@link Long}, {@link Short}, {@link Byte} or {@link BigInteger}, compared exactly; a {@link Double},
+ * compared as {@link BigDecimal#valueOf(double)}, the decimal {@link Double#toString(double)} writes for it,
+ * so {@code 0.1} is 0.1: the shortest decimal on JDK 19 and later, where JDK 17 writes a longer one for a
+ * few doubles beyond about 1e22, such as {@code 1.0E23}; and a {@link Float}, compared as the decimal
+ * {@link Float#toString(float)} writes for it, so {@code 0.1f} is 0.1. NaN, an infinity, or any other
+ * {@link Number} subtype (a mutable one such as {@code AtomicInteger} among them) throws
+ * {@link IllegalArgumentException}.
  * {@link #equals} and {@link #hashCode} are unchanged by this: they still need a {@link Decimal}
  * or {@link BigDecimal} of the same scale.
  *
@@ -232,16 +234,18 @@ public abstract class Decimal extends Number implements Comparable<Number> {
 	 * Compares this value with {@code o}, by value: the scales may differ.
 	 *
 	 * <p>A {@link Decimal} or {@link BigDecimal} is compared as it is; an {@link Integer}, {@link Long}, {@link Short},
-	 * {@link Byte} or {@link BigInteger} exactly; a {@link Double} as {@link BigDecimal#valueOf(double)}, the decimal
-	 * {@link Double#toString(double)} writes for it (so {@code 0.1} is 0.1, and {@code 0.1 + 0.2} is
-	 * 0.30000000000000004; the shortest decimal on JDK 19 and later, where JDK 17 can write a longer one for a few
-	 * doubles beyond about 1e22, such as 1.0E23); a {@link Float} as the decimal of {@link Float#toString(float)} (so
-	 * {@code 0.1f} is 0.1).
+	 * {@link Byte} or {@link BigInteger} exactly. A {@link Double} compares as {@link BigDecimal#valueOf(double)}, the
+	 * decimal {@link Double#toString(double)} writes for it, so {@code 0.1} is 0.1: the shortest decimal on
+	 * JDK 19 and later, where JDK 17 writes a longer one for a few doubles beyond about 1e22, such as {@code 1.0E23}. A
+	 * double from a calculation compares as itself: {@code 0.1 + 0.2} is 0.30000000000000004. A {@link Float} compares
+	 * as the decimal {@link Float#toString(float)} writes for it, so {@code 0.1f} is 0.1.
 	 *
 	 * @param o the value to compare with
 	 * @return negative, zero, or positive as defined by {@link BigDecimal#compareTo}
 	 * @throws IllegalArgumentException if {@code o} is NaN or an infinity, or a {@link Number} of any other type, such
 	 * 			as a mutable {@code AtomicInteger}
+	 * @throws NullPointerException if {@code o} is {@code null}, as {@link Comparable#compareTo} and
+	 * 			{@link BigDecimal#compareTo} throw it
 	 */
 	@Override
 	public int compareTo(@SuppressWarnings("null") @Nonnull Number o) {
