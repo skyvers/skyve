@@ -35,6 +35,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.mockito.ArgumentMatchers;
 import org.skyve.domain.Bean;
+import org.skyve.domain.DynamicBean;
 import org.skyve.domain.app.admin.ReportTemplate;
 import org.skyve.domain.types.DateOnly;
 import org.skyve.domain.types.Decimal2;
@@ -103,6 +104,74 @@ class StoredTemplateMemberAccessTest {
 	public enum Status {
 		/** open */
 		OPEN
+	}
+
+	/**
+	 * A bean with methods named like getters that are not property getters.
+	 */
+	public interface Odd extends Bean {
+		/**
+		 * @return	a value
+		 */
+		static String getStatic() {
+			return "static";
+		}
+
+		/**
+		 * @param index	an index
+		 * @return	a value
+		 */
+		String getWith(int index);
+
+		/**
+		 * @return	a value
+		 */
+		String get();
+
+		/**
+		 * Returns nothing.
+		 */
+		void getNothing();
+
+		/**
+		 * @return	a value
+		 */
+		String isNotBoolean();
+
+		/**
+		 * @return	a value
+		 */
+		Boolean isBoxed();
+	}
+
+	/**
+	 * A dyna bean with get methods that are not its generic get.
+	 */
+	public static class OddDyna extends BasicDynaBean {
+		private static final long serialVersionUID = 1L;
+
+		/**
+		 * @param dynaClass	the dyna class
+		 */
+		public OddDyna(BasicDynaClass dynaClass) {
+			super(dynaClass);
+		}
+
+		/**
+		 * @param key	a key
+		 * @return	the key
+		 */
+		public static Object get(Object key) {
+			return key;
+		}
+
+		/**
+		 * @param index	an index
+		 * @return	the index
+		 */
+		public Object get(Integer index) {
+			return index;
+		}
 	}
 
 	/**
@@ -233,6 +302,56 @@ class StoredTemplateMemberAccessTest {
 
 		assertAll(() -> assertFalse(policy.isFieldExposed(Holder.class.getField("value"))),
 					() -> assertFalse(policy.isConstructorExposed(Holder.class.getConstructor())));
+	}
+
+	/**
+	 * Only a bean's property getters and a dyna bean's generic get(String) are exposed: not a static getter, a getter
+	 * with a parameter or without a result, a bare get, an isX without a boolean result, nor another get overload.
+	 */
+	@Test
+	void onlyPropertyGettersAndTheGenericGetAreExposed() {
+		ClassMemberAccessPolicy odd = new StoredTemplateMemberAccessPolicy().forClass(Odd.class);
+		ClassMemberAccessPolicy dyna = new StoredTemplateMemberAccessPolicy().forClass(OddDyna.class);
+
+		assertAll(() -> assertFalse(odd.isMethodExposed(Odd.class.getMethod("getStatic"))),
+					() -> assertFalse(odd.isMethodExposed(Odd.class.getMethod("getWith", int.class))),
+					() -> assertFalse(odd.isMethodExposed(Odd.class.getMethod("get"))),
+					() -> assertFalse(odd.isMethodExposed(Odd.class.getMethod("getNothing"))),
+					() -> assertFalse(odd.isMethodExposed(Odd.class.getMethod("isNotBoolean"))),
+					() -> assertTrue(odd.isMethodExposed(Odd.class.getMethod("isBoxed"))),
+					() -> assertTrue(dyna.isMethodExposed(OddDyna.class.getMethod("get", String.class))),
+					() -> assertFalse(dyna.isMethodExposed(OddDyna.class.getMethod("get", Object.class))),
+					() -> assertFalse(dyna.isMethodExposed(OddDyna.class.getMethod("get", Integer.class))),
+					() -> assertFalse(dyna.isMethodExposed(OddDyna.class.getMethod("get", String.class, int.class))),
+					() -> assertFalse(dyna.isMethodExposed(OddDyna.class.getMethod("remove", String.class, String.class))));
+	}
+
+	/**
+	 * A row refuses a key holding '.', '[' or '(', which its generic get would follow through getters the policy
+	 * refuses; a key of one name reads as before, and the check reports a literal compound key.
+	 */
+	@Test
+	void aRowRefusesACompoundKey() {
+		DynamicBean row = new DynamicBean("ftl", "Access", new HashMap<>(Map.of(DynamicBean.BEAN_PROPERTY_KEY, ledger)));
+		Map<String, Object> model = Map.of("row", row);
+		store("stored-row-key.ftlh", "${row.text}|${row['text']}");
+		List<String> keys = List.of("text.bytes", "date.time", "lines.empty", "lines[0]", "text.toString()");
+		for (int i = 0; i < keys.size(); i++) {
+			store("stored-row-key-" + i + ".ftlh", "${row['" + keys.get(i) + "']?c}");
+		}
+
+		assertAll(Stream.concat(Stream.of((Executable) () -> assertEquals("Ada|Ada", FreemarkerReportUtil.createReport("stored-row-key.ftlh", model)),
+											() -> assertEquals(List.of(), FreemarkerReportUtil.refusedMembers("key.ftlh", "${row['text']}"))),
+								keys.stream().map(key -> (Executable) () -> {
+									String name = "stored-row-key-" + keys.indexOf(key) + ".ftlh";
+									Exception e = assertThrows(Exception.class, () -> FreemarkerReportUtil.createReport(name, model), key);
+									assertTrue(Stream.iterate((Throwable) e, Objects::nonNull, Throwable::getCause)
+														.anyMatch(t -> String.valueOf(t.getMessage()).contains("may not read the key \"" + key + "\" of a row")),
+												e::toString);
+									assertEquals(List.of("key.ftlh at line 1, column 3: reads the key \"" + key + "\", which a stored report template may " +
+																"not read from a row: a key holding '.', '[' or '(' is refused. Read one property at a time, as in row.a.b"),
+													FreemarkerReportUtil.refusedMembers("key.ftlh", "${row['" + key + "']}"));
+								})));
 	}
 
 	/**
