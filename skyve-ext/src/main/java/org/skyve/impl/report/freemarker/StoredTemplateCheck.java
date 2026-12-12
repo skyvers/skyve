@@ -249,32 +249,13 @@ final class StoredTemplateCheck {
 	}
 
 	/**
-	 * Records a problem when the node is a method call that cannot be allowed, or a refused built-in. A call on a
-	 * namespace the template imports, <code>f.money(...)</code>, calls a library function, not a Java method.
+	 * Records a problem when the node is a method call that cannot be allowed, a key a row refuses, or a refused
+	 * built-in, and keeps a format directive's expression.
 	 */
 	private void checkNode(@Nonnull TemplateObject node) {
 		String symbol = (String) invoke(nodeTypeSymbol, node);
 		if (METHOD_CALL.equals(symbol)) {
-			Object callee = invoke(parameterValue, node, Integer.valueOf(0));
-			if (callee instanceof TemplateObject target) {
-				String targetSymbol = (String) invoke(nodeTypeSymbol, target);
-				if (DOT.equals(targetSymbol)) {
-					String name = (String) Objects.requireNonNull(invoke(parameterValue, target, Integer.valueOf(1)));
-					if ((! mayBeAllowed(name)) && (! isImportedNamespace(invoke(parameterValue, target, Integer.valueOf(0))))) {
-						add(node, "calls the method " + name + "(), which a stored report template may not call. " +
-										"It may read bean properties, and call a method an application allows with " +
-										"AllowedMethods.allow() in Customisations.registerAllowedMethods()");
-					}
-					else if (GENERIC_GET.equals(name) && (((Integer) Objects.requireNonNull(invoke(parameterCount, node))).intValue() > 1)) {
-						// a method call's parameters are the callee and then each argument
-						checkKey(node, invoke(parameterValue, node, Integer.valueOf(1)));
-					}
-				}
-				else if (DYNAMIC_KEY.equals(targetSymbol)) {
-					add(node, "calls a method named by an expression, " + target.getSource() +
-									", which cannot be checked. Name the method after a dot");
-				}
-			}
+			checkMethodCall(node);
 		}
 		else if (DYNAMIC_KEY.equals(symbol)) {
 			checkKey(node, invoke(parameterValue, node, Integer.valueOf(1)));
@@ -287,6 +268,33 @@ final class StoredTemplateCheck {
 		}
 		else if (DIRECTIVE_CALL.equals(symbol)) {
 			addFormatExpression(node);
+		}
+	}
+
+	/**
+	 * Records a problem when a method call cannot be allowed, or passes <code>get</code> a key a row refuses. A call on
+	 * a namespace the template imports, <code>f.money(...)</code>, calls a library function, not a Java method.
+	 */
+	private void checkMethodCall(@Nonnull TemplateObject node) {
+		Object callee = invoke(parameterValue, node, Integer.valueOf(0));
+		if (callee instanceof TemplateObject target) {
+			String targetSymbol = (String) invoke(nodeTypeSymbol, target);
+			if (DOT.equals(targetSymbol)) {
+				String name = (String) Objects.requireNonNull(invoke(parameterValue, target, Integer.valueOf(1)));
+				if ((! mayBeAllowed(name)) && (! isImportedNamespace(invoke(parameterValue, target, Integer.valueOf(0))))) {
+					add(node, "calls the method " + name + "(), which a stored report template may not call. " +
+									"It may read bean properties, and call a method an application allows with " +
+									"AllowedMethods.allow() in Customisations.registerAllowedMethods()");
+				}
+				else if (GENERIC_GET.equals(name) && (((Integer) Objects.requireNonNull(invoke(parameterCount, node))).intValue() > 1)) {
+					// a method call's parameters are the callee and then each argument
+					checkKey(node, invoke(parameterValue, node, Integer.valueOf(1)));
+				}
+			}
+			else if (DYNAMIC_KEY.equals(targetSymbol)) {
+				add(node, "calls a method named by an expression, " + target.getSource() +
+								", which cannot be checked. Name the method after a dot");
+			}
 		}
 	}
 
