@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!-- Every place a document holds a metadata expression, each breaking a wrong-answer rule of the EL gate -->
+<document name="Amounts"
+			xmlns="http://www.skyve.org/xml/document"
+			xsi:schemaLocation="http://www.skyve.org/xml/document ../../../../../schemas/document.xsd"
+			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<persistent name="ELW_Amounts" />
+	<singularAlias>Amounts</singularAlias>
+	<pluralAlias>Amounts</pluralAlias>
+	<bizKey expression="Amount {el:bean.total - 1}" />
+	<attributes>
+		<text name="name">
+			<displayName>Name</displayName>
+			<defaultValue>Named {el:bean.total * 2}</defaultValue>
+			<length>100</length>
+		</text>
+		<decimal2 name="total">
+			<displayName>Total</displayName>
+		</decimal2>
+		<decimal2 name="doubled">
+			<displayName>Doubled</displayName>
+			<defaultValue>{el:newDecimal2(bean.count / 2)}</defaultValue>
+		</decimal2>
+		<decimal5 name="rate">
+			<displayName>Rate</displayName>
+		</decimal5>
+		<integer name="count">
+			<displayName>Count</displayName>
+		</integer>
+		<enum name="status">
+			<displayName>Status</displayName>
+			<values>
+				<value code="Open" />
+				<value code="Closed" />
+			</values>
+		</enum>
+		<collection name="lines" type="child">
+			<displayName>Lines</displayName>
+			<documentName>AmountLine</documentName>
+			<minCardinality>0</minCardinality>
+		</collection>
+	</attributes>
+	<conditions>
+		<condition name="positive">
+			<expression>
+				<![CDATA[
+					{el:bean.total > 0}
+				]]>
+			</expression>
+		</condition>
+		<condition name="halfCount">
+			<expression>
+				<![CDATA[
+					{el:bean.count / 2 gt 1}
+				]]>
+			</expression>
+		</condition>
+		<condition name="statusOpen">
+			<expression>
+				<![CDATA[
+					{el:bean.status == 'Open'}
+				]]>
+			</expression>
+		</condition>
+		<condition name="aboveHalf">
+			<expression>
+				<![CDATA[
+					{el:bean.count gt 0.5}
+				]]>
+			</expression>
+		</condition>
+		<condition name="narrowed">
+			<expression>
+				<![CDATA[
+					{el:bean.total.add(bean.rate).greaterThan(0)}
+				]]>
+			</expression>
+		</condition>
+		<condition name="tidy">
+			<expression>
+				<![CDATA[
+					{el:bean.total.greaterThan(0)}
+				]]>
+			</expression>
+		</condition>
+	</conditions>
+	<uniqueConstraints>
+		<constraint name="UniqueName" scope="customer">
+			<message>An amount of {el:-bean.total} is already named {name}.</message>
+			<fieldReferences>
+				<ref>name</ref>
+			</fieldReferences>
+		</constraint>
+	</uniqueConstraints>
+</document>

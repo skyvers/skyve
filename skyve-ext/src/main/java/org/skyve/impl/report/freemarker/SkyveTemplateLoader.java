@@ -34,15 +34,16 @@ final class SkyveTemplateLoader implements TemplateLoader {
 	}
 
 	private final TemplateLoader[] loaders;
-	private final TemplateLoader storedLoader;
+	private final @Nullable TemplateLoader storedLoader;
 
 	/**
 	 * Creates the loader.
 	 *
-	 * @param loaders	The loaders, in the order a template is looked for; one of them is the stored loader.
-	 * @param storedLoader	The loader of the templates stored as data; every other loader is a project loader.
+	 * @param loaders	The loaders, in the order a template is looked for; one of them may be the stored loader.
+	 * @param storedLoader	The loader of the templates stored as data, or {@code null} when every loader is a project
+	 * 						loader; every other loader is a project loader.
 	 */
-	SkyveTemplateLoader(@Nonnull TemplateLoader[] loaders, @Nonnull TemplateLoader storedLoader) {
+	SkyveTemplateLoader(@Nonnull TemplateLoader[] loaders, @Nullable TemplateLoader storedLoader) {
 		this.loaders = loaders.clone();
 		this.storedLoader = storedLoader;
 	}
