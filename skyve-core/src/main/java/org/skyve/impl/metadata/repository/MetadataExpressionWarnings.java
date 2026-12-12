@@ -10,7 +10,7 @@ import java.util.Map.Entry;
 import java.util.Set;
 import java.util.TreeMap;
 
-import org.skyve.impl.bind.ELExpressionEvaluator;
+import org.skyve.impl.bind.ElPart;
 import org.skyve.impl.bind.gate.ExpressionGate;
 import org.skyve.impl.bind.gate.GateContext;
 import org.skyve.impl.bind.gate.GateContext.Mode;
@@ -368,20 +368,8 @@ public final class MetadataExpressionWarnings {
 	 * @return the body, or {@code null} for an expression with another prefix or none
 	 */
 	static @Nullable String elBody(@Nonnull String expression) {
-		String withoutSuffix = expression;
-		int pipeIndex = expression.lastIndexOf('|');
-		if (pipeIndex > -1) {
-			withoutSuffix = expression.substring(0, pipeIndex) + '}';
-		}
-		int colonIndex = withoutSuffix.indexOf(':');
-		if (colonIndex < 0) {
-			return null;
-		}
-		String prefix = withoutSuffix.substring(1, colonIndex).trim();
-		if (ELExpressionEvaluator.EL_PREFIX.equals(prefix) || ELExpressionEvaluator.RTEL_PREFIX.equals(prefix)) {
-			return withoutSuffix.substring(colonIndex + 1, withoutSuffix.length() - 1).trim();
-		}
-		return null;
+		ElPart part = ElPart.of(expression);
+		return (part == null) ? null : part.body();
 	}
 
 	/**
@@ -430,9 +418,7 @@ public final class MetadataExpressionWarnings {
 		result.append(message);
 		String replacement = problem.replacement();
 		if ((replacement != null) && (! message.contains(replacement))) {
-			int start = Math.min(problem.offset(), body.length());
-			int end = Math.min(start + problem.length(), body.length());
-			result.append(" (replace ").append(body, start, end).append(" with ").append(replacement).append(')');
+			result.append(" (replace ").append(ElPart.span(body, problem)).append(" with ").append(replacement).append(')');
 		}
 		return result.toString();
 	}

@@ -456,9 +456,9 @@ Validation occurs at two levels before any application runs:
    - `validateDocumentForGenerateDomain()` — document relations and attributes
    - `validateViewForGenerateDomain()` — view bindings against document model
 
-`DomainGenerator.validateCustomer()` iterates all modules, documents, and views (including per-UX/UI variants) calling these four methods, ensuring complete consistency before code generation.
+`DomainGenerator.validateCustomer()` iterates all modules, documents, and views (including per-UX/UI variants) calling these four methods, ensuring complete consistency before code generation. It also runs the EL gate over the metadata `{el:...}` and `{rtel:...}` expressions and prints a warning for each that gives a wrong answer, then a count per rule (`MetadataExpressionWarnings`).
 
-Additionally, `ValidateMetaDataJob` runs asynchronously on startup to validate all customers in the background.
+Additionally, `ValidateMetaDataJob` runs asynchronously on startup to validate all customers in the background, logging the same warnings to the server log. Startup also schedules `ExpressionScanJob` once per Skyve release, on an instance that schedules jobs, to list the stored rows whose expressions the gate refuses.
 
 ---
 

@@ -54,6 +54,14 @@ final class StoredTemplateCheck {
 	private static final String IMPORT = "#import";
 	/** The class of a plain name in an expression, such as <code>f</code> in <code>f.money()</code>. */
 	private static final String IDENTIFIER_CLASS = "freemarker.core.Identifier";
+	/** The class of a string literal, such as <code>"text"</code>, <code>'text'</code> or <code>r"text"</code>. */
+	private static final String STRING_LITERAL_CLASS = "freemarker.core.StringLiteral";
+	/** The node type symbol of a user-defined directive call, <code>&lt;@name ...&gt;</code>. */
+	private static final String DIRECTIVE_CALL = "@";
+	/** The name of Skyve's directive whose {@code expression} parameter is a message of expressions. */
+	private static final String FORMAT_DIRECTIVE = "format";
+	/** The name of the <code>&lt;@format&gt;</code> directive's parameter that holds a message. */
+	private static final String EXPRESSION_PARAMETER = "expression";
 
 	/**
 	 * The package-private methods of <code>TemplateObject</code> the check reads the tree with, or why this FreeMarker
@@ -107,6 +115,8 @@ final class StoredTemplateCheck {
 	private final List<TemplateObject> nodes = new ArrayList<>();
 	/** The namespace names the template binds with <code>#import</code>. */
 	private final Set<String> importedNamespaces = new HashSet<>();
+	/** The <code>expression</code> of each <code>&lt;@format&gt;</code> directive given as a string literal, in order. */
+	private final List<String> formatExpressions = new ArrayList<>();
 
 	/**
 	 * Creates a check of one template.
@@ -146,6 +156,38 @@ final class StoredTemplateCheck {
 										@Nonnull String templateText,
 										@Nonnull Configuration configuration,
 										@Nonnull TreeAccess tree) {
+		return run(templateName, templateText, configuration, tree).problems;
+	}
+
+	/**
+	 * Parses the template, as the stored configuration would, and returns the <code>expression</code> parameter of each
+	 * <code>&lt;@format&gt;</code> directive given as a string literal, as the template has it: between its quotes, a
+	 * FreeMarker escape in it not undone. A directive in a comment or in <code>#noparse</code> is not one.
+	 *
+	 * @param templateName	The template's name, which picks its template configuration.
+	 * @param templateText	The template's text.
+	 * @param configuration	The configuration of stored templates, whose parser settings are used.
+	 * @return	The parameters' texts, in order; empty when the template does not parse, which {@link #check} reports.
+	 * @throws IllegalStateException	When this FreeMarker version cannot be checked, on every call.
+	 */
+	static @Nonnull List<String> formatExpressions(@Nonnull String templateName, @Nonnull String templateText, @Nonnull Configuration configuration) {
+		return run(templateName, templateText, configuration, TREE).formatExpressions;
+	}
+
+	/**
+	 * Parses the template and walks its tree, checking each node.
+	 *
+	 * @param templateName	The template's name, for the messages.
+	 * @param templateText	The template's text.
+	 * @param configuration	The configuration of stored templates, whose parser settings are used.
+	 * @param tree	The methods to read the tree with.
+	 * @return	The check, with its problems and the format directives' expressions.
+	 * @throws IllegalStateException	When the methods were not found, on every call.
+	 */
+	private static @Nonnull StoredTemplateCheck run(@Nonnull String templateName,
+													@Nonnull String templateText,
+													@Nonnull Configuration configuration,
+													@Nonnull TreeAccess tree) {
 		Method count = tree.parameterCount();
 		Method value = tree.parameterValue();
 		Method symbol = tree.nodeTypeSymbol();
@@ -165,7 +207,7 @@ final class StoredTemplateCheck {
 												Integer.valueOf(e.getLineNumber()),
 												Integer.valueOf(e.getColumnNumber()),
 												e.getEditorMessage()));
-			return check.problems;
+			return check;
 		}
 		catch (IOException | TemplateConfigurationFactoryException e) {
 			// a StringReader does not fail, and Skyve's template configuration factories do not throw
@@ -175,7 +217,7 @@ final class StoredTemplateCheck {
 		for (TemplateObject node : check.nodes) {
 			check.checkNode(node);
 		}
-		return check.problems;
+		return check;
 	}
 
 	/**
@@ -236,6 +278,31 @@ final class StoredTemplateCheck {
 		}
 		else if (API.equals(symbol)) {
 			add(node, "uses ?api, which is off in stored report templates");
+		}
+		else if (DIRECTIVE_CALL.equals(symbol)) {
+			addFormatExpression(node);
+		}
+	}
+
+	/**
+	 * Keeps the <code>expression</code> parameter of a directive call when the directive is <code>format</code> and the
+	 * parameter is a string literal. A call's values are its name, then its positional arguments, then each named
+	 * argument's name and value, then its body parameters' names.
+	 */
+	private void addFormatExpression(@Nonnull TemplateObject node) {
+		if ((invoke(parameterValue, node, Integer.valueOf(0)) instanceof TemplateObject name) &&
+				FORMAT_DIRECTIVE.equals(name.getSource())) {
+			int count = ((Integer) Objects.requireNonNull(invoke(parameterCount, node))).intValue();
+			for (int i = 1; i < count - 1; i++) {
+				if (EXPRESSION_PARAMETER.equals(invoke(parameterValue, node, Integer.valueOf(i))) &&
+						(invoke(parameterValue, node, Integer.valueOf(i + 1)) instanceof TemplateObject value) &&
+						STRING_LITERAL_CLASS.equals(value.getClass().getName())) {
+					String source = value.getSource();
+					// r"..." is raw; either way the text is between the quotes
+					int start = (source.charAt(0) == 'r') ? 2 : 1;
+					formatExpressions.add(source.substring(start, source.length() - 1));
+				}
+			}
 		}
 	}
 

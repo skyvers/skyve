@@ -584,6 +584,26 @@ public final class FreemarkerReportUtil {
 	}
 
 	/**
+	 * Returns the <code>expression</code> parameter of each <code>&lt;@format&gt;</code> directive of a template stored
+	 * as data, given as a string literal, as the template has it (between its quotes, a FreeMarker escape in it not
+	 * undone), read from the tree FreeMarker's parser builds, so that a directive in a comment or in
+	 * <code>#noparse</code> is not one.
+	 *
+	 * @param templateName	The template's name, which picks its template configuration.
+	 * @param templateText	The template's markup.
+	 * @return	The parameters' texts, in order; empty when the template does not parse, which
+	 * 			{@link #refusedMembers(String, String)} reports.
+	 * @throws IllegalStateException	When {@link #init()} has not been called, or this FreeMarker version cannot be
+	 * 									checked.
+	 */
+	public static @Nonnull List<String> formatExpressions(final @Nonnull String templateName, final @Nonnull String templateText) {
+		if (storedCfg == null) {
+			throw new IllegalStateException("FreemarkerReportUtil.init() has not been called");
+		}
+		return StoredTemplateCheck.formatExpressions(templateName, templateText, storedCfg);
+	}
+
+	/**
 	 * Removes the template with the specified name if it was added earlier using {@link #addTemplate(String, String)}.
 	 * 
 	 * <p>

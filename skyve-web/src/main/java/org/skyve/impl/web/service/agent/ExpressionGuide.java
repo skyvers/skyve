@@ -18,6 +18,7 @@ import org.skyve.domain.app.AppConstants;
 import org.skyve.impl.bind.ELFunctions;
 import org.skyve.impl.bind.gate.ExpressionGate;
 import org.skyve.impl.bind.gate.GateContext;
+import org.skyve.impl.bind.gate.GateLimits;
 import org.skyve.impl.bind.gate.GateProblem;
 import org.skyve.impl.bind.gate.GateResult;
 import org.skyve.impl.bind.gate.GateRules;
@@ -36,14 +37,14 @@ import jakarta.annotation.Nullable;
  * answer; its full lists are the MCP resource {@value #URI}, and {@value AgentToolNames#DESCRIBE_SYSTEM}'s answer with
  * {@value AgentToolNames#EXPRESSION_LISTS_KEY}.
  *
- * <p>Everything in the lists is generated from the gate, so that it cannot drift from what the gate does: the
- * functions from {@link ExpressionGate#functions()} with their signatures from {@link ELFunctions}; the methods allowed
- * on each type from {@link ExpressionGate#members}; the methods the application allows from
- * {@link AllowedMethods#allowedMethodNames()}; and the refused forms by checking an example of each with the gate,
- * which gives its message and replacement. An example the gate accepts fails the lists loudly, as the guide must never
- * say that the gate refuses what it accepts. The core's prose names decimal methods and functions from constants
+ * <p>The lists are generated from the gate: the functions from {@link ExpressionGate#functions()} with their
+ * signatures from {@link ELFunctions}; the methods allowed on each type from {@link ExpressionGate#members}; the methods
+ * the application allows from {@link AllowedMethods#allowedMethodNames()}; and the refused forms by checking an
+ * example of each with the gate, which gives its message and replacement. An example the gate accepts, in the lists or
+ * in the core, fails the guide loudly, as the guide must never say that the gate refuses what it accepts. The core's
+ * limits come from {@link GateLimits}; its prose names decimal methods and functions from constants
  * ({@link #DECIMAL_METHODS}, {@link #DECIMAL_COMPARISONS}, {@link #CORE_FUNCTIONS}), which a test checks against the
- * gate's lists; its two examples of messages are shown only if the gate refuses them.
+ * gate's lists. The rest of the core's prose is written by hand, and tests check what it claims against the gate.
  *
  * <p>Threading: stateless and thread-safe.
  */
@@ -124,10 +125,11 @@ public final class ExpressionGuide {
 	private static final Map<String, GateType> EXAMPLE_FIELDS = exampleFields();
 
 	/**
-	 * The examples of refused forms, one for each rule the gate reports in metadata too
-	 * ({@link GateRules#METADATA_WARNINGS}: the wrong answers and the forms that always fail), by the rule each shows.
-	 * Each is checked with the gate in a task whose {@code bean} has {@link #EXAMPLE_FIELDS}, except
-	 * {@link #ENUMERATION_EXAMPLE}, which is checked as stored text.
+	 * The examples of refused forms, by the rule each shows: one for each rule the gate reports in metadata too
+	 * ({@link GateRules#METADATA_WARNINGS}: the wrong answers and the forms that always fail), and one for each of the
+	 * refusals an agent meets most, a list literal, a method off the list and arithmetic on an untyped value. Each is
+	 * checked with the gate in a task whose {@code bean} has {@link #EXAMPLE_FIELDS}, except those of
+	 * {@link #STORED_TEXT_EXAMPLES}, which are checked as stored text.
 	 */
 	static final Map<String, String> EXAMPLES = Map.ofEntries(Map.entry(GateRules.DECIMAL_OPERATOR, "bean.amount > 0"),
 																Map.entry(GateRules.DECIMAL_LITERAL, "bean.total.multiply(0.1)"),
@@ -135,13 +137,16 @@ public final class ExpressionGuide {
 																Map.entry(GateRules.NARROWING_SCALE, "bean.total.add(bean.rate)"),
 																Map.entry(GateRules.ENUM_STRING, "bean.contactType == 'Person'"),
 																Map.entry(GateRules.LOSSY_ARGUMENT, "bean.name.substring(bean.total)"),
-																Map.entry(GateRules.CONSTRUCTOR_WITH_FUNCTION, "newDecimal2(bean.quantity).multiply(Decimal2('0.5'))"));
+																Map.entry(GateRules.CONSTRUCTOR_WITH_FUNCTION, "newDecimal2(bean.quantity).multiply(Decimal2('0.5'))"),
+																Map.entry(GateRules.COLLECTION_LITERAL, "[bean.quantity, 2]"),
+																Map.entry(GateRules.UNKNOWN_METHOD, "bean.name.getClass()"),
+																Map.entry(GateRules.UNTYPED_VALUE, "stash['x'] * 2"));
 
 	/**
-	 * The rule whose example is checked as stored text, against {@code admin.Contact} in the data mode: in a task an
-	 * enumeration is its code, so the example's comparison with the code is right there.
+	 * The rules whose examples are checked as stored text, against {@code admin.Contact} in the data mode: in a task an
+	 * enumeration is its code, so the comparison with the code is right there, and a task has no {@code stash}.
 	 */
-	static final String ENUMERATION_EXAMPLE = GateRules.ENUM_STRING;
+	static final Set<String> STORED_TEXT_EXAMPLES = Set.of(GateRules.ENUM_STRING, GateRules.UNTYPED_VALUE);
 
 	/** The core's two examples of messages: an operator on a decimal with a decimal literal, and a comparison. */
 	static final List<String> CORE_EXAMPLES = List.of("bean.total * 0.1", "bean.amount > 0");
@@ -162,6 +167,7 @@ public final class ExpressionGuide {
 	 * @param gate the gate
 	 * @param customer the customer whose metadata types the examples
 	 * @return the core, as Markdown; never {@code null}
+	 * @throws IllegalStateException if the gate accepts one of the {@link #CORE_EXAMPLES}, which the core shows as refused
 	 */
 	static @Nonnull String core(@Nonnull ExpressionGate gate, @Nonnull Customer customer) {
 		int methods = DECIMAL_METHODS.size();
@@ -187,8 +193,9 @@ public final class ExpressionGuide {
 				.append("- Refused: ; = ->, set, list and map literals, class names, static members other than the ")
 				.append("Decimal ones, methods off the list for their type (other than those the application allows), ")
 				.append("and ${ or #{ inside an expression.\n")
-				.append("- Limits: 4096 characters, 64 levels of nesting, and a tree 128 nodes high (a chain of about ")
-				.append("120 operators).\n\n")
+				.append("- Limits: ").append(GateLimits.MAX_LENGTH).append(" characters, ").append(GateLimits.MAX_DEPTH)
+				.append(" levels of nesting, and a tree ").append(GateLimits.MAX_HEIGHT).append(" nodes high, which a ")
+				.append("chain of about that many operators reaches.\n\n")
 				.append("Decimals (decimal2, decimal5, decimal10) stay Skyve decimals, and EL's operators give wrong ")
 				.append("answers on them, so every operator with a decimal side is refused, comparisons included. Use ")
 				.append("their methods, as Java does: a.").append(DECIMAL_METHODS.get(0)).append("(b), ")
@@ -201,25 +208,21 @@ public final class ExpressionGuide {
 				.append("(rate). Make a whole number a decimal with ").append(DECIMAL_FROM_WHOLE).append("(quantity). / ")
 				.append("and div of two whole numbers are refused: ").append(DECIMAL_FROM_WHOLE).append("(quantity).divide(")
 				.append(DECIMAL_FROM_WHOLE).append("(3)); mod of whole numbers is exact. Whole numbers wrap silently ")
-				.append("past 9223372036854775807, and a decimal passed where a whole number is taken loses its places, ")
-				.append("so that is refused too.\n");
+				.append("past ").append(Long.MAX_VALUE).append(", and a decimal passed where a whole number is taken ")
+				.append("loses its places, so that is refused too.\n");
+		GateContext task = taskContext(customer);
 		List<Map<String, Object>> examples = new ArrayList<>(CORE_EXAMPLES.size());
 		for (String example : CORE_EXAMPLES) {
-			// the core only shows the messages of the gate it is given; the lists fail loudly for an accepted example
-			Map<String, Object> refused = refused(gate, example, taskContext(customer), IN_A_TASK);
-			if (refused != null) {
-				examples.add(refused);
-			}
+			examples.add(refusedOrFail(gate, example, task, IN_A_TASK, "an example of the core's"));
 		}
-		if (! examples.isEmpty()) {
-			result.append("For example, with bean.total and bean.amount decimal2:\n");
-			appendRefused(result, examples);
-		}
+		result.append("For example, with bean.total and bean.amount decimal2:\n");
+		appendRefused(result, examples);
 		result.append("\nEnumerations: in a task an enumeration is its code, so == 'code' is right there: ")
 				.append("bean.contactType == 'Person'. In stored text it is the enumeration, which EL compares with its ")
 				.append("constant's name: bean.contactType == 'person'.\n")
 				.append("\nFunctions: ").append(String.join(", ", sortedFunctions(gate))).append(". ")
-				.append(FORMAT).append("(value, 'pattern') takes a pattern of at most 100 characters that suits the ")
+				.append(FORMAT).append("(value, 'pattern') takes a pattern of at most ")
+				.append(GateLimits.MAX_FORMAT_PATTERN).append(" characters that suits the ")
 				.append("value's type: a number pattern for a number, which may carry text ('#,##0.00 kg'), and a date ")
 				.append("pattern for a date, wide enough for the years 1 to 10000.\n\n")
 				.append("Nulls: a decimal's methods give null when the decimal they are called on is null, and throw ")
@@ -297,7 +300,7 @@ public final class ExpressionGuide {
 				.append(allowed.isEmpty() ? "none" : String.join(", ", allowed)).append(".\n");
 		result.append("\n## Refused forms\n\nEach example is checked as it says: in a task, with bean.total and bean.amount ")
 				.append("decimal2, bean.rate decimal5, bean.quantity integer and bean.name text; or in stored text, ")
-				.append("with bean an admin.Contact, whose contactType is an enumeration.\n\n");
+				.append("with bean an admin.Contact, whose contactType is an enumeration, and stash untyped.\n\n");
 		appendRefused(result, list(lists, REFUSED_KEY));
 		return result.toString();
 	}
@@ -312,16 +315,39 @@ public final class ExpressionGuide {
 	 */
 	private static @Nonnull List<Map<String, Object>> refusedExamples(@Nonnull ExpressionGate gate, @Nonnull Customer customer) {
 		List<Map<String, Object>> result = new ArrayList<>(EXAMPLES.size());
+		GateContext task = taskContext(customer);
+		GateContext storedText = contactContext(customer);
 		for (String rule : new TreeSet<>(EXAMPLES.keySet())) {
-			boolean storedText = ENUMERATION_EXAMPLE.equals(rule);
-			GateContext context = storedText ? contactContext(customer) : taskContext(customer);
-			String example = EXAMPLES.get(rule);
-			Map<String, Object> refused = refused(gate, example, context, storedText ? IN_STORED_TEXT : IN_A_TASK);
-			if (refused == null) {
-				throw new IllegalStateException("The expression gate accepts the guide's example of " + rule + ", " + example +
-													", which the guide shows as refused");
-			}
-			result.add(refused);
+			boolean stored = STORED_TEXT_EXAMPLES.contains(rule);
+			result.add(refusedOrFail(gate,
+										EXAMPLES.get(rule),
+										stored ? storedText : task,
+										stored ? IN_STORED_TEXT : IN_A_TASK,
+										"the example of " + rule));
+		}
+		return result;
+	}
+
+	/**
+	 * Checks an example with the gate, which must refuse it.
+	 *
+	 * @param gate the gate
+	 * @param expression the example
+	 * @param context the context to check it in
+	 * @param checkedIn where the context is, {@value #IN_A_TASK} or {@value #IN_STORED_TEXT}
+	 * @param what what the example is, for the failure
+	 * @return the example with where it is checked and its problems
+	 * @throws IllegalStateException if the gate accepts the example
+	 */
+	private static @Nonnull Map<String, Object> refusedOrFail(@Nonnull ExpressionGate gate,
+																@Nonnull String expression,
+																@Nonnull GateContext context,
+																@Nonnull String checkedIn,
+																@Nonnull String what) {
+		Map<String, Object> result = refused(gate, expression, context, checkedIn);
+		if (result == null) {
+			throw new IllegalStateException("The expression gate accepts the guide's " + what + ", " + expression +
+												", which the guide shows as refused");
 		}
 		return result;
 	}

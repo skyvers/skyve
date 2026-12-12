@@ -20,17 +20,22 @@ returns a `GateResult`: the expression's type, and its `GateProblem`s. The `Gate
 |---|---|---|---|
 | task | `GateContext.task(customer, names, target)` | an agent task's expressions; `bean` is the view's fields | errors |
 | data | `GateContext.data(customer, document, target)` | `ExpressionEvaluator.evaluateData`, `formatData` and `validateData`, `BindUtil.evaluateConditionData` | errors |
-| metadata | `GateContext.metadata(customer, document, target)` | `generateDomain` and the startup validation | warnings, wrong-answer and always-fails rules only |
+| metadata | `GateContext.metadata(customer, document, target)` | `generateDomain` and the startup validation | warnings, wrong-answer rules only |
 
 The target is the type the result must have: `GateType.BOOLEAN` for a condition, the attribute's type for a task's
-`set`, or none for a template part, which is displayed. `safe-el`'s resolver stays behind the gate as a second layer.
+`set`, or none for a template part, which is displayed. The data-mode resolver (`DataELResolver`) stays behind the gate
+as a second layer: it refuses `repeat`, `indent`, `formatted`, `matches`, `replaceAll`, `replaceFirst` and `split` on
+text, and a `replace` whose result would be more than 1,000,000 characters. The EL self-test (`ExpressionSelfTest`)
+runs at startup, or else once before the first gated expression; when it fails, every expression from data or a task
+is refused when it runs.
 
 ## What it accepts
 
 - **Literals:** `'text'` or `"text"`, whole numbers, `true`, `false`, `null`. Decimal literals are refused: write
   `newDecimal2FromString('0.1')` (or `newDecimal5FromString`, `newDecimal10FromString`). `Decimal2('0.1')` works only
   in an expression that calls no function: Expressly loses the constructor when an expression also calls a function,
-  and throws, so the gate refuses it there (`constructorWithFunction`).
+  and throws, so the gate refuses it there (`constructorWithFunction`) in data and task mode. In metadata the
+  validation runs the expression and fails with EL's error, to which it adds the gate's message and fix.
 - **Names:** `bean`, a task's inputs and variables, enumeration constants as `Type.constant`, and the `Decimal2.ZERO`
   family. In data mode `user` and `stash` are untyped: compare them with `null`, test them with `empty`, or join them
   as text.
@@ -40,9 +45,11 @@ The target is the type the result must have: `GateType.BOOLEAN` for a condition,
 - **Calls:** the functions in `ELFunctions` that the gate lists, and the methods on the allow-list of their receiver's
   type, plus the methods the application allows (below).
 - **Refused:** `;`, `=`, `->`, set, list and map literals, class names, static members other than the `Decimal` ones,
-  any other method, and `${` or `#{` inside an expression.
-- **Limits:** at most 4096 characters, 64 levels of nesting, and a tree 128 nodes high (a chain of about 120
-  operators, such as `a + a + ... + a`).
+  any other method, and `${` or `#{` inside an expression; a literal `0` on the right of `/`, `div`, `%` or `mod`, a
+  negative literal index or `substring` position, and decimal text with more significant digits than its type keeps
+  (20, 23 and 28 for `Decimal2`, `Decimal5` and `Decimal10`).
+- **Limits:** at most 4096 characters, 64 levels of nesting, and a tree 128 nodes high, which a chain of about as many
+  operators reaches (`a + a + ... + a`). `GateLimits` gives them to code that describes them.
 
 **Decimals** stay `Decimal2`, `Decimal5` and `Decimal10`. EL's operators truncate them, so every operator with a
 decimal side is refused, comparisons included, with the method to use in its place, as Java code writes it:
@@ -107,17 +114,18 @@ with the rows scanned of each document and the number refused. Nothing is change
   expression from data is refused when it runs, whatever the scan found, and the server log's line is a WARN.
 - A row whose module or document name is empty names no document, as the evaluator reads such a bean, so its
   expressions are checked untyped.
-
 - It reads every row of the customer, whoever runs it.
 - It runs from the Control Panel's Design tab ("Scan Expressions", DevOps), from a job schedule, and once at startup
   after an upgrade: each run's display name ends with `(Skyve <version>)`, and at startup each customer with no
   complete run of the running version in `admin.Job` is scanned, as a super user named `expressionScan`. A new
   installation scans once too. Deleting the job history makes the next startup scan again. Only an instance that runs
-  jobs (`skyve.json` `environment.jobScheduler`) scans at startup; another logs a WARN that it did not.
+  jobs (`skyve.json` `environment.jobScheduler`) scans at startup; another logs at INFO that it did not.
 - Communications are typed against the document each names, the password reset email against `admin.User`, export
   columns against their import's document, and tag conditions as conditions against the tag action's document.
   `<@format>` expressions are checked untyped, as a template's beans are known only when it runs, and each stored
-  template's Java member accesses are checked without rendering it (`FreemarkerReportUtil.refusedMembers`).
+  template's Java member accesses are checked without rendering it (`FreemarkerReportUtil.refusedMembers`). Both are
+  read from the tree FreeMarker's parser builds (`FreemarkerReportUtil.formatExpressions`), so a directive in a comment
+  or in `#noparse`, or in square brackets, which the stored configuration reads as text, is not checked.
 
 ## The guide for agents
 
@@ -130,16 +138,22 @@ in stored text, with the gate's messages and replacements. The MCP resource
 request with a good token.
 
 Every list is generated from the gate (`ExpressionGate.functions()`, `members(...)`, and `check` of an example of each
-refused form), the signatures from `ELFunctions`, and the allowed methods from `AllowedMethods.allowedMethodNames()`,
-so the guide cannot drift from what the gate does. An example of a refused form that the gate accepts fails the lists
-loudly, and a test checks that every decimal method and function the core's prose names is on the gate's lists.
+refused form), the signatures from `ELFunctions`, and the allowed methods from `AllowedMethods.allowedMethodNames()`;
+the core's limits come from `GateLimits`. An example of a refused form that the gate accepts, in the lists or in the
+core, fails the guide loudly, and tests check that every decimal method and function the core's prose names is on the
+gate's lists, and that the forms the core teaches give the right answers. The refused forms show an example of each
+metadata warning's rule, a list literal, a method off the list and arithmetic on an untyped `stash` value.
 `ExpressionGuide` in skyve-web builds it.
 
 ## Reading a refusal
 
 A `GateProblem` gives the offset and length of the span, its line and column (from 1), the `rule` (the codes are in
 `GateRules`), what was `found` and `expected`, a `replacement` for the span where one fix applies, and the whole
-`message` for a person. Metadata reports `GateRules.METADATA_WARNINGS`: the wrong-answer rules (`WRONG_ANSWER`: an
-operator on a decimal, a decimal literal, a division of whole numbers, an enumeration compared with a string that is
-not one of its constants, a decimal argument with more places than its receiver, and an argument converted with a
-loss), and the rule for a form that always fails (`ALWAYS_FAILS`: a `Decimal` constructor beside a function call).
+`message` for a person. Metadata reports the wrong-answer rules (`GateRules.WRONG_ANSWER`: an operator on a decimal,
+a decimal literal, a division of whole numbers, an enumeration compared with a string that is not one of its
+constants, a decimal argument with more places than its receiver, and an argument converted with a loss).
+`GateRules.METADATA_WARNINGS` also holds the rule for a form that always fails (`ALWAYS_FAILS`: a `Decimal`
+constructor beside a function call), which a warning reaches only if the metadata validation stops running the
+expressions it validates: today the validation fails on it first, with the gate's message and fix added.
+`generateDomain` prints the warnings on standard output; at startup and on a dev-mode reload they go to the server
+log, at WARN, with the count line at INFO.

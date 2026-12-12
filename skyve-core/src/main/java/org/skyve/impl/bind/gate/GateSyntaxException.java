@@ -117,7 +117,7 @@ public final class GateSyntaxException extends RuntimeException {
 	 * @param text the text
 	 * @return the text with those characters written out
 	 */
-	static @Nonnull String escaped(@Nonnull String text) {
+	public static @Nonnull String escaped(@Nonnull String text) {
 		StringBuilder result = null;
 		int length = text.length();
 		int i = 0;
