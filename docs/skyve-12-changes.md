@@ -1548,7 +1548,10 @@ decimal side is refused, comparisons and `==` included, with the method to use i
 | `bean.quantity / 3` | `newDecimal2(bean.quantity).divide(newDecimal2(3))` |
 
 The receiver decides the result's type and scale, rounding half up, and an argument with more places than its receiver
-is refused, as it would be rounded silently: narrow it first, `bean.total.add(newDecimal2FromDecimal(bean.rate))`. `/`
+is refused, as it would be rounded silently: narrow it first, `bean.total.add(newDecimal2FromDecimal(bean.rate))`. A
+`Decimal2` result keeps two places, rounded half up: `bean.amount.multiply(newDecimal2FromString('0.1'))` is 5.00
+when the amount is 49.95. To keep more, work in `Decimal5`:
+`newDecimal5FromDecimal(bean.amount).multiply(newDecimal5FromString('0.1'))` is 4.99500. `/`
 and `div` of two whole numbers are refused, as EL gives a binary fraction; `mod` of whole numbers is exact. Whole
 numbers wrap silently past 9223372036854775807; a decimal does not. A decimal passed where a whole number is taken
 (`bean.name.substring(bean.total)`) loses its places, and a literal beyond an `int`'s range wraps, so both are refused.

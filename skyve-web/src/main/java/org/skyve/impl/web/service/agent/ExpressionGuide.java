@@ -110,11 +110,21 @@ public final class ExpressionGuide {
 	static final String DECIMAL_FROM_WHOLE = "newDecimal2";
 	/** The function the core teaches to format a value. */
 	static final String FORMAT = "format";
+	/** The function the core teaches to work in five places, from a decimal of fewer. */
+	static final String DECIMAL5_FROM_DECIMAL = "newDecimal5FromDecimal";
+	/** The function the core teaches for a five-place decimal literal. */
+	static final String DECIMAL5_FROM_TEXT = "newDecimal5FromString";
+	/** A decimal2 product, which keeps two places: 5.00 when {@code bean.amount} is 49.95. */
+	static final String CENTS_EXAMPLE = "bean.amount.multiply(" + DECIMAL_FROM_TEXT + "('0.1'))";
+	/** The same product in five places, which keeps them: 4.99500 when {@code bean.amount} is 49.95. */
+	static final String MORE_PLACES_EXAMPLE = DECIMAL5_FROM_DECIMAL + "(bean.amount).multiply(" + DECIMAL5_FROM_TEXT + "('0.1'))";
 	/** The functions the core names in its prose. */
 	static final List<String> CORE_FUNCTIONS = List.of(DECIMAL_FROM_TEXT,
 														DECIMAL_FROM_DECIMAL,
 														DECIMAL_FROM_WHOLE,
 														FORMAT,
+														DECIMAL5_FROM_DECIMAL,
+														DECIMAL5_FROM_TEXT,
 														"sum",
 														"min",
 														"max");
@@ -209,7 +219,9 @@ public final class ExpressionGuide {
 				.append("and div of two whole numbers are refused: ").append(DECIMAL_FROM_WHOLE).append("(quantity).divide(")
 				.append(DECIMAL_FROM_WHOLE).append("(3)); mod of whole numbers is exact. Whole numbers wrap silently ")
 				.append("past ").append(Long.MAX_VALUE).append(", and a decimal passed where a whole number is taken ")
-				.append("loses its places, so that is refused too.\n");
+				.append("loses its places, so that is refused too. A decimal2 result keeps two places, rounded half ")
+				.append("up: ").append(CENTS_EXAMPLE).append(" is 5.00 when bean.amount is 49.95. To keep more, work in ")
+				.append("decimal5: ").append(MORE_PLACES_EXAMPLE).append(" is 4.99500.\n");
 		GateContext task = taskContext(customer);
 		List<Map<String, Object>> examples = new ArrayList<>(CORE_EXAMPLES.size());
 		for (String example : CORE_EXAMPLES) {

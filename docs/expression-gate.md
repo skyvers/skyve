@@ -58,7 +58,9 @@ decimal side is refused, comparisons included, with the method to use in its pla
 and scale, rounding half up, and an argument with more places than its receiver is refused: narrow it first with
 `newDecimal2FromDecimal(rate)`. `/` and `div` of two whole numbers are refused too:
 `newDecimal2(quantity).divide(newDecimal2(3))`. A decimal passed where a whole number is taken loses its places, so
-that is refused too (`lossyArgument`).
+that is refused too (`lossyArgument`). A `Decimal2` result keeps two places, rounded half up:
+`bean.amount.multiply(newDecimal2FromString('0.1'))` is 5.00 when the amount is 49.95. To keep more, work in
+`Decimal5`: `newDecimal5FromDecimal(bean.amount).multiply(newDecimal5FromString('0.1'))` is 4.99500.
 
 **Formats.** `format(value, pattern)` takes a pattern of at most 100 characters that suits the value's type: a number
 pattern for a number, which may carry text (`'#,##0.00 kg'`), and a date pattern for a date, which must also suit the
