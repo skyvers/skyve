@@ -414,24 +414,56 @@ final class GateTypes {
 	}
 
 	/**
-	 * Tells whether a node is a number literal of zero, whole or decimal, negated or not.
+	 * Tells whether a node is a number literal EL reads as zero, whole or decimal, negated or not: one written as zero,
+	 * whatever its exponent, or a decimal too small for a double, such as {@code 1e-400}, which EL reads as 0.0.
 	 *
 	 * @param node the node
 	 * @return {@code true} for a literal zero
 	 */
 	static boolean zeroLiteral(@Nonnull Node node) {
-		Node literal = ((node instanceof Node.Unary unary) && "-".equals(unary.operator())) ? unary.operand() : node;
+		Node literal = unnegated(node);
 		if (literal instanceof Node.WholeLiteral whole) {
 			return new BigInteger(whole.text()).signum() == 0;
 		}
-		if (literal instanceof Node.DecimalLiteral decimal) {
-			// zero whatever its exponent, which is not read: one beyond an int, such as 0e9999999999, is zero to EL too
-			String text = decimal.text();
-			int exponent = Math.max(text.indexOf('e'), text.indexOf('E'));
-			String digits = (exponent < 0) ? text : text.substring(0, exponent);
-			return digits.chars().allMatch(c -> (c == '0') || (c == '.'));
+		// EL reads a decimal literal as a Double, so one beyond an int's exponent, such as 0e9999999999, is read too
+		return (literal instanceof Node.DecimalLiteral decimal) && (Double.parseDouble(decimal.text()) == 0.0);
+	}
+
+	/**
+	 * Returns the text of a decimal literal, negated or not, that is not written as zero but EL reads as zero, as it is
+	 * too small for a double, such as {@code 1e-400}.
+	 *
+	 * @param node the node
+	 * @return the literal's text, without a sign, or {@code null} when the node is no such literal
+	 */
+	static @Nullable String underflowText(@Nonnull Node node) {
+		if ((! (unnegated(node) instanceof Node.DecimalLiteral decimal)) || (! zeroLiteral(decimal))) {
+			return null;
 		}
-		return false;
+		String text = decimal.text();
+		int exponent = Math.max(text.indexOf('e'), text.indexOf('E'));
+		String digits = (exponent < 0) ? text : text.substring(0, exponent);
+		return digits.chars().anyMatch(c -> (c != '0') && (c != '.')) ? text : null;
+	}
+
+	/**
+	 * Tells whether a node is a decimal literal, negated or not, which EL reads as a {@code Double}.
+	 *
+	 * @param node the node
+	 * @return {@code true} for a decimal literal
+	 */
+	static boolean decimalLiteral(@Nonnull Node node) {
+		return unnegated(node) instanceof Node.DecimalLiteral;
+	}
+
+	/**
+	 * Returns what a negation negates, or the node itself.
+	 *
+	 * @param node the node
+	 * @return the operand of a {@code -}, else the node
+	 */
+	private static @Nonnull Node unnegated(@Nonnull Node node) {
+		return ((node instanceof Node.Unary unary) && "-".equals(unary.operator())) ? unary.operand() : node;
 	}
 
 	/**
