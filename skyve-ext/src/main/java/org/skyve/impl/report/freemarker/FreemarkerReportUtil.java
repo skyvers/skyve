@@ -153,7 +153,7 @@ public final class FreemarkerReportUtil {
 		// Security: stored templates read only what StoredTemplateMemberAccessPolicy allows, and cannot reach the
 		// wrapper's API. The wrapper is made with a public constructor so that its class introspection cache is its own,
 		// and can be cleared when an application allows another method.
-		storedWrapper = new DefaultObjectWrapper(VERSION);
+		storedWrapper = new StoredTemplateObjectWrapper(VERSION);
 		storedWrapper.setMemberAccessPolicy(new StoredTemplateMemberAccessPolicy());
 		storedWrapper.writeProtect();
 		STORED_WRAPPER_METHODS_VERSION.set(AllowedMethods.version());

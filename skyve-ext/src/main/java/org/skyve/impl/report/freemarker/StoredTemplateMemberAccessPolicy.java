@@ -18,7 +18,8 @@ import jakarta.annotation.Nonnull;
  * application users edit. It is a whitelist:
  * <ul>
  * <li>the property getters (<code>getX()</code>, <code>isX()</code>) of Skyve beans, which give every bean property;</li>
- * <li><code>get(String)</code> of a <code>DynaBean</code>, which gives the columns of SQL and class datasets;</li>
+ * <li><code>get(String)</code> of a <code>DynaBean</code>, which gives the columns of SQL and class datasets (a key
+ * holding <code>.</code>, <code>[</code> or <code>(</code> is refused by {@link StoredTemplateObjectWrapper});</li>
  * <li>the methods an application allows with {@link AllowedMethods#allow(Class, String)};</li>
  * <li><code>toString()</code>, so that a value prints as before.</li>
  * </ul>

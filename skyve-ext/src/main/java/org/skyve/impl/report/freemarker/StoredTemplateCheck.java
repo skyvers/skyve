@@ -9,6 +9,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 
 import org.skyve.metadata.controller.AllowedMethods;
@@ -21,6 +22,7 @@ import freemarker.core.TemplateObject;
 import freemarker.core._CoreAPI;
 import freemarker.template.Configuration;
 import freemarker.template.Template;
+import freemarker.template.TemplateScalarModel;
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 
@@ -182,14 +184,14 @@ final class StoredTemplateCheck {
 	 * which are ignored: FreeMarker gives every expression of a node, method arguments, list items and named macro
 	 * arguments included, as a parameter of its own.
 	 */
-	private void visit(Object value) {
+	private void visit(@Nullable Object value) {
 		if ((value instanceof TemplateObject node) && visited.add(node)) {
 			nodes.add(node);
 			if (IMPORT.equals(invoke(nodeTypeSymbol, node))) {
 				// #import's parameters are the template name expression and the namespace name
 				importedNamespaces.add((String) invoke(parameterValue, node, Integer.valueOf(1)));
 			}
-			int count = ((Integer) invoke(parameterCount, node)).intValue();
+			int count = ((Integer) Objects.requireNonNull(invoke(parameterCount, node))).intValue();
 			for (int i = 0; i < count; i++) {
 				visit(invoke(parameterValue, node, Integer.valueOf(i)));
 			}
@@ -213,7 +215,7 @@ final class StoredTemplateCheck {
 			if (callee instanceof TemplateObject target) {
 				String targetSymbol = (String) invoke(nodeTypeSymbol, target);
 				if (DOT.equals(targetSymbol)) {
-					String name = (String) invoke(parameterValue, target, Integer.valueOf(1));
+					String name = (String) Objects.requireNonNull(invoke(parameterValue, target, Integer.valueOf(1)));
 					if ((! mayBeAllowed(name)) && (! isImportedNamespace(invoke(parameterValue, target, Integer.valueOf(0))))) {
 						add(node, "calls the method " + name + "(), which a stored report template may not call. " +
 										"It may read bean properties, and call a method an application allows with " +
@@ -225,6 +227,9 @@ final class StoredTemplateCheck {
 									", which cannot be checked. Name the method after a dot");
 				}
 			}
+		}
+		else if (DYNAMIC_KEY.equals(symbol)) {
+			checkKey(node);
 		}
 		else if (NEW.equals(symbol)) {
 			add(node, "uses ?new, which cannot create objects in a report template");
@@ -243,9 +248,25 @@ final class StoredTemplateCheck {
 	}
 
 	/**
+	 * Records a problem when a key read with brackets, <code>x['key']</code>, is text that holds <code>.</code>,
+	 * <code>[</code> or <code>(</code>, which a row refuses (see {@link StoredTemplateObjectWrapper}). A key made by an
+	 * expression is read when the report runs.
+	 */
+	private void checkKey(@Nonnull TemplateObject node) {
+		// a string literal is the only key expression that is a scalar; its canonical form is the quoted text
+		if ((invoke(parameterValue, node, Integer.valueOf(1)) instanceof TemplateObject key) && (key instanceof TemplateScalarModel)) {
+			String text = key.getCanonicalForm();
+			if (StoredTemplateObjectWrapper.isCompoundKey(text)) {
+				add(node, "reads the key " + text + ", which a stored report template may not read from a row: a key holding " +
+								"'.', '[' or '(' is refused. Read one property at a time, as in row.a.b");
+			}
+		}
+	}
+
+	/**
 	 * Determines whether an expression is a plain name the template binds with <code>#import</code>.
 	 */
-	private boolean isImportedNamespace(Object expression) {
+	private boolean isImportedNamespace(@Nullable Object expression) {
 		return (expression instanceof TemplateObject name) &&
 				IDENTIFIER_CLASS.equals(name.getClass().getName()) &&
 				importedNamespaces.contains(invoke(nodeTypeSymbol, name));
@@ -290,7 +311,7 @@ final class StoredTemplateCheck {
 	 * @return	What it returns.
 	 * @throws IllegalStateException	When it cannot be called or throws.
 	 */
-	static Object invoke(@Nonnull Method method, @Nonnull Object target, Object... arguments) {
+	static @Nullable Object invoke(@Nonnull Method method, @Nonnull Object target, @Nullable Object... arguments) {
 		try {
 			return method.invoke(target, arguments);
 		}
