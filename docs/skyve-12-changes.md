@@ -1720,9 +1720,10 @@ task mode:
 - `bean` is a map of the fields the current view shows, by binding (`bean.contact.name` reads the `contact.name`
   field). A hidden or `secret` field is not in it, and the gate refuses reading one through `bean` before it runs, as
   it refuses a name the task does not have (`expressionRefused` when the task is validated); `{binding}` of such a
-  field fails when it runs. List literals are refused, so a task does not build a list in EL. Decimals are `Decimal2`, `Decimal5` or `Decimal10` at the field's type, as are
-  decimal inputs and outputs (3a gave a task `BigDecimal`s), dates are Skyve's date types, an enumeration is its code,
-  an association its bizId, and a data grid a list of rows.
+  field fails when it runs. List literals are refused, so a task does not build a list in EL: a `<where op="in">`
+  takes one `<value expression="..."/>` child (or a `<value>` of plain text) per value. Decimals are `Decimal2`,
+  `Decimal5` or `Decimal10` at the field's type, as are decimal inputs and outputs (3a gave a task `BigDecimal`s),
+  dates are Skyve's date types, an enumeration is its code, an association its bizId, and a data grid a list of rows.
 - `user` and `stash` are not defined, and no input or variable may be called `bean`, `user` or `stash`. A function's
   name (`count`, say) is no longer reserved: an input `count` and `count(...)` work in one task.
 - Methods are those on the gate's list and the application's allowed methods, as in stored text: compute with
