@@ -38,9 +38,9 @@ class DomainGeneratorRegisterCustomisationsTest {
 		RecordingCustomisations.CALLS.clear();
 
 		DomainGenerator.registerCustomisations(RecordingCustomisations.class.getName());
+		List<String> calls = List.copyOf(RecordingCustomisations.CALLS);
 
-		assertAll(() -> assertEquals(List.of("registerCustomExpressions", "registerCustomFormatters", "registerAllowedMethods"),
-										RecordingCustomisations.CALLS),
+		assertAll(() -> assertEquals(List.of("registerCustomExpressions", "registerCustomFormatters", "registerAllowedMethods"), calls),
 					() -> assertTrue(AllowedMethods.isAllowed(RecordingCustomisations.class,
 																RecordingCustomisations.class.getMethod("allowedAtGenerateDomain")),
 										"the allowed method is registered"));

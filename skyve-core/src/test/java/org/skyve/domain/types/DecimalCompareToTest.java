@@ -247,6 +247,7 @@ class DecimalCompareToTest {
 	 * value, never to a whole number or a double, and hashed as the big decimal.
 	 */
 	@Test
+	@SuppressWarnings({"java:S3415", "java:S5845"}) // the Decimal is equals' receiver and compared with other types on purpose
 	void equalsAndHashCodeDoNotChange() {
 		Decimal2 one = new Decimal2("1.00");
 		assertAll(() -> assertNotEquals(one, Integer.valueOf(1), "1.00 equals Integer 1"),

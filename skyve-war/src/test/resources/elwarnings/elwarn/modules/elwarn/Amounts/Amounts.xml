@@ -21,6 +21,9 @@
 			<displayName>Doubled</displayName>
 			<defaultValue>{el:newDecimal2(bean.count / 2)}</defaultValue>
 		</decimal2>
+		<date name="due">
+			<displayName>Due</displayName>
+		</date>
 		<decimal5 name="rate">
 			<displayName>Rate</displayName>
 		</decimal5>
@@ -80,6 +83,13 @@
 			<expression>
 				<![CDATA[
 					{el:bean.total.greaterThan(0)}
+				]]>
+			</expression>
+		</condition>
+		<condition name="lossy">
+			<expression>
+				<![CDATA[
+					{el:bean.due.toLocalDate().withDayOfMonth(bean.total).getYear() gt 0}
 				]]>
 			</expression>
 		</condition>
