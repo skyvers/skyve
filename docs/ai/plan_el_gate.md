@@ -10,7 +10,10 @@ Status:
   as in Java. `Decimal.compareTo` gains whole numbers. E1 follows from this.
 - **He also ruled that nothing in this plan is deferred.** Everything below is built in this run (decision 151).
 - `compareTo` also takes doubles and floats (decision 152).
-- Nothing is built until Mike says go.
+- **Built and gated on 12 and 13 December 2026**, in streams G1 to G6 (G4b for the guide), on `el-gate` from
+  a6ae2b6e6c to 1f8bc2692e. Every checklist item is met (below), and "EL gate AI validation results" at the end gives
+  the evidence. Decisions taken during the run are in "Decisions made during the run"; the plan's text is unchanged
+  where the build followed it.
 
 The draft written during 3a's phase gate is `~/skyve-sail-work/el-gate/PLAN-DRAFT.md`. This plan replaces it.
 
@@ -513,48 +516,62 @@ As in 3a, with the lighter-gates rules.
 
 ## Acceptance checklist
 
-1. Every form and type rule in "The language the gate accepts" and the per-type table has a test that refuses it,
+*All met on the final tree (1f8bc2692e). The item-by-item evidence (test, red or run for every sub-point) is
+`checklist-evidence.md` in the phase gate's folder, `~/skyve-sail-work/el-gate/gates/final/`; notes on four items
+follow the list.*
+
+1. [x] Every form and type rule in "The language the gate accepts" and the per-type table has a test that refuses it,
    with its message, and a red.
-2. **The corpus test.**
+2. [x] **The corpus test.**
    - Every expression the gate accepts parses in Expressly to the same tree shape. The expressions come from the tests
      and from every shipped skyve-war and Apps `{el:}`.
    - Every refused form either fails to parse in Expressly or is on the refused list.
-3. **Decimals.**
+3. [x] **Decimals.**
    - Every operator with a decimal side is refused in data and task mode, with the method replacement.
    - Each wrong answer in "What EL does today" has a test that pins the method's right answer, through a real
      `Decimal2` attribute.
    - Metadata results are unchanged: a test pins today's results.
-4. **`compareTo`.**
+4. [x] **`compareTo`.**
    - It and the four comparison methods answer for `Integer`, `Long`, `Short`, `Byte` and `BigInteger` exactly.
    - They answer for `Double` and `Float` through the shortest decimal: 0.10 equals `0.1` and `0.1f`.
    - NaN, positive infinity and negative infinity throw, each with a red.
-5. **Task decimals.**
+5. [x] **Task decimals.**
    - Task inputs and variables reach EL as `Decimal2/5/10`.
    - 3a's claim task still makes a 22.00 claim with tax 2.00.
    - A variable set from an expression has its declared scale (gap D33).
-6. **Metadata warnings.** `generateDomain` prints the warnings for skyve-war's modules, with a count per rule. The run
+6. [x] **Metadata warnings.** `generateDomain` prints the warnings for skyve-war's modules, with a count per rule. The run
    records the counts for skyve-war and Apps.
-7. **Data mode and task mode** refuse through the gate at save, at validation and at evaluation. Each of safe-el's
+7. [x] **Data mode and task mode** refuse through the gate at save, at validation and at evaluation. Each of safe-el's
    inventory rows has a test.
-8. **3a's stopgaps are gone:** `TaskExpressionText`'s check, the typed placeholders and the run-time scale check. Every
+8. [x] **3a's stopgaps are gone:** `TaskExpressionText`'s check, the typed placeholders and the run-time scale check. Every
    3a expression test still passes, or is replaced by a gate test that refuses the same text.
-9. **Functions.** E4's and E7's functions, `count` included, work in data mode, task mode and full EL.
+9. [x] **Functions.** E4's and E7's functions, `count` included, work in data mode, task mode and full EL.
    - A literal that names no attribute is refused.
    - A literal that is not a valid condition is refused.
-10. **Constructive spatial operations** work under the limit and are refused over it, each with a red.
-11. **Completion** offers typed attributes, methods and functions, and evaluates nothing.
-12. **The scan job** lists the refused rows of a seeded database (FreeMarker ones included), and nothing for clean
+10. [x] **Constructive spatial operations** work under the limit and are refused over it, each with a red.
+11. [x] **Completion** offers typed attributes, methods and functions, and evaluates nothing.
+12. [x] **The scan job** lists the refused rows of a seeded database (FreeMarker ones included), and nothing for clean
     ones.
-13. **The guide** appears in `describeSystem`, in full with the flag, and the resource reads back.
-14. **FreeMarker.**
+13. [x] **The guide** appears in `describeSystem`, in full with the flag, and the resource reads back.
+14. [x] **FreeMarker.**
     - A stored template that calls a refused method fails with the member's name, with a red.
     - Shipped and project templates render as before.
-15. **The gate's cost:** under 50 µs per check of a typical template expression. A cached check is a map lookup.
-16. **The developer document and the release note** are written.
-17. **The admin SAIL suite** is green in PrimeFaces and SmartClient, with the gate and the FreeMarker policy on.
-18. **The PrimeFaces filter.**
+15. [x] **The gate's cost:** under 50 µs per check of a typical template expression. A cached check is a map lookup.
+16. [x] **The developer document and the release note** are written.
+17. [x] **The admin SAIL suite** is green in PrimeFaces and SmartClient, with the gate and the FreeMarker policy on.
+18. [x] **The PrimeFaces filter.**
     - The red fails on the old code and passes on the new.
     - The converters suite is green in one run, with no rerun.
+
+Notes:
+- **3.** A remainder (`%`, `mod`) with a decimal side is refused with no replacement, because a decimal has no
+  remainder method; today's wrong answer is pinned in metadata.
+- **4.** `compareTo(null)` throws `NullPointerException`, as `Comparable` requires.
+- **7.** A stored template's `<@format expression>` has no save or validation path; it is refused when the report runs
+  and listed by the scan job (safe-el row 14). A Communication is checked at save with no document (syntax and forms
+  only), and typed against its document at evaluation and by the scan.
+- **15.** 2.4 µs per uncached check on average (5.8 µs the slowest), 0.03 µs per cached one, measured on the final
+  tree under load.
 
 ## Facts to settle by running
 
@@ -607,3 +624,133 @@ As in 3a, with the lighter-gates rules.
   - the typed-placeholder validation and `BigDecimal` placeholders in `TaskExpressionEvaluator` and `DataELResolver`;
   - most of `TaskExpressionText` (370 lines);
   - the run-time scale check.
+
+## Decisions made during the run
+
+Mike's answers to the run's questions (`~/skyve-sail-work/el-gate/FOR-MIKE.md`), recorded as decisions 153 to 159 in
+[plan_agent_mcp.md](plan_agent_mcp.md):
+
+- **One registry of methods an application allows.** `org.skyve.metadata.controller.AllowedMethods.allow(Class,
+  String)`, filled from a new default method `Customisations.registerAllowedMethods()`, serves both the gate (data mode)
+  and FreeMarker member access in stored report templates. A registered method is typed from its generic return type;
+  a task never sees one. Apps registers `timesheetLineInRange` and `toDoInRange` when it upgrades (FOR-MIKE 1 to 3).
+- **Project templates reach only project templates** (FOR-MIKE 4); a stored row still replaces a project template
+  looked up by name as a report, and then renders restricted.
+- **The startup self-test** (FOR-MIKE 5): `ExpressionSelfTest` runs 63 behavioural probes through the server's own
+  `ExpressionFactory` at startup, or once before the first gated expression if startup did not run it. On any
+  disagreement it logs one error and refuses data- and task-mode text; metadata EL is unaffected. 18 to 35 ms cold on
+  WildFly.
+- **The scan job** is run by DevOps from the Control Panel; totals and the first refusals go to the application log,
+  the details to the job log (FOR-MIKE 6). A stored Communication is typed against the document it names
+  (FOR-MIKE 7).
+
+Carried on with the recommendation, not yet answered by Mike (listed under "Open decisions" in plan_agent_mcp.md):
+
+- **FOR-MIKE 8:** a task's `<where op="in">` takes several `<value expression>` or `<value>text</value>` children,
+  each typed against the column; the gate still refuses list literals.
+- **FOR-MIKE 9:** a Decimal2 result keeps two places, so the gate's fix for `bean.amount * 0.1` gives cents.
+- **FOR-MIKE 10:** a called task's decimal2 input refuses a `Decimal5` even when only zeros would go, while
+  `<set binding>` takes it.
+
+Taken by the streams within the plan (their decision logs are under `~/skyve-sail-work/el-gate/`):
+
+- **Fixes write decimals from text:** `newDecimal2FromString('0.1')`, never `Decimal2(...)`, because Expressly throws
+  when a constructor sits beside a function in one expression. In metadata that form cannot be a warning (Expressly
+  fails first), so the validation error carries the gate's message and fix.
+- **Limits** are public in `GateLimits`: 4,096 characters, depth 64, height 128, and a format pattern's length. The
+  cache (`CachedExpressionGate`, 4,096 entries, keyed by text, mode, customer, document, names, target and the
+  registry's version, off in dev mode) keeps no text over the gate's limit.
+- **The resolver stays the second layer.** It refuses a run-time number beyond an int where a method narrows, a
+  `replace` that would pass 1,000,000 characters, and `indent`, `formatted`, `matches`, `replaceAll`, `replaceFirst`
+  and `split`.
+- **Refusals added at the phase gate:** a literal zero divisor (`/`, `div`, `%`, `mod`, an exponent included), a
+  negative index or substring position, and decimal text past the type's precision (20, 23 or 28 significant digits).
+- **The scan reads `<@format>` from FreeMarker's own parse tree**, so comments and `noparse` are skipped and the square
+  bracket syntax is plain text in a stored template.
+- **A stored template's row reads its key one name at a time:** a key holding `.`, `[` or `(` is refused whether it is
+  written `row['a.b']` or `row.get('a.b')`.
+
+## EL gate AI validation results
+
+The run was built on `el-gate` on 12 and 13 December 2026, from a6ae2b6e6c, in seven streams: G1 the tokenizer, parser
+and corpus test; G2 the typer, allow-lists and functions; G3 `Decimal.compareTo` and the metadata warnings; G4 the
+wiring of the data and task modes, task decimals, completion and the resolver's limits; G4b the guide, the scan job and
+the documents; G5 the PrimeFaces filter race; G6 FreeMarker member access. The final code is 1f8bc2692e; the closing
+commit adds only these documents. The evidence is in `~/skyve-sail-work/el-gate/gates/` (outside the repository).
+
+### Facts settled by running
+
+1. **Today's decimal behaviour in metadata** is pinned by `MetadataDecimalBehaviourTest` with real `Decimal2` values:
+   `bean.amount * 0.1` on 49.95 gives 4.995000000000001, `* 1.15` on 109.99 gives 126.49999999999999, `bd mod 2` gives a
+   `Double`. The same binary fractions appeared in the benchmark's base runs.
+2. **Counts** over skyve-war (492 expression parts) and Apps (5): one operator with a decimal side (the kitchen-sink
+   task `NewAgentFixture`, now `tax.lessThan(0)`), and no decimal literal, whole-number division or enum compared with
+   a string. `generateDomain` gives no warning over the four customers' 697 places, nor over Apps' 4.
+3. **Stored rows.** The Apps database copy holds no stored `{el:}` or `{rtel:}`. Run through the real gate and the
+   FreeMarker check at the phase gate, it refuses only the three report templates calling `timesheetLineInRange` and
+   `toDoInRange`, which Apps registers when it upgrades.
+4. **Expressly's grammar** is listed production by production, in or out of the subset; the corpus test checks every
+   accepted expression parses in Expressly to the same tree, over the tests' expressions, skyve-war's 492 parts and
+   (as a throwaway, never committed) Apps' 5, with 0 differences, and 30,000 fuzzed expressions in the suite.
+5. **The gate's cost**: 2.4 µs per uncached check on average, 5.8 µs the slowest typical expression, 0.03 µs per cached
+   check (one synchronized map lookup), about 15 ms for the first check in a fresh JVM. Measured on the final tree at a
+   load average near 40, so an upper bound.
+
+### The phase gate
+
+- **Reviews.** The Opus correctness review (with probes) and the review-miner rubric, pr-review and code-slop reviews.
+  Four fix rounds followed, each closed by an Opus re-check (three re-checks; the last round's is the third). Among the
+  fixes: an unbounded `String.replace`, over-long text in the cache, FreeMarker bracket and `get` keys, parenthesised
+  task chains, decimal precision, a self-test race, and a missed refusal of `7 / 0e99999999999` found while covering the
+  last lines. Six nits are left, each in the report (message wording, and three edge forms the scan does not list but
+  the report refuses when it runs).
+- **Full suite** on the final code: 27,739 tests, no failure but `DocumentNumberConcurrencyH2Test`, whose connection
+  pool runs out under heavy load (6 of 6 green alone; no code of this run touches it). Two test-isolation leaks found
+  on the way (`WebUtilH2Test` committing a configuration row; a scan test counting it) were fixed.
+- **ECJ** 0 new problems against the base. **Sonar**: no issue on changed lines but five INFO notes asking for
+  `java.time` in code that takes Skyve's own date types.
+- **Coverage**: 5,000 of 5,001 changed executable lines; the one left is the startup self-test call in
+  `SkyveContextListener`, which the WildFly runs show in the server log.
+- **Reds on the final tree** (each refusal's check patched out, its test seen to fail): G1 32/32, G2 87/87 plus the
+  guard a GREEN-WRONG showed untested (now covered), G3 36/36, G4 95/95, G4b 66/66, G5 2/2 (one in a browser), G6
+  26/26; reds re-aimed where code had moved are listed in each stream's summary.
+- **Browser SAIL** on a deployed server: the admin suite in PrimeFaces and SmartClient, the converters suite once with
+  no rerun, and the filter race red (failing on the old code at steps 8 and 16, green on the new). No EL gate warning
+  or refusal appeared in the server log.
+- **Real clients with writes** (WildFly, H2, access control on): `describeSystem` carries the guide and its lists with
+  the flag; `skyve://expressions` reads back in TS SDK v2 (after a fix: `resources/read` lacked `ttlMs` and
+  `cacheScope`), sdk 1.x and the Inspector `--strict` (0 errors, the same 21 warnings as 3a). A refused write came back
+  with its line, column and fix, and the fix saved. MakeClaim claimed 22.00 with tax 2.00; NewAgentFixture ran. Claude
+  Code, given plain words, read the guide and wrote `bean.amount.multiply(newDecimal2FromString('0.1'))` first time.
+  Every token was revoked and the 401 proven.
+
+### The benchmark
+
+Twenty plain-English requests for an export column's expression (admin `ImportExportColumn.bindingExpression`, read
+back from the exported sheet and compared exactly), each run headless through Claude Code against the base
+(a6ae2b6e6c, today's data-mode EL) and the final tree, with four models. A run is right when every exported row is.
+
+| Model | Right, base | Right, gate | First draft accepted, base / gate | Saved but failed at export, base / gate | Read the guide (gate) |
+|---|---|---|---|---|---|
+| Opus 5.5 | 9 | 16 (19) | 15 / 18 | 6 / 0 | 14 |
+| Sonnet 5.5 | 7 | 16 (18) | 15 / 16 | 6 / 0 | 19 |
+| Haiku 5.5 | 0 | 12 (15) | 4 / 12 | 0 / 1 | 11 |
+| Haiku 4.5 | 0 | 0 (0) | 10 / 17 | 0 / 1 | 1 |
+| All, of 80 | 16 | 44 (52) | 44 / 63 | 12 / 2 | 45 |
+
+- The figure in brackets scores the three tax requests at the amount's own scale (FOR-MIKE 9): the gate's fix gives
+  cents, where the strict scoring expected 4.995.
+- Fix rounds per run fell from 0.49 to 0.21; runs that gave up from 18 to 5. 35 of the 45 runs that read the guide
+  were right, against 9 of the 35 that did not.
+- On the base, 12 runs passed save and then raised at export (`bigDecimalValue`, `setScale`, `String.format`,
+  statics). On the gate, 2.
+- Haiku 4.5 wrote text without `{el:}` in most runs, which an export column takes as a constant.
+- Thirteen gate runs met the server's rate limit of 120 requests a minute (four lanes under one user) and were run
+  again one at a time; the originals are kept and not scored. The two legs cost about 10 and 12 US dollars.
+
+### Not verified
+
+- The self-test's lazy path on a real server (startup always ran it); it is unit-tested.
+- A stored-template row-key refusal on a deployed server (unit and H2 tests only).
+- The size estimate: main code came to about 8,700 lines without comments or blanks (the plan said 1,100 to 1,400),
+  because decision 151 built everything and the typer alone is 2,900 lines with its messages and fixes.

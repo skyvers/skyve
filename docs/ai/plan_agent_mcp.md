@@ -491,6 +491,21 @@ The EL gate plan's questions ([plan_el_gate.md](plan_el_gate.md)), all accepted 
 152. **`Decimal.compareTo` and its `lessThan` family also accept doubles and floats** (Mike, 12 December): a `Double` through
      `BigDecimal.valueOf`, a `Float` through `Float.toString`, so 0.10 equals 0.1; NaN and the infinities still throw.
 
+The EL gate run's questions (`~/skyve-sail-work/el-gate/FOR-MIKE.md`), answered by Mike on 12 December:
+
+153. **An application allows extra methods by registering them** (FOR-MIKE 1 (c)): the default stays strict, and a
+     developer names each method; Apps registers the two its stored report templates call.
+154. **Registration lives in `Customisations.registerAllowedMethods()`** (FOR-MIKE 2 (a)), developer code only.
+155. **One registry for the EL gate and stored report templates** (FOR-MIKE 3 (a)):
+     `org.skyve.metadata.controller.AllowedMethods.allow(Class, String)`, result types by reflection.
+156. **Project templates reach only project templates** (FOR-MIKE 4 (a)); a stored row still replaces a project
+     template looked up by name as a report.
+157. **A startup self-test of the server's EL** (FOR-MIKE 5 (a)): behavioural probes, under 50 ms cold; on a
+     disagreement one error is logged and data- and task-mode text is refused, metadata EL unaffected.
+158. **DevOps runs the expression scan**; totals and the first refusals go to the application log, details to the job
+     log, and no role is widened (FOR-MIKE 6 (a)).
+159. **A stored Communication is typed against the document it names** (FOR-MIKE 7 (a)).
+
 ### Open decisions
 
 
@@ -498,6 +513,12 @@ The EL gate plan's questions ([plan_el_gate.md](plan_el_gate.md)), all accepted 
   bare strict Ajv refuses the keyword; the Inspector `--strict`, both SDKs and Claude Code accept it. 3a carries on
   with (a), keeping it and documenting the keyword, and revisits moving it beside the schema if a 3b or 3c client
   compiles task schemas.
+- **The EL gate run's FOR-MIKE 8 to 10**, carried on with the recommendation
+  ([plan_el_gate.md](plan_el_gate.md), "Decisions made during the run"):
+  - 8: a task's `<where op="in">` takes several `<value>` children, each typed against the column (built);
+  - 9: a Decimal2 result keeps two places, so the gate's fix for a 10% tax gives cents (no change);
+  - 10: a called task's decimal2 input refuses a `Decimal5` with only zero places to drop, while `<set binding>` takes
+    it (as built; 3b's S5 owns the call path if Mike wants them to agree).
 
 The statement table's exact names are settled in the phase 3 plan, within decision 44. That plan,
 [plan_agent_mcp_3.md](plan_agent_mcp_3.md), proposes them with P1 to P23, all answered by Mike on 11 December and
@@ -965,7 +986,7 @@ the agent track's phases 0 to 2 need nothing from Flows, so they run side by sid
 | | 1b | Engine contracts and the conversation tools over the 1a layer, from the spike's answers | 0, 1a | Medium |
 | | 2 | Full operation coverage: grids, zoom, lookups, content, questions; the `agent` UX/UI; browserless SAIL executor | 1b | Large |
 | | 3 | Task metadata: XSD, loading from files and the database, validation, runner, preview and commit, the task catalogue, saving a session as a task; behaviour `forEach` | 2 | Medium to large; three sub-phases (decision 108): 3a done, see Phase 3a results |
-| Between 3a and 3b | EL gate | A checking tokenizer, parser and metadata-driven typer in front of EL for agent task expressions and user-entered `{el:}`/`{rtel:}`, warnings over metadata expressions in `generateDomain`, Skyve decimals kept as `Decimal2/5/10` with the gate steering to their methods, `Decimal.compareTo` taking whole numbers and doubles, FreeMarker member access in stored report templates, the PrimeFaces filter race in SAIL, an allow-list of pure temporal, spatial, string and decimal methods (decisions 138 to 152). Its own plan: plan_el_gate.md | 3a | Medium to Large (about 1,100 to 1,400 main lines) |
+| Between 3a and 3b | EL gate (done 13 December) | A checking tokenizer, parser and metadata-driven typer in front of EL for agent task expressions and user-entered `{el:}`/`{rtel:}`, warnings over metadata expressions in `generateDomain`, Skyve decimals kept as `Decimal2/5/10` with the gate steering to their methods, `Decimal.compareTo` taking whole numbers and doubles, FreeMarker member access in stored report templates, the PrimeFaces filter race in SAIL, an allow-list of pure temporal, spatial, string and decimal methods (decisions 138 to 152). Its own plan: plan_el_gate.md | 3a | Medium to Large (about 1,100 to 1,400 main lines) |
 | After 3 | F2 | Flows condensed and reshaped: the process and behaviour model as Skyve metadata with two stores; process identity and role grants; the four-point validator; hold or skip; parking; versions | F1, 3 | Large |
 | | F3 | An agent as the actor of an activity; the inbox as a tool; an activity implemented by a task; the generic UI that lets a person run a task | F2, 1, 3 | Medium to large |
 | Later | 4 | Ontology: generated baseline, overlay XML, exposure as resources | 3 | Medium |
@@ -1543,6 +1564,39 @@ PostgreSQL, SQL Server and MySQL (generated, run on H2 only).
 
 FOR-MIKE-3a 1 to 7 are decisions 131 to 137; FOR-MIKE-3a 8 is open (see Open decisions). **Next: the EL gate run**
 (decisions 138 to 152), with its own plan (plan_el_gate.md), then 3b.
+
+### EL gate results
+
+The EL gate run (decisions 138 to 159) was built on branch `el-gate` on 12 and 13 December 2026 and merged into
+`agent-3`; [plan_el_gate.md](plan_el_gate.md) gives the evidence in "EL gate AI validation results". Every item of its
+checklist is met.
+
+What exists now:
+- **The gate** (`org.skyve.impl.bind.gate`): Skyve's own tokenizer, parser and metadata-driven typer for a strict
+  subset of EL 6, in front of EL for agent task expressions and every user-entered `{el:}` and `{rtel:}`. It refuses
+  with the line, column, rule and, where it can, a re-checked fix. Metadata keeps full EL; `generateDomain` and the
+  startup validation print its wrong-answer warnings (none today in skyve-war or Apps).
+- **Decimals** stay `Decimal2/5/10` in EL and in tasks; the gate refuses operators on them and steers to their methods
+  (`bean.amount.multiply(newDecimal2FromString('0.1'))`); `Decimal.compareTo` and `lessThan` and the rest take whole
+  numbers, doubles and floats.
+- **Functions**: `today`, `now`, `format`, six time-between functions, `size`, `sum`, `min`, `max`,
+  `count(list, 'condition')` and the decimal and temporal conversions, in every mode; an allow-list of pure text,
+  temporal, spatial and decimal methods, plus methods an application registers (`AllowedMethods`).
+- **The guide**: `describeSystem`'s `expressions` (with `expressionLists` for the full lists) and the resource
+  `skyve://expressions`.
+- **The scan job**: refused stored rows listed once after an upgrade and on demand from the Control Panel.
+- **FreeMarker member access** in stored report templates: getters and the gate's values only.
+- **The startup self-test** of the server's EL, and the PrimeFaces filter race fixed in SAIL.
+
+Gate: the final code (1f8bc2692e) passed the whole suite (27,739 tests; one concurrency test fails under heavy load
+only), 0 new ECJ problems, no Sonar issue on changed lines beyond five INFO notes, 5,000 of 5,001 changed lines covered;
+every refusal red on the final tree; the admin and converters SAIL suites green; real clients with writes, including
+Claude Code writing a right decimal expression first time from plain words. In the benchmark, right answers rose from
+16 to 44 of 80 runs (52 counting cents as right), and runs that saved an expression which then failed at export fell
+from 12 to 2.
+
+FOR-MIKE 1 to 7 are decisions 153 to 159; 8 to 10 are carried on (see Open decisions). **Next: 3b**, from
+`~/skyve-sail-work/agent-3/KICKOFF-3b.md`.
 
 ### Later phases
 
