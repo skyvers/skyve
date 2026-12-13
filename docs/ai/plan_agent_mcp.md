@@ -513,14 +513,14 @@ The EL gate run's questions (`~/skyve-sail-work/el-gate/FOR-MIKE.md`), answered 
      refuses a `Decimal5` even with only zero places to drop; nothing is ever rounded.
 163. **A refusal names each problem's rule** (EL gate rework, 13 December): data, task and agent surfaces show
      `[rule] message`, as metadata warnings do, so each problem's `Write` fix stays its last words.
+164. **`x-skyve` stays inside a task's input and output schemas** (FOR-MIKE-3a 8 (a), 13 December): it sits on each
+     property, nested collection inputs included, so a form or a model reads a field and its Skyve facts together;
+     `describeTask` and the architecture document tell a client compiling the schemas with Ajv's strict mode to
+     register the keyword or compile them non-strict.
 
 ### Open decisions
 
-
-- **FOR-MIKE-3a 8, `x-skyve` inside a task's input schema.** A client that compiles `describeTask`'s schemas with a
-  bare strict Ajv refuses the keyword; the Inspector `--strict`, both SDKs and Claude Code accept it. 3a carries on
-  with (a), keeping it and documenting the keyword, and revisits moving it beside the schema if a 3b or 3c client
-  compiles task schemas.
+None.
 
 The statement table's exact names are settled in the phase 3 plan, within decision 44. That plan,
 [plan_agent_mcp_3.md](plan_agent_mcp_3.md), proposes them with P1 to P23, all answered by Mike on 11 December and
@@ -1564,7 +1564,7 @@ Not verified: a run that really reaches `maxSeconds` (shown with a past deadline
 (3c), the audit of an `answer`-resumed request or a commit after a preview (3b), and the `taskRun` column's DDL on
 PostgreSQL, SQL Server and MySQL (generated, run on H2 only).
 
-FOR-MIKE-3a 1 to 7 are decisions 131 to 137; FOR-MIKE-3a 8 is open (see Open decisions). **Next: the EL gate run**
+FOR-MIKE-3a 1 to 7 are decisions 131 to 137; FOR-MIKE-3a 8 is decision 164. **Next: the EL gate run**
 (decisions 138 to 152), with its own plan (plan_el_gate.md), then 3b.
 
 ### EL gate results
