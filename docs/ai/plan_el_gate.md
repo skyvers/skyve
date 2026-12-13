@@ -653,7 +653,10 @@ Answered by Mike on 13 December, after the report (decisions 160 to 162 in plan_
 - **FOR-MIKE 10 (a), strict:** a called task's decimal2 input refuses a `Decimal5` even when only zeros would go, while
   `<set binding>` takes it.
 
-Rework Mike asked for on 13 December, merged and gated:
+Rework Mike asked for on 13 December, merged and gated. The rework's code ends at df33b6acaf: it passed the whole suite
+(27,750 tests; the same concurrency test fails under heavy load only), 0 new ECJ problems, no Sonar issue on changed
+lines beyond the five INFO notes, 5,123 of 5,124 changed lines covered (the WildFly runs cover the last), a red for
+every new branch, and four Opus re-checks, the last two clean:
 
 - **A refusal names each problem's rule** (decision 163): data, task and agent surfaces show `[rule] message` through
   `RefusedExpressionException.shown`, as metadata warnings do; `GateProblem.message()` is unchanged. A task problem

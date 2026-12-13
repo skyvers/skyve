@@ -1599,7 +1599,7 @@ from 12 to 2.
 
 FOR-MIKE 1 to 7 are decisions 153 to 159; 8 to 10 are decisions 160 to 162. Mike's rework on 13 December (refusals
 name their rule, decision 163; truer division-by-zero wording; the stored-template scan's edge forms; the guide's
-Decimal2 sentence) is merged and gated. **Next: 3b**, from
+Decimal2 sentence) is merged and gated; its code ends at df33b6acaf. **Next: 3b**, from
 `~/skyve-sail-work/agent-3/KICKOFF-3b.md`.
 
 ### Later phases
