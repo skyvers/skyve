@@ -18,8 +18,9 @@ import jakarta.annotation.Nullable;
  * {@code system} override ({@link #override}) when there is one, valid or not, and only else to the file task (the
  * customer's file, then the module's); and a key starting {@value #SAVED_PREFIX} to a saved task ({@link #find}),
  * which never masks a file task (decision 43). The whole catalogue applies the same task-level visibility to every
- * store (the task's roles, and the documents it opens and binds), on top of what this half lets the user see: their
- * own rows, rows shared with them (P16), and every row of the customer for {@code admin.AgentAdministrator}. An
+ * store (the task's roles, and the documents it opens and binds), on top of what this half lets the user see: of the
+ * saved tasks, their own and those shared with them (P16), an {@code admin.AgentAdministrator} included, who sees
+ * every row in the Tasks list but whose agent sees only these (FOR-MIKE-3b 5); and the customer's overrides. An
  * enabled override the user cannot see (its roles, say, restrict the file task it replaces) makes the key no task for
  * that user ({@code notFound}): the file task is never used in its place (P17).
  *

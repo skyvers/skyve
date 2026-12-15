@@ -117,6 +117,7 @@ class StoredDefinitionFilesH2Test extends AbstractH2TestDispose {
 	void aBackupKeepsATasksXmlExactlyAndItsRestorePutsItBack() throws Exception {
 		Task saved = savedTask(xml(AWKWARD, STEPS));
 		String savedXml = saved.getXml();
+		String savedId = saved.getBizId();
 		Task overridden = override();
 		String overriddenXml = overridden.getXml();
 		Customer customer = superUser.getCustomer();
@@ -130,7 +131,7 @@ class StoredDefinitionFilesH2Test extends AbstractH2TestDispose {
 		Persistence p = CORE.getPersistence();
 		p.begin(); // the restore's reindex commits
 		p.evictAllCached();
-		Task restored = p.retrieve(Task.MODULE_NAME, Task.DOCUMENT_NAME, saved.getBizId());
+		Task restored = p.retrieve(Task.MODULE_NAME, Task.DOCUMENT_NAME, savedId);
 		Task restoredOverride = p.retrieve(Task.MODULE_NAME, Task.DOCUMENT_NAME, overridden.getBizId());
 		assertNotNull(restored);
 		assertNotNull(restoredOverride);
@@ -140,8 +141,8 @@ class StoredDefinitionFilesH2Test extends AbstractH2TestDispose {
 					() -> assertEquals(2, fromPlain.size()),
 					() -> assertEquals(savedXml, xmlOf(fromPlain, NAME)),
 					() -> assertEquals(overriddenXml, xmlOf(fromPlain, FILE_TASK)),
-					() -> assertEquals("ADM_Task.csv row " + saved.getBizId(), definition(fromPlain, NAME).source()),
-					() -> assertEquals(new Definition("ADM_Task.csv row " + saved.getBizId(), "Task", CUSTOMER, "saved", KITCHEN_SINK, NAME, savedXml, true),
+					() -> assertEquals("ADM_Task.csv row " + savedId, definition(fromPlain, NAME).source()),
+					() -> assertEquals(new Definition("ADM_Task.csv row " + savedId, "Task", CUSTOMER, "saved", KITCHEN_SINK, NAME, savedXml, true),
 										definition(fromPlain, NAME)),
 					() -> assertEquals(List.of(), problems),
 					() -> assertEquals(savedXml, xmlOf(fromRedacted, NAME)),
@@ -167,12 +168,13 @@ class StoredDefinitionFilesH2Test extends AbstractH2TestDispose {
 		p.evictAllCached();
 		int tasks = count();
 		UserExtension alice = p.retrieve(AdminDocument.USER, aliceId);
+		List<String> log = job.getLog();
 
 		assertAll(() -> assertEquals(List.of(), definitions),
 					() -> assertEquals(0, tasks),
 					() -> assertNotNull(alice, "the rest is restored"),
-					() -> assertTrue(job.getLog().stream().anyMatch(line -> line.endsWith("/ADM_Task.csv does not exist")),
-										"the restore reads every table of the metadata, and passes over one the backup has not: " + job.getLog()));
+					() -> assertTrue(log.stream().anyMatch(line -> line.endsWith("/ADM_Task.csv does not exist")),
+										"the restore reads every table of the metadata, and passes over one the backup has not: " + log));
 	}
 
 	/**
@@ -208,10 +210,10 @@ class StoredDefinitionFilesH2Test extends AbstractH2TestDispose {
 	 */
 	@Test
 	void aTaskBrokenByAMetadataChangeFailsTheGoalNamingItsFile() throws Exception {
-		Task saved = savedTask(xml("Broken.", STEPS));
+		String savedId = savedTask(xml("Broken.", STEPS)).getBizId();
 		CORE.getPersistence().newSQL("update ADM_Task set xml = :xml where bizId = :bizId")
 								.putParameter("xml", xml("Broken.", STEPS.replace("\"reference\"", "\"removedField\"")), true)
-								.putParameter("bizId", saved.getBizId(), false)
+								.putParameter("bizId", savedId, false)
 								.execute();
 		commitAndBegin();
 		Customer customer = superUser.getCustomer();
@@ -224,7 +226,7 @@ class StoredDefinitionFilesH2Test extends AbstractH2TestDispose {
 					() -> assertTrue(fromExport.get(0).startsWith(CUSTOMER + "/saved/" + aliceId + "/modules/kitchensink/tasks/StoredClaim.xml" + prefix),
 										fromExport.get(0)),
 					() -> assertEquals(1, fromBackup.size(), fromBackup.toString()),
-					() -> assertTrue(fromBackup.get(0).startsWith("ADM_Task.csv row " + saved.getBizId() + prefix), fromBackup.get(0)));
+					() -> assertTrue(fromBackup.get(0).startsWith("ADM_Task.csv row " + savedId + prefix), fromBackup.get(0)));
 	}
 
 	/**
@@ -398,8 +400,9 @@ class StoredDefinitionFilesH2Test extends AbstractH2TestDispose {
 					}
 					if (name.endsWith("tables.txt")) {
 						String tables = new String(bytes, StandardCharsets.UTF_8);
-						List<String> lines = tables.lines().filter(line -> ! line.contains('"' + TASK_TABLE + '"')).toList();
-						listed = (lines.size() < tables.lines().count());
+						List<String> all = tables.lines().toList();
+						List<String> lines = all.stream().filter(line -> ! line.contains('"' + TASK_TABLE + '"')).toList();
+						listed = (lines.size() < all.size());
 						bytes = (String.join("\n", lines) + '\n').getBytes(StandardCharsets.UTF_8);
 					}
 					out.putNextEntry(new ZipEntry(name));

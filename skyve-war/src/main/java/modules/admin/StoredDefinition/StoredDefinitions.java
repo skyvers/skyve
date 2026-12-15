@@ -23,6 +23,7 @@ import org.skyve.metadata.user.Role;
 import org.skyve.metadata.user.User;
 import org.skyve.persistence.BizQL;
 import org.skyve.persistence.Persistence;
+import org.skyve.util.Binder;
 import org.skyve.util.OWASP;
 import org.skyve.util.Util;
 
@@ -42,6 +43,8 @@ import modules.admin.domain.StoredDefinition.Sharing;
  * or {@code sharedWith}, and never writes a {@code system} row: only {@code Share} and {@code Override} do, through
  * {@link #saveByAction}, and an agent's call of either is held for a person ({@code agentPolicy human}, decision 78,
  * review M11), so that an agent cannot widen who runs a definition, or rewrite what every user runs, without a person.
+ * For the same reason an agent's plain save of the definition of a row shared beyond its owner is refused, naming
+ * {@code Share}. A save that only disables a row is a withdrawal, which is neither validated nor derived.
  *
  * <p>Threading: thread-safe; the definition an action is saving is kept per thread.
  */
@@ -50,6 +53,20 @@ public final class StoredDefinitions {
 	private static final ThreadLocal<Bean> SAVING_BY_ACTION = new ThreadLocal<>();
 	/** The query parameter of a definition's owner. */
 	private static final String OWNER = "owner";
+	/** The properties that define what a stored definition is and who runs it, which a withdrawal leaves alone. */
+	private static final List<String> DEFINING = List.of(StoredDefinition.namespacePropertyName,
+															StoredDefinition.modulePropertyName,
+															StoredDefinition.namePropertyName,
+															StoredDefinition.xmlPropertyName,
+															StoredDefinition.sharingPropertyName,
+															StoredDefinition.sharedWithPropertyName);
+	/** The properties every save derives ({@link #derive}). */
+	private static final List<String> DERIVED = List.of(StoredDefinition.versionPropertyName,
+															StoredDefinition.descriptionPropertyName,
+															StoredDefinition.statePropertyName,
+															StoredDefinition.errorsPropertyName,
+															StoredDefinition.errorsDigestPropertyName,
+															StoredDefinition.validatedTimePropertyName);
 
 	/**
 	 * Prevents instances: the helpers are static.
@@ -89,12 +106,17 @@ public final class StoredDefinitions {
 	/**
 	 * Refuses a plain save that changes what only the actions may: a new or changed {@code system} row (only
 	 * {@code Override} writes one), a new row in any namespace but {@code saved} or shared with anyone, and a change of
-	 * an existing row's namespace, sharing or target (only {@code Share} changes sharing).
+	 * an existing row's namespace, sharing or target (only {@code Share} changes sharing). An agent's change of the
+	 * definition of a row shared beyond its owner is refused too, naming {@code Share}, which applies the change once a
+	 * person confirms it (FOR-MIKE-3b 7): a plain save is never held for a person, so without this an agent could
+	 * rewrite what every user it is shared with runs. A person's own save goes through.
 	 *
 	 * @param bean the definition being saved; never {@code null}
+	 * @param user the user saving it, whose {@link User#getActedBy()} names the agent acting for them, if one is;
+	 * 			never {@code null}
 	 * @throws ValidationException when the save is refused
 	 */
-	public static void checkPlainSave(@Nonnull StoredDefinition bean) {
+	public static void checkPlainSave(@Nonnull StoredDefinition bean, @Nonnull User user) {
 		if (isSavingByAction(bean)) {
 			return;
 		}
@@ -104,11 +126,75 @@ public final class StoredDefinitions {
 		if (Namespace.system.equals(namespace) || (persisted && original.containsKey(StoredDefinition.namespacePropertyName))) {
 			throw new ValidationException(new Message(StoredDefinition.namespacePropertyName, Util.nullSafeI18n("admin.storedDefinition.systemByOverride")));
 		}
+		Sharing sharing = bean.getSharing();
 		boolean shared = persisted ?
 							(original.containsKey(StoredDefinition.sharingPropertyName) || original.containsKey(StoredDefinition.sharedWithPropertyName)) :
-							((! Sharing.none.equals(bean.getSharing())) || (bean.getSharedWith() != null));
+							((! Sharing.none.equals(sharing)) || (bean.getSharedWith() != null));
 		if (shared) {
 			throw new ValidationException(new Message(StoredDefinition.sharingPropertyName, Util.nullSafeI18n("admin.storedDefinition.sharingByShare")));
+		}
+		// the sharing is the stored one here, as a change of it was refused
+		if (persisted && original.containsKey(StoredDefinition.xmlPropertyName) && (! Sharing.none.equals(sharing)) && (user.getActedBy() != null)) {
+			throw new ValidationException(new Message(StoredDefinition.xmlPropertyName, Util.nullSafeI18n("admin.storedDefinition.sharedXmlByShare")));
+		}
+	}
+
+	/**
+	 * Indicates whether a save only withdraws a stored definition: it sets {@code enabled} to false and changes nothing
+	 * that defines it (namespace, module, name, XML, sharing or target). Such a save is neither validated nor derived,
+	 * so that an invalid row, or an override (which a plain save never changes otherwise), can be withdrawn; it never
+	 * widens what anyone runs.
+	 *
+	 * @param bean the definition being saved; never {@code null}
+	 * @return {@code true} if it does
+	 */
+	public static boolean isWithdrawal(@Nonnull StoredDefinition bean) {
+		if ((! bean.isPersisted()) || (! Boolean.FALSE.equals(bean.getEnabled()))) {
+			return false;
+		}
+		Map<String, Serializable> original = bean.originalValues();
+		if (! original.containsKey(StoredDefinition.enabledPropertyName)) {
+			return false;
+		}
+		for (String defining : DEFINING) {
+			if (original.containsKey(defining)) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * Puts back what an earlier, refused save of the conversation derived on a definition that is now being withdrawn
+	 * ({@link #isWithdrawal}): each derived property that changed goes back to its stored value, so that the
+	 * withdrawal writes the row as it was, disabled.
+	 *
+	 * @param bean the definition being withdrawn; never {@code null}
+	 * @param kindDerived the properties that the kind's own save derives, such as a task's effect; never {@code null}
+	 */
+	public static void undoDerived(@Nonnull StoredDefinition bean, @Nonnull String... kindDerived) {
+		Map<String, Serializable> original = bean.originalValues();
+		List<String> derived = new ArrayList<>(DERIVED);
+		derived.addAll(List.of(kindDerived));
+		for (String name : derived) {
+			if (original.containsKey(name)) {
+				Binder.set(bean, name, original.get(name));
+			}
+		}
+	}
+
+	/**
+	 * Refuses the delete of a {@code system} row by a user who does not administer the customer's agent tasks: an
+	 * override is what every user of the customer runs in place of the file task, so only an
+	 * {@code admin.AgentAdministrator} removes one.
+	 *
+	 * @param bean the definition being deleted; never {@code null}
+	 * @param user the user deleting it; never {@code null}
+	 * @throws ValidationException when the delete is refused
+	 */
+	public static void checkDelete(@Nonnull StoredDefinition bean, @Nonnull User user) {
+		if (Namespace.system.equals(bean.getNamespace()) && (! StoredDefinitionStore.isAdministrator(user))) {
+			throw new ValidationException(new Message(StoredDefinition.namespacePropertyName, Util.nullSafeI18n("admin.storedDefinition.deleteSystemByAdministrator")));
 		}
 	}
 

@@ -10,8 +10,11 @@ import java.util.regex.Pattern;
 
 import org.skyve.domain.app.AppConstants;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
+import org.skyve.impl.metadata.repository.task.TaskConfirm;
+import org.skyve.impl.metadata.repository.task.TaskEffect;
 import org.skyve.impl.metadata.repository.task.TaskMetaData;
 import org.skyve.impl.metadata.repository.task.TaskProblem;
+import org.skyve.impl.metadata.repository.task.TaskScan;
 import org.skyve.impl.metadata.repository.task.TaskStore;
 import org.skyve.impl.metadata.repository.task.TaskValidator;
 import org.skyve.impl.util.XMLMetaData;
@@ -135,7 +138,9 @@ public final class StoredTasks {
 	 * as every validation point does: the module must be the customer's, the row's name a letter then letters, digits
 	 * and underscores, the XML must be valid against
 	 * {@code task.xsd}, its {@code name} must be the row's, and {@link TaskValidator#validate} must find nothing. Its
-	 * expressions are typed by the EL gate's task mode, never evaluated with the full expression language.
+	 * expressions are typed by the EL gate's task mode, never evaluated with the full expression language. The policies
+	 * of Java actions are not read, as the build goal, which calls this, cannot instantiate them
+	 * ({@link #validate(Customer, String, String, String, TaskStore, boolean)}).
 	 *
 	 * @param customer the customer whose metadata (with its overrides) the task is checked against; never {@code null}
 	 * @param moduleName the row's module; never {@code null}
@@ -149,6 +154,30 @@ public final class StoredTasks {
 												@Nonnull String name,
 												@Nonnull String xml,
 												@Nonnull TaskStore store) {
+		return validate(customer, moduleName, name, xml, store, false);
+	}
+
+	/**
+	 * Validates a stored task as {@link #validate(Customer, String, String, String, TaskStore)} does and, with
+	 * {@code javaActions}, then as a run checks it (P10): for a task of steps that validates, the problems of its scan
+	 * with the policies of Java actions read ({@link #javaActionProblems}), so that a save and the startup check refuse
+	 * a task whose steps reach a human Java action without declaring it, as every run would.
+	 *
+	 * @param customer the customer whose metadata (with its overrides) the task is checked against; never {@code null}
+	 * @param moduleName the row's module; never {@code null}
+	 * @param name the row's name; never {@code null}
+	 * @param xml the row's XML; never {@code null}
+	 * @param store {@link TaskStore#saved} or {@link TaskStore#system}; never {@code null}
+	 * @param javaActions {@code true} to read the policies of Java actions, which instantiates them (at a save and in
+	 * 			the startup check); {@code false} where their classes may not be loaded (the build goal)
+	 * @return the task and its problems; never {@code null}
+	 */
+	public static @Nonnull Validated validate(@Nonnull Customer customer,
+												@Nonnull String moduleName,
+												@Nonnull String name,
+												@Nonnull String xml,
+												@Nonnull TaskStore store,
+												boolean javaActions) {
 		List<TaskProblem> problems = new ArrayList<>();
 		Module module = findModule(customer, moduleName);
 		if (module == null) {
@@ -171,8 +200,41 @@ public final class StoredTasks {
 		}
 		if (module != null) {
 			problems.addAll(TaskValidator.validate(customer, module, task, store));
+			if (javaActions && problems.isEmpty() && (task.getSteps() != null)) {
+				problems.addAll(javaActionProblems(task, TaskValidator.scan(customer, module, task, true)));
+			}
 		}
 		return new Validated(task, problems);
+	}
+
+	/**
+	 * Finds the problems that reading Java actions' policies adds to a task of steps that validates, as the
+	 * validator's own effect and confirm rules would find them (the validator reads only metadata actions; the confirm
+	 * texts a stored task meets are the views', which it reads already): an effect beyond the declared one, and an
+	 * effect of deletes or more in a task not confirmed {@code human} (a hold always raises the effect so far: a human
+	 * action's to external). The one rule of a run, a save and the startup check.
+	 *
+	 * @param task the task, which has steps; never {@code null}
+	 * @param scan its scan with Java actions' policies read; never {@code null}
+	 * @return the problems; never {@code null}
+	 */
+	public static @Nonnull List<TaskProblem> javaActionProblems(@Nonnull TaskMetaData task, @Nonnull TaskScan scan) {
+		List<TaskProblem> result = new ArrayList<>(2);
+		TaskEffect declared = task.getEffect();
+		TaskEffect derived = scan.effect();
+		boolean beyond = declared.compareTo(derived) < 0;
+		if (beyond) {
+			result.add(new TaskProblem(TASK_PATH + "@effect",
+										TaskProblem.EFFECT,
+										"The steps can have the effect " + derived + " through the policy of a Java action, more than the declared " + declared));
+		}
+		TaskEffect effect = beyond ? derived : declared;
+		if ((task.getConfirm() != TaskConfirm.human) && (effect.compareTo(TaskEffect.deletes) >= 0)) {
+			result.add(new TaskProblem(TASK_PATH + "@confirm",
+										TaskProblem.CONFIRM,
+										"A task whose effect is " + effect + " through the policy of a Java action needs confirm=\"human\""));
+		}
+		return result;
 	}
 
 	/**

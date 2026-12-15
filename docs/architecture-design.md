@@ -1650,26 +1650,36 @@ an agent administrator can change a task file for one customer.
 - **Namespaces** — a `saved` row is its owner's (`AgentUser` keeps its own, user scope). A `system` row overrides the
   task file of its module and name for its customer only, one per customer: only the `Override` action of
   `admin.AgentAdministrator` (customer scope) writes one, from the file's text, with the SHA-256 of that text in
-  `overridesDigest`. A saved task never masks a task file: its key is its own. An override, valid or not, replaces
+  `overridesDigest`; overriding a user's saved task copies its module, name and XML into a new row the administrator
+  owns, and the saved task stays its owner's. Only an agent administrator deletes a `system` row (`preDelete`). A
+  save that only disables a row withdraws it without validation, so an invalid row or an override can be withdrawn.
+  A saved task never masks a task file: its key is its own. An override, valid or not, replaces
   the file for its key; an invalid one refuses the task (`taskInvalid`) and the file never runs in its place.
-- **Sharing (P16)** — a plain save never changes `namespace`, `sharing` or `sharedWith`; the `Share` action does. It
+- **Sharing (P16)** — a plain save never changes `namespace`, `sharing` or `sharedWith`; the `Share` action does. An
+  agent's plain save of the XML of a row shared beyond its owner is refused naming `Share`, which saves the row as it
+  stands once a person confirms it (the engine holds actions, not plain saves); a person's own save goes through. It
   sets one target: a user of the owner's data group or a group the owner belongs to, or, for an agent administrator,
   a role or the whole customer. The catalogue (what agents list, describe and run) shows a row to its owner, to the
   user, group members or role holders it is shared with, and to everyone of the customer for `customer`: an agent
-  administrator's agent included, as for anyone else. An agent administrator sees every row of the customer in the
+  administrator's agent included, as for anyone else; a row whose module is gone, only to its owner and agent
+  administrators. The catalogue reads by the sharing predicate, not the `admin.Task` privilege, so the share is the
+  grant. An agent administrator sees every row of the customer in the
   Tasks list (the document's customer scope), the export and the startup check. Every read is in customer scope,
   never the document's scope alone. A shared task runs as the user who runs it, with their permissions; the
   owner's roles do not count. `Share` and `Override` have the agent policy `human`, so an agent's call is held for a
   person.
-- **Validation, at four points** — (1) the save (`TaskBizlet`): the XML is parsed and validated with
+- **Validation, at four points** — (1) the save (`TaskBizlet.preSave`, one parse): the XML is validated with
   `TaskValidator` and the rules of its namespace's store (`saved` or `system`, P18: no Java implementation, no
   literal bizId, no `confirmed="true"`, no `surface`, no `call` of a saved task, and every expression through the
-  expression gate, never full EL), its name must be the XML's and one segment; (2) the build: the `Export` action exports the stored tasks as task
+  expression gate, never full EL), its name must be the XML's and one segment, and the policies of Java actions are
+  read as a run reads them (`StoredTasks.javaActionProblems`: an effect past the declared one, or deletes and more
+  without `confirm="human"`); (2) the build: the `Export` action exports the stored tasks as task
   files (`<customer>/system/modules/<module>/tasks/<Name>.xml`, `<customer>/saved/<owner>/modules/...`) and the
   Maven goal `validateStoredDefinitions` validates such an export, or a backup zip's tables, against the project's
   metadata (`StoredDefinitionFiles`, finding the tables of the base's derived documents from metadata); (3) startup:
   `StoredDefinitionCheckJob`, scheduled once beside the cockpit job on an instance that schedules jobs, for the
-  customers with agent roles, validates every row and writes its state by a conditional SQL update (only when the
+  customers with agent roles, validates every row (Java actions' policies read, as at the save) and writes its state
+  by a conditional SQL update (only when the
   errors' digest changed), marks an override whose file changed, and tells the owners, the agent administrators
   (cockpit notifications) and the security log (emailed) only of the rows it changed, so a restart or a second node
   tells no one twice; (4) every run and `describeTask`: `AgentTasks.check` re-validates the row against the current
@@ -1680,8 +1690,10 @@ an agent administrator can change a task file for one customer.
   such a row invalid with its problem and goes on to the next. An export holds one customer's rows; a backup holds
   every customer's, and the goal validates each row against its own customer.
 - **Reading at scale** — a listing reads no XML: the database half filters on namespace, enabled, module, effect,
-  name or description text and the sharing predicate in its query, then reads the XML of a page of 50 rows at a time,
-  only for rows not parsed yet, until the search's limit (`describeSystem`'s few tasks stop early). Parsed tasks, and
+  name or description text (its wildcards escaped) and the sharing predicate in its query, then reads the XML of a
+  page of 50 rows at a time, only for rows not parsed yet, until the search's limit (`describeSystem`'s few tasks stop
+  early). `searchTasks` counts the saved rows from that query and parses only the page's rows; a row on the page that
+  its roles hide is counted but not shown, so a page can be short while there are more. Parsed tasks, and
   the stand-ins of XML that cannot be read (logged once), are kept in a least-recently-used map of 1,000 by row bizId
   and `bizVersion`, so a save is seen at once; a write past Skyve that leaves `bizVersion` alone is not seen until the
   entry goes.

@@ -1,5 +1,6 @@
 package org.skyve.toolchain;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -8,13 +9,19 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import java.io.File;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 
+import org.apache.maven.artifact.DependencyResolutionRequiredException;
 import org.apache.maven.plugin.MojoExecutionException;
 import org.apache.maven.plugin.MojoFailureException;
+import org.apache.maven.project.MavenProject;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.skyve.impl.metadata.repository.LocalDesignRepository;
@@ -33,25 +40,40 @@ class ValidateStoredDefinitionsMojoTest {
 	@TempDir
 	Path tempDir;
 
+	/** The context class loader before a test, which the goal's classpath replaces. */
+	private ClassLoader contextClassLoader;
+
+	@BeforeEach
+	void rememberClassLoader() {
+		contextClassLoader = Thread.currentThread().getContextClassLoader();
+	}
+
 	@AfterEach
-	@SuppressWarnings("static-method")
 	void clearRepository() {
 		ProvidedRepositoryFactory.set(null);
+		Thread.currentThread().setContextClassLoader(contextClassLoader);
 	}
 
 	@Test
 	@SuppressWarnings("static-method")
 	void refusesWithoutTheDefinitions() {
-		MojoExecutionException e = assertThrows(MojoExecutionException.class, () -> new ValidateStoredDefinitionsMojo().execute());
-		assertTrue(e.getMessage().contains("-DstoredDefinitions"), e.getMessage());
+		String message = assertThrows(MojoExecutionException.class, () -> new ValidateStoredDefinitionsMojo().execute()).getMessage();
+		assertTrue(message.contains("-DstoredDefinitions"), message);
 	}
 
+	/**
+	 * A customer the project does not have is refused, once the goal has put the project's test classpath and source
+	 * directory on the context class loader, as Maven's project gives them.
+	 */
 	@Test
-	void refusesACustomerThatDoesNotExist() {
-		TestMojo mojo = new TestMojo(tempDir, "nobody");
+	void refusesACustomerThatDoesNotExist() throws Exception {
+		Path classes = Files.createDirectories(tempDir.resolve("classes"));
+		TestMojo mojo = new TestMojo(tempDir.resolve("export"), "nobody", classes);
 		MojoExecutionException e = assertThrows(MojoExecutionException.class, mojo::execute);
-		assertEquals("Customer nobody does not exist", e.getMessage());
-		assertEquals("src/main/java/", mojo.classpathSourceDirectory);
+		ClassLoader loader = Thread.currentThread().getContextClassLoader();
+		List<URL> urls = (loader instanceof URLClassLoader urlLoader) ? List.of(urlLoader.getURLs()) : List.of();
+		assertAll(() -> assertEquals("Customer nobody does not exist", e.getMessage()),
+					() -> assertEquals(List.of(classes.toUri().toURL(), new File("src/main/java/").toURI().toURL()), urls));
 	}
 
 	/**
@@ -74,8 +96,8 @@ class ValidateStoredDefinitionsMojoTest {
 	}
 
 	@Test
-	void passesAnEmptyExport() {
-		TestMojo mojo = new TestMojo(tempDir, "demo");
+	void passesAnEmptyExport() throws Exception {
+		TestMojo mojo = new TestMojo(tempDir, "demo", tempDir);
 		assertDoesNotThrow(mojo::execute);
 	}
 
@@ -83,7 +105,7 @@ class ValidateStoredDefinitionsMojoTest {
 	void failsTheBuildOnADefinitionThatDoesNotValidate() throws Exception {
 		Path tasks = Files.createDirectories(tempDir.resolve("other/system/modules/gone/tasks"));
 		Files.writeString(tasks.resolve("Listing.xml"), "<task/>");
-		TestMojo mojo = new TestMojo(tempDir, "demo");
+		TestMojo mojo = new TestMojo(tempDir, "demo", tempDir);
 		MojoFailureException e = assertThrows(MojoFailureException.class, mojo::execute);
 		assertEquals("1 problem(s) in the stored definitions of " + tempDir +
 						", the first: other/system/modules/gone/tasks/Listing.xml: is of customer other, not demo",
@@ -93,27 +115,25 @@ class ValidateStoredDefinitionsMojoTest {
 	@Test
 	void wrapsAFileThatIsNotWhereAnExportPutsOne() throws Exception {
 		Files.writeString(tempDir.resolve("Listing.xml"), "<task/>");
-		TestMojo mojo = new TestMojo(tempDir, "demo");
+		TestMojo mojo = new TestMojo(tempDir, "demo", tempDir);
 		MojoExecutionException e = assertThrows(MojoExecutionException.class, mojo::execute);
 		assertEquals("Failed to validate the stored definitions of " + tempDir, e.getMessage());
 		assertInstanceOf(IllegalArgumentException.class, e.getCause());
 	}
 
 	/**
-	 * The goal over a customer {@code demo} with no modules, without the project's classpath.
+	 * The goal with its parameters set as Maven sets them (the project's test classpath one folder), over a customer
+	 * {@code demo} with no modules: the repository is the one seam, as a real one needs the metadata's schemas, which
+	 * {@code XMLMetaData} loads once per JVM from the base path it first sees (D32).
 	 */
 	private static final class TestMojo extends ValidateStoredDefinitionsMojo {
-		private String classpathSourceDirectory;
-
-		private TestMojo(Path storedDefinitions, String customerName) {
+		private TestMojo(Path storedDefinitions, String customerName, Path testClasspath) throws DependencyResolutionRequiredException {
+			MavenProject mavenProject = mock(MavenProject.class);
+			when(mavenProject.getTestClasspathElements()).thenReturn(List.of(testClasspath.toString()));
+			ReflectionTestUtils.setField(this, "project", mavenProject);
 			ReflectionTestUtils.setField(this, "srcDir", "src/main/java/");
 			ReflectionTestUtils.setField(this, "storedDefinitions", storedDefinitions.toFile());
 			ReflectionTestUtils.setField(this, "customer", customerName);
-		}
-
-		@Override
-		protected void configureClasspath(String srcDir) {
-			classpathSourceDirectory = srcDir;
 		}
 
 		@Override

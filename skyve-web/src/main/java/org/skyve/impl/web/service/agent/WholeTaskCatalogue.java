@@ -10,6 +10,8 @@ import org.skyve.agent.TaskCatalogue;
 import org.skyve.agent.TaskEntry;
 import org.skyve.agent.UnreadableTask;
 import org.skyve.impl.agent.DatabaseTaskCatalogue;
+import org.skyve.impl.agent.StoredDefinitionStore;
+import org.skyve.impl.agent.StoredDefinitionStore.StoredHead;
 import org.skyve.impl.agent.StoredTasks;
 import org.skyve.impl.metadata.repository.task.TaskEffect;
 import org.skyve.impl.metadata.repository.task.TaskMetaData;
@@ -35,11 +37,13 @@ import jakarta.annotation.Nullable;
  * the documents it opens and binds), on top of the sharing predicate of the database half. A stored task that a
  * deployment broke stays the task of those it is shared with, so that every run refuses it {@code taskInvalid} with
  * its problem (P17): one whose module is gone is the database half's stand-in, and one whose first document is gone is
- * seen, which the validator then reports.</li>
+ * seen, which the validator then reports. A stored task whose module is gone is seen only by an agent administrator
+ * and a saved task's owner, who can mend it.</li>
  * </ul>
  *
  * <p>A search lists the file tasks first, each replaced by its override, then the overrides of no file task, then the
- * saved tasks, each with its owner.
+ * saved tasks, each with its owner. {@code searchTasks} reads a page ({@link #page}), parsing only the page's saved
+ * tasks.
  *
  * <p>Threading: thread-safe; it keeps no state of its own.
  */
@@ -74,11 +78,90 @@ final class WholeTaskCatalogue implements TaskCatalogue {
 	 * @param limit the most tasks wanted
 	 * @return the tasks, at most {@code limit} unless the file tasks and overrides alone are more; never {@code null}
 	 */
-	@Nonnull List<TaskEntry> search(@Nonnull User user,
-										@Nullable String text,
-										@Nullable String module,
-										@Nullable TaskEffect effect,
-										int limit) {
+	static @Nonnull List<TaskEntry> search(@Nonnull User user,
+											@Nullable String text,
+											@Nullable String module,
+											@Nullable TaskEffect effect,
+											int limit) {
+		List<TaskEntry> result = filesAndOverrides(user, text, module, effect);
+		int wanted = limit - result.size();
+		if (wanted > 0) {
+			// the database half filters by text and effect, and stops once it has as many as wanted
+			result.addAll(DatabaseTaskCatalogue.search(user, text, module, effect, saved -> isSeen(user, saved), wanted));
+		}
+		return result;
+	}
+
+	/**
+	 * A page of a listing: its tasks, and how many the listing has.
+	 *
+	 * @param tasks the page's tasks, in the catalogue's order; never {@code null}
+	 * @param total the listing's tasks, counting each saved task the sharing predicate lets the user see, whether or
+	 * 			not the task-level visibility then hides it
+	 */
+	record Page(@Nonnull List<TaskEntry> tasks, int total) {
+		// a value
+	}
+
+	/**
+	 * Lists a page of the tasks a user may see that match the filters, in the catalogue's order, reading the XML of the
+	 * page's saved tasks only: the file tasks (each replaced by its override) and the overrides of no file task are
+	 * listed in full, as their tasks are parsed already, and the saved tasks are counted from the listing's query
+	 * ({@link DatabaseTaskCatalogue#heads}), with only the page's rows parsed ({@link DatabaseTaskCatalogue#entries}).
+	 * A saved task on the page that the task-level visibility hides ({@link #isSeen}: its roles, or the documents it
+	 * opens and binds) is left out of the page but counted in the total, so a page can hold fewer tasks than its limit
+	 * while there are more.
+	 *
+	 * <p>Complexity: the file tasks', O(t), one query for the overrides, two for the saved rows (no XML), then one for
+	 * the page's owners' names and one for the XML of its rows not parsed yet.
+	 *
+	 * @param user the user; never {@code null}
+	 * @param text words to match in the task's title and description, or {@code null} for any
+	 * @param module the module the task must be in, or {@code null} for any
+	 * @param effect the strongest effect the task may declare, or {@code null} for any
+	 * @param start the position in the listing of the page's first task, from 0
+	 * @param limit the most tasks on the page, at least 1
+	 * @return the page; never {@code null}
+	 */
+	static @Nonnull Page page(@Nonnull User user,
+								@Nullable String text,
+								@Nullable String module,
+								@Nullable TaskEffect effect,
+								int start,
+								int limit) {
+		List<TaskEntry> listed = filesAndOverrides(user, text, module, effect);
+		List<StoredHead> heads = DatabaseTaskCatalogue.heads(user, text, module, effect);
+		int listedSize = listed.size();
+		int total = listedSize + heads.size();
+		int from = Math.min(start, total);
+		int to = (int) Math.min((long) from + limit, total);
+		List<TaskEntry> result = new ArrayList<>(listed.subList(Math.min(from, listedSize), Math.min(to, listedSize)));
+		int headsFrom = Math.max(from - listedSize, 0);
+		int headsTo = Math.max(to - listedSize, 0);
+		if (headsFrom < headsTo) {
+			for (TaskEntry saved : DatabaseTaskCatalogue.entries(user.getCustomer(), heads.subList(headsFrom, headsTo))) {
+				if (isSeen(user, saved)) {
+					result.add(saved);
+				}
+			}
+		}
+		return new Page(result, total);
+	}
+
+	/**
+	 * Lists the file tasks a user may see that match the filters, each replaced by the customer's override of it, then
+	 * the overrides of no file task.
+	 *
+	 * @param user the user; never {@code null}
+	 * @param text words to match in the task's title and description, or {@code null} for any
+	 * @param module the module the task must be in, or {@code null} for any
+	 * @param effect the strongest effect the task may declare, or {@code null} for any
+	 * @return a new list; never {@code null}
+	 */
+	private static @Nonnull List<TaskEntry> filesAndOverrides(@Nonnull User user,
+																@Nullable String text,
+																@Nullable String module,
+																@Nullable TaskEffect effect) {
 		String lowerText = (text == null) ? null : text.toLowerCase(Locale.ROOT);
 		Map<String, TaskEntry> overrides = DatabaseTaskCatalogue.overrides(user, module);
 		List<TaskEntry> result = new ArrayList<>();
@@ -88,11 +171,6 @@ final class WholeTaskCatalogue implements TaskCatalogue {
 		}
 		for (TaskEntry override : overrides.values()) {
 			addListed(user, override, lowerText, effect, result);
-		}
-		int wanted = limit - result.size();
-		if (wanted > 0) {
-			// the database half filters by text and effect, and stops once it has as many as wanted
-			result.addAll(stored.search(user, text, module, effect, saved -> isListed(user, saved, null), wanted));
 		}
 		return result;
 	}
@@ -112,41 +190,46 @@ final class WholeTaskCatalogue implements TaskCatalogue {
 									@Nullable String lowerText,
 									@Nullable TaskEffect effect,
 									@Nonnull List<TaskEntry> result) {
-		if (isListed(user, entry, effect) && ((lowerText == null) || FileTaskCatalogue.matches(entry, lowerText))) {
+		if (((effect == null) || (entry.effect().compareTo(effect) <= 0)) &&
+				isSeen(user, entry) &&
+				((lowerText == null) || FileTaskCatalogue.matches(entry, lowerText))) {
 			result.add(entry);
 		}
 	}
 
 	/**
-	 * Indicates whether a search lists a task to a user: its effect is at most the one asked for and the user may see
-	 * it ({@link #isSeen}).
-	 *
-	 * @param user the user; never {@code null}
-	 * @param entry the task; never {@code null}
-	 * @param effect the most effect asked for, or {@code null} for any
-	 * @return {@code true} if it is listed
-	 */
-	private static boolean isListed(@Nonnull User user, @Nonnull TaskEntry entry, @Nullable TaskEffect effect) {
-		return ((effect == null) || (entry.effect().compareTo(effect) <= 0)) && isSeen(user, entry);
-	}
-
-	/**
-	 * Indicates whether a user may see a task ({@link FileTaskCatalogue#isVisible}); a stored task whose module is gone
-	 * (the database half's stand-in) is seen, as the sharing predicate let it through, and so is one whose first
-	 * document is gone, so that it is refused with its problem rather than hidden.
+	 * Indicates whether a user may see a task ({@link FileTaskCatalogue#isVisible}); one whose first document is gone
+	 * is seen, so that it is refused with its problem rather than hidden. A stored task whose module is gone (the
+	 * database half's stand-in) is seen only by those who can mend it, so that they are told it is broken: an
+	 * {@code admin.AgentAdministrator}, and a saved task's owner; to every other user, the sharing predicate
+	 * notwithstanding, it is no task, as nothing about it is theirs to do.
 	 *
 	 * @param user the user; never {@code null}
 	 * @param entry the task; never {@code null}
 	 * @return {@code true} if they may
 	 */
 	private static boolean isSeen(@Nonnull User user, @Nonnull TaskEntry entry) {
-		boolean stored = (entry.store() != TaskStore.file);
+		TaskStore store = entry.store();
+		boolean stored = (store != TaskStore.file);
 		TaskMetaData task = entry.task();
 		Module module = StoredTasks.findModule(user.getCustomer(), entry.module());
 		if (module == null) {
-			return stored && (task instanceof UnreadableTask);
+			return stored && (task instanceof UnreadableTask) && mends(user, entry, store);
 		}
 		return FileTaskCatalogue.isVisible(user, module, task, stored);
+	}
+
+	/**
+	 * Indicates whether a user can mend a stored task: they administer agent tasks, or it is a saved task of theirs.
+	 *
+	 * @param user the user; never {@code null}
+	 * @param entry the task; never {@code null}
+	 * @param store the task's store; never {@code null}
+	 * @return {@code true} if they can
+	 */
+	private static boolean mends(@Nonnull User user, @Nonnull TaskEntry entry, @Nonnull TaskStore store) {
+		return StoredDefinitionStore.isAdministrator(user) ||
+				((store == TaskStore.saved) && entry.key().endsWith('@' + user.getId()));
 	}
 
 	/**

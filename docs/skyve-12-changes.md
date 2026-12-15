@@ -3032,26 +3032,34 @@ A task can now be kept as data, in admin's new "Agent Tasks" list (`admin.Task`)
   under its own key, `saved:<module>.<Name>@<owner bizId>`, after the task files, so it never takes a task file's
   place, and with its owner's name. It is private until its owner shares it with the `Share` action: with a user of
   their data group or a group they belong to. An agent administrator also shares with a role or the whole customer. A
-  plain save never changes the sharing or the namespace. A shared task runs as the user who runs it, with their
-  permissions; its owner's roles do not count.
+  plain save never changes the sharing or the namespace. An agent cannot change the definition of a task its user
+  has shared: the save is refused, naming `Share`, which a person confirms; the owner changes it in "Agent Tasks". A
+  shared task runs as the user who runs it, with their permissions; its owner's roles do not count. Unticking
+  "Enabled" and saving withdraws a task without validating it, so an invalid task or an override can be withdrawn.
 - **Overrides.** A user with the new `admin.AgentAdministrator` role sees every stored task of the customer in the
   "Agent Tasks" list and its Export, and with the `Override` action replaces a module's task file for their customer only (namespace `system`, one per
   module and name). The override starts as the file's text, and its key is the file's. When the file changes after
   the override was made, the startup check marks the override (`fileChangedTime`, the "File Changed" column);
   `Override` on the override again clears the mark and records the file's current text as the one it was made from,
-  keeping the override's definition (or taking the file's, when the definition was cleared first). An override
+  keeping the override's definition (or taking the file's, when the definition was cleared first). `Override` on a
+  user's saved task makes a new override from its definition, owned by the administrator, and leaves the user's task
+  as it was. Only an agent administrator deletes an override. An override
   that no longer validates refuses the task (`taskInvalid`); the file never runs in its place.
 - **What agents see.** An agent sees the stored tasks shared with its user, an agent administrator's agent included:
   an administrator's agent does not list or run another user's private task, which the administrator still sees in
   "Agent Tasks". A stored task that a deployment broke stays listed to those it is shared with, so that every run
-  refuses it `taskInvalid` naming the problem: one whose module is gone, or whose first document is gone, or whose
-  definition cannot be read, or one of two enabled overrides of one task.
+  refuses it `taskInvalid` naming the problem: one whose first document is gone, or whose definition cannot be read,
+  or one of two enabled overrides of one task. One whose module is gone is listed only to its owner and the agent
+  administrators. `searchTasks` counts every task it can list and reads the definitions of its page only; a task its
+  roles hide from the user is counted but not shown, so a page can hold fewer tasks than asked while `more` is true.
 - **Agents ask a person.** `Share` and `Override` have the agent policy `human`: an agent's call waits for its user's
   confirmation.
 - **The rules of a stored task.** Its save validates it as a task file is validated, and more: no Java
   implementation, no literal `bizId`, no `confirmed="true"` (use `confirm="human"`), no `surface`, a name of a letter
   then letters, digits and underscores that is the XML's own, and every expression through the expression gate (see
-  [Expressions in agent tasks](#expressions-in-agent-tasks)). Its XML is at most 65,536 characters and has no
+  [Expressions in agent tasks](#expressions-in-agent-tasks)). Java actions' agent policies are read as a run reads
+  them, so a task whose steps reach a `human` Java action must declare the effect and `confirm="human"`; the startup
+  check applies the same rule (the build goal cannot load the project's actions, so it does not). Its XML is at most 65,536 characters and has no
   `<!DOCTYPE`. A save never evaluates the task's expressions. Each
   problem is a message on the definition, as `<path> (<code>): <message>`.
 - **Every run checks it again**, against the metadata as it is now, so a task that a deployment broke is refused
