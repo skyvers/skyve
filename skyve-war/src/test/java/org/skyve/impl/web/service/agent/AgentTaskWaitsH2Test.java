@@ -514,13 +514,17 @@ class AgentTaskWaitsH2Test extends AbstractSkyveTest {
 
 	/**
 	 * The agent's {@code answer} without {@code c} for an id the runner does not keep, and {@code endTask} for an
-	 * unknown run, are refused as expired and ended; {@code endTask} without {@code commit} is a bad request.
+	 * unknown run, are refused as expired and ended; {@code endTask} without {@code commit} is a bad request. The
+	 * runner itself, asked to confirm or answer an id it does not keep (as a wait that expired between the service's
+	 * routing and the runner's taking it would be), answers it expired.
 	 */
 	@Test
 	void anUnknownRunOrWaitIsEndedOrExpired() {
 		assertAll(() -> assertRefused(answer("unknown", "a"), AgentRefusal.CONFIRMATION_EXPIRED),
 					() -> assertRefused(endTask("unknown", true), DefaultTaskRunner.TASK_ENDED),
-					() -> assertRefused(client.call(AgentToolNames.END_TASK, Map.of(AgentToolNames.RUN_KEY, "unknown")), AgentRefusal.BAD_REQUEST));
+					() -> assertRefused(client.call(AgentToolNames.END_TASK, Map.of(AgentToolNames.RUN_KEY, "unknown")), AgentRefusal.BAD_REQUEST),
+					() -> assertRefused(EXT.getTaskRunner().confirm(client.principal(), "unknown", AgentToolNames.RUN_TASK, Map.of()), AgentRefusal.CONFIRMATION_EXPIRED),
+					() -> assertRefused(EXT.getTaskRunner().answer(client.principal(), "unknown", "a", AgentToolNames.ANSWER, Map.of()), AgentRefusal.CONFIRMATION_EXPIRED));
 	}
 
 	/**
@@ -547,9 +551,9 @@ class AgentTaskWaitsH2Test extends AbstractSkyveTest {
 	}
 
 	/**
-	 * A wait inside a {@code forEach} resumes inside it: each item's row is added once, its question asked once, and
-	 * the run goes on at the next item, then after the loop, so the saved grid has one row an item and the last
-	 * answer is the output.
+	 * A wait inside a {@code forEach} resumes inside it: each item's row is added once, its two questions asked once
+	 * each (the second a wait again inside the same iteration), and the run goes on at the next item, then after the
+	 * loop, so the saved grid has one row an item and the last answers are the outputs.
 	 */
 	@Test
 	void aWaitInsideALoopResumesAtItsNextStatement() {
@@ -558,7 +562,7 @@ class AgentTaskWaitsH2Test extends AbstractSkyveTest {
 				<inputs>
 					<input name="extra" document="AgentGridFixture" attribute="rows" max="3"><input name="name" attribute="name" /></input>
 				</inputs>
-				<outputs><output name="choice" type="text" /></outputs>
+				<outputs><output name="choice" type="text" /><output name="again" type="text" /></outputs>
 				<steps>
 					<new document="AgentGridFixture" />
 					<set binding="name" expression="Looped" />
@@ -567,18 +571,23 @@ class AgentTaskWaitsH2Test extends AbstractSkyveTest {
 						<set binding="name" expression="Row" />
 						<zoomOut />
 				""" + ASK + """
+						<ask variable="again" message="Again?"><option code="c" label="C" /><option code="d" label="D" /></ask>
 					</forEach>
 					<ok />
 				</steps>
 				"""));
 
 		AgentQuestion first = question(client.call(AgentToolNames.RUN_TASK, arguments("LoopAsks", Map.of("extra", List.of(Map.of("name", "A"), Map.of("name", "B"))))));
-		AgentQuestion second = question(answer(first.id(), "a"));
-		Map<String, Object> done = done(answer(second.id(), "b"));
+		AgentQuestion firstAgain = question(answer(first.id(), "a"));
+		AgentQuestion second = question(answer(firstAgain.id(), "c"));
+		AgentQuestion secondAgain = question(answer(second.id(), "b"));
+		Map<String, Object> done = done(answer(secondAgain.id(), "d"));
 		List<AgentGridFixture> grids = grids("Looped");
 		int rows = grids.isEmpty() ? -1 : grids.get(0).getRows().size();
 
-		assertAll(() -> assertEquals(Map.of(CHOICE, "b"), outputs(done)),
+		assertAll(() -> assertEquals(List.of("Which one?", "Again?", "Which one?", "Again?"),
+										List.of(first.message(), firstAgain.message(), second.message(), secondAgain.message())),
+					() -> assertEquals(Map.of(CHOICE, "b", "again", "d"), outputs(done)),
 					() -> assertEquals(1, grids.size(), "saved once"),
 					() -> assertEquals(2, rows, "one row an item, none added again"));
 	}
