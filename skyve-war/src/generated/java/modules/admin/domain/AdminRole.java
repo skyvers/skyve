@@ -11,6 +11,8 @@ import org.skyve.metadata.user.ModuleRole;
 public enum AdminRole implements ModuleRole {
 	/** The "AgentUser" role. */
 	AGENT_USER("AgentUser"),
+	/** The "AgentAdministrator" role. */
+	AGENT_ADMINISTRATOR("AgentAdministrator"),
 	/** The "Anonymous" role. */
 	ANONYMOUS("Anonymous"),
 	/** The "AppUser" role. */

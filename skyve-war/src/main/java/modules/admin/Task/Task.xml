@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<document name="Task"
+			xmlns="http://www.skyve.org/xml/document"
+			xsi:schemaLocation="http://www.skyve.org/xml/document ../../../schemas/document.xsd"
+			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<documentation>
+		<![CDATA[
+			An agent task kept in the database: a user's saved task (namespace saved, keyed
+			saved:<module>.<Name>@<owner bizId> in the agent's catalogue, never masking a task file), or an
+			administrator's override of a task file for the row's customer (namespace system, keyed <module>.<Name> as the
+			file is). Its XML is the same text a task file holds, validated on every save against the customer's metadata
+			with the rules of a stored task (P18), at startup, in the build (validateStoredDefinitions) and before every
+			run. The owner (bizUserId) edits their own rows; sharing is changed only by the Share action and an override
+			written only by the Override action, both of which an agent's call holds for a person.
+		]]>
+	</documentation>
+	<extends document="StoredDefinition" />
+	<persistent name="ADM_Task" />
+	<singularAlias>admin.task.singularAlias</singularAlias>
+	<pluralAlias>admin.task.pluralAlias</pluralAlias>
+	<audited>true</audited>
+	<iconStyleClass>fa-solid fa-list-check</iconStyleClass>
+	<bizKey expression="{module}.{name}" />
+	<attributes>
+		<enum name="effect" required="true">
+			<documentation>The effect the task's XML declares, which the validator has checked is at least what its steps can do; derived on each save, for the catalogue.</documentation>
+			<displayName>admin.task.effect.displayName</displayName>
+			<defaultValue>reads</defaultValue>
+			<values>
+				<value code="reads" name="reads" description="admin.task.effect.reads.description" />
+				<value code="creates" name="creates" description="admin.task.effect.creates.description" />
+				<value code="updates" name="updates" description="admin.task.effect.updates.description" />
+				<value code="deletes" name="deletes" description="admin.task.effect.deletes.description" />
+				<value code="external" name="external" description="admin.task.effect.external.description" />
+			</values>
+		</enum>
+	</attributes>
+	<conditions>
+		<condition name="system">
+			<description>An administrator's override of a task file.</description>
+			<expression>
+				<![CDATA[Namespace.system.equals(getNamespace())]]>
+			</expression>
+		</condition>
+		<condition name="sharedWithOne">
+			<description>Shared with one user, group or role, which sharedWith names.</description>
+			<expression>
+				<![CDATA[Sharing.user.equals(getSharing()) || Sharing.group.equals(getSharing()) || Sharing.role.equals(getSharing())]]>
+			</expression>
+		</condition>
+		<condition name="valid">
+			<description>Valid when last checked.</description>
+			<expression>
+				<![CDATA[State.valid.equals(getState())]]>
+			</expression>
+		</condition>
+	</conditions>
+	<uniqueConstraints>
+		<constraint name="UniqueTask" scope="user" description="A user has one task of a namespace, module and name">
+			<message>You already have the task {module|EscapedHTML}.{name|EscapedHTML} in this namespace.</message>
+			<fieldReferences>
+				<ref>namespace</ref>
+				<ref>module</ref>
+				<ref>name</ref>
+			</fieldReferences>
+		</constraint>
+	</uniqueConstraints>
+</document>

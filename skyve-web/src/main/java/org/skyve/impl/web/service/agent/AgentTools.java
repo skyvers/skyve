@@ -466,8 +466,9 @@ final class AgentTools {
 								"Finds the tasks you can run, a page at a time: those whose title or description contains " +
 									"some text (ignoring case), of a module, or whose effect is at most one of reads, " +
 									"creates, updates, deletes and external, in that order. A task does a whole job " +
-									"through the views, as you would step by step. A task whose file cannot be read is " +
-									"listed with invalid true; describeTask gives its error.",
+									"through the views, as you would step by step. A task that cannot be loaded (its file or " +
+									"saved definition cannot be read, or its module or document has gone) is listed with " +
+									"invalid true; describeTask gives its error.",
 								freeze(input),
 								freeze(output),
 								AgentScope.read);

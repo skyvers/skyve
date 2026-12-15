@@ -76,10 +76,12 @@
 		<document ref="Snapshot" defaultQueryName="qSnapshots" />
 		<document ref="Snapshots" />
 		<document ref="Startup"/>
+		<document ref="StoredDefinition" />
 		<document ref="Subscription"/>
 		<document ref="SystemDashboard" />
 		<document ref="Tag" defaultQueryName="qTags" />
 		<document ref="Tagged" />
+		<document ref="Task" defaultQueryName="qTasks" />
 		<document ref="User" defaultQueryName="qUsers" />
 		<document ref="UserAccount" />
 		<document ref="UserCandidateContact" />
@@ -97,11 +99,34 @@
 				Lets agents act for the user, with the user's own permissions, through tokens the user issues, when the customer
 				lists this role in &lt;agentRoles&gt;. Its only privileges are over the user's own agent tokens: issuing, listing
 				and revoking them. What an agent can then see is what the user's other roles allow, or less.
+				It also keeps the user's own saved agent tasks (admin.Task, user scope) and shares them with a user of their
+				data group or a group they belong to (the Share action, which a person confirms when an agent asks for it).
 			</documentation>
 			<description>admin.adminRoles.agentUser.description</description>
 			<privileges>
 				<document name="AgentToken" permission="CR_DU">
 					<action name="Issue" />
+				</document>
+				<document name="Task" permission="CRUDU">
+					<action name="Share" />
+				</document>
+			</privileges>
+		</role>
+		<role name="AgentAdministrator">
+			<documentation>
+				Administration of the customer's agent tasks: sees and edits every saved task of the customer, shares a task
+				with a role or the whole customer, writes the customer's override of a task file (the Override action), exports
+				the stored tasks for the build's validateStoredDefinitions goal, and is told when the startup check finds a
+				stored task invalid. Sharing and overriding are confirmed by a person when an agent asks for them. Agents act for
+				the user only when the customer lists one of the user's roles in &lt;agentRoles&gt;; security administrators
+				keep their own role.
+			</documentation>
+			<description>admin.adminRoles.agentAdministrator.description</description>
+			<privileges>
+				<document name="Task" permission="CRUDC">
+					<action name="Share" />
+					<action name="Override" />
+					<action name="Export" />
 				</document>
 			</privileges>
 		</role>
@@ -586,6 +611,12 @@
 			<role name="AgentUser" />
 			<role name="SecurityAdministrator" />
 		</list>
+		<group name="admin.adminMenu.agent.group.displayName">
+			<list document="Task" name="admin.adminMenu.tasks.list.displayName">
+				<role name="AgentUser" />
+				<role name="AgentAdministrator" />
+			</list>
+		</group>
 		<group name="admin.adminMenu.communication.group.displayName">
 			<list document="Communication" name="admin.adminMenu.communication.list.displayName">
 				<role name="ContactManager" />
@@ -947,6 +978,20 @@
 				<column binding="issued" sortOrder="descending" />
 				<column binding="expires" />
 				<column binding="lastUsed" />
+			</columns>
+		</query>
+		<query name="qTasks" documentName="Task">
+			<documentation>Stored agent tasks: a user's own, or every one of the customer for an agent administrator.</documentation>
+			<description>Agent Tasks</description>
+			<columns>
+				<column binding="module" sortOrder="ascending" />
+				<column binding="name" sortOrder="ascending" />
+				<column binding="namespace" />
+				<column binding="sharing" />
+				<column binding="enabled" />
+				<column binding="state" />
+				<column binding="version" />
+				<column binding="fileChangedTime" />
 			</columns>
 		</query>
 		<query name="qAudits" documentName="Audit">

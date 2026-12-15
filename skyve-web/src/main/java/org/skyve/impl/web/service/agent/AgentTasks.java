@@ -8,6 +8,7 @@ import java.util.Map;
 import org.skyve.agent.TaskCatalogue;
 import org.skyve.agent.TaskEntry;
 import org.skyve.agent.UnreadableTask;
+import org.skyve.impl.agent.StoredTasks;
 import org.skyve.impl.metadata.repository.task.TaskConfirm;
 import org.skyve.impl.metadata.repository.task.TaskEffect;
 import org.skyve.impl.metadata.repository.task.TaskHold;
@@ -30,8 +31,10 @@ import jakarta.annotation.Nullable;
  * <p>Threading: thread-safe; it keeps no state beyond the catalogue, which keeps none.
  */
 final class AgentTasks {
-	/** The catalogue the tools and the runner read: the file tasks. */
-	static final TaskCatalogue CATALOGUE = new FileTaskCatalogue();
+	/** The whole catalogue: the file tasks, the customer's overrides of them and the saved tasks. */
+	private static final WholeTaskCatalogue WHOLE = new WholeTaskCatalogue();
+	/** The catalogue the tools and the runner read: the whole catalogue. */
+	static final TaskCatalogue CATALOGUE = WHOLE;
 
 	/** The path of a problem of the task as a whole, as the validator writes it. */
 	private static final String TASK = "task";
@@ -96,6 +99,7 @@ final class AgentTasks {
 			task.put(AgentToolNames.TITLE_KEY, entry.title());
 			task.put(AgentToolNames.SUMMARY_KEY, entry.summary());
 			task.put(AgentToolNames.STORE_KEY, entry.store().name());
+			putOwner(entry, task);
 			task.put(AgentToolNames.EFFECT_KEY, entry.effect().name());
 			task.put(AgentToolNames.CONFIRM_KEY, entry.confirm().name());
 			if (entry.task() instanceof UnreadableTask) {
@@ -110,6 +114,20 @@ final class AgentTasks {
 		result.put(AgentToolNames.TOTAL_TASKS_KEY, Integer.valueOf(total));
 		result.put(AgentToolNames.MORE_KEY, Boolean.valueOf(to < total));
 		return result;
+	}
+
+	/**
+	 * Puts a saved task's owner's user name in a task's result, for display beside its key; a file task and an override
+	 * have none.
+	 *
+	 * @param entry the task; never {@code null}
+	 * @param result the result to put it in; never {@code null}
+	 */
+	private static void putOwner(@Nonnull TaskEntry entry, @Nonnull Map<String, Object> result) {
+		String owner = entry.owner();
+		if (owner != null) {
+			result.put(AgentToolNames.OWNER_KEY, owner);
+		}
 	}
 
 	/**
@@ -161,6 +179,7 @@ final class AgentTasks {
 		result.put(AgentToolNames.DESCRIPTION_KEY, task.getDescription());
 		result.put(AgentToolNames.EXAMPLES_KEY, List.copyOf(task.getExamples()));
 		result.put(AgentToolNames.STORE_KEY, entry.store().name());
+		putOwner(entry, result);
 		result.put(AgentToolNames.EFFECT_KEY, entry.effect().name());
 		result.put(AgentToolNames.CONFIRM_KEY, entry.confirm().name());
 		result.put(AgentToolNames.INPUTS_KEY, AttributeSchemas.inputs(user, moduleName, task.getInputs(), invalid));
@@ -198,8 +217,10 @@ final class AgentTasks {
 	record Checked(@Nonnull List<TaskProblem> problems, @Nullable TaskScan scan) {}
 
 	/**
-	 * Finds a task's problems, the one check before a run, a {@code call} and in {@code describeTask}: a task whose file
-	 * cannot be read has a {@value TaskProblem#LOAD} problem saying only that (the log has why); else the validator's problems; else, for a task
+	 * Finds a task's problems, the one check before a run, a {@code call} and in {@code describeTask}: a catalogue's
+	 * stand-in ({@link UnreadableTask}) has its own problem (for a definition that cannot be read, a
+	 * {@value TaskProblem#LOAD} problem saying only that, the log having why; for a stored task whose module is gone, a
+	 * {@value TaskProblem#MODULE} problem); else the validator's problems; else, for a task
 	 * with steps, the problems of its scan with the policies of Java actions read ({@code TaskValidator.scan(..., true)}),
 	 * which the validator does not read: an effect beyond the declared one, and an effect of deletes or more in a task
 	 * not confirmed {@code human} (a hold always raises the effect so far: a human action's to external); so that a task
@@ -213,11 +234,18 @@ final class AgentTasks {
 	 */
 	static @Nonnull Checked check(@Nonnull Customer customer, @Nonnull TaskEntry entry) {
 		TaskMetaData task = entry.task();
-		if (task instanceof UnreadableTask) {
-			return new Checked(List.of(new TaskProblem(TASK, TaskProblem.LOAD, UnreadableTask.LOAD_PROBLEM)), null);
+		if (task instanceof UnreadableTask unreadable) {
+			return new Checked(List.of(new TaskProblem(TASK, unreadable.getProblemCode(), unreadable.getProblemMessage())), null);
 		}
+		// a stored task of a module the customer no longer has is an UnreadableTask, which the catalogue makes
 		Module module = customer.getModule(entry.module());
-		List<TaskProblem> problems = TaskValidator.validate(customer, module, task, entry.store());
+		List<TaskProblem> problems = new ArrayList<>(TaskValidator.validate(customer, module, task, entry.store()));
+		String name = entry.name();
+		String taskName = task.getName();
+		if (! name.equals(taskName)) {
+			// a stored row whose name is not its XML's, which only a write past its Bizlet (a restore) can make
+			problems.add(0, new TaskProblem(TASK + "@name", StoredTasks.NAME_PROBLEM, "The task's name is " + taskName + ", not " + name));
+		}
 		if (! problems.isEmpty()) {
 			return new Checked(problems, null);
 		}
@@ -295,7 +323,7 @@ final class AgentTasks {
 	 * @return a new list; never {@code null}
 	 */
 	static @Nonnull List<Map<String, Object>> systemTasks(@Nonnull User user) {
-		List<TaskEntry> entries = CATALOGUE.search(user, null, null, null);
+		List<TaskEntry> entries = WHOLE.search(user, null, null, null, AgentToolNames.MAX_SYSTEM_TASKS);
 		int size = Math.min(entries.size(), AgentToolNames.MAX_SYSTEM_TASKS);
 		List<Map<String, Object>> result = new ArrayList<>(size);
 		for (TaskEntry entry : entries.subList(0, size)) {

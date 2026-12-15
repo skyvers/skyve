@@ -1,6 +1,8 @@
 package org.skyve.impl.job;
 
+import static org.hamcrest.CoreMatchers.instanceOf;
 import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.CoreMatchers.not;
 import static org.hamcrest.CoreMatchers.sameInstance;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
@@ -38,6 +40,7 @@ import org.quartz.JobKey;
 import org.quartz.ObjectAlreadyExistsException;
 import org.quartz.Scheduler;
 import org.quartz.SchedulerException;
+import org.quartz.SimpleTrigger;
 import org.quartz.Trigger;
 import org.quartz.TriggerBuilder;
 import org.quartz.TriggerKey;
@@ -49,6 +52,7 @@ import org.skyve.domain.app.AppConstants;
 import org.skyve.domain.messages.DomainException;
 import org.skyve.domain.messages.ValidationException;
 import org.skyve.impl.backup.RestoreJob;
+import org.skyve.impl.agent.StoredDefinitionCheckJob;
 import org.skyve.impl.cockpit.CockpitJob;
 import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
@@ -283,9 +287,73 @@ class QuartzJobSchedulerTest {
 	}
 
 	/**
-	 * Runs the scheduler's internal job registration with one customer, "acme", that has the cockpit roles given.
+	 * Confirms that startup schedules the stored agent task check once, now, when a customer has agent roles, giving it
+	 * the customers worked out then (decision 12, fact 8).
+	 */
+	@Test
+	void scheduleInternalJobsSchedulesTheStoredDefinitionCheckOnceWhenACustomerHasAgentRoles() throws Exception {
+		scheduleInternalJobs(true, Set.of(), Set.of("admin.AgentUser"));
+
+		ArgumentCaptor<JobDetail> details = ArgumentCaptor.forClass(JobDetail.class);
+		ArgumentCaptor<Trigger> triggers = ArgumentCaptor.forClass(Trigger.class);
+		verify(scheduler, atLeast(4)).scheduleJob(details.capture(), triggers.capture());
+		int index = jobIndex(details.getAllValues(), StoredDefinitionCheckJob.class);
+		assertThat(index, is(not(-1)));
+		JobDetail detail = details.getAllValues().get(index);
+		assertThat(detail.getKey(), is(new JobKey("Stored Definition Check", "INTERNAL")));
+		assertThat(detail.isDurable(), is(false));
+		assertThat(detail.getJobDataMap().get(StoredDefinitionCheckJob.CUSTOMER_NAMES), is(List.of("acme")));
+		Trigger trigger = triggers.getAllValues().get(index);
+		assertThat(trigger.getKey(), is(new TriggerKey("Stored Definition Check trigger", "INTERNAL")));
+		assertThat(trigger, is(instanceOf(SimpleTrigger.class)));
+		assertThat(((SimpleTrigger) trigger).getRepeatCount(), is(0));
+	}
+
+	/** Confirms that a stored agent task check the scheduler cannot take is logged, and startup carries on. */
+	@Test
+	void scheduleInternalJobsCarriesOnWhenTheStoredDefinitionCheckCannotBeScheduled() throws Exception {
+		doThrow(new SchedulerException("refused")).when(scheduler).scheduleJob(
+				org.mockito.ArgumentMatchers.argThat((JobDetail detail) -> (detail != null) && StoredDefinitionCheckJob.class.equals(detail.getJobClass())),
+				any(Trigger.class));
+
+		scheduleInternalJobs(true, Set.of(), Set.of("admin.AgentUser"));
+
+		verify(scheduler, atLeast(4)).scheduleJob(any(JobDetail.class), any(Trigger.class));
+	}
+
+	/** Confirms that no customer with agent roles means no stored agent task check, and no customer's tasks are read. */
+	@Test
+	void scheduleInternalJobsDoesNotScheduleTheStoredDefinitionCheckWhenNoCustomerHasAgentRoles() throws Exception {
+		scheduleInternalJobs(true, Set.of(), Set.of());
+
+		ArgumentCaptor<JobDetail> details = ArgumentCaptor.forClass(JobDetail.class);
+		verify(scheduler, atLeast(3)).scheduleJob(details.capture(), any(Trigger.class));
+		assertThat(jobIndex(details.getAllValues(), StoredDefinitionCheckJob.class), is(-1));
+	}
+
+	/** Confirms that an instance that does not schedule jobs does not check stored agent tasks either (fact 8). */
+	@Test
+	void scheduleInternalJobsDoesNotScheduleTheStoredDefinitionCheckWhenThisInstanceDoesNotScheduleJobs() throws Exception {
+		scheduleInternalJobs(false, Set.of(), Set.of("admin.AgentUser"));
+
+		ArgumentCaptor<JobDetail> details = ArgumentCaptor.forClass(JobDetail.class);
+		verify(scheduler, atLeast(3)).scheduleJob(details.capture(), any(Trigger.class));
+		assertThat(jobIndex(details.getAllValues(), StoredDefinitionCheckJob.class), is(-1));
+	}
+
+	/**
+	 * Runs the scheduler's internal job registration with one customer, "acme", that has the cockpit roles given and
+	 * no agent roles.
 	 */
 	private static void scheduleInternalJobs(boolean jobScheduler, Set<String> cockpitRoles) throws Exception {
+		scheduleInternalJobs(jobScheduler, cockpitRoles, Set.of());
+	}
+
+	/**
+	 * Runs the scheduler's internal job registration with one customer, "acme", that has the cockpit and agent roles
+	 * given.
+	 */
+	private static void scheduleInternalJobs(boolean jobScheduler, Set<String> cockpitRoles, Set<String> agentRoles) throws Exception {
 		ProvidedRepository originalRepository = ProvidedRepositoryFactory.get();
 		boolean originalJobScheduler = UtilImpl.JOB_SCHEDULER;
 		String originalCustomer = UtilImpl.CUSTOMER;
@@ -293,6 +361,7 @@ class QuartzJobSchedulerTest {
 			ProvidedRepository repository = mock(ProvidedRepository.class);
 			CustomerImpl customer = mock(CustomerImpl.class);
 			when(customer.getCockpitRoles()).thenReturn(cockpitRoles);
+			when(customer.getAgentRoles()).thenReturn(agentRoles);
 			when(repository.getAllCustomerNames()).thenReturn(List.of("acme"));
 			when(repository.getCustomer("acme")).thenReturn(customer);
 			ProvidedRepositoryFactory.set(repository);
@@ -314,8 +383,15 @@ class QuartzJobSchedulerTest {
 	 * Returns the index of the cockpit job among the job details scheduled, or -1 when it was not scheduled.
 	 */
 	private static int cockpitJobIndex(List<JobDetail> details) {
+		return jobIndex(details, CockpitJob.class);
+	}
+
+	/**
+	 * Returns the index of a job class among the job details scheduled, or -1 when it was not scheduled.
+	 */
+	private static int jobIndex(List<JobDetail> details, Class<?> jobClass) {
 		for (int i = 0, l = details.size(); i < l; i++) {
-			if (CockpitJob.class.equals(details.get(i).getJobClass())) {
+			if (jobClass.equals(details.get(i).getJobClass())) {
 				return i;
 			}
 		}

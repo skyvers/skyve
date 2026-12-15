@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<view name="edit"
+		title="admin.task.edit.title"
+		xsi:schemaLocation="http://www.skyve.org/xml/view ../../../../schemas/view.xsd"
+		xmlns="http://www.skyve.org/xml/view"
+		xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<form border="true" responsiveWidth="12">
+		<column percentageWidth="20" responsiveWidth="3" />
+		<column />
+		<row>
+			<item>
+				<combo binding="module" />
+			</item>
+		</row>
+		<row>
+			<item>
+				<textField binding="name" />
+			</item>
+		</row>
+		<row>
+			<item>
+				<checkBox binding="enabled" triState="false" />
+			</item>
+		</row>
+		<row>
+			<item>
+				<textArea binding="xml" pixelHeight="320" />
+			</item>
+		</row>
+		<row>
+			<item>
+				<textField binding="description" disabled="true" invisible="notPersisted" />
+			</item>
+		</row>
+		<row>
+			<item>
+				<combo binding="effect" disabled="true" invisible="notPersisted" />
+			</item>
+		</row>
+		<row>
+			<item>
+				<textField binding="version" disabled="true" invisible="notPersisted" />
+			</item>
+		</row>
+	</form>
+	<form border="true" borderTitle="admin.task.edit.sharing.borderTitle" responsiveWidth="12" invisible="system">
+		<column percentageWidth="20" responsiveWidth="3" />
+		<column />
+		<row>
+			<item>
+				<combo binding="sharing" />
+			</item>
+		</row>
+		<row>
+			<item>
+				<combo binding="sharedWith" invisible="notSharedWithOne" />
+			</item>
+		</row>
+	</form>
+	<form border="true" borderTitle="admin.task.edit.status.borderTitle" responsiveWidth="12" invisible="notPersisted">
+		<column percentageWidth="20" responsiveWidth="3" />
+		<column />
+		<row>
+			<item>
+				<combo binding="namespace" disabled="true" />
+			</item>
+		</row>
+		<row>
+			<item>
+				<combo binding="state" disabled="true" />
+			</item>
+		</row>
+		<row>
+			<item>
+				<textArea binding="errors" disabled="true" invisible="valid" />
+			</item>
+		</row>
+		<row>
+			<item>
+				<textField binding="validatedTime" disabled="true" />
+			</item>
+		</row>
+		<row>
+			<item>
+				<textField binding="fileChangedTime" disabled="true" invisible="notSystem" />
+			</item>
+		</row>
+	</form>
+	<actions>
+		<defaults />
+		<action className="Share" displayName="admin.task.actions.share.displayName"
+			toolTip="admin.task.actions.share.toolTip" iconStyleClass="fa-solid fa-share-nodes" invisible="system" />
+		<action className="Override" displayName="admin.task.actions.override.displayName"
+			toolTip="admin.task.actions.override.toolTip" iconStyleClass="fa-solid fa-code-branch"
+			confirm="admin.task.actions.override.confirm" />
+		<download className="Export" displayName="admin.task.actions.export.displayName"
+			toolTip="admin.task.actions.export.toolTip" iconStyleClass="fa-solid fa-file-export" />
+	</actions>
+</view>
