@@ -271,6 +271,42 @@ final class FrameStack {
 	}
 
 	/**
+	 * Returns the beans the conversation shows in a frame: the record, then each frame's bean, in order.
+	 *
+	 * @return a new list; never {@code null}
+	 * @throws AgentRefusal {@value AgentRefusal#NOT_FOUND} as {@link #currentBean()} throws it
+	 */
+	@Nonnull List<Bean> frameBeans() {
+		List<Bean> result = new ArrayList<>();
+		Bean bean = webContext.getCurrentBean();
+		result.add(bean);
+		for (Frame frame : webContext.getFrames()) {
+			bean = frameBean(bean, frame);
+			result.add(bean);
+		}
+		return result;
+	}
+
+	/**
+	 * Returns every bean of the conversation's graph, as {@link Bean#hasChanged()} walks it (inverses only where they
+	 * cascade): from the record, and from each list grid's record opened in the conversation.
+	 *
+	 * @return the beans, by identity; never {@code null}
+	 */
+	@Nonnull Set<Bean> graph() {
+		Reached reached = new Reached(Set.of());
+		Bean record = webContext.getCurrentBean();
+		reached.visit(document(record), record, customer);
+		for (Frame frame : webContext.getFrames()) {
+			Bean listed = frame.bean();
+			if (listed != null) {
+				reached.visit(document(listed), listed, customer);
+			}
+		}
+		return reached.beans();
+	}
+
+	/**
 	 * Returns the bean of the frame below the top frame, the one the top frame was zoomed into from.
 	 *
 	 * @return the bean, or {@code null} when nothing is zoomed in

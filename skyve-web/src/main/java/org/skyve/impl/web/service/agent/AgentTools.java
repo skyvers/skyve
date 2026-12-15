@@ -121,9 +121,23 @@ final class AgentTools {
 										"would, with your permissions, and answers the outputs and the records saved. " +
 										"A run that fails answers taskFailed with the step and its refusal; what it " +
 										"saved before then stays saved, listed in the detail's saved, and the records " +
-										"it opened are closed.";
+										"it opened are closed. A run can wait: it asks a question (questionPending, " +
+										"with the question's options) that you put to your user and answer with " +
+										"answer, giving the question's id and the code they chose and no c; or it " +
+										"needs the person's own confirmation (humanConfirmationRequired), which only " +
+										"they can give. A task whose confirm is preview stops before it commits " +
+										"anything and answers status previewed with its pending changes and the c of " +
+										"its record: check them, make any edits your user wants there with the " +
+										"ordinary tools (observe with changes: true shows what would be committed), " +
+										"then call endTask with commit true to run the rest, or false to discard it. " +
+										"A wait ends after " + TaskRuns.WAIT_MINUTES + " minutes and a preview after " +
+										TaskRuns.PREVIEW_MINUTES + ", or sooner if one of the run's records is closed " +
+										"(taskEnded); a token has at most " + TaskRuns.MAX_RUNS + " task runs at once.";
 
-	/** The tools, in the order they are listed: the read tools, the conversation tools, then {@value AgentToolNames#RUN_TASK}. */
+	/**
+	 * The tools, in the order they are listed: the read tools, the conversation tools, then
+	 * {@value AgentToolNames#RUN_TASK} and {@value AgentToolNames#END_TASK}.
+	 */
 	private static final List<AgentTool> TOOLS = tools();
 
 	/**
@@ -134,7 +148,7 @@ final class AgentTools {
 
 	/**
 	 * Builds the tools, in the order they are listed: the six read tools, the nineteen conversation tools, then
-	 * {@value AgentToolNames#RUN_TASK}.
+	 * {@value AgentToolNames#RUN_TASK} and {@value AgentToolNames#END_TASK}.
 	 *
 	 * @return the tools, unmodifiable; never {@code null}
 	 */
@@ -146,6 +160,7 @@ final class AgentTools {
 																			searchTasks(),
 																			describeTask())));
 		result.add(runTask());
+		result.add(endTask());
 		return List.copyOf(result);
 	}
 
@@ -496,11 +511,6 @@ final class AgentTools {
 	 * @return the tool; never {@code null}
 	 */
 	private static @Nonnull AgentTool runTask() {
-		Map<String, Object> saved = object(map(AgentToolNames.MODULE_KEY, string(), AgentToolNames.DOCUMENT_KEY, string(), Bean.DOCUMENT_ID, string()),
-											AgentToolNames.MODULE_KEY, AgentToolNames.DOCUMENT_KEY, Bean.DOCUMENT_ID);
-		Map<String, Object> output = object(map(AgentToolNames.RUN_KEY, string(), AgentToolNames.STATUS_KEY, enumeration(List.of(AgentToolNames.DONE_STATUS)),
-												AgentToolNames.OUTPUTS_KEY, map(TYPE, TYPE_OBJECT), AgentToolNames.SAVED_KEY, array(saved)),
-											AgentToolNames.RUN_KEY, AgentToolNames.STATUS_KEY, AgentToolNames.OUTPUTS_KEY, AgentToolNames.SAVED_KEY);
 		return write(AgentToolNames.RUN_TASK,
 						"Run a task",
 						"Runs a task you can run with its inputs, as describeTask gives them, in one call: each step " +
@@ -510,9 +520,77 @@ final class AgentTools {
 							"closed. taskInvalid: the task is not valid; taskExpression: one of its expressions failed; " +
 							"taskLimit: it went over the run's limits. Every failure after the run starts has the run's " +
 							"id and saved (the records saved so far, which stay saved) in its detail: check them before " +
-							"running it again. A task whose confirm is not none cannot run yet.",
+							"running it again. A run that asks a question is refused questionPending: answer it with " +
+							"answer (its id and a code, no c). A run that needs the person's confirmation is refused " +
+							"humanConfirmationRequired. A task whose confirm is preview answers status previewed, its " +
+							"pending changes, the step it stopped before and the c of its record: end it with endTask.",
 						object(map(AgentToolNames.TASK_KEY, string(), AgentToolNames.INPUTS_KEY, map(TYPE, TYPE_OBJECT)), AgentToolNames.TASK_KEY),
-						output);
+						ran(List.of(AgentToolNames.DONE_STATUS, AgentToolNames.PREVIEWED_STATUS)));
+	}
+
+	/**
+	 * Builds the {@value AgentToolNames#END_TASK} tool.
+	 *
+	 * @return the tool; never {@code null}
+	 */
+	private static @Nonnull AgentTool endTask() {
+		return write(AgentToolNames.END_TASK,
+						"End a previewed task",
+						"Ends a task run that runTask previewed: commit true runs the rest of it from the step it " +
+							"stopped before, with any edits you made to its records since, and answers as runTask " +
+							"does; commit false discards it, saving nothing, and answers status discarded. A run that " +
+							"has expired, or one of whose records was closed, is refused taskEnded.",
+						object(map(AgentToolNames.RUN_KEY, string(), AgentToolNames.COMMIT_KEY, bool()), AgentToolNames.RUN_KEY, AgentToolNames.COMMIT_KEY),
+						ran(List.of(AgentToolNames.DONE_STATUS, AgentToolNames.PREVIEWED_STATUS, AgentToolNames.DISCARDED_STATUS)));
+	}
+
+	/**
+	 * Returns the schema of what a task run answers: its id and status; when done, its outputs and the records it
+	 * saved; when previewed, its pending changes, the step it stopped before and the c of its record.
+	 *
+	 * @param statuses the statuses the tool can answer; never {@code null}
+	 * @return a new schema; never {@code null}
+	 */
+	private static @Nonnull Map<String, Object> ran(@Nonnull List<String> statuses) {
+		Map<String, Object> properties = runProperties();
+		properties.put(AgentToolNames.STATUS_KEY, enumeration(statuses));
+		return object(properties, AgentToolNames.RUN_KEY, AgentToolNames.STATUS_KEY);
+	}
+
+	/**
+	 * Returns the properties of what a task run answers ({@link #ran}), with a status of any value.
+	 *
+	 * @return a new mutable map; never {@code null}
+	 */
+	private static @Nonnull Map<String, Object> runProperties() {
+		Map<String, Object> saved = object(map(AgentToolNames.MODULE_KEY, string(), AgentToolNames.DOCUMENT_KEY, string(), Bean.DOCUMENT_ID, string()),
+											AgentToolNames.MODULE_KEY, AgentToolNames.DOCUMENT_KEY, Bean.DOCUMENT_ID);
+		Map<String, Object> pending = object(map(AgentToolNames.CONVERSATION_KEY, string(), AgentToolNames.MODULE_KEY, string(), AgentToolNames.DOCUMENT_KEY, string(),
+													AgentToolNames.TITLE_KEY, string(), AgentToolNames.CHANGES_KEY, array(change()),
+													AgentToolNames.HIDDEN_CHANGES_KEY, JsonSchemas.integer()),
+												AgentToolNames.CONVERSATION_KEY, AgentToolNames.MODULE_KEY, AgentToolNames.DOCUMENT_KEY, AgentToolNames.CHANGES_KEY,
+												AgentToolNames.HIDDEN_CHANGES_KEY);
+		Map<String, Object> stoppedBefore = object(map(DefaultTaskRunner.STEP_KEY, string(), DefaultTaskRunner.STATEMENT_KEY, string()),
+													DefaultTaskRunner.STEP_KEY, DefaultTaskRunner.STATEMENT_KEY);
+		return map(AgentToolNames.RUN_KEY, string(), AgentToolNames.STATUS_KEY, string(), AgentToolNames.OUTPUTS_KEY, map(TYPE, TYPE_OBJECT),
+					AgentToolNames.SAVED_KEY, array(saved), AgentToolNames.PENDING_KEY, array(pending), AgentToolNames.STOPPED_BEFORE_KEY, stoppedBefore,
+					AgentToolNames.CONVERSATION_KEY, string());
+	}
+
+	/**
+	 * Returns the schema of a changed bean, as {@value AgentToolNames#OBSERVE} with {@value AgentToolNames#CHANGES_KEY}
+	 * lists it.
+	 *
+	 * @return a new schema; never {@code null}
+	 */
+	private static @Nonnull Map<String, Object> change() {
+		Map<String, Object> value = object(map(AgentToolNames.BINDING_KEY, string(), AgentToolNames.FROM_KEY, value(), AgentToolNames.TO_KEY, value()),
+											AgentToolNames.BINDING_KEY, AgentToolNames.FROM_KEY, AgentToolNames.TO_KEY);
+		Map<String, Object> row = object(map(AgentToolNames.BINDING_KEY, string(), Bean.DOCUMENT_ID, string()), AgentToolNames.BINDING_KEY, Bean.DOCUMENT_ID);
+		return object(map(AgentToolNames.MODULE_KEY, string(), AgentToolNames.DOCUMENT_KEY, string(), Bean.DOCUMENT_ID, string(), AgentToolNames.CREATED_KEY, bool(),
+							AgentToolNames.VALUES_KEY, array(value), AgentToolNames.ADDED_KEY, array(row), AgentToolNames.REMOVED_KEY, array(row)),
+						AgentToolNames.MODULE_KEY, AgentToolNames.DOCUMENT_KEY, Bean.DOCUMENT_ID, AgentToolNames.CREATED_KEY, AgentToolNames.VALUES_KEY,
+						AgentToolNames.ADDED_KEY, AgentToolNames.REMOVED_KEY);
 	}
 
 	/**
@@ -604,8 +682,10 @@ final class AgentTools {
 							"Answers what the view shows now: its visible fields with their labels, help, groups, " +
 								"values and options, its visible tabs (disabled: true on one the user cannot select), " +
 								"its actions (disabled: true on one shown that cannot run now), and the messages of the " +
-								"last call.",
-							object(c, AgentToolNames.CONVERSATION_KEY),
+								"last call. With changes: true, also what saving would commit: each new or changed " +
+								"record with its changed values (from and to) and the rows its grids gained or lost, as " +
+								"far as the views show them; hiddenChanges counts the rest.",
+							object(map(AgentToolNames.CONVERSATION_KEY, string(), AgentToolNames.CHANGES_KEY, bool()), AgentToolNames.CONVERSATION_KEY),
 							observation));
 		result.add(write(AgentToolNames.SET,
 							"Set fields",
@@ -750,16 +830,19 @@ final class AgentTools {
 								"answers what it answers; a call that asks again is refused questionPending " +
 								"with its next question. Ask your user which button they choose, and do not guess: the " +
 								"question is theirs. A button in aborts ends the call with nothing run, and answers " +
-								"the observation. An answer for another or an expired question is refused " +
-								"confirmationExpired.",
-							object(map(AgentToolNames.CONVERSATION_KEY, string(), AgentToolNames.ID_KEY, string(), AgentToolNames.CODE_KEY, enumeration(BUTTON_CODES)),
-									AgentToolNames.CONVERSATION_KEY, AgentToolNames.ID_KEY, AgentToolNames.CODE_KEY),
+								"the observation. A task run's question (runTask or endTask refused questionPending) is " +
+								"answered with its id and the code of one of its options, and no c: the run goes on, " +
+								"and the answer is what runTask answers. An answer for another or an expired question " +
+								"is refused confirmationExpired.",
+							object(map(AgentToolNames.CONVERSATION_KEY, string(), AgentToolNames.ID_KEY, string(), AgentToolNames.CODE_KEY, string()),
+									AgentToolNames.ID_KEY, AgentToolNames.CODE_KEY),
 							answered(observation)));
 	}
 
 	/**
 	 * Returns the schema of what {@value AgentToolNames#ANSWER} answers: what the call it runs again answers, an observation, or
-	 * {@value AgentToolNames#OK}'s or {@value AgentToolNames#DELETE}'s result; so any of their fields, none required.
+	 * {@value AgentToolNames#OK}'s or {@value AgentToolNames#DELETE}'s result; or, for a task run's question, what the run
+	 * answers ({@link #ran}); so any of their fields, none required.
 	 *
 	 * @param observation the observation's schema; never {@code null}
 	 * @return the schema; never {@code null}
@@ -767,8 +850,11 @@ final class AgentTools {
 	@SuppressWarnings("unchecked") // a schema is a map of strings to schema values
 	private static @Nonnull Map<String, Object> answered(@Nonnull Map<String, Object> observation) {
 		Map<String, Object> properties = new LinkedHashMap<>((Map<String, Object>) observation.get(PROPERTIES));
-		properties.put(AgentToolNames.SAVED_KEY, bool());
 		properties.put(AgentToolNames.DELETED_KEY, bool());
+		Map<String, Object> run = runProperties();
+		// a task run's saved records, or an ok's saved
+		run.put(AgentToolNames.SAVED_KEY, map(TYPE, List.of(TYPE_BOOLEAN, TYPE_ARRAY)));
+		properties.putAll(run);
 		return object(properties);
 	}
 
@@ -862,7 +948,8 @@ final class AgentTools {
 												AgentToolNames.ACTIONS_KEY, array(action), AgentToolNames.MESSAGES_KEY, array(message), AgentToolNames.GRIDS_KEY, array(grid()),
 												AgentToolNames.DISPLAY_KEY, array(display), AgentToolNames.TABS_KEY, array(tab), AgentToolNames.CLIENT_OVERRIDES_KEY, array(override),
 												AgentToolNames.OPENED_FROM_KEY, string(),
-												AgentRefusal.PENDING_QUESTION_KEY, question);
+												AgentRefusal.PENDING_QUESTION_KEY, question, AgentToolNames.CHANGES_KEY, array(change()),
+												AgentToolNames.HIDDEN_CHANGES_KEY, JsonSchemas.integer());
 		List<String> required = new ArrayList<>(List.of(AgentToolNames.CONVERSATION_KEY, AgentToolNames.TITLE_KEY, AgentToolNames.MODULE_KEY, AgentToolNames.DOCUMENT_KEY, Bean.DOCUMENT_ID,
 														AgentToolNames.CREATED_KEY, AgentToolNames.PERSISTED_KEY, AgentToolNames.FIELDS_KEY, AgentToolNames.ACTIONS_KEY, AgentToolNames.MESSAGES_KEY));
 		if (value) {

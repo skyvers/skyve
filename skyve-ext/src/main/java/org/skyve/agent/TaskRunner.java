@@ -18,8 +18,9 @@ import jakarta.annotation.Nullable;
  * reaches the caller. The agent service sends the ids the runner issued to {@link #confirm} and {@link #answer}, and
  * {@code endTask} to {@link #end}.
  *
- * <p>Threading: thread-safe; a run's request holds the run's lock while it works on the run, so that an answer, an end
- * and the run's expiry cannot race.
+ * <p>Threading: thread-safe; a request marks the run busy in the run store while it works on the run, so that an
+ * answer, a confirmation, an end and the run's expiry cannot race: a second request on a busy run is refused
+ * {@code busy}, as a conversation's is.
  */
 public interface TaskRunner {
 	/**

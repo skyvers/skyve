@@ -143,14 +143,15 @@ class McpConversationH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
-	 * A write token lists the read tools, the nineteen conversation tools and {@code runTask}, and can still call a
-	 * read tool.
+	 * A write token lists the read tools, the nineteen conversation tools, {@code runTask} and {@code endTask}, and can
+	 * still call a read tool.
 	 */
 	@Test
 	void aWriteTokenListsEveryTool() throws Exception {
 		List<String> expected = new ArrayList<>(READ_TOOLS);
 		expected.addAll(CONVERSATION_TOOLS);
 		expected.add("runTask");
+		expected.add("endTask");
 
 		Map<String, Object> system = result(client.post(client.call("describeSystem", Map.of())));
 

@@ -14,6 +14,9 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
 
+import org.skyve.agent.AgentAnswer;
+import org.skyve.agent.AgentConfirmation;
+import org.skyve.agent.AgentQuestion;
 import org.skyve.agent.TaskEntry;
 import org.skyve.domain.Bean;
 import org.skyve.impl.bind.TaskExpressionEvaluator;
@@ -23,6 +26,8 @@ import org.skyve.impl.metadata.repository.task.TaskMetaData;
 import org.skyve.impl.metadata.repository.task.TaskProblem;
 import org.skyve.impl.metadata.task.TaskActionStatement;
 import org.skyve.impl.metadata.task.TaskAddStatement;
+import org.skyve.impl.metadata.task.TaskAskOption;
+import org.skyve.impl.metadata.task.TaskAskStatement;
 import org.skyve.impl.metadata.task.TaskCallResult;
 import org.skyve.impl.metadata.task.TaskCallStatement;
 import org.skyve.impl.metadata.task.TaskCallWith;
@@ -48,7 +53,9 @@ import org.skyve.impl.metadata.task.TaskWhereOperator;
 import org.skyve.impl.metadata.task.TaskWhereValue;
 import org.skyve.impl.metadata.task.TaskZoomInStatement;
 import org.skyve.impl.metadata.task.TaskZoomOutStatement;
+import org.skyve.impl.web.service.agent.TaskCaller.Reply;
 import org.skyve.impl.web.service.agent.TaskFailures.CallRefusedException;
+import org.skyve.impl.web.service.agent.TaskFailures.CallWaitsException;
 import org.skyve.impl.web.service.agent.TaskFailures.ExpressionFailedException;
 import org.skyve.impl.web.service.agent.TaskFailures.LimitReachedException;
 import org.skyve.impl.web.service.agent.TaskFailures.StepFailedException;
@@ -90,7 +97,19 @@ import jakarta.annotation.Nullable;
  * {@code steps[4].body[0]} in a {@code forEach}, {@code onFailure[0]}, and in a called task
  * {@code steps[5].call(kitchensink.Other).steps[0]}.
  *
- * <p>Threading: one per run, on the run's thread.
+ * <p>A run can wait ({@link Wait}): at an {@code ask}, a {@code find} with 2 to {@value #MAX_CANDIDATES} candidates, a
+ * statement's call held for the person's confirmation or asking a question of application code, and, for a run
+ * confirmed {@code preview} or {@code human}, before its first committing statement ({@code save}, {@code ok},
+ * {@code delete}, {@code action}, or a Java task's body; a {@code call} stops at its task's first one) or the first
+ * hold met before it. It throws a {@link RunWaitsException} whose cursor each level it passes adds its place to
+ * ({@link Resume}): the task levels, the lists and the index of the statement running in each, a {@code forEach}'s
+ * iteration and a {@code call}, each with its hosts and frames as they are, so that {@link #resume} goes on at the
+ * statement it stopped at (an {@code ask} or {@code find} at the next one, with the chosen code in its variable) and
+ * never runs an earlier statement again. A {@code call} that waits leaves its conversations open. Nothing waits inside
+ * an {@code onFailure}: a wait there fails it, as any refusal does.
+ *
+ * <p>Threading: one per run, on the thread of the request working on it, one request at a time (the run store's
+ * lock).
  */
 final class TaskInterpreter implements TaskStatementVisitor {
 	/** The {@code onFailure} variable {@value}: the path of the step that failed. */
@@ -165,6 +184,170 @@ final class TaskInterpreter implements TaskStatementVisitor {
 		 */
 		void putAll(@Nonnull Map<String, Object> values) {
 			variables.putAll(values);
+		}
+	}
+
+	/**
+	 * What a waiting run waits for at the statement it stopped at.
+	 */
+	enum WaitKind {
+		/**
+		 * An {@code ask}, or a {@code find} with several candidates: the run's own question, after which the run goes on
+		 * at the next statement with the chosen code in the statement's variable.
+		 */
+		ASK,
+		/** A statement's call held for the person's confirmation: the statement runs again, its call confirmed. */
+		HELD,
+		/** A statement's call whose application code asked a question: the statement runs again, its call answered. */
+		ASKED,
+		/** The first committing statement of a run confirmed {@code preview} or {@code human}: the statement runs. */
+		BOUNDARY
+	}
+
+	/**
+	 * Why a run waits, and at which statement.
+	 *
+	 * @param kind what it waits for; never {@code null}
+	 * @param step the path of the statement it stopped at; never {@code null}
+	 * @param statement that statement's name; never {@code null}
+	 * @param variable the variable an {@link WaitKind#ASK}'s chosen code goes into, else {@code null}
+	 * @param title an {@link WaitKind#ASK}'s title, else {@code null}
+	 * @param message an {@link WaitKind#ASK}'s message, else {@code null}
+	 * @param options an {@link WaitKind#ASK}'s options, by code and label, else empty; never {@code null}
+	 * @param call the call that waits, for {@link WaitKind#HELD} and {@link WaitKind#ASKED}, else {@code null}
+	 */
+	record Wait(@Nonnull WaitKind kind,
+				@Nonnull String step,
+				@Nonnull String statement,
+				@Nullable String variable,
+				@Nullable String title,
+				@Nullable String message,
+				@Nonnull List<AgentQuestion.Option> options,
+				@Nullable CallWaitsException call) {
+		/**
+		 * Makes a wait that is not an {@link WaitKind#ASK}.
+		 *
+		 * @param kind what it waits for; never {@code null}
+		 * @param step the path of the statement it stopped at; never {@code null}
+		 * @param statement that statement's name; never {@code null}
+		 * @param call the call that waits, or {@code null} for a boundary
+		 * @return the wait; never {@code null}
+		 */
+		static @Nonnull Wait of(@Nonnull WaitKind kind, @Nonnull String step, @Nonnull String statement, @Nullable CallWaitsException call) {
+			return new Wait(kind, step, statement, null, null, null, List.of(), call);
+		}
+	}
+
+	/**
+	 * A place a waiting run stands at: its cursor lists them from its root task level to the statement it stopped at.
+	 */
+	sealed interface Resume permits AtFrame, AtList, InLoop, InCall, AtJava {
+		// the places
+	}
+
+	/**
+	 * A task level, whose {@code onFailure} still runs should what goes on fail.
+	 *
+	 * @param level the task level; never {@code null}
+	 */
+	record AtFrame(@Nonnull Frame level) implements Resume {
+		// a place
+	}
+
+	/**
+	 * A statement of a list: the one the run stopped at, or one it stopped inside; the list goes on after it.
+	 *
+	 * @param host the host the list runs against; never {@code null}
+	 * @param statements the list; never {@code null}
+	 * @param listPath the list's path; never {@code null}
+	 * @param index the statement's index in the list
+	 */
+	record AtList(@Nonnull Host host, @Nonnull List<TaskStatement> statements, @Nonnull String listPath, int index) implements Resume {
+		// a place
+	}
+
+	/**
+	 * An iteration of a {@code forEach}: its body goes on, then the items after it.
+	 *
+	 * @param host the host the {@code forEach} runs against; never {@code null}
+	 * @param over what it iterates over, for a refusal; never {@code null}
+	 * @param items every item it iterates over; never {@code null}
+	 * @param iteration the index of the item whose body the run stopped in
+	 * @param var the name each item is given, or {@code null}
+	 * @param max the most items it may take
+	 * @param body its body; never {@code null}
+	 * @param bodyPath its body's path; never {@code null}
+	 */
+	record InLoop(@Nonnull Host host,
+					@Nonnull String over,
+					@Nonnull List<Object> items,
+					int iteration,
+					@Nullable String var,
+					int max,
+					@Nonnull List<TaskStatement> body,
+					@Nonnull String bodyPath) implements Resume {
+		// a place
+	}
+
+	/**
+	 * A {@code call}: its task goes on, then its results are assigned and the conversations it left open cancelled.
+	 *
+	 * @param called the called task's level; never {@code null}
+	 * @param before the keys of the conversations open before the call; never {@code null}
+	 * @param callerHost the host of the {@code call}; never {@code null}
+	 * @param step the {@code call}; never {@code null}
+	 */
+	record InCall(@Nonnull Frame called, @Nonnull Set<String> before, @Nonnull Host callerHost, @Nonnull TaskCallStatement step) implements Resume {
+		// a place
+	}
+
+	/**
+	 * A Java task's body, which a run confirmed {@code preview} or {@code human} stopped before.
+	 *
+	 * @param level the Java task's level; never {@code null}
+	 */
+	record AtJava(@Nonnull Frame level) implements Resume {
+		// a place
+	}
+
+	/**
+	 * A run that waits: why, and its cursor, to which each level the exception passes adds its place, outermost first.
+	 */
+	static final class RunWaitsException extends RuntimeException {
+		/** The serialisation version of this class. */
+		private static final long serialVersionUID = 6081446208823317010L;
+
+		/** Why the run waits. */
+		private final transient @Nonnull Wait wait;
+		/** Where the run stands, outermost first. */
+		private final transient @Nonnull Deque<Resume> cursor = new ArrayDeque<>();
+
+		/**
+		 * Creates the wait of a run.
+		 *
+		 * @param wait why it waits; never {@code null}
+		 */
+		RunWaitsException(@Nonnull Wait wait) {
+			super(wait.kind() + " at " + wait.step(), null, false, false);
+			this.wait = wait;
+		}
+
+		/**
+		 * Returns why the run waits.
+		 *
+		 * @return the wait; never {@code null}
+		 */
+		@Nonnull Wait getWait() {
+			return wait;
+		}
+
+		/**
+		 * Returns where the run stands, for each level to add its place to as the exception passes it.
+		 *
+		 * @return the cursor, outermost first; never {@code null}
+		 */
+		@Nonnull Deque<Resume> getCursor() {
+			return cursor;
 		}
 	}
 
@@ -312,10 +495,22 @@ final class TaskInterpreter implements TaskStatementVisitor {
 
 	/** The run's caller. */
 	private final @Nonnull TaskCaller caller;
-	/** The user the run acts for. */
-	private final @Nonnull User user;
+	/** The user the run acts for, as the request working on the run has it. */
+	private @Nonnull User user;
 	/** The user's customer. */
-	private final @Nonnull Customer customer;
+	private @Nonnull Customer customer;
+	/** How the run is confirmed: a {@code call}ed task may be confirmed no more strongly. */
+	private @Nonnull TaskConfirm confirm = TaskConfirm.none;
+	/** How the run stops before its first committing statement, or {@code null} once it passed it (or never does). */
+	private @Nullable TaskConfirm boundary = null;
+	/** How many {@code onFailure}s are running, at any level: nothing waits inside one. */
+	private int cleanups = 0;
+	/** Whether the next statement run is the one the run stopped at, run again, so not counted again. */
+	private boolean rerun = false;
+	/** The wait the run is resuming from, until its statement is reached. */
+	private @Nullable Wait resuming = null;
+	/** The code chosen for the wait being resumed from, or {@code null} for a decline or a confirmation. */
+	private @Nullable String resumingCode = null;
 	/** The keys of the conversations the statements work on, the current one first. */
 	private final Deque<String> conversations = new ArrayDeque<>();
 	/** The problems of each task called so far, by key: a callee is checked once a run, as it cannot change in one. */
@@ -341,6 +536,32 @@ final class TaskInterpreter implements TaskStatementVisitor {
 	}
 
 	/**
+	 * Sets how the run is confirmed, before it runs: a run confirmed {@code preview} or {@code human} stops before its
+	 * first committing statement.
+	 *
+	 * @param runConfirm the confirm of the task the run was asked for; never {@code null}
+	 */
+	void confirmed(@Nonnull TaskConfirm runConfirm) {
+		confirm = runConfirm;
+		boundary = (runConfirm == TaskConfirm.none) ? null : runConfirm;
+	}
+
+	/**
+	 * Returns the web id of the conversation the run's statements work on now: the latest one still open.
+	 *
+	 * @return the web id, or {@code null} for none open
+	 */
+	@Nullable String currentWebId() {
+		for (String key : conversations) {
+			String result = caller.webId(key);
+			if (result != null) {
+				return result;
+			}
+		}
+		return null;
+	}
+
+	/**
 	 * Runs a task level: its steps or its Java class, then, should a step fail, its {@code onFailure}, before the
 	 * failure goes on.
 	 *
@@ -349,18 +570,88 @@ final class TaskInterpreter implements TaskStatementVisitor {
 	 * @throws ExpressionFailedException for an expression that failed
 	 * @throws LimitReachedException for a limit of the budget reached, with no {@code onFailure}
 	 * @throws TaskFailures.CleanupFailedException for a failure inside {@code onFailure}
+	 * @throws RunWaitsException for a run that waits, its cursor starting at the level
 	 */
 	void run(@Nonnull Frame level) {
+		run(level, null);
+	}
+
+	/**
+	 * Resumes a run that waited, as the request working on it: the caller is bound to it already
+	 * ({@link TaskCaller#resume}). An {@link WaitKind#ASK} goes on at the statement after it, with the chosen code in
+	 * its variable, or fails at it for a decline, so that its task's {@code onFailure} runs; any other wait runs its
+	 * statement again, the call that waited carrying the confirmation or answer ({@link TaskCaller#reply}) and a
+	 * boundary passed.
+	 *
+	 * @param cursor where the run stands, as the wait's exception had it; never {@code null}, and used up
+	 * @param wait why it waited; never {@code null}
+	 * @param code the chosen option's or button's code, or {@code null} for a decline or a confirmation
+	 * @throws StepFailedException as {@link #run(Frame)}
+	 * @throws RunWaitsException for a run that waits again
+	 */
+	void resume(@Nonnull Deque<Resume> cursor, @Nonnull Wait wait, @Nullable String code) {
+		user = caller.getPrincipal().user();
+		customer = user.getCustomer();
+		if (wait.kind() == WaitKind.BOUNDARY) {
+			boundary = null;
+		}
+		resuming = wait;
+		resumingCode = code;
+		resumeNext(cursor);
+	}
+
+	/**
+	 * Goes on from the next place of a cursor.
+	 *
+	 * @param cursor the places left; never {@code null} or empty
+	 */
+	private void resumeNext(@Nonnull Deque<Resume> cursor) {
+		Resume at = cursor.removeFirst();
+		if (at instanceof AtFrame frameAt) {
+			run(frameAt.level(), cursor);
+		}
+		else if (at instanceof AtList listAt) {
+			resumeList(listAt, cursor);
+		}
+		else if (at instanceof InLoop loopAt) {
+			resumeLoop(loopAt, cursor);
+		}
+		else if (at instanceof InCall callAt) {
+			call(callAt, cursor);
+		}
+		else {
+			resuming = null;
+			runJava(((AtJava) at).level());
+		}
+	}
+
+	/**
+	 * Runs a task level, or goes on in it, as {@link #run(Frame)}.
+	 *
+	 * @param level the task level; never {@code null}
+	 * @param resume the places left inside the level, or {@code null} to run it from its start
+	 */
+	private void run(@Nonnull Frame level, @Nullable Deque<Resume> resume) {
 		Host outerHost = host;
 		try {
 			TaskMetaData task = level.entry.task();
 			try {
 				TaskStatements steps = task.getSteps();
-				if (steps != null) {
-					runAll(new Host(level, null, Map.of()), steps.getStatements(), level.prefix + "steps");
+				if (resume != null) {
+					resumeNext(resume);
+				}
+				else if (steps != null) {
+					runFrom(new Host(level, null, Map.of()), steps.getStatements(), level.prefix + "steps", 0);
 				}
 				else {
-					new JavaTasks(caller, user).run(level, level.prefix + JAVA);
+					if (boundary != null) {
+						RuntimeException stop = suspend(Wait.of(WaitKind.BOUNDARY, level.prefix + JAVA, JAVA, null));
+						if (stop instanceof RunWaitsException waits) {
+							waits.getCursor().addFirst(new AtJava(level));
+						}
+						throw stop;
+					}
+					runJava(level);
 				}
 			}
 			catch (StepFailedException | ExpressionFailedException e) {
@@ -370,10 +661,23 @@ final class TaskInterpreter implements TaskStatementVisitor {
 				}
 				throw e;
 			}
+			catch (RunWaitsException e) {
+				e.getCursor().addFirst(new AtFrame(level));
+				throw e;
+			}
 		}
 		finally {
 			host = outerHost;
 		}
+	}
+
+	/**
+	 * Runs a task level's Java class.
+	 *
+	 * @param level the task level, whose task has a Java class; never {@code null}
+	 */
+	private void runJava(@Nonnull Frame level) {
+		new JavaTasks(caller, user).run(level, level.prefix + JAVA);
 	}
 
 	/**
@@ -397,28 +701,146 @@ final class TaskInterpreter implements TaskStatementVisitor {
 		}
 		local.put(FAILURE_MESSAGE, failure.getMessage());
 		level.onFailureDepth++;
+		cleanups++;
 		try {
-			runAll(new Host(level, null, local), onFailure.getStatements(), level.prefix + "onFailure");
+			runFrom(new Host(level, null, local), onFailure.getStatements(), level.prefix + "onFailure", 0);
 		}
 		catch (StepFailedException | ExpressionFailedException | LimitReachedException e) {
 			throw new TaskFailures.CleanupFailedException(failure, e);
 		}
 		finally {
+			cleanups--;
 			level.onFailureDepth--;
 		}
 	}
 
 	/**
-	 * Runs statements in order against a host.
+	 * Runs statements in order against a host, from one of them; a statement that waits adds its place to the wait's
+	 * cursor.
 	 *
 	 * @param against the host; never {@code null}
 	 * @param statements the statements; never {@code null}
 	 * @param listPath the path of the list they are, such as {@code steps[2].then}; never {@code null}
+	 * @param from the index of the first statement to run
 	 */
-	private void runAll(@Nonnull Host against, @Nonnull List<TaskStatement> statements, @Nonnull String listPath) {
-		for (int i = 0, l = statements.size(); i < l; i++) {
-			runOne(against, statements.get(i), listPath + '[' + i + ']');
+	private void runFrom(@Nonnull Host against, @Nonnull List<TaskStatement> statements, @Nonnull String listPath, int from) {
+		for (int i = from, l = statements.size(); i < l; i++) {
+			try {
+				runOne(against, statements.get(i), listPath + '[' + i + ']', null);
+			}
+			catch (RunWaitsException e) {
+				e.getCursor().addFirst(new AtList(against, statements, listPath, i));
+				throw e;
+			}
 		}
+	}
+
+	/**
+	 * Goes on in a list from the statement a run stopped at or inside: at the statement itself when the run stopped at
+	 * it ({@link #leaf}), else inside it; then the statements after it.
+	 *
+	 * @param at the place; never {@code null}
+	 * @param cursor the places left inside the statement, empty when the run stopped at it; never {@code null}
+	 */
+	private void resumeList(@Nonnull AtList at, @Nonnull Deque<Resume> cursor) {
+		Host against = at.host();
+		List<TaskStatement> statements = at.statements();
+		int index = at.index();
+		String listPath = at.listPath();
+		TaskStatement step = statements.get(index);
+		String stepPath = listPath + '[' + index + ']';
+		try {
+			if (cursor.isEmpty()) {
+				leaf(against, step, stepPath);
+			}
+			else {
+				runOne(against, step, stepPath, cursor);
+			}
+		}
+		catch (RunWaitsException e) {
+			e.getCursor().addFirst(at);
+			throw e;
+		}
+		runFrom(against, statements, listPath, index + 1);
+	}
+
+	/**
+	 * Goes on at the statement a run stopped at: for an {@link WaitKind#ASK}, assigns the chosen code to its variable
+	 * (the statement is done), or fails at it for a decline; for any other wait, runs it again, not counted again, the
+	 * call that waited carrying the confirmation or answer with the arguments it was asked for.
+	 *
+	 * @param against the statement's host; never {@code null}
+	 * @param step the statement; never {@code null}
+	 * @param stepPath its path; never {@code null}
+	 * @throws StepFailedException {@value TaskCaller#DECLINED} for a declined {@link WaitKind#ASK}
+	 */
+	private void leaf(@Nonnull Host against, @Nonnull TaskStatement step, @Nonnull String stepPath) {
+		Wait wait = Objects.requireNonNull(resuming, "The wait resumed from");
+		String code = resumingCode;
+		resuming = null;
+		resumingCode = null;
+		if (wait.kind() == WaitKind.ASK) {
+			if (code == null) {
+				throw new StepFailedException(TaskCaller.DECLINED,
+												"The question was declined, so the run fails here and its onFailure runs",
+												null,
+												stepPath,
+												wait.statement());
+			}
+			against.assign(Objects.requireNonNull(wait.variable(), "An ask's variable"), code);
+			return;
+		}
+		CallWaitsException call = wait.call();
+		if (call != null) {
+			AgentAnswer answer = call.getAnswer();
+			AgentConfirmation confirmation = answer.confirmation();
+			String innerId = (confirmation != null) ?
+								confirmation.id() :
+								Objects.requireNonNull(answer.question(), "The question of a call that asked").id();
+			caller.reply(new Reply(innerId, call.getTool(), confirmation == null, code, call.getWire()));
+		}
+		rerun = true;
+		runOne(against, step, stepPath, null);
+	}
+
+	/**
+	 * Returns the exception that stops the run for a wait: a {@link RunWaitsException}, or, inside an
+	 * {@code onFailure}, where nothing waits, the step's failure: a call's refusal (its ids left out), or
+	 * {@value AgentRefusal#UNSUPPORTED} for an {@code ask} or a committing statement before the run is confirmed.
+	 *
+	 * @param wait why the run would wait; never {@code null}
+	 * @return the exception to throw; never {@code null}
+	 */
+	private @Nonnull RuntimeException suspend(@Nonnull Wait wait) {
+		if (cleanups == 0) {
+			return new RunWaitsException(wait);
+		}
+		CallWaitsException call = wait.call();
+		if (call != null) {
+			CallRefusedException refused = call.refused();
+			return new StepFailedException(refused.getCode(), String.valueOf(refused.getMessage()), refused.getDetail(), wait.step(), wait.statement());
+		}
+		return new StepFailedException(AgentRefusal.UNSUPPORTED,
+										(wait.kind() == WaitKind.ASK) ?
+											"An onFailure cannot ask" :
+											"An onFailure cannot commit before the run is confirmed",
+										null,
+										wait.step(),
+										wait.statement());
+	}
+
+	/**
+	 * Indicates whether a statement commits: the statements a run confirmed {@code preview} or {@code human} stops
+	 * before.
+	 *
+	 * @param step the statement; never {@code null}
+	 * @return {@code true} for {@code save}, {@code ok}, {@code delete} and {@code action}
+	 */
+	private static boolean commits(@Nonnull TaskStatement step) {
+		return (step instanceof TaskSaveStatement) ||
+				(step instanceof TaskOkStatement) ||
+				(step instanceof TaskDeleteStatement) ||
+				(step instanceof TaskActionStatement);
 	}
 
 	/**
@@ -438,20 +860,37 @@ final class TaskInterpreter implements TaskStatementVisitor {
 		while (statements.get(index) != step) {
 			index++;
 		}
-		runOne((Host) against, step, listPath + '[' + index + ']');
+		Host listHost = (Host) against;
+		try {
+			runOne(listHost, step, listPath + '[' + index + ']', null);
+		}
+		catch (RunWaitsException e) {
+			e.getCursor().addFirst(new AtList(listHost, statements, listPath, index));
+			throw e;
+		}
 	}
 
 	/**
-	 * Runs one statement as a step against a host, counted against the run's statements and time first: its engine
-	 * calls, a refusal of which fails the step.
+	 * Runs one statement as a step against a host, counted against the run's statements and time first (unless it is
+	 * the one a run stopped at, run again): its engine calls, a refusal of which fails the step. A run confirmed
+	 * {@code preview} or {@code human} stops before its first committing statement, or at the first hold before it
+	 * (and, confirmed {@code human}, at the first confirmation text before it), so that the person or the agent sees
+	 * the run before anything it does is committed or held for them.
 	 *
 	 * @param against the host; never {@code null}
 	 * @param step the statement; never {@code null}
 	 * @param stepPath the step's path; never {@code null}
+	 * @param resume the places left inside the statement, to go on inside it, or {@code null} to run it
 	 * @throws LimitReachedException if the run has executed its most statements or taken its most time
+	 * @throws RunWaitsException if the run waits at or inside the statement
 	 */
-	private void runOne(@Nonnull Host against, @Nonnull TaskStatement step, @Nonnull String stepPath) {
-		caller.statement();
+	private void runOne(@Nonnull Host against, @Nonnull TaskStatement step, @Nonnull String stepPath, @Nullable Deque<Resume> resume) {
+		if (rerun) {
+			rerun = false;
+		}
+		else if (resume == null) {
+			caller.statement();
+		}
 		String outerPath = path;
 		String outerStatement = statement;
 		Host outerHost = host;
@@ -459,10 +898,29 @@ final class TaskInterpreter implements TaskStatementVisitor {
 		statement = statementName(step);
 		host = against;
 		try {
-			step.accept(this);
+			if (resume != null) {
+				resumeNext(resume);
+			}
+			else {
+				if ((boundary != null) && commits(step)) {
+					throw suspend(Wait.of(WaitKind.BOUNDARY, stepPath, statement, null));
+				}
+				step.accept(this);
+			}
+		}
+		catch (CallWaitsException e) {
+			boolean held = e.getAnswer().confirmation() != null;
+			if (held && (boundary != null)) {
+				throw suspend(Wait.of(WaitKind.BOUNDARY, stepPath, statement, null));
+			}
+			throw suspend(Wait.of(held ? WaitKind.HELD : WaitKind.ASKED, stepPath, statement, e));
 		}
 		catch (CallRefusedException e) {
-			throw new StepFailedException(e.getCode(), e.getMessage(), e.getDetail(), stepPath, statement);
+			String code = e.getCode();
+			if ((boundary == TaskConfirm.human) && AgentRefusal.CONFIRMATION_REQUIRED.equals(code)) {
+				throw suspend(Wait.of(WaitKind.BOUNDARY, stepPath, statement, null));
+			}
+			throw new StepFailedException(code, e.getMessage(), e.getDetail(), stepPath, statement);
 		}
 		catch (ExpressionFailedException e) {
 			if (e.getStep() != null) {
@@ -582,7 +1040,7 @@ final class TaskInterpreter implements TaskStatementVisitor {
 	 * @return the result; never {@code null}
 	 */
 	private @Nonnull Map<String, Object> converse(@Nonnull String tool, @Nonnull Map<String, Object> arguments) {
-		Map<String, Object> result = caller.call(tool, arguments);
+		Map<String, Object> result = caller.step(tool, arguments);
 		if (result.containsKey(AgentToolNames.OPENED_FROM_KEY) && (result.get(AgentToolNames.CONVERSATION_KEY) instanceof String webId)) {
 			conversations.addFirst(AgentConversations.key(webId));
 		}
@@ -632,7 +1090,7 @@ final class TaskInterpreter implements TaskStatementVisitor {
 		if (bizId != null) {
 			arguments.put(Bean.DOCUMENT_ID, bizId);
 		}
-		Map<String, Object> result = caller.call(AgentToolNames.OPEN, arguments);
+		Map<String, Object> result = caller.step(AgentToolNames.OPEN, arguments);
 		conversations.addFirst(AgentConversations.key((String) result.get(AgentToolNames.CONVERSATION_KEY)));
 	}
 
@@ -962,9 +1420,10 @@ final class TaskInterpreter implements TaskStatementVisitor {
 				arguments.put(AgentToolNames.FILTER_KEY, filter);
 			}
 			arguments.put(AgentToolNames.LIMIT_KEY, Integer.valueOf(MAX_CANDIDATES + 1));
-			result = caller.call(AgentToolNames.QUERY, arguments);
+			result = caller.step(AgentToolNames.QUERY, arguments);
 		}
-		host().assign(step.getVariable(), found(result));
+		String variable = step.getVariable();
+		host().assign(variable, found(result, variable));
 	}
 
 	/**
@@ -1020,14 +1479,19 @@ final class TaskInterpreter implements TaskStatementVisitor {
 	}
 
 	/**
-	 * Returns the bizId of the one record a {@code find} found.
+	 * Returns the bizId of the one record a {@code find} found; for 2 to {@value #MAX_CANDIDATES}, the run asks which
+	 * ({@link WaitKind#ASK}: the candidates' bizIds as codes, their descriptions as labels), and goes on after the
+	 * {@code find} with the chosen bizId in its variable.
 	 *
 	 * @param result the {@value AgentToolNames#FIND} or {@value AgentToolNames#QUERY} result; never {@code null}
+	 * @param variable the {@code find}'s variable; never {@code null}
 	 * @return the bizId; never {@code null}
-	 * @throws StepFailedException {@value DefaultTaskRunner#NO_MATCH} for none, {@value DefaultTaskRunner#AMBIGUOUS}
-	 * 			with the candidates for 2 to {@value #MAX_CANDIDATES}, {@value DefaultTaskRunner#TOO_MANY} for more
+	 * @throws StepFailedException {@value DefaultTaskRunner#NO_MATCH} for none, {@value DefaultTaskRunner#TOO_MANY} for
+	 * 			more than {@value #MAX_CANDIDATES}; inside an {@code onFailure}, which cannot ask,
+	 * 			{@value DefaultTaskRunner#AMBIGUOUS} with the candidates for 2 to {@value #MAX_CANDIDATES}
+	 * @throws RunWaitsException for 2 to {@value #MAX_CANDIDATES}
 	 */
-	private @Nonnull String found(@Nonnull Map<String, Object> result) {
+	private @Nonnull String found(@Nonnull Map<String, Object> result, @Nonnull String variable) {
 		List<?> rows = (result.get(AgentToolNames.ROWS_KEY) instanceof List<?> list) ? list : List.of();
 		int total = (result.get(AgentToolNames.TOTAL_ROWS_KEY) instanceof Number number) ? number.intValue() : rows.size();
 		if (total == 0) {
@@ -1037,9 +1501,19 @@ final class TaskInterpreter implements TaskStatementVisitor {
 			throw new StepFailedException(DefaultTaskRunner.TOO_MANY, total + " records matched; at most " + MAX_CANDIDATES + " can be chosen from", null, path, statement);
 		}
 		if (total > 1) {
-			Map<String, Object> detail = new LinkedHashMap<>(2);
-			detail.put(DefaultTaskRunner.CANDIDATES_KEY, candidates(rows));
-			throw new StepFailedException(DefaultTaskRunner.AMBIGUOUS, total + " records matched", detail, path, statement);
+			List<Map<String, Object>> candidates = candidates(rows);
+			if (cleanups > 0) {
+				Map<String, Object> detail = new LinkedHashMap<>(2);
+				detail.put(DefaultTaskRunner.CANDIDATES_KEY, candidates);
+				throw new StepFailedException(DefaultTaskRunner.AMBIGUOUS, total + " records matched", detail, path, statement);
+			}
+			List<AgentQuestion.Option> options = new ArrayList<>(candidates.size());
+			for (Map<String, Object> candidate : candidates) {
+				String bizId = String.valueOf(candidate.get(Bean.DOCUMENT_ID));
+				Object description = candidate.get(AgentToolNames.DESCRIPTION_KEY);
+				options.add(new AgentQuestion.Option(bizId, (description == null) ? bizId : description.toString()));
+			}
+			throw suspend(new Wait(WaitKind.ASK, path, statement, variable, frame().entry.title(), total + " records matched: choose one", options, null));
 		}
 		Object row = rows.isEmpty() ? null : rows.get(0);
 		if ((row instanceof Map<?, ?> entry) && (entry.get(Bean.DOCUMENT_ID) instanceof String bizId)) {
@@ -1067,6 +1541,31 @@ final class TaskInterpreter implements TaskStatementVisitor {
 			}
 		}
 		return result;
+	}
+
+	/**
+	 * Asks the run's own question ({@link WaitKind#ASK}): its options, its title (the task's when it has none) and its
+	 * message, evaluated; the run goes on after it with the chosen code in its variable.
+	 *
+	 * @throws RunWaitsException always, outside an {@code onFailure}
+	 */
+	@Override
+	public void visit(@Nonnull TaskAskStatement step) {
+		Object message = evaluate(step.getMessage());
+		String title = step.getTitle();
+		List<TaskAskOption> asked = step.getOptions();
+		List<AgentQuestion.Option> options = new ArrayList<>(asked.size());
+		for (TaskAskOption option : asked) {
+			options.add(new AgentQuestion.Option(option.getCode(), option.getLabel()));
+		}
+		throw suspend(new Wait(WaitKind.ASK,
+								path,
+								statement,
+								step.getVariable(),
+								(title == null) ? frame().entry.title() : title,
+								(message == null) ? "Choose one" : message.toString(),
+								options,
+								null));
 	}
 
 	@Override
@@ -1122,9 +1621,63 @@ final class TaskInterpreter implements TaskStatementVisitor {
 											max,
 											"The forEach at " + path + " over " + over + " has " + count + " items, more than its max of " + max);
 		}
-		List<TaskStatement> body = step.getStatements();
-		String bodyPath = path + ".body";
-		StatementHost.runForEach(current, over, items, step.getVar(), max, body, (against, listed) -> runListed(against, listed, body, bodyPath));
+		loop(current, over, items, 0, step.getVar(), max, step.getStatements(), path + ".body");
+	}
+
+	/**
+	 * Runs a {@code forEach}'s body for its items from one of them, through {@link StatementHost#runForEach}; a body
+	 * that waits adds its iteration ({@link InLoop}) to the wait's cursor.
+	 *
+	 * @param current the host the {@code forEach} runs against; never {@code null}
+	 * @param over what it iterates over, for a refusal; never {@code null}
+	 * @param items every item; never {@code null}
+	 * @param from the index of the first item to run the body for
+	 * @param var the name each item is given, or {@code null}
+	 * @param max the most items it may take
+	 * @param body the body; never {@code null}
+	 * @param bodyPath the body's path; never {@code null}
+	 */
+	private void loop(@Nonnull Host current,
+						@Nonnull String over,
+						@Nonnull List<Object> items,
+						int from,
+						@Nullable String var,
+						int max,
+						@Nonnull List<TaskStatement> body,
+						@Nonnull String bodyPath) {
+		// each item's body runs against a host of its own: a new host is the next iteration
+		int[] iteration = {from - 1};
+		StatementHost[] item = {null};
+		try {
+			StatementHost.runForEach(current, over, items.subList(from, items.size()), var, max, body, (against, listed) -> {
+				if (against != item[0]) {
+					item[0] = against;
+					iteration[0]++;
+				}
+				runListed(against, listed, body, bodyPath);
+			});
+		}
+		catch (RunWaitsException e) {
+			e.getCursor().addFirst(new InLoop(current, over, items, iteration[0], var, max, body, bodyPath));
+			throw e;
+		}
+	}
+
+	/**
+	 * Goes on in a {@code forEach}'s iteration a run stopped in, then runs the body for the items after it.
+	 *
+	 * @param at the iteration; never {@code null}
+	 * @param cursor the places left inside its body; never {@code null}
+	 */
+	private void resumeLoop(@Nonnull InLoop at, @Nonnull Deque<Resume> cursor) {
+		try {
+			resumeNext(cursor);
+		}
+		catch (RunWaitsException e) {
+			e.getCursor().addFirst(at);
+			throw e;
+		}
+		loop(at.host(), at.over(), at.items(), at.iteration() + 1, at.var(), at.max(), at.body(), at.bodyPath());
 	}
 
 	/**
@@ -1190,9 +1743,14 @@ final class TaskInterpreter implements TaskStatementVisitor {
 			detail.put(DefaultTaskRunner.PROBLEMS_KEY, AgentTasks.problems(problems));
 			throw new StepFailedException(DefaultTaskRunner.TASK_INVALID, "The task " + key + " is not valid", detail, path, statement);
 		}
-		TaskConfirm confirm = callee.task().getConfirm();
-		if (confirm != TaskConfirm.none) {
-			throw new StepFailedException(AgentRefusal.UNSUPPORTED, DefaultTaskRunner.unsupportedConfirm(key, confirm), null, path, statement);
+		TaskConfirm calleeConfirm = callee.task().getConfirm();
+		if (calleeConfirm.compareTo(confirm) > 0) {
+			throw new StepFailedException(AgentRefusal.UNSUPPORTED,
+											"The task " + key + " is confirmed " + calleeConfirm + ", more strongly than the run (" + confirm +
+												"), so the run cannot call it",
+											null,
+											path,
+											statement);
 		}
 		Map<String, Object> with = new LinkedHashMap<>();
 		for (TaskCallWith argument : step.getWith()) {
@@ -1205,17 +1763,43 @@ final class TaskInterpreter implements TaskStatementVisitor {
 		catch (AgentRefusal e) {
 			throw new StepFailedException(e.getCode(), e.getMessage(), e.getDetail(), path, statement);
 		}
-		Host callerHost = host();
 		Set<String> before = caller.openKeys();
 		Frame called = new Frame(callee, depth, path + ".call(" + key + ").", inputs, before);
+		call(new InCall(called, before, host(), step), null);
+	}
+
+	/**
+	 * Runs a called task, or goes on in it, then assigns its results; cancels the conversations it left open unless it
+	 * waits, as a waiting run keeps its conversations.
+	 *
+	 * @param at the call; never {@code null}
+	 * @param resume the places left inside the called task, or {@code null} to run it
+	 * @throws RunWaitsException if the called task waits, with the call added to the cursor
+	 */
+	private void call(@Nonnull InCall at, @Nullable Deque<Resume> resume) {
+		Frame called = at.called();
+		boolean waits = false;
 		try {
-			run(called);
+			if (resume == null) {
+				run(called, null);
+			}
+			else {
+				resumeNext(resume);
+			}
+		}
+		catch (RunWaitsException e) {
+			waits = true;
+			e.getCursor().addFirst(at);
+			throw e;
 		}
 		finally {
-			// the callee started with no record: its caller's is current again, whatever the callee left open
-			caller.cancelOpenedSince(before);
+			if (! waits) {
+				// the callee started with no record: its caller's is current again, whatever the callee left open
+				caller.cancelOpenedSince(at.before());
+			}
 		}
-		for (TaskCallResult result : step.getResults()) {
+		Host callerHost = at.callerHost();
+		for (TaskCallResult result : at.step().getResults()) {
 			callerHost.assign(result.getVariable(), called.variables.get(result.getOutput()));
 		}
 	}

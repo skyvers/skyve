@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task xmlns="http://www.skyve.org/xml/task" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.skyve.org/xml/task ../../../schemas/task.xsd"
+	name="AskCategory" effect="creates">
+	<documentation>
+		Fixture: a find that asks. A new claim of a kind looks its category up by a search; 2 to 20 categories found
+		ask which one (each category's bizId as the code, its description as the label), and the run goes on with the
+		chosen one; none fails noMatch and more than 20 tooMany. The claim is then saved and closed with ok.
+	</documentation>
+	<description>Makes an expense claim, asking which category is meant when the search finds several.</description>
+	<inputs>
+		<input name="kind" document="AgentFixture" attribute="kind" required="true"/>
+		<input name="category" type="text" required="true" label="Category" help="The category's name, or a part of it."/>
+		<input name="amount" document="AgentFixture" attribute="amount" required="true"/>
+	</inputs>
+	<outputs>
+		<output name="categoryId" type="text" label="Category"/>
+	</outputs>
+	<steps>
+		<new document="AgentFixture"/>
+		<set binding="kind" expression="{el:kind}"/>
+		<find binding="category" search="{el:category}" variable="categoryId"/>
+		<set binding="category" expression="{el:categoryId}"/>
+		<set binding="amount" expression="{el:amount}"/>
+		<ok/>
+	</steps>
+	<onFailure>
+		<cancel/>
+	</onFailure>
+</task>

@@ -116,6 +116,13 @@ public interface TaskStatementVisitor {
 	void visit(@Nonnull TaskFindStatement statement);
 
 	/**
+	 * Visits {@code <ask>}: wait for a choice among labelled options, into a variable.
+	 *
+	 * @param statement the statement; never {@code null}
+	 */
+	void visit(@Nonnull TaskAskStatement statement);
+
+	/**
 	 * Visits {@code <action>}: a view action.
 	 *
 	 * @param statement the statement; never {@code null}

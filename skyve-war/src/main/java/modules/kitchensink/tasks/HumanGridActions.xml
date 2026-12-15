@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task xmlns="http://www.skyve.org/xml/task" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.skyve.org/xml/task ../../../schemas/task.xsd"
+	name="HumanGridActions" effect="external" confirm="human">
+	<documentation>
+		Fixture: a run confirmed human. A new agent grid fixture is named, then saved: the run stops before the save and
+		asks the person once, showing the pending changes and every human action the rest of the run may reach: Meta
+		Human (agentPolicy="human" in its metadata) once for each name in the names input (a forEach over an input fixes
+		the count), and Human Action, reached only through Run Human's change handler, with no fixed count. Once the
+		person confirms, each Meta Human is confirmed in-process within its count; setting Run Human runs Human Action
+		through the handler, also within what was shown. Then the fixture is closed with ok.
+	</documentation>
+	<description>Creates a grid fixture and runs its human actions once a person confirms the run.</description>
+	<inputs>
+		<input name="gridName" document="AgentGridFixture" attribute="name" required="true"/>
+		<input name="names" document="AgentGridFixture" attribute="lines" max="5">
+			<input name="name" document="AgentGridFixtureLine" attribute="name"/>
+		</input>
+	</inputs>
+	<steps>
+		<new document="AgentGridFixture"/>
+		<set binding="name" expression="{el:gridName}"/>
+		<save/>
+		<forEach input="names" var="each" max="5">
+			<action name="MetaHuman"/>
+		</forEach>
+		<set binding="runHuman" expression="{el:true}"/>
+		<ok/>
+	</steps>
+</task>

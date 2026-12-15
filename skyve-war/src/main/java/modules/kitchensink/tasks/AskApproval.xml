@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task xmlns="http://www.skyve.org/xml/task" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.skyve.org/xml/task ../../../schemas/task.xsd"
+	name="AskApproval" effect="updates">
+	<documentation>
+		Fixture: a run that waits at an ask after a save. A new claim of a kind, category and amount is flagged
+		(Flagged's change handler runs Mark Reviewed, which adds one to Reviewed Count each time it runs) and saved,
+		then the run asks whether to approve it (Approve or Leave, each with a label); Approve runs the confirmed
+		Approve action and the claim is closed with ok. The flag and the save run once whatever the answer, as a
+		resumed run goes on at the statement after the ask, so the claim's Reviewed Count is 1. A decline fails the
+		ask, and onFailure cancels the claim; the save before it stays.
+	</documentation>
+	<description>Saves an expense claim, then asks whether to approve it.</description>
+	<inputs>
+		<input name="kind" document="AgentFixture" attribute="kind" required="true"/>
+		<input name="category" type="text" required="true" label="Category" help="The category's name, or a part of it that only one of the kind's categories has."/>
+		<input name="amount" document="AgentFixture" attribute="amount" required="true"/>
+	</inputs>
+	<outputs>
+		<output name="choice" type="text" label="Choice"/>
+	</outputs>
+	<steps>
+		<new document="AgentFixture"/>
+		<set binding="kind" expression="{el:kind}"/>
+		<find binding="category" search="{el:category}" variable="categoryId"/>
+		<set binding="category" expression="{el:categoryId}"/>
+		<set binding="amount" expression="{el:amount}"/>
+		<set binding="flagged" expression="{el:true}"/>
+		<save/>
+		<ask variable="choice" title="Approval" message="Approve the claim?">
+			<option code="approve" label="Approve it"/>
+			<option code="leave" label="Leave it unapproved"/>
+		</ask>
+		<if condition="{el:choice == 'approve'}">
+			<then>
+				<action name="Approve" confirmed="true"/>
+			</then>
+		</if>
+		<ok/>
+	</steps>
+	<onFailure>
+		<cancel/>
+	</onFailure>
+</task>

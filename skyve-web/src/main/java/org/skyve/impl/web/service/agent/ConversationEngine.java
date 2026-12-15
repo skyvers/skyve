@@ -1,10 +1,12 @@
 package org.skyve.impl.web.service.agent;
 
 import java.io.IOException;
+import java.io.Serializable;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -15,6 +17,7 @@ import java.util.Set;
 import java.util.SortedMap;
 import java.util.TreeMap;
 
+import org.hibernate.collection.spi.PersistentCollection;
 import org.skyve.EXT;
 import org.skyve.content.AttachmentContent;
 import org.skyve.content.ContentManager;
@@ -93,6 +96,7 @@ import org.skyve.metadata.model.document.Bizlet.DomainValue;
 import org.skyve.metadata.model.document.Collection;
 import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.model.document.DomainType;
+import org.skyve.metadata.model.document.Inverse;
 import org.skyve.metadata.model.document.Reference;
 import org.skyve.metadata.model.document.Relation;
 import org.skyve.metadata.module.Module;
@@ -415,6 +419,264 @@ final class ConversationEngine {
 		Bean bean = frames.currentBean();
 		Document document = accessibleDocument(bean);
 		return observation(bean, document, view(document, bean));
+	}
+
+	/**
+	 * Observes the conversation as {@link #observe()} does, with what it would commit (P11, review M7): under
+	 * {@value AgentToolNames#CHANGES_KEY}, each bean of the conversation's graph (the record's, and each list grid
+	 * record's opened in it, as {@link Bean#hasChanged()} walks them) that is new, has changed values, or whose
+	 * collections gained or lost rows, as {@code {module, document, bizId, created, values: [{binding, from, to}],
+	 * added: [{binding, bizId}], removed: [{binding, bizId}]}}; and under {@value AgentToolNames#HIDDEN_CHANGES_KEY}
+	 * how many changes it does not list. A value is listed only for a bean a frame shows (the record and each frame's
+	 * bean, through its view's guard: a field that is visible) or a row of a data grid such a view shows (a column of
+	 * the grid), never a {@code secret} one; a row gained or lost only for a data grid such a view shows; every other
+	 * change, and every change of a bean nothing shows (a new one counts once), is counted, never listed. A value's
+	 * before is what {@link Bean#originalValues()} holds (properties set through generated setters); a collection's rows
+	 * are compared with the rows Hibernate loaded ({@link PersistentCollection#getStoredSnapshot()}), every row of a new
+	 * bean's collection being gained; a collection not yet loaded has not changed. Values are written as
+	 * {@link AgentValues#encode} writes them.
+	 *
+	 * <p>Complexity: O(b + v) time in the beans of the conversation's graph and their changed values and rows.
+	 *
+	 * @return the observation, with the changes; never {@code null}
+	 */
+	@Nonnull Map<String, Object> observeChanges() {
+		Map<String, Object> result = observe();
+		Map<Bean, Shown> shown = shown();
+		List<Map<String, Object>> changes = new ArrayList<>();
+		int hidden = 0;
+		for (Bean bean : frames.graph()) {
+			Map<String, Object> change = new LinkedHashMap<>(8);
+			hidden += change(bean, shown.get(bean), change);
+			if (! change.isEmpty()) {
+				changes.add(change);
+			}
+		}
+		result.put(AgentToolNames.CHANGES_KEY, changes);
+		result.put(AgentToolNames.HIDDEN_CHANGES_KEY, Integer.valueOf(hidden));
+		return result;
+	}
+
+	/**
+	 * Where a bean of the conversation is shown: in a frame, through its view's guard, or as a row of a data grid a
+	 * frame's view shows.
+	 *
+	 * @param guard the guard of the frame's view, or {@code null} for a row
+	 * @param grid the data grid the row is in, or {@code null} for a frame's bean
+	 */
+	private record Shown(@Nullable ViewGuard guard, @Nullable Grid grid) {
+		/**
+		 * Indicates whether a property of the bean is shown: a visible field of the frame's view, or a column of the
+		 * row's grid.
+		 *
+		 * @param name the property's name; must not be {@code null}
+		 * @return {@code true} if it is
+		 */
+		boolean shows(@Nonnull String name) {
+			if (guard != null) {
+				Field field = guard.getField(name);
+				return (field != null) && field.isVisible();
+			}
+			return (grid != null) && (grid.getColumn(name) != null);
+		}
+
+		/**
+		 * Indicates whether a collection of a frame's bean is shown as a visible data grid of its view.
+		 *
+		 * @param name the collection's name; must not be {@code null}
+		 * @return {@code true} if it is
+		 */
+		boolean showsRows(@Nonnull String name) {
+			if (guard != null) {
+				for (Grid shownGrid : guard.getGrids()) {
+					if (name.equals(shownGrid.getBinding()) && shownGrid.isVisible() && (! isList(shownGrid))) {
+						return true;
+					}
+				}
+			}
+			return false;
+		}
+	}
+
+	/**
+	 * Returns where the beans of the conversation are shown: the record and each frame's bean, through its view's
+	 * guard, and the rows of each visible data grid of those views.
+	 *
+	 * @return the beans shown, by identity; never {@code null}
+	 */
+	private @Nonnull Map<Bean, Shown> shown() {
+		Map<Bean, Shown> result = new IdentityHashMap<>();
+		for (Bean bean : frames.frameBeans()) {
+			Document document = document(bean);
+			ViewGuard guard = guard(document, view(document, bean), bean);
+			result.put(bean, new Shown(guard, null));
+			for (Grid grid : guard.getGrids()) {
+				String binding = grid.getBinding();
+				if (grid.isVisible() && (! isList(grid)) && (binding != null) && (BindUtil.get(bean, binding) instanceof List<?> rows)) {
+					for (Object row : rows) {
+						if (row instanceof Bean rowBean) {
+							result.putIfAbsent(rowBean, new Shown(null, grid));
+						}
+					}
+				}
+			}
+		}
+		return result;
+	}
+
+	/**
+	 * Describes what changed of one bean, as {@link #observeChanges()} lists it, when it is shown.
+	 *
+	 * @param bean the bean; must not be {@code null}
+	 * @param where where it is shown, or {@code null} if nothing shows it
+	 * @param result the change to fill, left empty when nothing is listed; must not be {@code null}
+	 * @return how many of its changes are not listed
+	 */
+	private int change(@Nonnull Bean bean, @Nullable Shown where, @Nonnull Map<String, Object> result) {
+		Document document = document(bean);
+		int hidden = 0;
+		List<Map<String, Object>> values = new ArrayList<>();
+		if (bean.isChanged()) {
+			for (Map.Entry<String, Serializable> original : bean.originalValues().entrySet()) {
+				String name = original.getKey();
+				TargetMetaData target = binding(document, name);
+				Attribute attribute = (target == null) ? null : target.getAttribute();
+				if ((attribute instanceof Collection) || (attribute instanceof Inverse)) {
+					// a collection's change is its rows
+					continue;
+				}
+				AttributeType type = (attribute == null) ? null : attribute.getAttributeType();
+				if ((where != null) && (type != null) && AgentValues.isSupported(type) && (! isSecret(target)) && where.shows(name)) {
+					Map<String, Object> value = new LinkedHashMap<>(4);
+					value.put(AgentToolNames.BINDING_KEY, name);
+					value.put(AgentToolNames.FROM_KEY, changeValue(type, original.getValue()));
+					value.put(AgentToolNames.TO_KEY, changeValue(type, BindUtil.get(bean, name)));
+					values.add(value);
+				}
+				else {
+					hidden++;
+				}
+			}
+		}
+		List<Map<String, Object>> added = new ArrayList<>();
+		List<Map<String, Object>> removed = new ArrayList<>();
+		for (Attribute attribute : document.getAllAttributes(customer)) {
+			if ((attribute instanceof Collection) || (attribute instanceof Inverse)) {
+				String name = attribute.getName();
+				Object rows = BindUtil.get(bean, name);
+				Set<String> before = loadedRows(bean, rows);
+				if (before != null) {
+					Set<String> now = rowIds(rows);
+					boolean listed = (where != null) && where.showsRows(name);
+					hidden += rowChanges(name, now, before, listed, added);
+					hidden += rowChanges(name, before, now, listed, removed);
+				}
+			}
+		}
+		boolean created = ! bean.isPersisted();
+		if (where == null) {
+			return ((hidden == 0) && created) ? 1 : hidden;
+		}
+		if (values.isEmpty() && added.isEmpty() && removed.isEmpty() && (! created)) {
+			return hidden;
+		}
+		result.put(AgentToolNames.MODULE_KEY, document.getOwningModuleName());
+		result.put(AgentToolNames.DOCUMENT_KEY, document.getName());
+		result.put(Bean.DOCUMENT_ID, bean.getBizId());
+		result.put(AgentToolNames.CREATED_KEY, Boolean.valueOf(created));
+		result.put(AgentToolNames.VALUES_KEY, values);
+		result.put(AgentToolNames.ADDED_KEY, added);
+		result.put(AgentToolNames.REMOVED_KEY, removed);
+		return hidden;
+	}
+
+	/**
+	 * Writes a changed value as {@link AgentValues#encode} writes it; an association's before may be its bean or its
+	 * bizId.
+	 *
+	 * @param type the attribute's type, which agent values support; must not be {@code null}
+	 * @param value the value, or {@code null}
+	 * @return the JSON value, or {@code null}
+	 */
+	private static @Nullable Object changeValue(@Nonnull AttributeType type, @Nullable Object value) {
+		if ((type == AttributeType.association) && (! (value instanceof Bean))) {
+			return value;
+		}
+		return AgentValues.encode(type, value);
+	}
+
+	/**
+	 * Returns the bizIds of the rows a collection had when it was loaded: Hibernate's snapshot of a loaded collection,
+	 * none for a new bean's collection (all its rows are gained), or {@code null} when it has not changed: a collection
+	 * not loaded, or one of a saved bean that Hibernate does not track.
+	 *
+	 * @param bean the collection's owner; must not be {@code null}
+	 * @param rows the collection, or {@code null}
+	 * @return the bizIds, or {@code null}
+	 */
+	private static @Nullable Set<String> loadedRows(@Nonnull Bean bean, @Nullable Object rows) {
+		if (rows instanceof PersistentCollection persistent) {
+			if (! persistent.wasInitialized()) {
+				return null;
+			}
+			Serializable snapshot = persistent.getStoredSnapshot();
+			if (snapshot instanceof Map<?, ?> map) {
+				return rowIds(map.values());
+			}
+			return rowIds(snapshot);
+		}
+		return bean.isPersisted() ? null : new LinkedHashSet<>();
+	}
+
+	/**
+	 * Returns the bizIds of a collection's rows.
+	 *
+	 * @param rows the collection, or {@code null} for none
+	 * @return the bizIds, in order; never {@code null}
+	 */
+	private static @Nonnull Set<String> rowIds(@Nullable Object rows) {
+		Set<String> result = new LinkedHashSet<>();
+		if (rows instanceof java.util.Collection<?> collection) {
+			for (Object row : collection) {
+				if (row instanceof Bean rowBean) {
+					result.add(rowBean.getBizId());
+				}
+			}
+		}
+		return result;
+	}
+
+	/**
+	 * Lists the rows of one set not in another, as a collection's gained or lost rows, or counts them when the
+	 * collection is not shown.
+	 *
+	 * @param name the collection's name; must not be {@code null}
+	 * @param rows the rows; must not be {@code null}
+	 * @param others the rows to leave out; must not be {@code null}
+	 * @param listed whether the collection is shown
+	 * @param result the list to add each row to, as its binding and bizId; must not be {@code null}
+	 * @return how many rows were counted rather than listed
+	 */
+	private static int rowChanges(@Nonnull String name,
+									@Nonnull Set<String> rows,
+									@Nonnull Set<String> others,
+									boolean listed,
+									@Nonnull List<Map<String, Object>> result) {
+		int hidden = 0;
+		for (String row : rows) {
+			if (! others.contains(row)) {
+				if (listed) {
+					Map<String, Object> entry = new LinkedHashMap<>(4);
+					entry.put(AgentToolNames.BINDING_KEY, name);
+					entry.put(Bean.DOCUMENT_ID, row);
+					result.add(entry);
+				}
+				else {
+					hidden++;
+				}
+			}
+		}
+		return hidden;
 	}
 
 	/**

@@ -120,6 +120,11 @@ public interface AgentService {
 	 * whatever it answers. Should the replay reach a further operation that needs the person, it is held again, with a
 	 * new confirmation, as {@link #call} holds it.
 	 *
+	 * <p>An id that a task run keeps ({@link TaskRunner#isRunWait}) is the run's: the confirmation resumes the run
+	 * ({@link TaskRunner#confirm}) where it waited, the request carrying the run's {@code taskRun}, and answers as
+	 * {@code runTask} does. It too must be for the tool and arguments it was issued for, else
+	 * {@code confirmationExpired}.
+	 *
 	 * <p>Preconditions and the transactions are as for {@link #call}.
 	 *
 	 * @param principal the agent; never {@code null}
@@ -152,6 +157,12 @@ public interface AgentService {
 	 * reach an operation that needs the person, it is refused again, as {@link #call} refuses it, for this tool and
 	 * these arguments. A {@code null} code (the person declined) uses the question up and runs nothing: the
 	 * conversation stays as it was before the call that asked, and its observation is answered.
+	 *
+	 * <p>An id that a task run keeps ({@link TaskRunner#isRunWait}) is the run's: the answer resumes the run
+	 * ({@link TaskRunner#answer}) where it waited, the request carrying the run's {@code taskRun}, and answers as
+	 * {@code runTask} does; a {@code null} code fails the run's {@code <ask>} or {@code <find>} so that its
+	 * {@code onFailure} runs. It too must be for the tool and arguments it was issued for, else
+	 * {@code confirmationExpired}. An agent answers a run's question through the {@code answer} tool without {@code c}.
 	 *
 	 * <p>Preconditions and the transactions are as for {@link #call}.
 	 *

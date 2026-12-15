@@ -23,7 +23,11 @@ import jakarta.annotation.Nullable;
  * {@value #HUMAN_CONFIRMATION_REQUIRED}, {@code confirmationExpired}, {@value #QUESTION_PENDING} (a question application
  * code asked, or one that waits, with {@code detail.pendingQuestion} and {@code detail.asked}), {@code notForAgents} (an
  * action no agent may run), {@code zoomedIn} (a save, ok or delete below the record), {@code notZoomedIn} (a zoom out
- * at the record) and {@code tooLarge} (a file over the upload limit, or a download over its limit).
+ * at the record) and {@code tooLarge} (a file over the upload limit, or a download over its limit). The task tools add
+ * {@code taskInvalid}, {@code taskFailed}, {@code taskExpression}, {@code taskLimit} and {@code taskEnded} (a run that
+ * is unknown, expired, ended or lost one of its conversations, as {@code conversationEnded} says of a conversation);
+ * a run that waits answers {@value #QUESTION_PENDING} or {@value #HUMAN_CONFIRMATION_REQUIRED} under the run's own id,
+ * with {@code detail.run}, never an id of a call made inside it (see {@link TaskRunner}).
  * A message is plain text, never markup. A
  * principal over its rate limit is refused before any call, by {@link AgentService#authenticate(String)} throwing
  * {@link AgentRateLimitException}.

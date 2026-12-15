@@ -615,7 +615,8 @@ class AgentTaskPathsH2Test extends AbstractSkyveTest {
 
 	/**
 	 * A run that would make the agent's token keep more conversations than it keeps open (so forget its oldest) is
-	 * {@code taskLimit} at the {@code new} that would, and every conversation the agent had open stays open.
+	 * {@code taskLimit} at the {@code new} that would, and every conversation the agent had open stays open. The agent
+	 * holds 14, one under the run store's cap at a run's start (15), so the run starts and meets the limit inside.
 	 */
 	@Test
 	void aRunNeverMakesTheAgentForgetAConversation() {
@@ -625,7 +626,7 @@ class AgentTaskPathsH2Test extends AbstractSkyveTest {
 		}
 		tasks.put("Many", task("Many", "creates", null, "<description>Opens ten claims.</description><steps>" + news + "</steps>"));
 		List<String> mine = new ArrayList<>();
-		for (int i = 0; i < 15; i++) {
+		for (int i = 0; i < TaskRuns.MAX_CONVERSATIONS_AT_START - 1; i++) {
 			mine.add((String) Objects.requireNonNull(client.call(AgentToolNames.OPEN, Map.of(AgentToolNames.MODULE_KEY, KITCHEN_SINK, AgentToolNames.DOCUMENT_KEY, AgentFixture.DOCUMENT_NAME)).result())
 										.get(AgentToolNames.CONVERSATION_KEY));
 		}

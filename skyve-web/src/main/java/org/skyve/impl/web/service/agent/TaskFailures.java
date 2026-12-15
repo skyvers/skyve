@@ -2,13 +2,15 @@ package org.skyve.impl.web.service.agent;
 
 import java.util.Map;
 
+import org.skyve.agent.AgentAnswer;
+
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 
 /**
  * The ways a task run stops short, as the runner throws them between its interpreter, its caller and a Java task's
- * context, and answers them: a refused engine call, a step that failed, an expression that failed, and a limit of the
- * budget reached.
+ * context, and answers them: a refused engine call, a call that waits for a person or the agent, a step that failed,
+ * an expression that failed, and a limit of the budget reached.
  *
  * <p>Threading: each exception is made and thrown on one thread.
  */
@@ -62,6 +64,75 @@ final class TaskFailures {
 		 */
 		@Nullable Map<String, Object> getDetail() {
 			return detail;
+		}
+	}
+
+	/**
+	 * A statement's engine call that waits: held for the person's confirmation ({@value AgentAnswer#HUMAN_CONFIRMATION_REQUIRED},
+	 * with the engine's confirmation) or asking a question of application code ({@value AgentAnswer#QUESTION_PENDING}, with the
+	 * engine's question); with the call's tool and arguments, so that the run can wait under its own id and resume by
+	 * confirming or answering the call in-process.
+	 */
+	static final class CallWaitsException extends RuntimeException {
+		/** The serialisation version of this class. */
+		private static final long serialVersionUID = -4806718839566170362L;
+
+		/** The engine's answer, with its confirmation or question and the engine's id. */
+		private final transient @Nonnull AgentAnswer answer;
+		/** The tool of the call that waits. */
+		private final @Nonnull String tool;
+		/** The arguments of the call that waits, as the engine bound its confirmation or question to them. */
+		private final transient @Nonnull Map<String, Object> wire;
+
+		/**
+		 * Creates the wait of a call.
+		 *
+		 * @param answer the engine's answer, with a confirmation or a question; never {@code null}
+		 * @param tool the call's tool; never {@code null}
+		 * @param wire the call's arguments, as it made them; never {@code null}
+		 */
+		CallWaitsException(@Nonnull AgentAnswer answer, @Nonnull String tool, @Nonnull Map<String, Object> wire) {
+			super(answer.message(), null, false, false);
+			this.answer = answer;
+			this.tool = tool;
+			this.wire = wire;
+		}
+
+		/**
+		 * Returns the engine's answer.
+		 *
+		 * @return the answer, with its confirmation or question; never {@code null}
+		 */
+		@Nonnull AgentAnswer getAnswer() {
+			return answer;
+		}
+
+		/**
+		 * Returns the tool of the call that waits.
+		 *
+		 * @return the tool; never {@code null}
+		 */
+		@Nonnull String getTool() {
+			return tool;
+		}
+
+		/**
+		 * Returns the arguments of the call that waits, which its confirmation or answer must carry again.
+		 *
+		 * @return the arguments; never {@code null}
+		 */
+		@Nonnull Map<String, Object> getWire() {
+			return wire;
+		}
+
+		/**
+		 * Returns the wait as a refusal of the call, with no confirmation or question id, for where a run cannot wait:
+		 * a Java task, or a task's {@code onFailure}.
+		 *
+		 * @return the refusal; never {@code null}
+		 */
+		@Nonnull CallRefusedException refused() {
+			return new CallRefusedException(String.valueOf(answer.code()), String.valueOf(answer.message()), TaskCaller.withoutIds(answer.detail()));
 		}
 	}
 

@@ -20,6 +20,8 @@ import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.repository.behaviour.ActionMetaData;
 import org.skyve.impl.metadata.task.TaskActionStatement;
 import org.skyve.impl.metadata.task.TaskAddStatement;
+import org.skyve.impl.metadata.task.TaskAskOption;
+import org.skyve.impl.metadata.task.TaskAskStatement;
 import org.skyve.impl.metadata.task.TaskCallResult;
 import org.skyve.impl.metadata.task.TaskCallStatement;
 import org.skyve.impl.metadata.task.TaskCallWith;
@@ -734,6 +736,40 @@ final class TaskWalker implements TaskStatementVisitor {
 		}
 		else {
 			problem(at, TaskProblem.FIND, "A find is a lookup (binding and search) or a list (one of document and query, with module and where)");
+		}
+		String variable = required(at, VARIABLE, statement::getVariable);
+		if (variable != null) {
+			assigned.add(variable);
+			define(at + AT_VARIABLE, variable, String.class);
+		}
+	}
+
+	/**
+	 * Waits for a choice among labelled options, into a variable holding the chosen code: at least one option, each
+	 * code given once (an answer names its option by the code); the message is typed as an expression, as a
+	 * {@code fail}'s is; a stored task's code shaped like a bizId is reported (P18).
+	 */
+	@Override
+	public void visit(@Nonnull TaskAskStatement statement) {
+		String at = at("ask");
+		String text = required(at, "message", statement::getMessage);
+		if (text != null) {
+			typeOrReport(at + "@message", text, currentDocument());
+		}
+		List<TaskAskOption> options = statement.getOptions();
+		if (options.isEmpty()) {
+			problem(at, TaskProblem.ASK, "An ask needs at least one option");
+		}
+		Set<String> codes = new HashSet<>();
+		for (int i = 0, l = options.size(); i < l; i++) {
+			String code = options.get(i).getCode();
+			String optionAt = at + ".option[" + i + "]@code";
+			if ((code != null) && (! codes.add(code))) {
+				problem(optionAt, TaskProblem.ASK, "The option code " + code + " is given twice: an answer names its option by its code");
+			}
+			if ((code != null) && isStored() && UUID.matcher(code).find()) {
+				storedBizId(optionAt, "A stored task may not hold a bizId, or anything shaped like one");
+			}
 		}
 		String variable = required(at, VARIABLE, statement::getVariable);
 		if (variable != null) {

@@ -30,6 +30,7 @@ import org.skyve.domain.messages.ConversationEndedException;
 import org.skyve.domain.messages.Message;
 import org.skyve.domain.messages.SecurityException;
 import org.skyve.domain.messages.ValidationException;
+import org.skyve.impl.agent.TaskRunnerStaticSingleton;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.metadata.user.User;
 
@@ -51,6 +52,8 @@ class AgentGateTest {
 		AbstractPersistence persistence = mock(AbstractPersistence.class, CALLS_REAL_METHODS);
 		when(persistence.getUser()).thenReturn(user);
 		persistence.setForThread();
+		// the gate asks the runner whether a reply's id is a task run's wait
+		TaskRunnerStaticSingleton.set(new DefaultTaskRunner());
 		service = new DefaultAgentService();
 	}
 
@@ -78,10 +81,11 @@ class AgentGateTest {
 	/**
 	 * A principal with the write scope, as a write token's holds read too, has the read tools then the nineteen
 	 * conversation tools, {@value AgentToolNames#ATTACH} and {@value AgentToolNames#DOWNLOAD} after
-	 * {@value AgentToolNames#ANSWER}, and {@value AgentToolNames#RUN_TASK} last.
+	 * {@value AgentToolNames#ANSWER}, then {@value AgentToolNames#RUN_TASK} and {@value AgentToolNames#END_TASK} last:
+	 * twenty-seven.
 	 */
 	@Test
-	void aPrincipalWithTheWriteScopeHasTheTwentySixToolsInOrder() {
+	void aPrincipalWithTheWriteScopeHasTheTwentySevenToolsInOrder() {
 		List<String> names = new ArrayList<>();
 		for (AgentTool tool : service.tools(principal("a", AgentScope.read, AgentScope.write))) {
 			names.add(tool.name());
@@ -89,7 +93,7 @@ class AgentGateTest {
 		assertEquals(List.of("describeSystem", "describeDocument", "searchMetadata", "query", "searchTasks", "describeTask",
 								"open", "observe", "set", "get", "action", "find", "save", "cancel", "delete",
 								"zoomIn", "zoomOut", "add", "remove", "select", "rows", "ok", "answer", "attach", "download",
-								"runTask"),
+								"runTask", "endTask"),
 						names);
 	}
 

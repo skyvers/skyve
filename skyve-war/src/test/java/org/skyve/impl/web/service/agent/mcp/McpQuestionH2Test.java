@@ -124,7 +124,8 @@ class McpQuestionH2Test extends AbstractH2TestTruncate {
 					() -> assertEquals("form", params.get("mode")),
 					() -> assertEquals("Ask once: Carry on with Ask once?", params.get("message")),
 					() -> assertEquals(Map.of("type", "object",
-												"properties", Map.of(ANSWER, Map.of("type", "string", "title", "Dialogs Fixture: Dialogs Fixture", "enum", List.of("OK"))),
+												"properties", Map.of(ANSWER, Map.of("type", "string", "title", "Dialogs Fixture: Dialogs Fixture",
+																			"oneOf", List.of(Map.of("const", "OK", "title", "OK")))),
 												"required", List.of(ANSWER)),
 										params.get("requestedSchema")),
 					() -> assertTrue((asked.get(REQUEST_STATE) instanceof String text) && (! text.isBlank()), "a requestState"),
@@ -278,12 +279,21 @@ class McpQuestionH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
-	 * Returns the choices an {@code input_required} question's form offers.
+	 * Returns the codes of the choices an {@code input_required} question's form offers, each {@code oneOf}'s
+	 * {@code const}, checking that a bizlet's question titles each with its own code.
 	 */
 	private static List<?> choices(Map<String, Object> asked) {
 		Map<?, ?> request = (Map<?, ?>) ((Map<?, ?>) asked.get("inputRequests")).get(ANSWER);
 		Map<?, ?> schema = (Map<?, ?>) ((Map<?, ?>) request.get("params")).get("requestedSchema");
-		return (List<?>) ((Map<?, ?>) ((Map<?, ?>) schema.get("properties")).get(ANSWER)).get("enum");
+		List<?> oneOf = (List<?>) ((Map<?, ?>) ((Map<?, ?>) schema.get("properties")).get(ANSWER)).get("oneOf");
+		List<Object> result = new ArrayList<>(oneOf.size());
+		for (Object choice : oneOf) {
+			Map<?, ?> titled = (Map<?, ?>) choice;
+			Object code = titled.get("const");
+			assertEquals(code, titled.get("title"), "a bizlet's button is titled with its code");
+			result.add(code);
+		}
+		return result;
 	}
 
 	/**

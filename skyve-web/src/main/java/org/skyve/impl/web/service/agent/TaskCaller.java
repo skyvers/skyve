@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.skyve.EXT;
 import org.skyve.agent.AgentAnswer;
@@ -16,7 +17,9 @@ import org.skyve.agent.AgentService;
 import org.skyve.domain.Bean;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
+import org.skyve.agent.AgentConfirmation;
 import org.skyve.impl.web.service.agent.TaskFailures.CallRefusedException;
+import org.skyve.impl.web.service.agent.TaskFailures.CallWaitsException;
 import org.skyve.impl.web.service.agent.TaskFailures.LimitReachedException;
 import org.skyve.metadata.user.User;
 import org.skyve.util.JSON;
@@ -37,14 +40,25 @@ import jakarta.annotation.Nullable;
  * reached stays reached: every later call is refused with it, and {@link #checkReached()} throws it again, so that a
  * Java task cannot carry on past one by catching it.
  *
+ * <p>A statement's call ({@link #step}) can wait: a hold for the person's confirmation or a question of application
+ * code is thrown as a {@link CallWaitsException}, for the run to wait under its own id; a Java task's call
+ * ({@link #call}) is refused for either, as before. Once the person has confirmed the run ({@link #confirmed}), a
+ * statement's call whose view asks a confirmation text the person was shown is made again with {@code confirmed}, and
+ * a hold whose operations are within what the person was shown is confirmed in-process, each use counted down; any
+ * other hold, a delete always, waits for the person. A resumed run's next call of the waiting tool carries the
+ * person's confirmation or answer ({@link #reply}). A run that waits keeps its caller, which is bound again to the
+ * resuming request's principal and persistence ({@link #resume}); its seconds count the run's working time only.
+ *
  * <p>The caller follows the conversations the run opens: each by its key, with the web id ({@code c}) of its latest
  * answer and its latest observation (or none when a call answered a {@code c} with no observation, such as an
- * {@value AgentToolNames#OK} back to the record below). {@link #cancelOpen()} ends every one still open, as nothing
- * resumes a run, and {@link #cancelOpenedSince} those a called task left open. It also records the records every
+ * {@value AgentToolNames#OK} back to the record below). {@link #cancelOpen()} ends every one still open when the run
+ * ends (finished, failed, discarded or expired), and {@link #cancelOpenedSince} those a called task left open; a run
+ * that waits keeps them open. It also records the records every
  * {@value AgentToolNames#OK} and {@value AgentToolNames#SAVE} saved ({@link #getSaved()}), whether a file task's
  * statement or a Java task made the call.
  *
- * <p>Threading: one per run, on the run's thread.
+ * <p>Threading: one per run, used by one request at a time: the run's, then each request that resumes it, which the
+ * run store's busy flag keeps apart ({@link TaskRuns}).
  */
 final class TaskCaller {
 	/** The setting {@value} under {@code agent.task}. */
@@ -63,6 +77,13 @@ final class TaskCaller {
 	static final String MAX_STATEMENTS = "maxStatements";
 	/** The most cancels that end one conversation, each going back to the record below, so that a loop ends. */
 	private static final int MAX_CANCELS = 100;
+	/**
+	 * The most times one statement's call is made again in-process (with {@code confirmed}, or confirmed by the run's
+	 * confirmation), so that an engine that held it each time cannot loop the run.
+	 */
+	private static final int MAX_SETTLES = 10;
+	/** The inner code {@value}: the person declined the question a statement's call asked. */
+	static final String DECLINED = "declined";
 
 	/**
 	 * The engine calls each user's task runs make a minute on this node. It is global, not per run, because
@@ -108,14 +129,118 @@ final class TaskCaller {
 		}
 	}
 
-	/** The principal every call is made as: the caller's, with the run's {@code taskRun}. */
-	private final @Nonnull AgentPrincipal principal;
-	/** The caller's persistence, the thread's when the run started. */
-	private final @Nonnull AbstractPersistence persistence;
+	/**
+	 * A confirmation or answer the next call of its tool carries: the person's confirmation of a hold, or the answer to
+	 * a question application code asked, by the engine's id, with the arguments of the call it was asked for, which the
+	 * engine bound it to.
+	 *
+	 * @param id the engine's confirmation or question id; never {@code null}
+	 * @param tool the tool of the call it is for; never {@code null}
+	 * @param question {@code true} for an answer, {@code false} for a confirmation
+	 * @param code the chosen button's code, or {@code null} for a confirmation or a decline
+	 * @param wire the arguments of the call it is for, as that call made them; never {@code null}
+	 */
+	record Reply(@Nonnull String id, @Nonnull String tool, boolean question, @Nullable String code, @Nonnull Map<String, Object> wire) {
+		/**
+		 * Returns the reply as text without its id, so that logging or printing it never shows the id.
+		 *
+		 * @return the tool, whether it answers a question, and its code; never {@code null}
+		 */
+		@Override
+		public @Nonnull String toString() {
+			return "Reply[tool=" + tool + ", question=" + question + ", code=" + code + ']';
+		}
+	}
+
+	/**
+	 * What the person confirmed for a run ({@code confirm="human"}): how many more times each action tagged
+	 * {@code human} may run without asking again, by its operation key ({@code null} for as many as the run reaches),
+	 * and the view confirmation texts they were shown. A delete is never within it.
+	 */
+	static final class Scope {
+		/** The runs left of each operation, by key; a {@code null} value for any number. */
+		private final @Nonnull Map<String, Integer> left;
+		/** The confirmation texts the person was shown. */
+		private final @Nonnull Set<String> texts;
+
+		/**
+		 * Creates what the person confirmed.
+		 *
+		 * @param operations each action's runs, by operation key, {@code null} for any number; never {@code null}
+		 * @param texts the confirmation texts shown; never {@code null}
+		 */
+		Scope(@Nonnull Map<String, Integer> operations, @Nonnull Set<String> texts) {
+			left = new HashMap<>(operations);
+			this.texts = Set.copyOf(texts);
+		}
+
+		/**
+		 * Indicates whether a hold's operations are within what is left: each key shown, never a delete, and its runs
+		 * no more than are left.
+		 *
+		 * @param operations the hold's operations, by key, each with its runs; never {@code null}
+		 * @return {@code true} if they are
+		 */
+		boolean covers(@Nonnull Map<String, Integer> operations) {
+			if (operations.isEmpty()) {
+				return false;
+			}
+			for (Map.Entry<String, Integer> operation : operations.entrySet()) {
+				String key = operation.getKey();
+				if (ConversationEngine.DELETE_ACTION.equals(key) || (! left.containsKey(key))) {
+					return false;
+				}
+				Integer runs = left.get(key);
+				if ((runs != null) && (runs.intValue() < operation.getValue().intValue())) {
+					return false;
+				}
+			}
+			return true;
+		}
+
+		/**
+		 * Counts down a hold's operations, once the run confirmed it.
+		 *
+		 * @param operations the hold's operations, within what is left; never {@code null}
+		 */
+		void use(@Nonnull Map<String, Integer> operations) {
+			for (Map.Entry<String, Integer> operation : operations.entrySet()) {
+				Integer runs = left.get(operation.getKey());
+				if (runs != null) {
+					left.put(operation.getKey(), Integer.valueOf(runs.intValue() - operation.getValue().intValue()));
+				}
+			}
+		}
+
+		/**
+		 * Indicates whether the person was shown a confirmation text.
+		 *
+		 * @param text the text, as plain text; never {@code null}
+		 * @return {@code true} if they were
+		 */
+		boolean shows(@Nonnull String text) {
+			return texts.contains(text);
+		}
+	}
+
+	/** The principal every call is made as: the caller's, with the run's {@code taskRun}; the resuming request's. */
+	private @Nonnull AgentPrincipal principal;
+	/** The caller's persistence, the thread's when the run started or was last resumed. */
+	private @Nonnull AbstractPersistence persistence;
 	/** The run's budget. */
 	private final @Nonnull Budget budget;
-	/** When the run must have ended, in epoch milliseconds. */
-	private final long deadline;
+	/** When the run must have ended, in epoch milliseconds: its seconds less the working time of earlier requests. */
+	private long deadline;
+	/** The working time of the run's earlier requests, in milliseconds: a wait is not counted. */
+	private long usedMillis = 0;
+	/** When this request's work on the run started, in epoch milliseconds. */
+	private long resumed;
+	/** How many conversations the run has open, read by the run store across runs. */
+	private final AtomicInteger openCount = new AtomicInteger();
+	/** The confirmation or answer the next call of its tool carries, or {@code null} for none. */
+	private @Nullable Reply reply = null;
+	/** What the person confirmed for the run, or {@code null} before they confirmed it (or for a run never confirmed). */
+	private @Nullable Scope scope = null;
 	/** The key the user's steps a minute are counted under. */
 	private final @Nonnull String userKey;
 	/** The engine calls made so far. */
@@ -142,6 +267,7 @@ final class TaskCaller {
 		this.principal = principal;
 		this.budget = budget;
 		persistence = AbstractPersistence.get();
+		resumed = started;
 		deadline = started + (budget.maxSeconds() * 1000L);
 		User user = principal.user();
 		userKey = user.getCustomerName() + '/' + user.getId();
@@ -163,6 +289,68 @@ final class TaskCaller {
 	 */
 	@Nonnull Budget getBudget() {
 		return budget;
+	}
+
+	/**
+	 * Binds a waiting run's caller to the request that resumes it: its principal (the caller's, with the run's
+	 * {@code taskRun}) and the thread's persistence, a deadline of the run's seconds less its earlier working time, and
+	 * no observation kept, as the caller may have changed the run's conversations while it waited.
+	 *
+	 * @param resuming the resuming request's principal, with the run's {@code taskRun}; never {@code null}
+	 * @param now when the request's work on the run starts, in epoch milliseconds
+	 */
+	void resume(@Nonnull AgentPrincipal resuming, long now) {
+		principal = resuming;
+		persistence = AbstractPersistence.get();
+		resumed = now;
+		deadline = now + (budget.maxSeconds() * 1000L) - usedMillis;
+		observations.clear();
+	}
+
+	/**
+	 * Counts this request's working time when the run stops to wait, so that the wait is not counted.
+	 *
+	 * @param now when the run stops, in epoch milliseconds
+	 */
+	void pause(long now) {
+		usedMillis += now - resumed;
+	}
+
+	/**
+	 * Sets the confirmation or answer the next call of its tool carries, as a resumed run makes the call that waited
+	 * again.
+	 *
+	 * @param next the reply; never {@code null}
+	 */
+	void reply(@Nonnull Reply next) {
+		reply = next;
+	}
+
+	/**
+	 * Records what the person confirmed for the run, for the calls after it.
+	 *
+	 * @param confirmed what they confirmed; never {@code null}
+	 */
+	void confirmed(@Nonnull Scope confirmed) {
+		scope = confirmed;
+	}
+
+	/**
+	 * Returns how many conversations the run has open, for the run store's count across runs; read from any thread.
+	 *
+	 * @return the count
+	 */
+	int openCount() {
+		return openCount.get();
+	}
+
+	/**
+	 * Returns the web ids of the conversations the run has open, by key, in the order they were opened.
+	 *
+	 * @return a copy; never {@code null}
+	 */
+	@Nonnull Map<String, String> openWebIds() {
+		return new LinkedHashMap<>(open);
 	}
 
 	/**
@@ -222,48 +410,94 @@ final class TaskCaller {
 	}
 
 	/**
-	 * Makes one engine call, within the budget, and records what an {@value AgentToolNames#OK} or
+	 * Makes one engine call for a Java task, within the budget, as {@link #step} does, except that a hold or a question
+	 * is refused rather than waited for: a Java task runs to its end in one exchange (review minor 11).
+	 *
+	 * @param tool the tool; never {@code null}
+	 * @param arguments the tool's arguments, as values JSON writes; never {@code null}
+	 * @return the tool's result; never {@code null}
+	 * @throws LimitReachedException as {@link #step} throws it
+	 * @throws CallRefusedException for a refusal, a hold or a question included, with its detail less any question id,
+	 * 			or for a call that threw ({@value DefaultTaskRunner#EXCEPTION_CODE})
+	 */
+	@Nonnull Map<String, Object> call(@Nonnull String tool, @Nonnull Map<String, Object> arguments) {
+		return perform(tool, arguments, false);
+	}
+
+	/**
+	 * Makes one engine call of a statement, within the budget, and records what an {@value AgentToolNames#OK} or
 	 * {@value AgentToolNames#SAVE} saved; an {@value AgentToolNames#OK} on a conversation with no observation since it
-	 * changed observes it first, as another engine call, for the saved record's document.
+	 * changed observes it first, as another engine call, for the saved record's document. The call carries the reply
+	 * set for its tool ({@link #reply}), once. Once the person confirmed the run, a confirmation text they were shown is
+	 * confirmed and a hold within what they were shown is confirmed in-process ({@link Scope}).
 	 *
 	 * @param tool the tool; never {@code null}
 	 * @param arguments the tool's arguments, as values JSON writes; never {@code null}
 	 * @return the tool's result; never {@code null}
 	 * @throws LimitReachedException if the run reached a limit already, the call would go over the budget (or open a
-	 * 			conversation that would make the principal keep more than {@link AgentConversations#MAX_PER_PRINCIPAL}),
-	 * 			or it opened a conversation over the budget (which is then open, for {@link #cancelOpen()} to end)
-	 * @throws CallRefusedException for a refusal, with its detail less any confirmation or question id, or for a call
-	 * 			that threw ({@value DefaultTaskRunner#EXCEPTION_CODE})
+	 * 			conversation that would make the principal keep more than {@link AgentConversations#MAX_PER_PRINCIPAL},
+	 * 			or the principal's runs hold more than {@value TaskRuns#MAX_RUN_CONVERSATIONS}), or it opened a
+	 * 			conversation over the budget (which is then open, for {@link #cancelOpen()} to end)
+	 * @throws CallWaitsException for a hold the run does not confirm itself, or a question of application code
+	 * @throws CallRefusedException for a refusal, with its detail less any question id, for a call that threw
+	 * 			({@value DefaultTaskRunner#EXCEPTION_CODE}), or for a question the person declined ({@value #DECLINED})
 	 */
-	@Nonnull Map<String, Object> call(@Nonnull String tool, @Nonnull Map<String, Object> arguments) {
-		Map<String, Object> wire = json(arguments);
+	@Nonnull Map<String, Object> step(@Nonnull String tool, @Nonnull Map<String, Object> arguments) {
+		return perform(tool, arguments, true);
+	}
+
+	/**
+	 * Makes one engine call, as {@link #call} or {@link #step} says.
+	 *
+	 * @param tool the tool; never {@code null}
+	 * @param arguments the tool's arguments; never {@code null}
+	 * @param step {@code true} for a statement's call, which can wait; {@code false} for a Java task's
+	 * @return the tool's result; never {@code null}
+	 */
+	private @Nonnull Map<String, Object> perform(@Nonnull String tool, @Nonnull Map<String, Object> arguments, boolean step) {
+		Reply carried = reply;
+		if ((carried != null) && carried.tool().equals(tool)) {
+			reply = null;
+		}
+		else {
+			carried = null;
+		}
+		// a reply carries the arguments the engine bound its confirmation or question to
+		Map<String, Object> wire = (carried == null) ? json(arguments) : new LinkedHashMap<>(carried.wire());
 		// an OK answers no observation of what it saved: the record's is the one before it, observed first if need be
 		Map<String, Object> before = AgentToolNames.OK.equals(tool) ? before(wire) : null;
-		checkReached();
-		checkTime();
-		if (steps >= budget.maxSteps()) {
-			throw reach(new LimitReachedException(MAX_STEPS, budget.maxSteps(), "The run made more than " + budget.maxSteps() + " engine calls"));
+		count(tool);
+		AgentAnswer answer = invoke(tool, wire, carried);
+		if ((carried != null) && carried.question() && (carried.code() == null)) {
+			// the question is used up, and nothing ran: the step fails as the person declined it
+			throw new CallRefusedException(DECLINED, "The person declined the question of the " + tool + ", so nothing ran", null);
 		}
-		if (AgentToolNames.OPEN.equals(tool) && (open.size() >= budget.maxOpenConversations())) {
-			throw reach(tooManyConversations());
-		}
-		if (mayOpen(tool) && (AgentConversations.count(principal.key()) >= AgentConversations.MAX_PER_PRINCIPAL)) {
-			throw reach(new LimitReachedException(MAX_OPEN_CONVERSATIONS,
-													AgentConversations.MAX_PER_PRINCIPAL,
-													"The agent has " + AgentConversations.MAX_PER_PRINCIPAL +
-														" conversations open, the most it keeps: another would make it forget its oldest"));
-		}
-		int retryAfterSeconds = STEP_COUNTER.count(userKey, budget.stepsPerMinute(), System.currentTimeMillis());
-		if (retryAfterSeconds > 0) {
-			throw reach(new LimitReachedException(STEPS_PER_MINUTE,
-													budget.stepsPerMinute(),
-													"The user's task runs made more than " + budget.stepsPerMinute() +
-														" engine calls a minute; try again in " + retryAfterSeconds + " seconds"));
-		}
-		steps++;
-		AgentAnswer answer = invoke(tool, wire);
+		int settles = 0;
 		String code = answer.code();
+		while ((code != null) && (settles < MAX_SETTLES)) {
+			AgentConfirmation confirmation = answer.confirmation();
+			if (AgentRefusal.HUMAN_CONFIRMATION_REQUIRED.equals(code) && (confirmation != null)) {
+				Scope confirmed = scope;
+				if ((! step) || (confirmed == null) || (! confirmed.covers(confirmation.operations()))) {
+					break;
+				}
+				confirmed.use(confirmation.operations());
+				answer = again(tool, wire, new Reply(confirmation.id(), tool, false, null, wire));
+			}
+			else if (AgentRefusal.CONFIRMATION_REQUIRED.equals(code) && step && shown(answer) && (! Boolean.TRUE.equals(wire.get(AgentToolNames.CONFIRMED_KEY)))) {
+				wire.put(AgentToolNames.CONFIRMED_KEY, Boolean.TRUE);
+				answer = again(tool, wire, null);
+			}
+			else {
+				break;
+			}
+			settles++;
+			code = answer.code();
+		}
 		if (code != null) {
+			if (step && ((answer.confirmation() != null) || (answer.question() != null))) {
+				throw new CallWaitsException(answer, tool, wire);
+			}
 			throw new CallRefusedException(code, Objects.requireNonNull(answer.message()), withoutIds(answer.detail()));
 		}
 		Map<String, Object> result = Objects.requireNonNull(answer.result());
@@ -278,6 +512,72 @@ final class TaskCaller {
 			throw reach(tooManyConversations());
 		}
 		return result;
+	}
+
+	/**
+	 * Indicates whether a {@value AgentRefusal#CONFIRMATION_REQUIRED} refusal asks a confirmation text the person was
+	 * shown when they confirmed the run.
+	 *
+	 * @param answer the refusal; never {@code null}
+	 * @return {@code true} if the run's confirmation showed its text
+	 */
+	private boolean shown(@Nonnull AgentAnswer answer) {
+		Scope confirmed = scope;
+		Map<String, Object> detail = answer.detail();
+		return (confirmed != null) && (detail != null) && (detail.get(AgentRefusal.CONFIRM_KEY) instanceof String text) && confirmed.shows(text);
+	}
+
+	/**
+	 * Makes a statement's call again in-process, confirmed, within the budget.
+	 *
+	 * @param tool the tool; never {@code null}
+	 * @param wire the call's arguments; never {@code null}
+	 * @param with the run's own confirmation of the call's hold, or {@code null} to call it again
+	 * @return the answer; never {@code null}
+	 */
+	private @Nonnull AgentAnswer again(@Nonnull String tool, @Nonnull Map<String, Object> wire, @Nullable Reply with) {
+		count(tool);
+		return invoke(tool, wire, with);
+	}
+
+	/**
+	 * Counts an engine call against the budget, before it is made.
+	 *
+	 * @param tool the tool; never {@code null}
+	 * @throws LimitReachedException if the run reached a limit already, or the call would go over the budget
+	 */
+	private void count(@Nonnull String tool) {
+		checkReached();
+		checkTime();
+		if (steps >= budget.maxSteps()) {
+			throw reach(new LimitReachedException(MAX_STEPS, budget.maxSteps(), "The run made more than " + budget.maxSteps() + " engine calls"));
+		}
+		if (AgentToolNames.OPEN.equals(tool) && (open.size() >= budget.maxOpenConversations())) {
+			throw reach(tooManyConversations());
+		}
+		if (mayOpen(tool)) {
+			String principalKey = principal.key();
+			if (AgentConversations.count(principalKey) >= AgentConversations.MAX_PER_PRINCIPAL) {
+				throw reach(new LimitReachedException(MAX_OPEN_CONVERSATIONS,
+														AgentConversations.MAX_PER_PRINCIPAL,
+														"The agent has " + AgentConversations.MAX_PER_PRINCIPAL +
+															" conversations open, the most it keeps: another would make it forget its oldest"));
+			}
+			if (TaskRuns.runConversations(principalKey) >= TaskRuns.MAX_RUN_CONVERSATIONS) {
+				throw reach(new LimitReachedException(TaskRuns.RUN_CONVERSATIONS,
+														TaskRuns.MAX_RUN_CONVERSATIONS,
+														"The agent's task runs have " + TaskRuns.MAX_RUN_CONVERSATIONS +
+															" conversations open, the most they keep between them"));
+			}
+		}
+		int retryAfterSeconds = STEP_COUNTER.count(userKey, budget.stepsPerMinute(), System.currentTimeMillis());
+		if (retryAfterSeconds > 0) {
+			throw reach(new LimitReachedException(STEPS_PER_MINUTE,
+													budget.stepsPerMinute(),
+													"The user's task runs made more than " + budget.stepsPerMinute() +
+														" engine calls a minute; try again in " + retryAfterSeconds + " seconds"));
+		}
+		steps++;
 	}
 
 	/**
@@ -303,7 +603,7 @@ final class TaskCaller {
 		if (result == null) {
 			Map<String, Object> arguments = new LinkedHashMap<>(2);
 			arguments.put(AgentToolNames.CONVERSATION_KEY, webId);
-			result = call(AgentToolNames.OBSERVE, arguments);
+			result = perform(AgentToolNames.OBSERVE, arguments, false);
 		}
 		return result;
 	}
@@ -362,18 +662,25 @@ final class TaskCaller {
 	}
 
 	/**
-	 * Calls the agent service as the run's principal on the caller's persistence, then makes the caller's persistence
-	 * the thread's again, rolls its transaction back and begins another, as {@code InProcessAgentEndpoint} does.
+	 * Calls the agent service as the run's principal on the caller's persistence, carrying a confirmation or answer if
+	 * there is one, then makes the caller's persistence the thread's again, rolls its transaction back and begins
+	 * another, as {@code InProcessAgentEndpoint} does.
 	 *
 	 * @param tool the tool; never {@code null}
 	 * @param wire the arguments, as JSON reads them; never {@code null}
+	 * @param with the confirmation or answer the call carries, or {@code null} for none
 	 * @return the answer; never {@code null}
 	 * @throws CallRefusedException {@value DefaultTaskRunner#EXCEPTION_CODE} for a call that threw, logged at WARN
 	 */
-	private @Nonnull AgentAnswer invoke(@Nonnull String tool, @Nonnull Map<String, Object> wire) {
+	private @Nonnull AgentAnswer invoke(@Nonnull String tool, @Nonnull Map<String, Object> wire, @Nullable Reply with) {
 		AgentService service = EXT.getAgentService();
 		try {
-			return service.call(principal, tool, wire);
+			if (with == null) {
+				return service.call(principal, tool, wire);
+			}
+			return with.question() ?
+					service.answer(principal, with.id(), with.code(), tool, wire) :
+					service.confirm(principal, with.id(), tool, wire);
 		}
 		catch (RuntimeException e) {
 			LOGGER.warn("Agent task run {} call {} failed", OWASP.sanitiseLog(principal.taskRun()), tool, e);
@@ -410,6 +717,7 @@ final class TaskCaller {
 		if (resultWebId instanceof String webId) {
 			String key = AgentConversations.key(webId);
 			open.put(key, webId);
+			openCount.set(open.size());
 			observations.remove(key);
 			if (result.containsKey(AgentToolNames.FIELDS_KEY)) {
 				observations.put(key, result);
@@ -417,6 +725,7 @@ final class TaskCaller {
 		}
 		else if (ends(tool) && (wire.get(AgentToolNames.CONVERSATION_KEY) instanceof String webId)) {
 			open.remove(AgentConversations.key(webId));
+			openCount.set(open.size());
 			// the record below may show what the ended conversation changed
 			observations.clear();
 		}
@@ -474,6 +783,46 @@ final class TaskCaller {
 	}
 
 	/**
+	 * Returns the run's pending changes, as a preview and the person's confirmation of a run show them: each
+	 * conversation the run has open, in the order opened, observed with its changes ({@value AgentToolNames#OBSERVE}
+	 * with {@value AgentToolNames#CHANGES_KEY}), outside the budget, as its web id, module, document, title,
+	 * {@value AgentToolNames#CHANGES_KEY} and {@value AgentToolNames#HIDDEN_CHANGES_KEY}.
+	 *
+	 * @return a new list; never {@code null}
+	 * @throws IllegalStateException if a conversation the run has open cannot be observed, which only a fault can make
+	 * 			so while the run's request holds it
+	 */
+	@Nonnull List<Map<String, Object>> pending() {
+		List<Map<String, Object>> result = new ArrayList<>(open.size());
+		AgentService service = EXT.getAgentService();
+		for (String webId : open.values()) {
+			Map<String, Object> arguments = new LinkedHashMap<>(4);
+			arguments.put(AgentToolNames.CONVERSATION_KEY, webId);
+			arguments.put(AgentToolNames.CHANGES_KEY, Boolean.TRUE);
+			AgentAnswer answer;
+			try {
+				answer = service.call(principal, AgentToolNames.OBSERVE, arguments);
+			}
+			finally {
+				restore();
+			}
+			Map<String, Object> observed = answer.result();
+			if (observed == null) {
+				throw new IllegalStateException("A conversation of the run could not be observed: " + answer.code());
+			}
+			Map<String, Object> entry = new LinkedHashMap<>(8);
+			entry.put(AgentToolNames.CONVERSATION_KEY, observed.get(AgentToolNames.CONVERSATION_KEY));
+			entry.put(AgentToolNames.MODULE_KEY, observed.get(AgentToolNames.MODULE_KEY));
+			entry.put(AgentToolNames.DOCUMENT_KEY, observed.get(AgentToolNames.DOCUMENT_KEY));
+			entry.put(AgentToolNames.TITLE_KEY, observed.get(AgentToolNames.TITLE_KEY));
+			entry.put(AgentToolNames.CHANGES_KEY, observed.get(AgentToolNames.CHANGES_KEY));
+			entry.put(AgentToolNames.HIDDEN_CHANGES_KEY, observed.get(AgentToolNames.HIDDEN_CHANGES_KEY));
+			result.add(entry);
+		}
+		return result;
+	}
+
+	/**
 	 * Returns the keys of the conversations open now, for {@link #cancelOpenedSince} once a called task returns.
 	 *
 	 * @return a copy of the keys; never {@code null}
@@ -514,6 +863,7 @@ final class TaskCaller {
 				webId = cancel(webId);
 			}
 			open.remove(key);
+			openCount.set(open.size());
 			observations.remove(key);
 		}
 	}

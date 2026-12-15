@@ -223,8 +223,10 @@ public class McpServlet extends HttpServlet {
 	private static final String PROPERTIES = "properties";
 	/** The member of a JSON Schema listing an object's required properties. */
 	private static final String REQUIRED = "required";
-	/** The member of a JSON Schema listing a value's choices. */
-	private static final String ENUM = "enum";
+	/** The member of a JSON Schema listing a value's choices, each a schema: here each {@value #CONST} with a {@value #TITLE}. */
+	private static final String ONE_OF = "oneOf";
+	/** The member of a JSON Schema naming the one value it allows. */
+	private static final String CONST = "const";
 	/** The tool error code of a held call the person did not confirm when asked; the transport's, not the service's. */
 	static final String HUMAN_DECLINED = "humanDeclined";
 
@@ -989,9 +991,12 @@ public class McpServlet extends HttpServlet {
 	/**
 	 * Answers a call that asked a question as a request for the person's answer: {@code input_required} with one
 	 * {@code elicitation/create} form, whose message is the question, of one required choice titled with the record the
-	 * call was on, among the question's buttons that go on (one that ends the call is the form's decline), and the
-	 * pending question's id as the {@code requestState} for the client to send back with the person's answer. There is
-	 * always a choice: a {@link org.skyve.dialog.Question} has a positive button, which never ends the call.
+	 * call was on, among the question's options that go on (one that ends the call is the form's decline), each shown
+	 * by its label and answered with its code, and the pending question's id as the {@code requestState} for the client
+	 * to send back with the person's answer. The same form asks a task run's question ({@code ask}, a {@code find}
+	 * with several candidates, or a question application code asked inside the run) and a bizlet's question, whose
+	 * labels are its buttons' codes. There is always a choice: a {@link org.skyve.dialog.Question} has a positive
+	 * button, which never ends the call, and a run's question has at least one option.
 	 *
 	 * @param question the question the call asked; must not be {@code null}
 	 * @return a new mutable result; never {@code null}
@@ -1000,7 +1005,20 @@ public class McpServlet extends HttpServlet {
 		Map<String, Object> field = new LinkedHashMap<>();
 		field.put(TYPE, "string");
 		field.put(TITLE, question.title());
-		field.put(ENUM, question.goingOn());
+		// The 2025-11-25 revision's elicitation schema ("Single-select enum (with titles)") reads:
+		// { "type": "string", "title": "Color Selection", "description": "Choose your favorite color",
+		//   "oneOf": [ { "const": "#FF0000", "title": "Red" }, { "const": "#00FF00", "title": "Green" }, ... ] }
+		// https://modelcontextprotocol.io/specification/2025-11-25/client/elicitation#requested-schema
+		// Form elicitation is offered only on the modern revision, which keeps that schema.
+		List<AgentQuestion.Option> options = question.goingOnOptions();
+		List<Map<String, Object>> choices = new ArrayList<>(options.size());
+		for (AgentQuestion.Option option : options) {
+			Map<String, Object> choice = new LinkedHashMap<>(4);
+			choice.put(CONST, option.code());
+			choice.put(TITLE, option.label());
+			choices.add(choice);
+		}
+		field.put(ONE_OF, choices);
 		Map<String, Object> schema = new LinkedHashMap<>();
 		schema.put(TYPE, "object");
 		schema.put(PROPERTIES, Map.of(ANSWER, field));

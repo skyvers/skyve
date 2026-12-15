@@ -24,6 +24,7 @@ import org.skyve.impl.metadata.repository.task.TaskInputType;
 import org.skyve.impl.metadata.repository.task.TaskMetaData;
 import org.skyve.impl.metadata.task.TaskActionStatement;
 import org.skyve.impl.metadata.task.TaskAddStatement;
+import org.skyve.impl.metadata.task.TaskAskStatement;
 import org.skyve.impl.metadata.task.TaskCallStatement;
 import org.skyve.impl.metadata.task.TaskCancelStatement;
 import org.skyve.impl.metadata.task.TaskDeleteStatement;
@@ -59,7 +60,8 @@ class KitchenSinkTaskFixturesTest {
 	/** The fixture tasks that use the statements; other fixture tasks sit beside them. */
 	private static final Set<String> FIXTURES = Set.of("AgentGridRows", "ApproveAgentFixture", "AttachUploadContent",
 														"DeleteAgentFixture", "NewAgentFixture", "RenameFrameRows",
-														"RunActionsFixture");
+														"RunActionsFixture", "AskApproval", "AskCategory", "PreviewClaim",
+														"HumanGridActions");
 	/** Where the module's task files are written. */
 	private static final Path SOURCE = Path.of("src", "main", "java", "modules", MODULE, "tasks");
 	/** Where the tests' metadata is read from: the build's copy. */
@@ -108,7 +110,7 @@ class KitchenSinkTaskFixturesTest {
 	}
 
 	@Test
-	void theFixturesUseEveryStatementOf3a() {
+	void theFixturesUseEveryStatementOf3aAnd3b() {
 		Uses uses = new Uses();
 		for (String name : FIXTURES) {
 			TaskMetaData task = repository.getTask(null, module, name);
@@ -121,7 +123,7 @@ class KitchenSinkTaskFixturesTest {
 														"get", "find in a lookup", "find in a list", "action", "save",
 														"ok", "cancel", "delete", "if", "forEach over an input",
 														"forEach over a grid", "call by name", "call by module and name",
-														"fail", "onFailure"));
+														"fail", "onFailure", "ask"));
 		assertEquals(expected, uses.used);
 	}
 
@@ -269,6 +271,11 @@ class KitchenSinkTaskFixturesTest {
 		@Override
 		public void visit(TaskFailStatement statement) {
 			used.add("fail");
+		}
+
+		@Override
+		public void visit(TaskAskStatement statement) {
+			used.add("ask");
 		}
 	}
 }

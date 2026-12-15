@@ -8,6 +8,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -51,7 +52,9 @@ import jakarta.annotation.Nullable;
  * {@value AgentAnswer#HUMAN_CONFIRMATION_REQUIRED} with the {@link AgentConfirmation} of its {@code requestState}, the
  * form's message and title; an {@code input_required} for a question is a {@value AgentAnswer#QUESTION_PENDING} whose
  * {@link AgentQuestion} is read with {@code observe}, because the form gives only the buttons that go on, and the
- * executor also needs those that abort. {@link #confirm} sends the call again with the person's acceptance of the
+ * executor also needs those that abort, each labelled as the form's titled choices ({@code oneOf} of
+ * {@code const} and {@code title}) show it; a task run's question, which no conversation holds, is read from its form
+ * alone. {@link #confirm} sends the call again with the person's acceptance of the
  * confirmation's form; {@link #answer} with the person's choice in the question's form, or the form declined, as
  * {@code /mcp} answers a client that asks its person. A JSON-RPC error (an unknown tool, malformed parameters) and any
  * status but 200 and 429 is not an answer the engine gave, so it throws.
@@ -398,8 +401,24 @@ public final class McpAgentEndpoint implements AgentEndpoint, AutoCloseable {
 		if (requests.get(ANSWER) == null) {
 			throw new IllegalStateException("The server asked for input on " + tool + " that is neither a confirmation nor a question: " + requests.keySet());
 		}
-		// the form lists only the buttons that go on: the question itself, aborts and all, is in the conversation
-		AgentQuestion question = pendingQuestion(credential, tool, arguments, id);
+		Map<String, Object> questionForm = map(map(requests.get(ANSWER), "the question of " + tool).get(PARAMS), "the question's form");
+		Map<String, String> labels = choices(questionForm);
+		AgentQuestion question;
+		if (arguments.get(AgentToolNames.CONVERSATION_KEY) == null) {
+			// a task run's question, which no conversation holds: its form lists every choice, as a run's own
+			// question has none that ends the call
+			List<AgentQuestion.Option> options = new ArrayList<>(labels.size());
+			labels.forEach((code, label) -> options.add(new AgentQuestion.Option(code, label)));
+			question = new AgentQuestion(id,
+											fieldTitle(questionForm, ANSWER),
+											(String) Objects.requireNonNull(questionForm.get(MESSAGE), "the question's message"),
+											options,
+											List.of());
+		}
+		else {
+			// the form lists only the buttons that go on: the question itself, aborts and all, is in the conversation
+			question = pendingQuestion(credential, tool, arguments, id, labels);
+		}
 		Map<String, Object> detail = new LinkedHashMap<>();
 		Map<String, Object> pending = new LinkedHashMap<>();
 		pending.put("id", id);
@@ -408,6 +427,10 @@ public final class McpAgentEndpoint implements AgentEndpoint, AutoCloseable {
 		pending.put(TITLE, title);
 		pending.put(MESSAGE, questionMessage);
 		pending.put("buttons", question.buttons());
+		List<AgentQuestion.Option> options = question.options();
+		if (options.stream().anyMatch(option -> ! option.code().equals(option.label()))) {
+			pending.put("options", options.stream().map(option -> Map.of("code", option.code(), "label", option.label())).toList());
+		}
 		List<String> aborts = question.aborts();
 		if (! aborts.isEmpty()) {
 			pending.put("aborts", aborts);
@@ -425,14 +448,17 @@ public final class McpAgentEndpoint implements AgentEndpoint, AutoCloseable {
 	 * @param tool the tool that asked; never {@code null}
 	 * @param arguments the call's arguments, which name its conversation; never {@code null}
 	 * @param id the question's id, from the form's {@code requestState}; never {@code null}
-	 * @return the question; never {@code null}
+	 * @param labels each choice's label by its code, as the form shows those that go on; never {@code null}
+	 * @return the question, each button labelled as the form shows it, or by its code if the form does not show it;
+	 * 			never {@code null}
 	 * @throws IllegalStateException if the call names no conversation, or its conversation waits for no question or
 	 * 			another one
 	 */
 	private @Nonnull AgentQuestion pendingQuestion(@Nonnull Credential credential,
 													@Nonnull String tool,
 													@Nonnull Map<String, Object> arguments,
-													@Nonnull String id) {
+													@Nonnull String id,
+													@Nonnull Map<String, String> labels) {
 		Object conversation = arguments.get(AgentToolNames.CONVERSATION_KEY);
 		if (conversation == null) {
 			throw new IllegalStateException(tool + " asked a question, but names no conversation to read it from");
@@ -454,11 +480,39 @@ public final class McpAgentEndpoint implements AgentEndpoint, AutoCloseable {
 		if (! id.equals(pending.get("id"))) {
 			throw new IllegalStateException("The conversation of " + tool + " waits for another question than the one it asked");
 		}
-		return AgentQuestion.ofButtons(id,
-										(String) Objects.requireNonNull(pending.get(TITLE), "the question's title"),
-										(String) Objects.requireNonNull(pending.get(MESSAGE), "the question's message"),
-										strings(pending.get("buttons")),
-										strings(pending.get("aborts")));
+		List<String> buttons = strings(pending.get("buttons"));
+		List<AgentQuestion.Option> options = new ArrayList<>(buttons.size());
+		for (String button : buttons) {
+			options.add(new AgentQuestion.Option(button, labels.getOrDefault(button, button)));
+		}
+		return new AgentQuestion(id,
+									(String) Objects.requireNonNull(pending.get(TITLE), "the question's title"),
+									(String) Objects.requireNonNull(pending.get(MESSAGE), "the question's message"),
+									options,
+									strings(pending.get("aborts")));
+	}
+
+	/**
+	 * Reads the choices of a question's form: its field's {@code oneOf}, each a {@code const} (the code to answer
+	 * with) titled with its label, as the 2025-11-25 revision's titled single-select enum is written.
+	 *
+	 * @param form the question's {@code elicitation/create} params; never {@code null}
+	 * @return each choice's label by its code, in the form's order; never {@code null}
+	 * @throws IllegalStateException if the field has no {@code oneOf}, or a choice is not a titled {@code const}
+	 */
+	private static @Nonnull Map<String, String> choices(@Nonnull Map<String, Object> form) {
+		Map<String, Object> schema = map(form.get("requestedSchema"), "the form's schema");
+		Map<String, Object> field = map(map(schema.get("properties"), "the form's fields").get(ANSWER), "the form's " + ANSWER + " field");
+		if (! (field.get("oneOf") instanceof List<?> oneOf)) {
+			throw new IllegalStateException("Expected the question's field to list its choices in oneOf, but it is " + field);
+		}
+		Map<String, String> result = new LinkedHashMap<>();
+		for (Object choice : oneOf) {
+			Map<String, Object> titled = map(choice, "a choice of the question's form");
+			result.put((String) Objects.requireNonNull(titled.get("const"), "a choice's const"),
+						(String) Objects.requireNonNull(titled.get(TITLE), "a choice's title"));
+		}
+		return result;
 	}
 
 	/**

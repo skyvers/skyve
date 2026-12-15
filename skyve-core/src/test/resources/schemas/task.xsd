@@ -7,6 +7,8 @@
 
   <xs:element name="add" type="tns:add"/>
 
+  <xs:element name="ask" type="tns:ask"/>
+
   <xs:element name="call" type="tns:call"/>
 
   <xs:element name="cancel" type="tns:cancel"/>
@@ -136,6 +138,7 @@
         <xs:element ref="tns:set"/>
         <xs:element ref="tns:get"/>
         <xs:element ref="tns:find"/>
+        <xs:element ref="tns:ask"/>
         <xs:element ref="tns:action"/>
         <xs:element ref="tns:if"/>
         <xs:element ref="tns:forEach"/>
@@ -248,6 +251,21 @@
     </xs:simpleContent>
   </xs:complexType>
 
+  <xs:complexType name="ask">
+    <xs:sequence>
+      <xs:element name="option" type="tns:option" form="qualified" maxOccurs="unbounded"/>
+    </xs:sequence>
+    <xs:attribute name="variable" type="tns:nonBlank" use="required"/>
+    <xs:attribute name="title" type="xs:string"/>
+    <xs:attribute name="message" type="tns:nonBlank" use="required"/>
+  </xs:complexType>
+
+  <xs:complexType name="option">
+    <xs:sequence/>
+    <xs:attribute name="code" type="tns:nonBlank" use="required"/>
+    <xs:attribute name="label" type="tns:nonBlank" use="required"/>
+  </xs:complexType>
+
   <xs:complexType name="action">
     <xs:sequence/>
     <xs:attribute name="name" type="tns:nonBlank" use="required"/>
@@ -279,6 +297,7 @@
         <xs:element ref="tns:set"/>
         <xs:element ref="tns:get"/>
         <xs:element ref="tns:find"/>
+        <xs:element ref="tns:ask"/>
         <xs:element ref="tns:action"/>
         <xs:element ref="tns:if"/>
         <xs:element ref="tns:forEach"/>

@@ -40,6 +40,7 @@ public class TaskStatements implements SerializableMetaData {
 						@XmlElementRef(type = TaskSetStatement.class),
 						@XmlElementRef(type = TaskGetStatement.class),
 						@XmlElementRef(type = TaskFindStatement.class),
+						@XmlElementRef(type = TaskAskStatement.class),
 						@XmlElementRef(type = TaskActionStatement.class),
 						@XmlElementRef(type = TaskIfStatement.class),
 						@XmlElementRef(type = TaskForEachStatement.class),

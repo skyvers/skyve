@@ -26,6 +26,7 @@ import org.skyve.agent.AgentRateLimitException;
 import org.skyve.agent.AgentScope;
 import org.skyve.agent.AgentService;
 import org.skyve.agent.AgentTool;
+import org.skyve.agent.TaskRunner;
 import org.skyve.dialog.Question;
 import org.skyve.dialog.Question.Button;
 import org.skyve.dialog.QuestionException;
@@ -326,12 +327,23 @@ public class DefaultAgentService implements AgentService {
 			if ((scope == null) || (! principal.scopes().contains(scope))) {
 				throw new AgentRefusal(AgentRefusal.NOT_FOUND, "There is no tool " + tool);
 			}
-			if ((reply != null) && ((scope != AgentScope.write) || AgentToolNames.RUN_TASK.equals(tool))) {
-				// nothing resumes a task run, so nothing a run answers can be confirmed or answered
+			String runWait = runWait(principal, tool, arguments, reply);
+			if (runWait != null) {
+				result = resumeRun(principal, tool, arguments, reply, runWait);
+			}
+			else if ((reply != null) && ((scope != AgentScope.write) || isTaskTool(tool))) {
+				// a reply to a task run's wait that the runner no longer keeps, or to a call that never waits
 				throw expired(reply.question());
 			}
-			if (AgentToolNames.RUN_TASK.equals(tool)) {
+			else if ((reply == null) && AgentToolNames.ANSWER.equals(tool) && (! arguments.containsKey(AgentToolNames.CONVERSATION_KEY))) {
+				// an answer without c is for a task run's question, which the runner no longer keeps
+				throw expired(true);
+			}
+			else if (AgentToolNames.RUN_TASK.equals(tool)) {
 				result = runTask(principal, arguments);
+			}
+			else if (AgentToolNames.END_TASK.equals(tool)) {
+				result = endTask(principal, arguments);
 			}
 			else {
 				Map<String, Object> answer = (scope == AgentScope.write) ?
@@ -346,7 +358,115 @@ public class DefaultAgentService implements AgentService {
 		finally {
 			log(principal, tool, arguments, result, System.currentTimeMillis() - started);
 		}
+		bindRunWait(principal, tool, arguments, result);
 		return result;
+	}
+
+	/**
+	 * Returns the id of the task run's wait a call replies to, if the task runner keeps it for the principal: the
+	 * person's confirmation or answer the call carries, or the {@value AgentToolNames#ANSWER} tool's {@code id} when it
+	 * names no conversation ({@code c}).
+	 *
+	 * @param principal the agent; never {@code null}
+	 * @param tool the tool called; never {@code null}
+	 * @param arguments the call's arguments; never {@code null}
+	 * @param reply the person's confirmation or answer the call carries, or {@code null} for a call
+	 * @return the id, or {@code null} when the call replies to no wait the runner keeps
+	 */
+	private static @Nullable String runWait(@Nonnull AgentPrincipal principal,
+											@Nonnull String tool,
+											@Nonnull Map<String, Object> arguments,
+											@Nullable Reply reply) {
+		String id = null;
+		if (reply != null) {
+			id = reply.id();
+		}
+		else if (AgentToolNames.ANSWER.equals(tool) && (! arguments.containsKey(AgentToolNames.CONVERSATION_KEY)) &&
+					(arguments.get(AgentToolNames.ID_KEY) instanceof String answered)) {
+			id = answered;
+		}
+		return ((id != null) && EXT.getTaskRunner().isRunWait(principal.key(), id)) ? id : null;
+	}
+
+	/**
+	 * Resumes a task run that waits, through the task runner: the person's confirmation ({@link TaskRunner#confirm}),
+	 * the person's answer, or the agent's {@value AgentToolNames#ANSWER} ({@link TaskRunner#answer}).
+	 *
+	 * @param principal the agent; never {@code null}
+	 * @param tool the tool called; never {@code null}
+	 * @param arguments the call's arguments; never {@code null}
+	 * @param reply the person's confirmation or answer the call carries, or {@code null} for the agent's answer
+	 * @param id the wait's id, which the runner keeps; never {@code null}
+	 * @return the runner's answer; never {@code null}
+	 * @throws AgentRefusal {@value AgentRefusal#BAD_REQUEST} for an {@value AgentToolNames#ANSWER} with other arguments
+	 * 			than {@code id} and {@code code}, or with no code
+	 */
+	private static @Nonnull AgentAnswer resumeRun(@Nonnull AgentPrincipal principal,
+													@Nonnull String tool,
+													@Nonnull Map<String, Object> arguments,
+													@Nullable Reply reply,
+													@Nonnull String id) {
+		TaskRunner runner = EXT.getTaskRunner();
+		if (reply == null) {
+			AgentTools.refuseOtherArguments(arguments, AgentToolNames.ID_KEY, AgentToolNames.CODE_KEY);
+			return runner.answer(principal, id, AgentTools.requiredString(arguments, AgentToolNames.CODE_KEY), tool, arguments);
+		}
+		return reply.question() ?
+				runner.answer(principal, id, reply.code(), tool, arguments) :
+				runner.confirm(principal, id, tool, arguments);
+	}
+
+	/**
+	 * Indicates whether a tool is one of the task runner's, whose answers a person confirms or answers only through the
+	 * runner.
+	 *
+	 * @param tool the tool; never {@code null}
+	 * @return {@code true} for {@value AgentToolNames#RUN_TASK} and {@value AgentToolNames#END_TASK}
+	 */
+	private static boolean isTaskTool(@Nonnull String tool) {
+		return AgentToolNames.RUN_TASK.equals(tool) || AgentToolNames.END_TASK.equals(tool);
+	}
+
+	/**
+	 * Binds a task run's wait that a call's answer issued to that call, its tool and the digest of its arguments, so
+	 * that the runner takes the person's reply only when it retries that call (seam decision S-2).
+	 *
+	 * @param principal the agent; never {@code null}
+	 * @param tool the tool called; never {@code null}
+	 * @param arguments the call's arguments; never {@code null}
+	 * @param result the call's answer, or {@code null} if it threw
+	 */
+	private static void bindRunWait(@Nonnull AgentPrincipal principal,
+									@Nonnull String tool,
+									@Nonnull Map<String, Object> arguments,
+									@Nullable AgentAnswer result) {
+		if (result == null) {
+			return;
+		}
+		AgentConfirmation confirmation = result.confirmation();
+		AgentQuestion question = result.question();
+		String id = (confirmation != null) ? confirmation.id() : ((question != null) ? question.id() : null);
+		if (id != null) {
+			TaskRuns.bind(principal.key(), id, tool, digest(arguments));
+		}
+	}
+
+	/**
+	 * Ends a previewed task run through the task runner ({@link TaskRunner#end}): one counted request.
+	 *
+	 * @param principal the agent; never {@code null}
+	 * @param arguments {@code run} and {@code commit}; never {@code null}
+	 * @return the runner's answer; never {@code null}
+	 * @throws AgentRefusal {@value AgentRefusal#BAD_REQUEST} for a missing run or commit, or other arguments
+	 */
+	private static @Nonnull AgentAnswer endTask(@Nonnull AgentPrincipal principal, @Nonnull Map<String, Object> arguments) {
+		AgentTools.refuseOtherArguments(arguments, AgentToolNames.RUN_KEY, AgentToolNames.COMMIT_KEY);
+		String run = AgentTools.requiredString(arguments, AgentToolNames.RUN_KEY);
+		Boolean commit = AgentTools.optionalBoolean(arguments, AgentToolNames.COMMIT_KEY);
+		if (commit == null) {
+			throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "endTask needs commit: true to run the rest, false to discard");
+		}
+		return EXT.getTaskRunner().end(principal, run, commit.booleanValue());
 	}
 
 	/**
@@ -1097,7 +1217,9 @@ public class DefaultAgentService implements AgentService {
 
 	/**
 	 * Describes a waiting question as an observation and a refusal show it: its {@code id}, {@code title} (the record),
-	 * {@code message} (the question), {@code buttons}, and {@code aborts} when some of its buttons end the call.
+	 * {@code message} (the question), {@code buttons} (the codes to answer with), {@code options} (each choice's
+	 * {@code code} and {@code label}) when some choice is labelled other than by its code, as a task run's question is,
+	 * and {@code aborts} when some of its buttons end the call.
 	 *
 	 * @param question the question ({@link #agentQuestion}); never {@code null}
 	 * @return a new mutable map; never {@code null}
@@ -1108,6 +1230,17 @@ public class DefaultAgentService implements AgentService {
 		result.put(AgentToolNames.TITLE_KEY, question.title());
 		result.put(AgentToolNames.MESSAGE_KEY, question.message());
 		result.put(AgentToolNames.BUTTONS_KEY, question.buttons());
+		List<AgentQuestion.Option> options = question.options();
+		for (AgentQuestion.Option option : options) {
+			if (! option.code().equals(option.label())) {
+				List<Map<String, Object>> labelled = new ArrayList<>(options.size());
+				for (AgentQuestion.Option each : options) {
+					labelled.add(Map.of(AgentToolNames.CODE_KEY, each.code(), AgentToolNames.LABEL_KEY, each.label()));
+				}
+				result.put(AgentToolNames.OPTIONS_KEY, labelled);
+				break;
+			}
+		}
 		List<String> aborts = question.aborts();
 		if (! aborts.isEmpty()) {
 			result.put(AgentToolNames.ABORTS_KEY, aborts);
@@ -1272,8 +1405,8 @@ public class DefaultAgentService implements AgentService {
 					yield engine.delete(AgentTools.optionalBoolean(arguments, AgentToolNames.CONFIRMED_KEY));
 				}
 				case AgentToolNames.OBSERVE -> {
-					AgentTools.refuseOtherArguments(arguments, AgentToolNames.CONVERSATION_KEY);
-					yield engine.observe();
+					AgentTools.refuseOtherArguments(arguments, AgentToolNames.CONVERSATION_KEY, AgentToolNames.CHANGES_KEY);
+					yield Boolean.TRUE.equals(AgentTools.optionalBoolean(arguments, AgentToolNames.CHANGES_KEY)) ? engine.observeChanges() : engine.observe();
 				}
 				case AgentToolNames.ZOOM_IN -> {
 					AgentTools.refuseOtherArguments(arguments, AgentToolNames.CONVERSATION_KEY, AgentToolNames.BINDING_KEY, AgentToolNames.ROW_KEY);

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task xmlns="http://www.skyve.org/xml/task" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.skyve.org/xml/task ../../../schemas/task.xsd"
+	name="PreviewClaim" effect="creates" confirm="preview">
+	<documentation>
+		Fixture: a run confirmed preview. A new claim of a kind and amount, its category found by name (the view works
+		out the tax when the amount is set: 22.00 at the category's 10 percent gives 20.00 and 2.00), and a new agent
+		grid fixture named by an input with a row added. The run stops before its first committing statement (the
+		grid fixture's ok) and answers the pending changes of both conversations; endTask with commit runs the rest,
+		saving the grid fixture then the claim, and without commit cancels both and saves nothing.
+	</documentation>
+	<description>Previews an expense claim and a grid fixture with a row before saving them.</description>
+	<inputs>
+		<input name="kind" document="AgentFixture" attribute="kind" required="true"/>
+		<input name="category" type="text" required="true" label="Category" help="The category's name, or a part of it that only one of the kind's categories has."/>
+		<input name="amount" document="AgentFixture" attribute="amount" required="true"/>
+		<input name="gridName" document="AgentGridFixture" attribute="name" required="true"/>
+	</inputs>
+	<outputs>
+		<output name="tax" document="AgentFixture" attribute="amountTax"/>
+	</outputs>
+	<steps>
+		<new document="AgentFixture"/>
+		<set binding="kind" expression="{el:kind}"/>
+		<find binding="category" search="{el:category}" variable="categoryId"/>
+		<set binding="category" expression="{el:categoryId}"/>
+		<set binding="amount" expression="{el:amount}"/>
+		<new document="AgentGridFixture"/>
+		<set binding="name" expression="{el:gridName}"/>
+		<add binding="rows" variable="row"/>
+		<set binding="name" expression="Previewed"/>
+		<zoomOut/>
+		<ok/>
+		<get binding="amountTax" variable="tax"/>
+		<ok/>
+	</steps>
+</task>

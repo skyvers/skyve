@@ -2,6 +2,8 @@ package org.skyve.impl.web.service.agent;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.AGENT_USER;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.assertRefused;
@@ -16,12 +18,16 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.skyve.agent.AgentAnswer;
+import org.skyve.agent.AgentConfirmation;
+import org.skyve.agent.AgentQuestion;
 import org.skyve.domain.Bean;
+import org.skyve.domain.types.Decimal2;
 import org.skyve.impl.content.AbstractContentManager;
 import org.skyve.impl.content.FileSystemContentManager;
 import org.skyve.impl.persistence.AbstractPersistence;
@@ -36,7 +42,8 @@ import modules.test.AbstractSkyveTest;
 /**
  * Runs every fixture task of the kitchen sink's {@code tasks} folder through {@code runTask}, as the repository reads
  * them (no stub): the grid rows, approval, upload, delete, new claim, frame rows and actions tasks, each to its
- * outcome. The delete task needs a person's confirmation, which an agent cannot give yet, so it stops unsupported.
+ * outcome. The 3b fixtures wait: the ask and find tasks for an answer, the preview task at its preview, and the human
+ * and delete tasks for the person's confirmation of the run (and of each delete), each then resumed to its outcome.
  */
 @SuppressWarnings("java:S5960") // assertions are test-only
 class AgentTaskFixturesH2Test extends AbstractSkyveTest {
@@ -67,6 +74,8 @@ class AgentTaskFixturesH2Test extends AbstractSkyveTest {
 		UtilImpl.ACCESS_CONTROL = originalAccessControl;
 		AgentConversationClient.disallowAgents(c, addedAgentRole);
 		AbstractPersistence.get().setUser(u);
+		// a run a test left waiting is forgotten, its conversations with it, as if it expired
+		TaskRuns.forget(Long.MAX_VALUE);
 	}
 
 	/**
@@ -127,16 +136,152 @@ class AgentTaskFixturesH2Test extends AbstractSkyveTest {
 	}
 
 	/**
-	 * The delete task is confirmed {@code human}, which an agent cannot give yet, so it is {@code unsupported} and
-	 * the claim stays.
+	 * The delete task is confirmed {@code human}: the run stops before the delete and asks the person to confirm the
+	 * run, showing the delete's confirm text and that each delete is asked as it is met; once confirmed, the delete is
+	 * held for the person again, under a new runner id, titled with the record; once that is confirmed, the claim is
+	 * deleted. Each confirmation is the transport's retry of {@code runTask} with the person's yes.
 	 */
 	@Test
-	void deleteAgentFixtureIsUnsupported() {
+	void deleteAgentFixtureIsConfirmedForTheRunThenForTheDelete() {
 		String bizId = claim(category(FARES, AgentFixtureCategory.Kind.travel, true, true)).getBizId();
+		Map<String, Object> arguments = arguments("DeleteAgentFixture", Map.of("claim", bizId));
 
-		assertRefused(run("DeleteAgentFixture", Map.of("claim", bizId)), AgentRefusal.UNSUPPORTED);
+		AgentAnswer asked = client.call(AgentToolNames.RUN_TASK, arguments);
+		AgentConfirmation run = Objects.requireNonNull(asked.confirmation(), () -> asked.code() + ": " + asked.message() + " " + asked.detail());
+		AgentAnswer held = client.confirm(run.id(), AgentToolNames.RUN_TASK, arguments);
+		AgentConfirmation delete = Objects.requireNonNull(held.confirmation(), () -> held.code() + ": " + held.message() + " " + held.detail());
+		boolean staysWhileHeld = exists(bizId);
+		AgentAnswer deleted = client.confirm(delete.id(), AgentToolNames.RUN_TASK, arguments);
 
-		assertEquals(bizId, retrieve(AgentFixture.MODULE_NAME, AgentFixture.DOCUMENT_NAME, bizId).getBizId(), "the claim stays");
+		assertAll(() -> assertRefused(asked, AgentAnswer.HUMAN_CONFIRMATION_REQUIRED),
+					() -> assertTrue(run.message().contains("Each delete is asked of you as the run meets it."), run.message()),
+					() -> assertTrue(run.message().contains("Do you want to delete this Agent Fixture?"), run.message()),
+					() -> assertRefused(held, AgentAnswer.HUMAN_CONFIRMATION_REQUIRED),
+					() -> assertNotEquals(run.id(), delete.id()),
+					() -> assertTrue(delete.title().contains("Claim for 22.00"), "titled with the record: " + delete.title()),
+					() -> assertTrue(staysWhileHeld, "the claim stays while the delete is held"),
+					() -> done(deleted),
+					() -> assertFalse(exists(bizId), "the claim is deleted"));
+	}
+
+	/**
+	 * The ask task saves a claim, then asks whether to approve it, each option with its label; the agent's answer
+	 * (the {@code answer} tool without {@code c}) resumes the run after the ask: the claim is approved and closed, and
+	 * nothing before the ask ran again (the flag's handler counted once). A person's decline instead fails
+	 * the run at the ask, its {@code onFailure} runs, and the saved claim stays unapproved.
+	 */
+	@Test
+	void askApprovalResumesAfterTheAskOrFailsOnADecline() {
+		category(FARES, AgentFixtureCategory.Kind.travel, true, true);
+		Map<String, Object> inputs = Map.of("kind", "Travel", "category", FARES, "amount", new BigDecimal("22.00"));
+		Map<String, Object> arguments = arguments("AskApproval", inputs);
+
+		AgentAnswer asked = client.call(AgentToolNames.RUN_TASK, arguments);
+		AgentQuestion question = Objects.requireNonNull(asked.question(), () -> asked.code() + ": " + asked.message() + " " + asked.detail());
+		Map<String, Object> done = done(client.call(AgentToolNames.ANSWER, Map.of(AgentToolNames.ID_KEY, question.id(), AgentToolNames.CODE_KEY, "approve")));
+		List<Map<String, Object>> saved = saved(done);
+		AgentFixture approved = retrieve(AgentFixture.MODULE_NAME, AgentFixture.DOCUMENT_NAME, (String) saved.get(0).get(Bean.DOCUMENT_ID));
+		AgentAnswer again = client.call(AgentToolNames.RUN_TASK, arguments);
+		AgentQuestion second = Objects.requireNonNull(again.question(), () -> again.code() + ": " + again.message() + " " + again.detail());
+		AgentAnswer declined = client.personAnswers(second.id(), null, AgentToolNames.RUN_TASK, arguments);
+		Map<String, Object> failed = assertRefused(declined, DefaultTaskRunner.TASK_FAILED);
+		AgentFixture left = retrieve(AgentFixture.MODULE_NAME, AgentFixture.DOCUMENT_NAME, (String) saved(failed).get(0).get(Bean.DOCUMENT_ID));
+
+		assertAll(() -> assertEquals("Approval", question.title()),
+					() -> assertEquals("Approve the claim?", question.message()),
+					() -> assertEquals(List.of(new AgentQuestion.Option("approve", "Approve it"), new AgentQuestion.Option("leave", "Leave it unapproved")),
+										question.options()),
+					() -> assertEquals(Map.of("choice", "approve"), outputs(done)),
+					() -> assertEquals(1, saved.size(), saved.toString()),
+					() -> assertEquals(Integer.valueOf(1), approved.getReviewedCount(), "nothing before the ask ran again"),
+					() -> assertEquals(Boolean.TRUE, approved.getApproved()),
+					() -> assertEquals(TaskCaller.DECLINED, cause(failed).get(AgentToolNames.CODE_KEY), failed.toString()),
+					() -> assertEquals("steps[7]", failed.get(DefaultTaskRunner.STEP_KEY), failed.toString()),
+					() -> assertTrue(String.valueOf(declined.message()).contains("onFailure"), declined.message()),
+					() -> assertFalse(Boolean.TRUE.equals(left.getApproved()), "the saved claim stays unapproved"));
+	}
+
+	/**
+	 * The find that asks: a search that finds two categories asks which one, each category's bizId as its code and its
+	 * description as its label; the chosen one is set and the claim saved in it.
+	 */
+	@Test
+	void askCategoryAsksWhichCategoryWhenTheSearchFindsSeveral() {
+		String fares = category(FARES, AgentFixtureCategory.Kind.travel, true, true).getBizId();
+		String taxi = category("Taxi Fares", AgentFixtureCategory.Kind.travel, true, true).getBizId();
+
+		AgentAnswer asked = run("AskCategory", Map.of("kind", "Travel", "category", "Fares", "amount", new BigDecimal("22.00")));
+		AgentQuestion question = Objects.requireNonNull(asked.question(), () -> asked.code() + ": " + asked.message() + " " + asked.detail());
+		Map<String, Object> done = done(client.call(AgentToolNames.ANSWER, Map.of(AgentToolNames.ID_KEY, question.id(), AgentToolNames.CODE_KEY, taxi)));
+		AgentFixture claim = retrieve(AgentFixture.MODULE_NAME, AgentFixture.DOCUMENT_NAME, savedId(done));
+		AgentFixtureCategory category = claim.getCategory();
+
+		assertAll(() -> assertEquals(Set.of(fares, taxi), Set.copyOf(question.buttons())),
+					() -> assertTrue(question.options().stream().anyMatch(option -> taxi.equals(option.code()) && "Taxi Fares".equals(option.label())), question.toString()),
+					() -> assertEquals(taxi, outputs(done).get("categoryId")),
+					() -> assertEquals(taxi, (category == null) ? null : category.getBizId()));
+	}
+
+	/**
+	 * The preview task stops before its first commit and answers the pending changes of its two conversations: the
+	 * claim with the server's tax split (22.00 gives 20.00 and 2.00) and the grid fixture with a row added; nothing is
+	 * saved. {@code endTask} with {@code commit} runs the rest: both are saved and the tax is the output. A second
+	 * preview discarded saves nothing, and its run is gone.
+	 */
+	@Test
+	void previewClaimPreviewsThenCommitsOrDiscards() {
+		category(FARES, AgentFixtureCategory.Kind.travel, true, true);
+		Map<String, Object> inputs = Map.of("kind", "Travel", "category", FARES, "amount", new BigDecimal("22.00"), "gridName", "Previewed grid");
+
+		Map<String, Object> preview = done(run("PreviewClaim", inputs));
+		String pending = String.valueOf(preview.get(AgentToolNames.PENDING_KEY));
+		int gridsBefore = count(AgentGridFixture.MODULE_NAME, AgentGridFixture.DOCUMENT_NAME);
+		Map<String, Object> committed = done(client.call(AgentToolNames.END_TASK, Map.of(AgentToolNames.RUN_KEY, preview.get(AgentToolNames.RUN_KEY), AgentToolNames.COMMIT_KEY, Boolean.TRUE)));
+		List<Map<String, Object>> saved = saved(committed);
+		AgentFixture claim = retrieve(AgentFixture.MODULE_NAME, AgentFixture.DOCUMENT_NAME, (String) saved.get(1).get(Bean.DOCUMENT_ID));
+		AgentGridFixture grid = retrieve(AgentGridFixture.MODULE_NAME, AgentGridFixture.DOCUMENT_NAME, (String) saved.get(0).get(Bean.DOCUMENT_ID));
+		List<String> rows = grid.getRows().stream().map(AgentGridFixtureRow::getName).toList();
+		Map<String, Object> second = done(run("PreviewClaim", inputs));
+		Object secondRun = second.get(AgentToolNames.RUN_KEY);
+		Map<String, Object> discarded = done(client.call(AgentToolNames.END_TASK, Map.of(AgentToolNames.RUN_KEY, secondRun, AgentToolNames.COMMIT_KEY, Boolean.FALSE)));
+		AgentAnswer gone = client.call(AgentToolNames.END_TASK, Map.of(AgentToolNames.RUN_KEY, secondRun, AgentToolNames.COMMIT_KEY, Boolean.TRUE));
+
+		assertAll(() -> assertEquals(AgentToolNames.PREVIEWED_STATUS, preview.get(AgentToolNames.STATUS_KEY)),
+					() -> assertEquals(Map.of(DefaultTaskRunner.STEP_KEY, "steps[10]", DefaultTaskRunner.STATEMENT_KEY, "ok"), preview.get(AgentToolNames.STOPPED_BEFORE_KEY)),
+					() -> assertTrue(pending.contains("binding=amountExTax, from=null, to=20.00"), pending),
+					() -> assertTrue(pending.contains("binding=amountTax, from=null, to=2.00"), pending),
+					() -> assertTrue(pending.contains("added=[{binding=rows, bizId="), pending),
+					() -> assertEquals(0, gridsBefore, "nothing saved by the preview"),
+					() -> assertEquals(AgentToolNames.DONE_STATUS, committed.get(AgentToolNames.STATUS_KEY)),
+					() -> assertEquals(0, new BigDecimal("2.00").compareTo(new BigDecimal(String.valueOf(outputs(committed).get("tax")))), committed.toString()),
+					() -> assertEquals(new Decimal2("20.00"), claim.getAmountExTax()),
+					() -> assertEquals(List.of("Previewed"), rows, "the row added"),
+					() -> assertEquals(Map.of(AgentToolNames.RUN_KEY, secondRun, AgentToolNames.STATUS_KEY, AgentToolNames.DISCARDED_STATUS), discarded),
+					() -> assertEquals(1, count(AgentGridFixture.MODULE_NAME, AgentGridFixture.DOCUMENT_NAME), "the discarded run saved nothing"),
+					() -> assertRefused(gone, DefaultTaskRunner.TASK_ENDED));
+	}
+
+	/**
+	 * The human task stops before its save and asks the person once, showing Meta Human with the count its input fixes
+	 * (two names: 2 times) and Human Action, reached only through Run Human's change handler, with no fixed count; the
+	 * confirmation's operations hold only the fixed count. Once confirmed, both Meta Humans and Human Action run without
+	 * asking again, each counting in Human Count, and the fixture is saved with Human Count 3.
+	 */
+	@Test
+	void humanGridActionsAsksOnceForTheRunsHumanActions() {
+		Map<String, Object> inputs = Map.of("gridName", "Human grid", "names", List.of(Map.of("name", "A"), Map.of("name", "B")));
+		Map<String, Object> arguments = arguments("HumanGridActions", inputs);
+
+		AgentAnswer asked = client.call(AgentToolNames.RUN_TASK, arguments);
+		AgentConfirmation confirmation = Objects.requireNonNull(asked.confirmation(), () -> asked.code() + ": " + asked.message() + " " + asked.detail());
+		Map<String, Object> done = done(client.confirm(confirmation.id(), AgentToolNames.RUN_TASK, arguments));
+		AgentGridFixture grid = retrieve(AgentGridFixture.MODULE_NAME, AgentGridFixture.DOCUMENT_NAME, (String) saved(done).get(0).get(Bean.DOCUMENT_ID));
+
+		assertAll(() -> assertTrue(confirmation.message().contains("kitchensink.AgentGridFixture.MetaHuman: 2 times"), confirmation.message()),
+					() -> assertTrue(confirmation.message().contains("kitchensink.AgentGridFixture.HumanAction: as many times as the run reaches it"), confirmation.message()),
+					() -> assertEquals(Map.of("kitchensink.AgentGridFixture.MetaHuman", Integer.valueOf(2)), confirmation.operations()),
+					() -> assertEquals(Integer.valueOf(3), grid.getHumanCount(), "Meta Human twice and Human Action once"),
+					() -> assertEquals(Boolean.TRUE, grid.getRunHuman()));
 	}
 
 	/**
@@ -206,10 +351,43 @@ class AgentTaskFixturesH2Test extends AbstractSkyveTest {
 	 * Runs a task of the kitchen sink through {@code runTask} as the client's agent.
 	 */
 	private AgentAnswer run(String name, Map<String, Object> inputs) {
-		Map<String, Object> arguments = new LinkedHashMap<>();
-		arguments.put(AgentToolNames.TASK_KEY, KITCHEN_SINK + '.' + name);
-		arguments.put(AgentToolNames.INPUTS_KEY, inputs);
-		return client.call(AgentToolNames.RUN_TASK, arguments);
+		return client.call(AgentToolNames.RUN_TASK, arguments(name, inputs));
+	}
+
+	/**
+	 * Builds the arguments of {@code runTask} for a task of the kitchen sink.
+	 */
+	private static Map<String, Object> arguments(String name, Map<String, Object> inputs) {
+		Map<String, Object> result = new LinkedHashMap<>();
+		result.put(AgentToolNames.TASK_KEY, KITCHEN_SINK + '.' + name);
+		result.put(AgentToolNames.INPUTS_KEY, inputs);
+		return result;
+	}
+
+	/**
+	 * Returns the inner cause of a {@code taskFailed} refusal's detail.
+	 */
+	@SuppressWarnings("unchecked")
+	private static Map<String, Object> cause(Map<String, Object> failed) {
+		return (Map<String, Object>) Objects.requireNonNull(failed.get(DefaultTaskRunner.CAUSE_KEY), failed::toString);
+	}
+
+	/**
+	 * Indicates whether a claim is in the database, as committed.
+	 */
+	private static boolean exists(String bizId) {
+		AbstractPersistence persistence = AbstractPersistence.get();
+		persistence.evictAllCached();
+		return persistence.retrieve(AgentFixture.MODULE_NAME, AgentFixture.DOCUMENT_NAME, bizId) != null;
+	}
+
+	/**
+	 * Counts the committed records of a document.
+	 */
+	private static int count(String moduleName, String documentName) {
+		AbstractPersistence persistence = AbstractPersistence.get();
+		persistence.evictAllCached();
+		return persistence.newDocumentQuery(moduleName, documentName).beanResults().size();
 	}
 
 	/**

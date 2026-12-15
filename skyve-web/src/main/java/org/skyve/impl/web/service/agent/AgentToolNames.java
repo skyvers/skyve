@@ -61,6 +61,8 @@ public final class AgentToolNames {
 	public static final String DESCRIBE_TASK = "describeTask";
 	/** The tool that runs an agent task, as the user, through the views. */
 	public static final String RUN_TASK = "runTask";
+	/** The tool that ends a previewed task run: commits it by running the rest, or discards it. */
+	public static final String END_TASK = "endTask";
 
 	// the names of arguments and of the fields of results, which the tools share
 	/** The argument or result field {@value}. */
@@ -319,6 +321,28 @@ public final class AgentToolNames {
 	public static final String STATUS_KEY = "status";
 	/** The {@value #STATUS_KEY} {@value} of a task run that ran to its end. */
 	public static final String DONE_STATUS = "done";
+	/** The {@value #STATUS_KEY} {@value} of a task run that stopped before its first committing statement. */
+	public static final String PREVIEWED_STATUS = "previewed";
+	/** The {@value #STATUS_KEY} {@value} of a previewed task run ended without committing. */
+	public static final String DISCARDED_STATUS = "discarded";
+	/** The result field {@value}: a previewed run's conversations, each with its changes. */
+	public static final String PENDING_KEY = "pending";
+	/** The result field {@value}: the step a previewed run stopped before. */
+	public static final String STOPPED_BEFORE_KEY = "stoppedBefore";
+	/** The argument {@value} of {@value #END_TASK}: {@code true} to run the rest, {@code false} to discard. */
+	public static final String COMMIT_KEY = "commit";
+	/** The argument {@value} of {@value #OBSERVE}, and its result field: the conversation's changes, as it would commit them. */
+	public static final String CHANGES_KEY = "changes";
+	/** The result field {@value}: how many changes {@value #CHANGES_KEY} does not list, as no frame shows them. */
+	public static final String HIDDEN_CHANGES_KEY = "hiddenChanges";
+	/** The result field {@value}: a changed value's value before. */
+	public static final String FROM_KEY = "from";
+	/** The result field {@value}: a changed value's value now. */
+	public static final String TO_KEY = "to";
+	/** The result field {@value}: the rows a collection gained. */
+	public static final String ADDED_KEY = "added";
+	/** The result field {@value}: the rows a collection lost. */
+	public static final String REMOVED_KEY = "removed";
 	/** The result field {@value}: how many tasks match, over all pages. */
 	public static final String TOTAL_TASKS_KEY = "totalTasks";
 	/** The JSON Schema extension keyword {@value}: an input's Skyve shape, for a form drawn from the contract. */

@@ -1,5 +1,10 @@
 package org.skyve.impl.web.service.agent;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.Base64;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
@@ -15,6 +20,7 @@ import org.skyve.domain.Bean;
 import org.skyve.impl.util.UtilImpl;
 
 import jakarta.annotation.Nonnull;
+import jakarta.annotation.Nullable;
 
 /**
  * The agents' open conversations: kept, serialised, in the agent conversation cache
@@ -152,6 +158,53 @@ final class AgentConversations {
 			Set<String> keys = INDEX.get(principalKey);
 			return (keys == null) ? 0 : keys.size();
 		}
+	}
+
+	/**
+	 * Indicates whether a principal key still keeps a conversation: in its conversations and in the agent conversation
+	 * cache, so neither ended, forgotten as the oldest, nor expired.
+	 *
+	 * @param principalKey the principal's key; never {@code null}
+	 * @param key the conversation's key; never {@code null}
+	 * @return {@code true} if it does
+	 */
+	static boolean exists(@Nonnull String principalKey, @Nonnull String key) {
+		synchronized (INDEX) {
+			Set<String> keys = INDEX.get(principalKey);
+			if ((keys == null) || (! keys.contains(key))) {
+				return false;
+			}
+		}
+		return cache().containsKey(key);
+	}
+
+	/**
+	 * Returns a digest of conversations as they are kept: SHA-256, Base64, of each one's key and serialised state, in
+	 * order, so that any change kept to one of them (a value, a zoom, its record's optimistic lock) changes it.
+	 *
+	 * @param principalKey the principal's key; never {@code null}
+	 * @param keys the conversations' keys, in order; never {@code null}
+	 * @return the digest, or {@code null} if one of them is no longer kept ({@link #exists})
+	 */
+	static @Nullable String digest(@Nonnull String principalKey, @Nonnull Collection<String> keys) {
+		MessageDigest digest;
+		try {
+			digest = MessageDigest.getInstance("SHA-256");
+		}
+		catch (NoSuchAlgorithmException e) {
+			// every Java platform has SHA-256
+			throw new IllegalStateException(e);
+		}
+		Cache<String, byte[]> cache = cache();
+		for (String key : keys) {
+			byte[] value = exists(principalKey, key) ? cache.get(key) : null;
+			if (value == null) {
+				return null;
+			}
+			digest.update(key.getBytes(StandardCharsets.UTF_8));
+			digest.update(value);
+		}
+		return Base64.getEncoder().encodeToString(digest.digest());
 	}
 
 	/**
