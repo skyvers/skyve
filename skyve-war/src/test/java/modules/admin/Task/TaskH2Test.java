@@ -82,8 +82,8 @@ import util.AbstractH2TestTruncate;
  * against users committed to H2: what a save derives; P18's rules, a name that is not the XML's and XML that cannot be
  * read, each refused with its problem; a save that never evaluates with the full expression language (checklist item
  * 1); a plain save that never changes the namespace or sharing; sharing as P16 allows ({@link Share}); the override of
- * a file task by an agent administrator only, one per module and name in the customer ({@link modules.admin.Task.actions.Override}); and the
- * export ({@link Export}).
+ * a file task by an agent administrator only, one per module and name in the customer ({@link modules.admin.Task.actions.Override}); the
+ * share target in words ({@link TaskExtension}); and the export ({@link Export}).
  */
 @SuppressWarnings({"java:S5960", "static-method"}) // assertions are test-only; tests are instance methods
 class TaskH2Test extends AbstractH2TestTruncate {
@@ -721,6 +721,22 @@ class TaskH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
+	 * The share target, which the agent confirmation of {@code Share} names, says in words whom the task's sharing and
+	 * target would share it with: no one when it is private, everyone in the customer, the chosen user by user name,
+	 * and "no one yet" when the sharing names a kind of target but none is chosen.
+	 */
+	@Test
+	void theShareTargetSaysWhomTheSharingNames() {
+		UserExtension bob = commit(user("bobby", AGENT_USER, DEV));
+		signIn(commit(user("alice", AGENT_USER, DEV)));
+
+		assertAll(() -> assertEquals("no one: the task becomes private", shareTarget(Sharing.none, null)),
+					() -> assertEquals("everyone in the customer", shareTarget(Sharing.customer, null)),
+					() -> assertEquals("no one yet: choose whom in Shared With", shareTarget(Sharing.user, null)),
+					() -> assertEquals("the user bobby", shareTarget(Sharing.user, bob.getBizId())));
+	}
+
+	/**
 	 * Overriding a user's saved task copies its module, name and definition into a new {@code system} row that the
 	 * administrator owns, though the conversation set the user's row to {@code system}; the user's row stays their
 	 * saved task, which they read and delete as before (correctness review 3).
@@ -965,6 +981,14 @@ class TaskH2Test extends AbstractH2TestTruncate {
 	/** Saves and commits a task. */
 	private static Task save(Task task) {
 		return commit(task);
+	}
+
+	/** Builds a new task with a sharing and target, and gives its share target. */
+	private static String shareTarget(Sharing sharing, @Nullable String sharedWith) {
+		Task task = Task.newInstance();
+		task.setSharing(sharing);
+		task.setSharedWith(sharedWith);
+		return task.getShareTarget();
 	}
 
 	/** Shares a task and commits. */

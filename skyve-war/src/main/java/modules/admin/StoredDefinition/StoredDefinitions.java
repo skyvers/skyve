@@ -137,14 +137,26 @@ public final class StoredDefinitions {
 		}
 		// the sharing is the stored one here, as a change of it was refused
 		if (persisted && (! Sharing.none.equals(sharing)) && (user.getActedBy() != null)) {
-			for (String defining : DEFINING) {
-				if (original.containsKey(defining)) {
-					throw new ValidationException(new Message(defining, Util.nullSafeI18n("admin.storedDefinition.sharedDefinitionByShare")));
-				}
+			checkAgentChangeOfShared(bean, original);
+		}
+	}
+
+	/**
+	 * Refuses an agent's plain save of a row shared beyond its owner that changes anything defining it (its module, name
+	 * or XML) or enables it again, each naming {@code Share}: see {@link #checkPlainSave}.
+	 *
+	 * @param bean the shared, persisted definition an agent is saving; never {@code null}
+	 * @param original the bean's original values, keyed by the properties the save changes; never {@code null}
+	 * @throws ValidationException when the save is refused
+	 */
+	private static void checkAgentChangeOfShared(@Nonnull StoredDefinition bean, @Nonnull Map<String, Serializable> original) {
+		for (String defining : DEFINING) {
+			if (original.containsKey(defining)) {
+				throw new ValidationException(new Message(defining, Util.nullSafeI18n("admin.storedDefinition.sharedDefinitionByShare")));
 			}
-			if (Boolean.FALSE.equals(original.get(StoredDefinition.enabledPropertyName)) && Boolean.TRUE.equals(bean.getEnabled())) {
-				throw new ValidationException(new Message(StoredDefinition.enabledPropertyName, Util.nullSafeI18n("admin.storedDefinition.sharedEnabledByShare")));
-			}
+		}
+		if (Boolean.FALSE.equals(original.get(StoredDefinition.enabledPropertyName)) && Boolean.TRUE.equals(bean.getEnabled())) {
+			throw new ValidationException(new Message(StoredDefinition.enabledPropertyName, Util.nullSafeI18n("admin.storedDefinition.sharedEnabledByShare")));
 		}
 	}
 
