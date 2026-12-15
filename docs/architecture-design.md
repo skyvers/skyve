@@ -1652,12 +1652,15 @@ an agent administrator can change a task file for one customer.
   `admin.AgentAdministrator` (customer scope) writes one, from the file's text, with the SHA-256 of that text in
   `overridesDigest`; overriding a user's saved task copies its module, name and XML into a new row the administrator
   owns, and the saved task stays its owner's. Only an agent administrator deletes a `system` row (`preDelete`). A
-  save that only disables a row withdraws it without validation, so an invalid row or an override can be withdrawn.
+  save that only disables a row withdraws it without validation, so an invalid row or an override can be withdrawn;
+  an agent never withdraws an override that way (withdrawing it can widen what the customer runs): a person does,
+  or the agent deletes it, which is held.
   A saved task never masks a task file: its key is its own. An override, valid or not, replaces
   the file for its key; an invalid one refuses the task (`taskInvalid`) and the file never runs in its place.
 - **Sharing (P16)** — a plain save never changes `namespace`, `sharing` or `sharedWith`; the `Share` action does. An
-  agent's plain save of the XML of a row shared beyond its owner is refused naming `Share`, which saves the row as it
-  stands once a person confirms it (the engine holds actions, not plain saves); a person's own save goes through. It
+  agent's plain save of a row shared beyond its owner that changes its module, name or XML, or enables it again, is
+  refused naming `Share`, which saves the row as it stands once a person confirms it (the engine holds actions, not
+  plain saves); disabling it, which narrows what its sharees run, goes through, as does a person's own save. It
   sets one target: a user of the owner's data group or a group the owner belongs to, or, for an agent administrator,
   a role or the whole customer. The catalogue (what agents list, describe and run) shows a row to its owner, to the
   user, group members or role holders it is shared with, and to everyone of the customer for `customer`: an agent

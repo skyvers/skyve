@@ -35,27 +35,32 @@ import modules.admin.domain.Task;
  *
  * <p>A plain save never changes the namespace, sharing or target, and never writes a {@code system} row: only the
  * {@code Share} and {@code Override} actions do ({@link StoredDefinitions#checkPlainSave}); nor does an agent's plain
- * save change the definition of a row shared beyond its owner. A {@code system} row is one per module and name in the
- * customer, whoever owns it, and only an {@code admin.AgentAdministrator} writes or deletes one. A save derives the
- * version, description, effect and the state of a row that validated. A save that only disables a row
- * ({@link StoredDefinitions#isWithdrawal}) is neither validated nor derived, so that an invalid row or an override can
- * be withdrawn.
+ * save change the module, name or XML of a row shared beyond its owner, or enable one again. A {@code system} row is
+ * one per module and name in the customer, whoever owns it, and only an {@code admin.AgentAdministrator} writes or
+ * deletes one. A save derives the version, description, effect and the state of a row that validated. A save that
+ * only disables a row ({@link StoredDefinitions#isWithdrawal}) is neither validated nor derived, so that an invalid
+ * row or an override can be withdrawn; an agent never withdraws an override ({@link StoredDefinitions#checkWithdrawal}).
  */
 public class TaskBizlet extends Bizlet<Task> {
 	/**
 	 * Refuses what only the actions may change, validates the task's XML and derives the version, description, effect
-	 * and state; for a withdrawal, only checks that a {@code system} row is withdrawn by an agent administrator.
+	 * and state; for a withdrawal, only checks that a {@code system} row is withdrawn by a person who is an agent
+	 * administrator.
 	 *
 	 * @param bean the task being saved
 	 * @throws ValidationException when a plain save changes the namespace, sharing or target, writes a {@code system}
-	 * 			row, or is an agent's change of the definition of a shared row; when a user who does not administer
-	 * 			agent tasks writes a {@code system} row; or with each problem of the task's XML
+	 * 			row, or is an agent's change of the module, name or XML of a shared row or its enabling again; when an
+	 * 			agent withdraws a {@code system} row; when a user who does not administer agent tasks writes a
+	 * 			{@code system} row; or with each problem of the task's XML
 	 */
 	@Override
 	public void preSave(Task bean) throws Exception {
 		User user = CORE.getUser();
 		boolean withdrawal = StoredDefinitions.isWithdrawal(bean);
-		if (! withdrawal) {
+		if (withdrawal) {
+			StoredDefinitions.checkWithdrawal(bean, user);
+		}
+		else {
 			StoredDefinitions.checkPlainSave(bean, user);
 		}
 		boolean system = Namespace.system.equals(bean.getNamespace());

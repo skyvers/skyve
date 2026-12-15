@@ -417,6 +417,10 @@ class StoredTaskH2Test extends AbstractSkyveTest {
 		DatabaseTaskCatalogue catalogue = new DatabaseTaskCatalogue();
 		TaskMetaData first = only(catalogue.search(resolvedAlice, "shared claim", KITCHEN_SINK, null)).task();
 		TaskMetaData second = only(catalogue.search(resolvedAlice, "shared claim", KITCHEN_SINK, null)).task();
+		List<String> whole = new ArrayList<>();
+		for (org.skyve.agent.TaskEntry entry : new WholeTaskCatalogue().search(resolvedAlice, "shared claim", KITCHEN_SINK, null)) {
+			whole.add(entry.key());
+		}
 		share(bizId(key), Sharing.customer, null);
 		TaskMetaData afterSave = only(catalogue.search(resolvedAlice, "shared claim", KITCHEN_SINK, null)).task();
 
@@ -428,6 +432,7 @@ class StoredTaskH2Test extends AbstractSkyveTest {
 					() -> assertEquals(List.of(other), limited, "the search stops at the limit, in the catalogue's order"),
 					() -> assertEquals(List.of(key), notListed, "the caller's test of each task"),
 					() -> assertSame(first, second, "a second search does not parse the row again"),
+					() -> assertEquals(List.of(key), whole, "the whole catalogue's search, files and saved tasks, with no limit"),
 					() -> assertNotSame(second, afterSave, "a save is parsed again"),
 					() -> assertEquals("Makes a shared claim.", afterSave.getDescription()));
 	}
@@ -645,7 +650,9 @@ class StoredTaskH2Test extends AbstractSkyveTest {
 
 	/**
 	 * An agent's {@code Share} and {@code Override} are held for a person (checklist item 8): nothing changes until
-	 * the person confirms, then the action runs.
+	 * the person confirms, then the action runs. The person is asked, titled with the task; the override's question says
+	 * that every user of the customer will run it in place of the file. (The share's question does not name whom it
+	 * shares with: the hold reads only the action's fixed confirmation text, FOR-MIKE-3b 10.)
 	 */
 	@Test
 	void sharingAndOverridingAreHeldForAPersonWhenAnAgentDoesThem() {
@@ -673,7 +680,11 @@ class StoredTaskH2Test extends AbstractSkyveTest {
 		int systemRowsWhileAsked = systemRows();
 		ok(admin.confirm(overrideAsked.id(), AgentToolNames.ACTION, overrideArgs));
 
-		assertAll(() -> assertEquals(Sharing.none, whileAsked, "nothing is shared before the person confirms"),
+		assertAll(() -> assertEquals("Run Share?", shareAsked.message()),
+					() -> assertEquals("Agent Task: Kitchen Sink." + SHARED, shareAsked.title()),
+					() -> assertEquals("Run Override? Every user of the customer will run this task in place of the task file. Continue?", overrideAsked.message()),
+					() -> assertEquals("Agent Task: Kitchen Sink." + FILE_TASK, overrideAsked.title()),
+					() -> assertEquals(Sharing.none, whileAsked, "nothing is shared before the person confirms"),
 					() -> assertEquals(Sharing.user, confirmed),
 					() -> assertEquals(0, systemRowsWhileAsked, "nothing is overridden before the person confirms"),
 					() -> assertEquals(1, systemRows()));
