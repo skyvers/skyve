@@ -35,6 +35,7 @@ import org.supercsv.io.CsvMapReader;
 import org.supercsv.prefs.CsvPreference;
 
 import jakarta.annotation.Nonnull;
+import jakarta.annotation.Nullable;
 
 /**
  * The build's validation point for stored definitions (decision 12, R3.4): the export a site's administrator downloads
@@ -255,37 +256,66 @@ public final class StoredDefinitionFiles {
 		Map<String, Optional<Customer>> customers = new TreeMap<>();
 		customers.put(customerName, Optional.of(customer));
 		for (Definition definition : definitions) {
-			String source = definition.source();
 			String documentName = definition.documentName();
 			if (! StoredTasks.TASK_DOCUMENT_NAME.equals(documentName)) {
-				throw new IllegalStateException(source + " is of admin." + documentName + ", which validateStoredDefinitions cannot validate");
+				throw new IllegalStateException(definition.source() + " is of admin." + documentName + ", which validateStoredDefinitions cannot validate");
 			}
-			String xml = definition.xml();
-			String namespace = definition.namespace();
 			String definitionCustomerName = definition.customerName();
-			boolean backup = definition.backup();
-			Customer own = backup ?
-								customers.computeIfAbsent(definitionCustomerName, StoredDefinitionFiles::customer).orElse(null) :
-								(customerName.equals(definitionCustomerName) ? customer : null);
-			if (own == null) {
-				result.add(source + ": is of customer " + definitionCustomerName +
-							(backup ? ", which the project does not have" : ", not " + customerName));
-			}
-			else if (REDACTED.matcher(xml.strip()).matches()) {
-				result.add(source + ": the backup redacted the definition, so it cannot be validated; " +
-							"take a backup without redaction, or export the definitions from admin's Tasks");
-			}
-			else if (StoredTasks.SAVED.equals(namespace) || StoredTasks.SYSTEM.equals(namespace)) {
-				TaskStore store = StoredTasks.SYSTEM.equals(namespace) ? TaskStore.system : TaskStore.saved;
-				for (TaskProblem problem : StoredTasks.validate(own, definition.module(), definition.name(), xml, store).problems()) {
-					result.add(source + ": " + StoredTasks.line(problem));
-				}
+			Customer own;
+			if (definition.backup()) {
+				own = customers.computeIfAbsent(definitionCustomerName, StoredDefinitionFiles::customer).orElse(null);
 			}
 			else {
-				result.add(source + ": the namespace " + namespace + " is neither " + StoredTasks.SAVED + " nor " + StoredTasks.SYSTEM);
+				own = customerName.equals(definitionCustomerName) ? customer : null;
 			}
+			result.addAll(problems(definition, own, customerName));
 		}
 		return result;
+	}
+
+	/**
+	 * Validates one stored definition against its own customer's metadata, with the rules of its namespace.
+	 *
+	 * @param definition the definition; never {@code null}
+	 * @param own its customer, or {@code null} when it is of a customer the project does not have (a backup's) or other
+	 * 			than the export's
+	 * @param customerName the customer an export must be of; never {@code null}
+	 * @return its problems, each naming where it was read; never {@code null}
+	 */
+	private static @Nonnull List<String> problems(@Nonnull Definition definition, @Nullable Customer own, @Nonnull String customerName) {
+		String source = definition.source();
+		if (own == null) {
+			return List.of(source + ": is of customer " + definition.customerName() +
+							(definition.backup() ? ", which the project does not have" : ", not " + customerName));
+		}
+		String xml = definition.xml();
+		if (REDACTED.matcher(xml.strip()).matches()) {
+			return List.of(source + ": the backup redacted the definition, so it cannot be validated; " +
+							"take a backup without redaction, or export the definitions from admin's Tasks");
+		}
+		String namespace = definition.namespace();
+		TaskStore store = store(namespace);
+		if (store == null) {
+			return List.of(source + ": the namespace " + namespace + " is neither " + StoredTasks.SAVED + " nor " + StoredTasks.SYSTEM);
+		}
+		List<String> result = new ArrayList<>();
+		for (TaskProblem problem : StoredTasks.validate(own, definition.module(), definition.name(), xml, store).problems()) {
+			result.add(source + ": " + StoredTasks.line(problem));
+		}
+		return result;
+	}
+
+	/**
+	 * Returns the store of a namespace.
+	 *
+	 * @param namespace the namespace; never {@code null}
+	 * @return {@link TaskStore#saved} or {@link TaskStore#system}, or {@code null} for any other namespace
+	 */
+	private static @Nullable TaskStore store(@Nonnull String namespace) {
+		if (StoredTasks.SYSTEM.equals(namespace)) {
+			return TaskStore.system;
+		}
+		return StoredTasks.SAVED.equals(namespace) ? TaskStore.saved : null;
 	}
 
 	/**

@@ -48,7 +48,8 @@ import jakarta.annotation.Nullable;
  * The startup check of stored agent tasks (the third of decision 12's four validation points): once, at startup, on an
  * instance that schedules jobs, for each customer that had agent roles then ({@link #CUSTOMER_NAMES}), it validates
  * every row of {@code admin.Task}, of either namespace, enabled or not, against the customer's metadata with the rules
- * of the row's store (P18), as the row's save does ({@link StoredTasks#validate}).
+ * of the row's store (P18) and the policies of Java actions read (P10), as the row's save does
+ * ({@link StoredTasks#validate(Customer, String, String, String, TaskStore, boolean)}).
  *
  * <p>It writes each row's state, errors and errors digest by SQL, only when the digest changed
  * ({@link StoredDefinitionStore#markStatus}), and for each {@code system} row compares the file task's digest with
@@ -241,10 +242,11 @@ public class StoredDefinitionCheckJob implements Job {
 			String ownerId = row.ownerId();
 			String errors = errors(customer, row, system);
 			String key = namespace + ' ' + moduleName + '.' + name;
-			if (! errors.isEmpty()) {
+			boolean rowInvalid = ! errors.isEmpty();
+			if (rowInvalid) {
 				invalid++;
 			}
-			if (StoredDefinitionStore.markStatus(StoredTasks.TASK_DOCUMENT_NAME, bizId, errors, now) && (! errors.isEmpty())) {
+			if (StoredDefinitionStore.markStatus(StoredTasks.TASK_DOCUMENT_NAME, bizId, errors, now) && rowInvalid) {
 				newlyInvalid.add(new Found(ownerId, key + ": " + errors.replace("\n", "\n    ")));
 			}
 			if (system &&
@@ -276,7 +278,8 @@ public class StoredDefinitionCheckJob implements Job {
 																row.module(),
 																row.name(),
 																row.xml(),
-																system ? TaskStore.system : TaskStore.saved).problems());
+																system ? TaskStore.system : TaskStore.saved,
+																true).problems());
 		}
 		catch (RuntimeException e) {
 			LOGGER.error("The check of stored agent task {} of customer {} failed, so it is marked invalid", row.bizId(), customer.getName(), e);
@@ -317,10 +320,12 @@ public class StoredDefinitionCheckJob implements Job {
 	private static void tell(@Nonnull Customer customer, @Nonnull Findings findings) {
 		List<Found> newlyInvalid = findings.newlyInvalid();
 		List<Found> newlyStale = findings.newlyStale();
-		if (newlyInvalid.isEmpty() && newlyStale.isEmpty()) {
+		int invalidCount = newlyInvalid.size();
+		int staleCount = newlyStale.size();
+		if ((invalidCount == 0) && (staleCount == 0)) {
 			return;
 		}
-		List<String> all = new ArrayList<>(newlyInvalid.size() + newlyStale.size());
+		List<String> all = new ArrayList<>(invalidCount + staleCount);
 		for (Found found : newlyInvalid) {
 			all.add(found.line());
 		}
@@ -345,8 +350,8 @@ public class StoredDefinitionCheckJob implements Job {
 		// the security log's email is HTML, and the lines echo expressions and parser text, so they go escaped; the
 		// cockpit shows a notification's text as text, so it goes as it is
 		SecurityUtil.log(SECURITY_EVENT,
-							"The startup check found " + newlyInvalid.size() + " stored agent task(s) of customer " + customer.getName() +
-								" newly invalid and " + newlyStale.size() + " override(s) newly stale:\n" + OWASP.escapeHtml(text(all)),
+							"The startup check found " + invalidCount + " stored agent task(s) of customer " + customer.getName() +
+								" newly invalid and " + staleCount + " override(s) newly stale:\n" + OWASP.escapeHtml(text(all)),
 							true);
 	}
 

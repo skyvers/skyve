@@ -1,5 +1,8 @@
 package modules.admin.Task.actions;
 
+import java.io.Serializable;
+import java.util.Map;
+
 import org.skyve.CORE;
 import org.skyve.domain.messages.Message;
 import org.skyve.domain.messages.ValidationException;
@@ -17,6 +20,7 @@ import org.skyve.util.Util;
 import org.skyve.web.WebContext;
 
 import jakarta.annotation.Nonnull;
+import jakarta.annotation.Nullable;
 import modules.admin.StoredDefinition.StoredDefinitions;
 import modules.admin.domain.StoredDefinition;
 import modules.admin.domain.StoredDefinition.Namespace;
@@ -29,16 +33,21 @@ import modules.admin.domain.Task;
  * empty definition starts as the file's. The row records the digest of the file task it overrides, so that the startup
  * check can tell the administrators when the file changes under it; overriding again marks the file's change reviewed.
  *
+ * <p>Overriding a user's saved task copies its module, name and definition into a new {@code system} row that the
+ * administrator owns, and leaves the saved task as it was, its owner's: an override is never owned by a user who does
+ * not administer agent tasks, who could otherwise change or delete what every user of the customer runs. A new task,
+ * or an override overridden again, is saved in place.
+ *
  * <p>Only an {@code admin.AgentAdministrator} overrides, only a file task can be overridden, a {@code system} row is
  * never shared, and an agent's call of this action is held for a person (review M11).
  */
 public class Override implements ServerSideAction<Task> {
 	/**
-	 * Checks the override and saves the task as the {@code system} row.
+	 * Checks the override and saves the task, or for a saved task a copy of it, as the {@code system} row.
 	 *
 	 * @param bean the task
 	 * @param webContext the web context
-	 * @return the saved {@code system} row
+	 * @return the saved {@code system} row, which is a new row when the task was a saved one
 	 * @throws ValidationException when the user does not administer agent tasks, the module or name is missing, there is
 	 * 			no such file task, or the task does not validate as a {@code system} task
 	 */
@@ -62,19 +71,39 @@ public class Override implements ServerSideAction<Task> {
 														Util.nullSafeI18n("admin.storedDefinition.overrideNoFile", OWASP.escapeHtml(moduleName + '.' + name))));
 		}
 		String xml = bean.getXml();
-		if ((xml == null) || xml.isBlank()) {
-			bean.setXml(file);
+		Task override = bean;
+		if (bean.isPersisted() && (! Namespace.system.equals(storedNamespace(bean)))) {
+			override = Task.newInstance();
+			override.setModule(moduleName);
+			override.setName(name);
+			override.setXml(xml);
 		}
-		bean.setNamespace(Namespace.system);
-		bean.setSharing(Sharing.none);
-		bean.setSharedWith(null);
-		bean.setOverridesDigest(StoredTasks.digest(file));
-		bean.setFileChangedTime(null);
-		Task result = StoredDefinitions.saveByAction(bean);
+		if ((xml == null) || xml.isBlank()) {
+			override.setXml(file);
+		}
+		override.setNamespace(Namespace.system);
+		override.setSharing(Sharing.none);
+		override.setSharedWith(null);
+		override.setOverridesDigest(StoredTasks.digest(file));
+		override.setFileChangedTime(null);
+		Task result = StoredDefinitions.saveByAction(override);
 		SecurityUtil.log("Agent Task Overridden",
 							"Agent task " + moduleName + '.' + name + " (" + result.getBizId() + ") overrides the file task",
 							false);
 		return new ServerSideActionResult<>(result);
+	}
+
+	/**
+	 * Returns a stored task's namespace as stored, before any change in the conversation.
+	 *
+	 * @param bean the task, which is persisted; never {@code null}
+	 * @return the namespace, or {@code null} when the row has none
+	 */
+	private static @Nullable Namespace storedNamespace(@Nonnull Task bean) {
+		Map<String, Serializable> original = bean.originalValues();
+		return original.containsKey(StoredDefinition.namespacePropertyName) ?
+				(Namespace) original.get(StoredDefinition.namespacePropertyName) :
+				bean.getNamespace();
 	}
 
 	/**

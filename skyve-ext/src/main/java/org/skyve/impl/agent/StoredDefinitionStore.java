@@ -58,6 +58,10 @@ public final class StoredDefinitionStore {
 	private static final String DIGEST = "digest";
 	/** The parameter of a listing's text filter. */
 	private static final String TEXT = "text";
+	/** The query parameter of the text a name must hold. */
+	private static final String NAME_TEXT = "nameText";
+	/** The escape character of a text filter's {@code like}, which no database treats specially in a literal. */
+	private static final char LIKE_ESCAPE = '!';
 
 	/**
 	 * Prevents instances: the store is static.
@@ -168,8 +172,9 @@ public final class StoredDefinitionStore {
 	 * Lists what a listing needs of the enabled saved rows a user may see, of a module or of any, ordered by module,
 	 * name and owner: their own, and those shared with them as a user, through a group they belong to, through a role
 	 * they hold or with the whole customer (an {@code admin.AgentAdministrator} included). The text and effect filters
-	 * run in the query and keep every row whose title or description could hold the text, so a caller matches the
-	 * text exactly on what it keeps.
+	 * run in the query, so that a page of the listing reads only its own rows' XML: the text matches the description a
+	 * save derived as the file catalogue matches a description (contained, ignoring case), and the name with the text's
+	 * white space removed, in place of the title, which splits the name's words with spaces.
 	 *
 	 * <p>Complexity: one query for the user's groups and one for the rows, O(r) in the rows read, no XML among them
 	 * (the rows shared with a role are read and kept only for a holder of the role).
@@ -205,10 +210,15 @@ public final class StoredDefinitionStore {
 				filter.addIn(StoredTasks.EFFECT, effects.toArray());
 			}
 			if (text != null) {
-				// white space in the text matches any run of characters, as a title splits a name's words with spaces
+				// the description as a save derived it (white space collapsed), and the name, whose title splits its
+				// words with spaces, without the text's white space; the text's own wildcards match only themselves
 				String alias = DocumentQuery.THIS_ALIAS + '.';
-				filter.addExpression("(lower(" + alias + StoredTasks.DESCRIPTION + ") like :" + TEXT + " or lower(" + alias + StoredTasks.NAME + ") like :" + TEXT + ')');
-				query.putParameter(TEXT, '%' + text.strip().toLowerCase(Locale.ROOT).replaceAll("\\s+", "%") + '%');
+				String escape = " escape '" + LIKE_ESCAPE + "'";
+				filter.addExpression("(lower(" + alias + StoredTasks.DESCRIPTION + ") like :" + TEXT + escape + " or lower(" + alias +
+										StoredTasks.NAME + ") like :" + NAME_TEXT + escape + ')');
+				String words = likeLiteral(text.strip().toLowerCase(Locale.ROOT).replaceAll("\\s+", " "));
+				query.putParameter(TEXT, '%' + words + '%');
+				query.putParameter(NAME_TEXT, '%' + words.replace(" ", "") + '%');
 			}
 			filter.addAnd(sharedWith(query, userId, groupIds));
 			query.addBoundOrdering(StoredTasks.MODULE).addBoundOrdering(StoredTasks.NAME).addBoundOrdering(Bean.USER_ID);
@@ -222,6 +232,24 @@ public final class StoredDefinitionStore {
 			}
 		}
 		return result;
+	}
+
+	/**
+	 * Returns a text as a {@code like} pattern that matches only itself, its wildcards and the escape character escaped
+	 * with {@link #LIKE_ESCAPE}.
+	 *
+	 * @param text the text; never {@code null}
+	 * @return the pattern; never {@code null}
+	 */
+	static @Nonnull String likeLiteral(@Nonnull String text) {
+		StringBuilder result = new StringBuilder(text.length() + 8);
+		for (char c : text.toCharArray()) {
+			if ((c == LIKE_ESCAPE) || (c == '%') || (c == '_')) {
+				result.append(LIKE_ESCAPE);
+			}
+			result.append(c);
+		}
+		return result.toString();
 	}
 
 	/**

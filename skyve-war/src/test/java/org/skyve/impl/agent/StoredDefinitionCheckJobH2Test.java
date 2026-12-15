@@ -36,7 +36,6 @@ import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.XMLMetaData;
 import org.skyve.metadata.customer.CustomerRole;
-import org.skyve.metadata.module.Module;
 import org.skyve.metadata.module.Module.DocumentRef;
 import org.skyve.metadata.user.User;
 import org.skyve.persistence.Persistence;
@@ -125,11 +124,13 @@ class StoredDefinitionCheckJobH2Test extends AbstractH2TestTruncate {
 		Findings second = check();
 
 		assertNotNull(errors);
+		List<Found> firstInvalid = first.newlyInvalid();
+		Found found = firstInvalid.get(0);
+		String line = found.line();
 
-		assertAll(() -> assertArrayEquals(new int[] {1, 1, 1}, new int[] {first.rows(), first.invalid(), first.newlyInvalid().size()}, "rows, invalid, newly invalid"),
-					() -> assertEquals(alice.getBizId(), first.newlyInvalid().get(0).ownerId()),
-					() -> assertTrue(first.newlyInvalid().get(0).line().startsWith("saved kitchensink.StoredClaim: steps[1].set@binding (binding): "),
-										first.newlyInvalid().get(0).line()),
+		assertAll(() -> assertArrayEquals(new int[] {1, 1, 1}, new int[] {first.rows(), first.invalid(), firstInvalid.size()}, "rows, invalid, newly invalid"),
+					() -> assertEquals(alice.getBizId(), found.ownerId()),
+					() -> assertTrue(line.startsWith("saved kitchensink.StoredClaim: steps[1].set@binding (binding): "), line),
 					() -> assertEquals(List.of(), first.newlyStale()),
 					() -> assertEquals(modules.admin.domain.StoredDefinition.State.invalid, marked.getState()),
 					() -> assertTrue(errors.startsWith("steps[1].set@binding (binding): "), errors),
@@ -165,17 +166,47 @@ class StoredDefinitionCheckJobH2Test extends AbstractH2TestTruncate {
 		breakXml(broken);
 
 		Findings findings = check();
+		List<Found> newlyInvalid = findings.newlyInvalid();
 		Map<String, String> lines = new TreeMap<>();
-		for (Found found : findings.newlyInvalid()) {
+		for (Found found : newlyInvalid) {
 			lines.put(found.ownerId(), found.line());
 		}
 
-		assertAll(() -> assertArrayEquals(new int[] {3, 3, 3}, new int[] {findings.rows(), findings.invalid(), findings.newlyInvalid().size()}, "rows, invalid, newly invalid"),
+		assertAll(() -> assertArrayEquals(new int[] {3, 3, 3}, new int[] {findings.rows(), findings.invalid(), newlyInvalid.size()}, "rows, invalid, newly invalid"),
 					() -> assertEquals("saved .StoredClaim: The row has no module, sharing, which only a write past Skyve can make", lines.get(alice.getBizId())),
 					() -> assertEquals("saved kitchensink.StoredClaim: task (load): The XML is " + longXml.length() + " characters, more than the 65536 a stored task may have",
 										lines.get(bob.getBizId())),
 					() -> assertTrue(String.valueOf(lines.get(carol.getBizId())).startsWith("saved kitchensink.StoredClaim: steps[1].set@binding (binding): "), lines::toString),
 					() -> assertEquals(modules.admin.domain.StoredDefinition.State.invalid, reread(noModule).getState()));
+	}
+
+	/**
+	 * The check reads the policies of Java actions as a save and every run do (P10, correctness review 4): a row whose
+	 * steps reach a human Java action without declaring it, through a handler or directly, is marked invalid with the
+	 * effect and confirm problems.
+	 */
+	@Test
+	void aRowThatReachesAHumanJavaActionIsMarkedInvalid() {
+		UserExtension alice = commit(user("alice", AGENT_USER, DEV));
+		UserExtension bob = commit(user("bobby", AGENT_USER, DEV));
+		signIn(alice);
+		String throughHandler = commit(task(STEPS)).getBizId();
+		signIn(bob);
+		String direct = commit(task(STEPS)).getBizId();
+		AbstractPersistence.get().setUser(superUser);
+		String grid = "<new document=\"AgentGridFixture\" /><set binding=\"name\" expression=\"Probe\" />";
+		setXml(throughHandler, humanTask(grid + "<set binding=\"runHuman\" expression=\"{el:true}\" /><ok />"));
+		setXml(direct, humanTask(grid + "<action name=\"HumanAction\" /><ok />"));
+
+		Findings findings = check();
+		String expected = "task@effect (effect): The steps can have the effect external through the policy of a Java action, more than the declared updates\n" +
+							"task@confirm (confirm): A task whose effect is external through the policy of a Java action needs confirm=\"human\"";
+		String handlerErrors = reread(throughHandler).getErrors();
+		String directErrors = reread(direct).getErrors();
+
+		assertAll(() -> assertEquals(2, findings.invalid()),
+					() -> assertEquals(expected, handlerErrors),
+					() -> assertEquals(expected, directErrors));
 	}
 
 	/**
@@ -251,6 +282,7 @@ class StoredDefinitionCheckJobH2Test extends AbstractH2TestTruncate {
 		String bizId = overridden.getBizId();
 
 		Findings unchanged = check();
+		// the check closed the thread's persistence, so this is a new one
 		CORE.getPersistence().newSQL("update ADM_Task set overridesDigest = 'an earlier file' where bizId = :bizId")
 								.putParameter("bizId", bizId, false)
 								.execute();
@@ -258,13 +290,14 @@ class StoredDefinitionCheckJobH2Test extends AbstractH2TestTruncate {
 		Findings changed = check();
 		Task stale = reread(bizId);
 		Findings again = check();
+		List<Found> changedStale = changed.newlyStale();
 
 		assertAll(() -> assertEquals(1, unchanged.rows()),
 					() -> assertEquals(List.of(), unchanged.newlyStale()),
 					() -> assertEquals(List.of(), unchanged.newlyInvalid()),
-					() -> assertEquals(1, changed.newlyStale().size()),
+					() -> assertEquals(1, changedStale.size()),
 					() -> assertEquals("system kitchensink.NewAgentFixture: the task file changed since the override was made from it",
-										changed.newlyStale().get(0).line()),
+										changedStale.get(0).line()),
 					() -> assertNotNull(stale.getFileChangedTime()),
 					() -> assertEquals(List.of(), again.newlyStale()),
 					() -> assertEquals(1, securityLogs()),
@@ -281,14 +314,14 @@ class StoredDefinitionCheckJobH2Test extends AbstractH2TestTruncate {
 		signIn(alice);
 		String bizId = commit(task(STEPS)).getBizId();
 		breakXml(bizId);
-		Module admin = superUser.getCustomer().getModule("admin");
-		DocumentRef ref = admin.getDocumentRefs().remove(StoredTasks.TASK_DOCUMENT_NAME);
+		Map<String, DocumentRef> refs = superUser.getCustomer().getModule("admin").getDocumentRefs();
+		DocumentRef ref = refs.remove(StoredTasks.TASK_DOCUMENT_NAME);
 		Findings findings;
 		try {
 			findings = check();
 		}
 		finally {
-			admin.getDocumentRefs().put(StoredTasks.TASK_DOCUMENT_NAME, ref);
+			refs.put(StoredTasks.TASK_DOCUMENT_NAME, ref);
 		}
 		Task row = reread(bizId);
 
@@ -319,10 +352,10 @@ class StoredDefinitionCheckJobH2Test extends AbstractH2TestTruncate {
 		JobExecutionContext context = mock(JobExecutionContext.class);
 		when(context.getMergedJobDataMap()).thenReturn(data);
 		JobExecutionException failure = assertThrows(JobExecutionException.class, () -> runAs(() -> job.execute(context)));
+		String message = failure.getMessage();
 
 		assertAll(() -> assertEquals(modules.admin.domain.StoredDefinition.State.invalid, marked.getState()),
-					() -> assertTrue(failure.getMessage().startsWith("The stored agent task check failed for 1 customer(s):\nnowhere: "),
-										failure.getMessage()),
+					() -> assertTrue(message.startsWith("The stored agent task check failed for 1 customer(s):\nnowhere: "), message),
 					() -> assertNotNull(failure.getCause()),
 					() -> assertEquals(1, securityLogs(), "bizhub checked after nowhere, and found nothing new"));
 	}
@@ -341,8 +374,9 @@ class StoredDefinitionCheckJobH2Test extends AbstractH2TestTruncate {
 		String inactive = commit(task(STEPS)).getBizId();
 		breakXml(gone);
 		breakXml(inactive);
-		CORE.getPersistence().newSQL("update ADM_Task set bizUserId = 'nobody' where bizId = :bizId").putParameter("bizId", gone, false).execute();
-		CORE.getPersistence().newSQL("update ADM_SecurityUser set inactive = true where bizId = :bizId").putParameter("bizId", carol.getBizId(), false).execute();
+		Persistence p = CORE.getPersistence();
+		p.newSQL("update ADM_Task set bizUserId = 'nobody' where bizId = :bizId").putParameter("bizId", gone, false).execute();
+		p.newSQL("update ADM_SecurityUser set inactive = true where bizId = :bizId").putParameter("bizId", carol.getBizId(), false).execute();
 		commitAndBegin();
 
 		Findings findings = check();
@@ -390,16 +424,19 @@ class StoredDefinitionCheckJobH2Test extends AbstractH2TestTruncate {
 	void anOverrideWhoseModuleIsGoneOrWhoseFileCannotBeReadIsStale() throws Exception {
 		UserExtension admin = commit(user("admin", AGENT_USER, AGENT_ADMINISTRATOR, DEV));
 		signIn(admin);
-		String gone = new modules.admin.Task.actions.Override().execute(fileOverride(), null).getBean().getBizId();
+		modules.admin.Task.actions.Override override = new modules.admin.Task.actions.Override();
+		String gone = override.execute(fileOverride(), null).getBean().getBizId();
 		commitAndBegin();
-		CORE.getPersistence().newSQL("update ADM_Task set module = 'nowhere' where bizId = :bizId").putParameter("bizId", gone, false).execute();
+		Persistence p = CORE.getPersistence();
+		p.newSQL("update ADM_Task set module = 'nowhere' where bizId = :bizId").putParameter("bizId", gone, false).execute();
 		commitAndBegin();
 		Findings moduleGone = check();
 
+		// the check closed the thread's persistence, so this is a new one
 		CORE.getPersistence().newSQL("delete from ADM_Task").execute();
 		commitAndBegin();
 		signIn(admin);
-		String unreadable = new modules.admin.Task.actions.Override().execute(fileOverride(), null).getBean().getBizId();
+		String unreadable = override.execute(fileOverride(), null).getBean().getBizId();
 		commitAndBegin();
 		org.skyve.metadata.repository.ProvidedRepository repository = ProvidedRepositoryFactory.get();
 		org.skyve.metadata.repository.ProvidedRepository failing = spy(repository);
@@ -415,8 +452,9 @@ class StoredDefinitionCheckJobH2Test extends AbstractH2TestTruncate {
 		}
 		Task stale = reread(unreadable);
 
-		assertAll(() -> assertEquals(1, moduleGone.newlyInvalid().size()),
-					() -> assertTrue(moduleGone.newlyInvalid().get(0).line().startsWith("system nowhere.NewAgentFixture: task (module): "), moduleGone.toString()),
+		List<Found> goneInvalid = moduleGone.newlyInvalid();
+		assertAll(() -> assertEquals(1, goneInvalid.size()),
+					() -> assertTrue(goneInvalid.get(0).line().startsWith("system nowhere.NewAgentFixture: task (module): "), moduleGone.toString()),
 					() -> assertEquals(1, moduleGone.newlyStale().size()),
 					() -> assertEquals(1, fileUnreadable.newlyStale().size(), fileUnreadable.toString()),
 					() -> assertNotNull(stale.getFileChangedTime()));
@@ -434,9 +472,10 @@ class StoredDefinitionCheckJobH2Test extends AbstractH2TestTruncate {
 		StoredDefinitionCheckJob job = new StoredDefinitionCheckJob();
 
 		JobExecutionException failure = assertThrows(JobExecutionException.class, () -> runAs(() -> job.execute(context)));
+		String message = failure.getMessage();
 
-		assertAll(() -> assertTrue(failure.getMessage().startsWith("The stored agent task check failed for 2 customer(s):\nnowhere: "), failure.getMessage()),
-					() -> assertTrue(failure.getMessage().contains("\nnowhere2: "), failure.getMessage()),
+		assertAll(() -> assertTrue(message.startsWith("The stored agent task check failed for 2 customer(s):\nnowhere: "), message),
+					() -> assertTrue(message.contains("\nnowhere2: "), message),
 					() -> assertEquals(1, failure.getCause().getSuppressed().length));
 	}
 
@@ -524,6 +563,12 @@ class StoredDefinitionCheckJobH2Test extends AbstractH2TestTruncate {
 		result.setXml("<task xmlns=\"" + XMLMetaData.TASK_NAMESPACE + "\" name=\"" + NAME + "\" effect=\"creates\">" +
 						"<description>Makes a claim.</description><roles><role name=\"dev\" /></roles><steps>" + steps + "</steps></task>");
 		return result;
+	}
+
+	/** The XML of a task of the row's name that declares only updates, of steps. */
+	private static String humanTask(String steps) {
+		return "<task xmlns=\"" + XMLMetaData.TASK_NAMESPACE + "\" name=\"" + NAME + "\" effect=\"updates\">" +
+				"<description>Runs a human Java action.</description><steps>" + steps + "</steps></task>";
 	}
 
 	/** A new task row naming the kitchen sink's NewAgentFixture file task, with no definition. */

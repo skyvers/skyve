@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -30,6 +31,7 @@ import org.skyve.agent.AgentAnswer;
 import org.skyve.agent.AgentConfirmation;
 import org.skyve.agent.AgentPrincipal;
 import org.skyve.agent.StoredTaskCatalogue;
+import org.skyve.impl.agent.DatabaseTaskCatalogue;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.repository.task.TaskInput;
 import org.skyve.impl.metadata.repository.task.TaskMetaData;
@@ -118,6 +120,7 @@ class StoredTaskH2Test extends AbstractSkyveTest {
 		String mine = saved(alice, FILE_TASK, "Mine, named as the file task.", Sharing.none, null);
 		String shared = saved(alice, SHARED, "Makes a shared claim.", Sharing.none, null);
 		AgentPrincipal agent = AgentFixtures.principal(alice);
+		String aliceName = alice.getUserName();
 
 		List<Map<String, Object>> listed = list(AgentFixtures.result(agent, AgentToolNames.SEARCH_TASKS, Map.of(AgentToolNames.MODULE_KEY, KITCHEN_SINK)),
 												AgentToolNames.TASKS_KEY);
@@ -126,12 +129,12 @@ class StoredTaskH2Test extends AbstractSkyveTest {
 
 		assertAll(() -> assertEquals(List.of(FILE_KEY, mine, shared), keys(listed)),
 					() -> assertEquals("saved", listed.get(1).get(AgentToolNames.STORE_KEY)),
-					() -> assertEquals(alice.getUserName(), listed.get(1).get(AgentToolNames.OWNER_KEY)),
+					() -> assertEquals(aliceName, listed.get(1).get(AgentToolNames.OWNER_KEY)),
 					() -> assertFalse(listed.get(0).containsKey(AgentToolNames.OWNER_KEY), "a file task has no owner"),
 					() -> assertEquals("file", file.get(AgentToolNames.STORE_KEY)),
 					() -> assertTrue(String.valueOf(file.get(AgentToolNames.DESCRIPTION_KEY)).startsWith("Creates an agent fixture claim"), file::toString),
 					() -> assertEquals("Mine, named as the file task.", savedOne.get(AgentToolNames.DESCRIPTION_KEY)),
-					() -> assertEquals(alice.getUserName(), savedOne.get(AgentToolNames.OWNER_KEY)),
+					() -> assertEquals(aliceName, savedOne.get(AgentToolNames.OWNER_KEY)),
 					() -> assertTrue(mine.startsWith(StoredTaskCatalogue.SAVED_PREFIX + FILE_KEY + '@'), mine));
 	}
 
@@ -242,28 +245,47 @@ class StoredTaskH2Test extends AbstractSkyveTest {
 
 	/**
 	 * A saved task whose module is gone, or whose first new document is gone, stays listed to its owner, is described
-	 * invalid naming the problem, and every run is refused {@code taskInvalid} with it, nothing run (P17, S5); it is
-	 * still no one else's to see.
+	 * invalid naming the problem, and every run is refused {@code taskInvalid} with it, nothing run (P17, S5). A stored
+	 * task whose module is gone is seen only by those who can mend it (correctness review 8): its owner and an agent
+	 * administrator it is shared with, not another user it is shared with; an override whose module is gone, by agent
+	 * administrators only. A private task is still no one else's to see.
 	 */
 	@Test
-	void aSavedTaskWhoseModuleOrFirstDocumentIsGoneIsListedAndRefused() {
+	void aSavedTaskWhoseModuleOrFirstDocumentIsGoneIsListedAndRefused() throws Exception {
 		UserExtension aliceUser = agentUser(AGENT_USER, DEV);
 		UserExtension bob = agentUser(AGENT_USER, DEV);
+		UserExtension adminUser = agentUser(AGENT_USER, AGENT_ADMINISTRATOR, DEV);
 		String moduleGone = saved(aliceUser, SHARED, "Makes a shared claim.", Sharing.none, null);
+		share(bizId(moduleGone), Sharing.customer, null);
 		String documentGone = saved(aliceUser, "GoneDocumentClaim", "Makes a claim of a gone document.", Sharing.none, null);
-		sql("update ADM_Task set bizVersion = bizVersion + 1, module = 'nowhere' where bizId = '" + bizId(moduleGone) + "'");
+		String overrideGone = override(adminUser, "Overridden.");
+		sql("update ADM_Task set bizVersion = bizVersion + 1, module = 'nowhere' where bizId in ('" + bizId(moduleGone) + "', '" + overrideGone + "')");
 		sql("update ADM_Task set bizVersion = bizVersion + 1, xml = replace(xml, 'AgentFixture', 'GoneFixture') where bizId = '" + bizId(documentGone) + "'");
 		String movedKey = moduleGone.replace(KITCHEN_SINK + '.', "nowhere.");
+		String movedOverride = "nowhere." + FILE_TASK;
 		AgentConversationClient alice = new AgentConversationClient(u, aliceUser);
+		AgentPrincipal alicePrincipal = alice.principal();
 
-		List<String> listed = keys(list(AgentFixtures.result(alice.principal(), AgentToolNames.SEARCH_TASKS, Map.of()), AgentToolNames.TASKS_KEY));
-		Map<String, Object> movedDescribed = describe(alice.principal(), movedKey);
+		List<String> listed = keys(list(AgentFixtures.result(alicePrincipal, AgentToolNames.SEARCH_TASKS, Map.of()), AgentToolNames.TASKS_KEY));
+		List<String> bobListed = keys(list(AgentFixtures.result(AgentFixtures.principal(bob), AgentToolNames.SEARCH_TASKS, Map.of()), AgentToolNames.TASKS_KEY));
+		AgentPrincipal admin = AgentFixtures.principal(adminUser);
+		List<String> adminListed = keys(list(AgentFixtures.result(admin, AgentToolNames.SEARCH_TASKS, Map.of()), AgentToolNames.TASKS_KEY));
+		String bobDescribed = AgentFixtures.call(AgentFixtures.principal(bob), AgentToolNames.DESCRIBE_TASK, Map.of(AgentToolNames.TASK_KEY, movedKey)).code();
+		String aliceOverride = AgentFixtures.call(alicePrincipal, AgentToolNames.DESCRIBE_TASK, Map.of(AgentToolNames.TASK_KEY, movedOverride)).code();
+		Map<String, Object> adminOverride = describe(admin, movedOverride);
+		Map<String, Object> movedDescribed = describe(alicePrincipal, movedKey);
 		Map<String, Object> movedRun = assertRefused(run(alice, movedKey, Map.of()), TASK_INVALID);
-		Map<String, Object> goneDescribed = describe(alice.principal(), documentGone);
+		Map<String, Object> goneDescribed = describe(alicePrincipal, documentGone);
 		Map<String, Object> goneRun = assertRefused(run(alice, documentGone, Map.of()), TASK_INVALID);
 		List<Boolean> bobSees = seen(documentGone, bob);
 
 		assertAll(() -> assertTrue(listed.containsAll(List.of(movedKey, documentGone)), listed::toString),
+					() -> assertFalse(listed.contains(movedOverride), "an override whose module is gone, to a user who does not administer"),
+					() -> assertFalse(bobListed.contains(movedKey), "shared with them, but not theirs to mend"),
+					() -> assertEquals("notFound", bobDescribed),
+					() -> assertTrue(adminListed.containsAll(List.of(movedKey, movedOverride)), adminListed::toString),
+					() -> assertEquals("notFound", aliceOverride),
+					() -> assertEquals("module", problems(adminOverride, AgentToolNames.INVALID_KEY).get(0).get(CODE), adminOverride::toString),
 					() -> assertEquals(Map.of(AgentToolNames.PATH_KEY, "task", CODE, "module", AgentToolNames.MESSAGE_KEY, "Customer bizhub has no module nowhere"),
 										problems(movedDescribed, AgentToolNames.INVALID_KEY).get(0), movedDescribed::toString),
 					() -> assertEquals("module", problems(movedRun, DefaultTaskRunner.PROBLEMS_KEY).get(0).get(CODE), movedRun::toString),
@@ -283,8 +305,8 @@ class StoredTaskH2Test extends AbstractSkyveTest {
 		AgentPrincipal alice = AgentFixtures.principal(aliceUser);
 		String mine = saved(aliceUser, SHARED, "Mine.", Sharing.none, null);
 		override(agentUser(AGENT_USER, AGENT_ADMINISTRATOR, DEV), "Overridden for the customer.");
-		Module admin = c.getModule("admin");
-		Module.DocumentRef ref = admin.getDocumentRefs().remove("Task");
+		Map<String, Module.DocumentRef> refs = c.getModule("admin").getDocumentRefs();
+		Module.DocumentRef ref = refs.remove("Task");
 		List<Map<String, Object>> listed;
 		Map<String, Object> file;
 		AgentAnswer savedOne;
@@ -295,7 +317,7 @@ class StoredTaskH2Test extends AbstractSkyveTest {
 			savedOne = AgentFixtures.call(alice, AgentToolNames.DESCRIBE_TASK, Map.of(AgentToolNames.TASK_KEY, mine));
 		}
 		finally {
-			admin.getDocumentRefs().put("Task", ref);
+			refs.put("Task", ref);
 		}
 
 		assertAll(() -> assertNotNull(ref),
@@ -312,24 +334,29 @@ class StoredTaskH2Test extends AbstractSkyveTest {
 	@Test
 	void anInvalidOverrideRefusesTheTaskAndNeverRunsTheFile() throws Exception {
 		AgentConversationClient alice = new AgentConversationClient(u, agentUser(AGENT_USER, DEV));
+		AgentPrincipal alicePrincipal = alice.principal();
 		String bizId = override(agentUser(AGENT_USER, AGENT_ADMINISTRATOR, DEV), "Overridden.");
 		Map<String, Object> inputs = Map.of("kind", "travel", "amount", "12.50", "reference", "Override");
 		sql("update ADM_Task set bizVersion = bizVersion + 1, xml = '" + xml(FILE_TASK, "creates", "Broken.", "<new document=\"AgentFixture\" /><set binding=\"noSuchBinding\" expression=\"x\" /><ok />") +
 				"' where bizId = '" + bizId + "'");
 
-		Map<String, Object> broken = describe(alice.principal(), FILE_KEY);
+		Map<String, Object> broken = describe(alicePrincipal, FILE_KEY);
 		Map<String, Object> refused = assertRefused(run(alice, FILE_KEY, inputs), TASK_INVALID);
 		sql("update ADM_Task set bizVersion = bizVersion + 1, xml = '<task' where bizId = '" + bizId + "'");
-		Map<String, Object> unreadable = describe(alice.principal(), FILE_KEY);
+		Map<String, Object> unreadable = describe(alicePrincipal, FILE_KEY);
 		Map<String, Object> unreadableRun = assertRefused(run(alice, FILE_KEY, inputs), TASK_INVALID);
-		TaskMetaData unreadableKept = parsedCache().get(bizId + '#' + bizVersion(bizId));
+		User resolvedAlice = alicePrincipal.user();
+		DatabaseTaskCatalogue catalogue = new DatabaseTaskCatalogue();
+		TaskMetaData unreadableKept = overrideTask(catalogue, resolvedAlice);
+		TaskMetaData unreadableAgain = overrideTask(catalogue, resolvedAlice);
 
 		assertAll(() -> assertEquals("system", broken.get(AgentToolNames.STORE_KEY)),
 					() -> assertEquals("binding", problems(broken, AgentToolNames.INVALID_KEY).get(0).get(CODE), broken::toString),
 					() -> assertEquals("binding", problems(refused, DefaultTaskRunner.PROBLEMS_KEY).get(0).get(CODE), refused::toString),
 					() -> assertEquals("load", problems(unreadable, AgentToolNames.INVALID_KEY).get(0).get(CODE), unreadable::toString),
 					() -> assertEquals("load", problems(unreadableRun, DefaultTaskRunner.PROBLEMS_KEY).get(0).get(CODE), unreadableRun::toString),
-					() -> assertTrue(unreadableKept instanceof org.skyve.agent.UnreadableTask, "XML that cannot be read is kept as its stand-in, not parsed and logged again (N8)"),
+					() -> assertTrue(unreadableKept instanceof org.skyve.agent.UnreadableTask, unreadableKept::toString),
+					() -> assertSame(unreadableKept, unreadableAgain, "XML that cannot be read is kept as its stand-in, not parsed and logged again (N8)"),
 					() -> assertTrue(claims("Override").isEmpty(), "the file task never ran"));
 	}
 
@@ -356,76 +383,131 @@ class StoredTaskH2Test extends AbstractSkyveTest {
 	}
 
 	/**
-	 * The search filters saved tasks by text as it does task files; a saved key that is not
-	 * {@code saved:<module>.<Name>@<owner>} is no task; the file catalogue on its own lists the file tasks; and the
-	 * parse cache keeps a row's task by its bizId and version, so a search parses it once (S3), and when full drops
-	 * the task used least recently; the database half's search stops at a limit and applies its caller's test.
+	 * The search filters saved tasks by text as it does task files, the text's own wildcards matching only themselves;
+	 * a saved key that is not {@code saved:<module>.<Name>@<owner>} is no task; the file catalogue on its own lists the
+	 * file tasks; a row's task is parsed once per save, so a second search gives the task the first parsed and a save
+	 * a new one (S3); the database half's search stops at a limit and applies its caller's test.
 	 */
 	@Test
-	void theSearchFiltersSavedTasksByTextAndAMalformedKeyIsNoTask() throws Exception {
+	void theSearchFiltersSavedTasksByTextAndAMalformedKeyIsNoTask() {
 		UserExtension aliceUser = agentUser(AGENT_USER, DEV);
 		String key = saved(aliceUser, SHARED, "Makes a shared claim.", Sharing.none, null);
 		AgentPrincipal alice = AgentFixtures.principal(aliceUser);
 		Map<String, Object> byText = AgentFixtures.result(alice, AgentToolNames.SEARCH_TASKS, Map.of(AgentToolNames.TEXT_KEY, "shared claim"));
 		Map<String, Object> byOtherText = AgentFixtures.result(alice, AgentToolNames.SEARCH_TASKS, Map.of(AgentToolNames.TEXT_KEY, "no such words"));
+		Map<String, Object> byWildcard = AgentFixtures.result(alice, AgentToolNames.SEARCH_TASKS, Map.of(AgentToolNames.TEXT_KEY, "d_claim"));
 		List<String> malformed = new ArrayList<>();
 		for (String bad : List.of("saved:nodot", "saved:kitchensink.@x", "saved:kitchensink.Name@", ".Name", "a.b.c")) {
 			malformed.add(AgentFixtures.call(alice, AgentToolNames.DESCRIBE_TASK, Map.of(AgentToolNames.TASK_KEY, bad)).code());
 		}
+		User resolvedAlice = resolved(aliceUser);
 		List<String> files = new ArrayList<>();
-		for (org.skyve.agent.TaskEntry entry : new FileTaskCatalogue().search(resolved(aliceUser), "agent fixture", KITCHEN_SINK, null)) {
+		for (org.skyve.agent.TaskEntry entry : new FileTaskCatalogue().search(resolvedAlice, "agent fixture", KITCHEN_SINK, null)) {
 			files.add(entry.key());
 		}
 		String other = saved(aliceUser, "OtherClaim", "Makes another claim.", Sharing.none, null);
-		org.skyve.impl.agent.DatabaseTaskCatalogue catalogue = new org.skyve.impl.agent.DatabaseTaskCatalogue();
-		User resolvedAlice = resolved(aliceUser);
 		List<String> limited = new ArrayList<>();
-		for (org.skyve.agent.TaskEntry entry : catalogue.search(resolvedAlice, null, KITCHEN_SINK, null, entry -> true, 1)) {
-			limited.add(entry.key());
+		for (org.skyve.agent.TaskEntry stopped : DatabaseTaskCatalogue.search(resolvedAlice, null, KITCHEN_SINK, null, any -> true, 1)) {
+			limited.add(stopped.key());
 		}
 		List<String> notListed = new ArrayList<>();
-		for (org.skyve.agent.TaskEntry entry : catalogue.search(resolvedAlice, null, KITCHEN_SINK, null, entry -> ! entry.key().equals(other), 5)) {
-			notListed.add(entry.key());
+		for (org.skyve.agent.TaskEntry kept : DatabaseTaskCatalogue.search(resolvedAlice, null, KITCHEN_SINK, null, candidate -> ! candidate.key().equals(other), 5)) {
+			notListed.add(kept.key());
 		}
-		Map<String, TaskMetaData> parsed = parsedCache();
-		String rowKey = bizId(key) + '#' + bizVersion(bizId(key));
-		TaskMetaData kept = parsed.get(rowKey);
-		Map<String, Object> again = AgentFixtures.result(alice, AgentToolNames.SEARCH_TASKS, Map.of(AgentToolNames.TEXT_KEY, "shared claim"));
-		TaskMetaData keptAgain = parsed.get(rowKey);
-		java.lang.reflect.Field most = org.skyve.impl.agent.DatabaseTaskCatalogue.class.getDeclaredField("MAX_PARSED");
-		most.setAccessible(true);
-		int capacity = most.getInt(null);
-		Map<String, Object> afterFull;
-		int sizeAfterFull;
-		boolean keptAfterFull;
-		boolean eldestKept;
-		try {
-			parsed.clear();
-			for (int i = 0; i < capacity; i++) {
-				parsed.put("filler#" + i, new TaskMetaData());
-			}
-			afterFull = describe(alice, key);
-			sizeAfterFull = parsed.size();
-			keptAfterFull = parsed.containsKey(rowKey);
-			eldestKept = parsed.containsKey("filler#0");
-		}
-		finally {
-			parsed.clear();
-		}
+		DatabaseTaskCatalogue catalogue = new DatabaseTaskCatalogue();
+		TaskMetaData first = only(catalogue.search(resolvedAlice, "shared claim", KITCHEN_SINK, null)).task();
+		TaskMetaData second = only(catalogue.search(resolvedAlice, "shared claim", KITCHEN_SINK, null)).task();
+		share(bizId(key), Sharing.customer, null);
+		TaskMetaData afterSave = only(catalogue.search(resolvedAlice, "shared claim", KITCHEN_SINK, null)).task();
 
 		assertAll(() -> assertEquals(List.of(key), keys(list(byText, AgentToolNames.TASKS_KEY))),
 					() -> assertEquals(List.of(), keys(list(byOtherText, AgentToolNames.TASKS_KEY))),
+					() -> assertEquals(List.of(), keys(list(byWildcard, AgentToolNames.TASKS_KEY)), "the text's _ is no wildcard"),
 					() -> assertEquals(List.of("notFound", "notFound", "notFound", "notFound", "notFound"), malformed),
 					() -> assertEquals(List.of(FILE_KEY), files),
 					() -> assertEquals(List.of(other), limited, "the search stops at the limit, in the catalogue's order"),
 					() -> assertEquals(List.of(key), notListed, "the caller's test of each task"),
-					() -> assertNotNull(kept, "the search kept the task by its row's bizId and version"),
-					() -> assertEquals(List.of(key), keys(list(again, AgentToolNames.TASKS_KEY))),
-					() -> assertSame(kept, keptAgain, "a second search does not parse it again"),
-					() -> assertEquals("Makes a shared claim.", afterFull.get(AgentToolNames.DESCRIPTION_KEY)),
-					() -> assertEquals(capacity, sizeAfterFull, "the full cache keeps its size"),
-					() -> assertTrue(keptAfterFull, "the task is kept"),
-					() -> assertFalse(eldestKept, "in place of the task used least recently"));
+					() -> assertSame(first, second, "a second search does not parse the row again"),
+					() -> assertNotSame(second, afterSave, "a save is parsed again"),
+					() -> assertEquals("Makes a shared claim.", afterSave.getDescription()));
+	}
+
+	/**
+	 * A page of {@code searchTasks} counts every task the listing has and parses only its own saved tasks: the file
+	 * task first, then the saved tasks in order of module, name and owner; a page past the end is empty; a saved task
+	 * on the page that its roles hide from the user is left out of the page but counted (N7 of the phase review).
+	 */
+	@Test
+	void aPageOfTheSearchCountsEveryTaskAndHoldsItsOwn() {
+		UserExtension aliceUser = agentUser(AGENT_USER, DEV);
+		String alpha = saved(aliceUser, "AlphaClaim", "Makes an alpha claim.", Sharing.none, null);
+		String beta = saved(aliceUser, "BetaClaim", "Makes a beta claim.", Sharing.none, null);
+		String hidden = saved(aliceUser, "HiddenClaim", "Makes a hidden claim.", Sharing.none, null);
+		// a role the user does not hold, which only a write past Skyve gives a saved task, hides it from them
+		sql("update ADM_Task set bizVersion = bizVersion + 1, xml = '" +
+				xml("HiddenClaim", "creates", "Makes a hidden claim.", CLAIM_STEPS.formatted("HiddenClaim"), "<roles><role name=\"nosuchrole\" /></roles>") +
+				"' where bizId = '" + bizId(hidden) + "'");
+		String omega = saved(aliceUser, "OmegaClaim", "Makes an omega claim.", Sharing.none, null);
+		AgentPrincipal alice = AgentFixtures.principal(aliceUser);
+		Map<String, Object> page1 = page(alice, 0, 2);
+		Map<String, Object> page2 = page(alice, 2, 2);
+		Map<String, Object> page3 = page(alice, 4, 2);
+		Map<String, Object> past = page(alice, 9, 2);
+
+		assertAll(() -> assertEquals(List.of(FILE_KEY, alpha), keys(list(page1, AgentToolNames.TASKS_KEY))),
+					() -> assertEquals(List.of(Integer.valueOf(5), Boolean.TRUE), List.of(page1.get(AgentToolNames.TOTAL_TASKS_KEY), page1.get(AgentToolNames.MORE_KEY))),
+					() -> assertEquals(List.of(beta), keys(list(page2, AgentToolNames.TASKS_KEY)), hidden + " is counted but not shown"),
+					() -> assertEquals(Boolean.TRUE, page2.get(AgentToolNames.MORE_KEY)),
+					() -> assertEquals(List.of(omega), keys(list(page3, AgentToolNames.TASKS_KEY))),
+					() -> assertEquals(Boolean.FALSE, page3.get(AgentToolNames.MORE_KEY)),
+					() -> assertEquals(List.of(), keys(list(past, AgentToolNames.TASKS_KEY))),
+					() -> assertEquals(List.of(Integer.valueOf(5), Boolean.FALSE), List.of(past.get(AgentToolNames.TOTAL_TASKS_KEY), past.get(AgentToolNames.MORE_KEY))));
+	}
+
+	/**
+	 * A row that a write past Skyve left without a required column is listed with its problem, and so is one found by
+	 * key; a listing of no rows asks for no owners (coverage of the database half's stand-ins).
+	 */
+	@Test
+	void aRowWithoutARequiredColumnIsListedAndFoundWithItsProblem() {
+		UserExtension aliceUser = agentUser(AGENT_USER, DEV);
+		String nameless = saved(aliceUser, SHARED, "Makes a shared claim.", Sharing.none, null);
+		String xmlless = saved(aliceUser, "OtherClaim", "Makes another claim.", Sharing.none, null);
+		String xmllessBizId = bizId(xmlless);
+		sql("update ADM_Task set bizVersion = bizVersion + 1, name = null where bizId = '" + bizId(nameless) + "'");
+		sql("update ADM_Task set bizVersion = bizVersion + 1, xml = null where bizId = '" + xmllessBizId + "'");
+		User alice = resolved(aliceUser);
+		AbstractPersistence.get().setUser(alice);
+		List<String> problems = new ArrayList<>();
+		for (org.skyve.agent.TaskEntry entry : DatabaseTaskCatalogue.search(alice, null, KITCHEN_SINK, null, entry -> entry.name().isEmpty(), 5)) {
+			problems.add(((org.skyve.agent.UnreadableTask) entry.task()).getProblemMessage());
+		}
+		org.skyve.agent.TaskEntry found = new DatabaseTaskCatalogue().find(alice, xmlless);
+		Map<String, String> noOwners = org.skyve.impl.agent.StoredDefinitionStore.userNames(List.of());
+
+		assertNotNull(found);
+		assertAll(() -> assertEquals(List.of("The row has no name, which only a write past Skyve can make"), problems),
+					() -> assertEquals("The row has no xml, which only a write past Skyve can make",
+										((org.skyve.agent.UnreadableTask) found.task()).getProblemMessage()),
+					() -> assertEquals(Map.of(), noOwners));
+	}
+
+	/**
+	 * A user whose roles hold no {@code admin.Task} privilege (no {@code admin.AgentUser}), but whom the customer lets
+	 * use agents, reads a task shared with the whole customer through the catalogue and runs it with their own
+	 * permissions, while the Tasks list shows them nothing: the share is the grant (PR question Q1).
+	 */
+	@Test
+	void aUserWithoutTheTaskPrivilegeReadsATaskSharedWithThem() {
+		UserExtension owner = agentUser(AGENT_USER, DEV);
+		UserExtension plainUser = agentUser(DEV);
+		String key = saved(owner, SHARED, "Makes a shared claim.", Sharing.none, null);
+		share(bizId(key), Sharing.customer, null);
+		boolean canRead = resolved(plainUser).canReadDocument(c.getModule(Task.MODULE_NAME).getDocument(c, Task.DOCUMENT_NAME));
+
+		assertAll(() -> assertFalse(canRead, "no admin.Task privilege"),
+					() -> assertEquals(List.of(Boolean.TRUE), seen(key, plainUser), "the catalogue lists and describes it"),
+					() -> assertFalse(inTasksList(bizId(key), plainUser), "the Tasks list does not show it"));
 	}
 
 	/**
@@ -445,14 +527,6 @@ class StoredTaskH2Test extends AbstractSkyveTest {
 		assertAll(() -> assertEquals(List.of(FILE_KEY, KITCHEN_SINK + ".GoneFixture"), keys(listed)),
 					() -> assertEquals("system", listed.get(1).get(AgentToolNames.STORE_KEY)),
 					() -> assertEquals("name", problems(described, AgentToolNames.INVALID_KEY).get(0).get(CODE), described::toString));
-	}
-
-	/** Returns the database catalogue's parse cache, which a test may fill and must leave as it found it. */
-	@SuppressWarnings("unchecked")
-	private static Map<String, TaskMetaData> parsedCache() throws ReflectiveOperationException {
-		java.lang.reflect.Field field = org.skyve.impl.agent.DatabaseTaskCatalogue.class.getDeclaredField("PARSED");
-		field.setAccessible(true);
-		return (Map<String, TaskMetaData>) field.get(null);
 	}
 
 	/**
@@ -489,10 +563,11 @@ class StoredTaskH2Test extends AbstractSkyveTest {
 		UserExtension admin = agentUser(AGENT_USER, AGENT_ADMINISTRATOR, DEV);
 		String key = saved(alice, SHARED, "Makes a shared claim.", Sharing.none, null);
 		String bizId = bizId(key);
+		String bobId = bob.getBizId();
 
 		List<Boolean> asPrivate = seen(key, alice, bob, carol, admin);
 		List<Boolean> listedPrivate = List.of(Boolean.valueOf(inTasksList(bizId, admin)), Boolean.valueOf(inTasksList(bizId, bob)));
-		share(bizId, Sharing.user, bob.getBizId());
+		share(bizId, Sharing.user, bobId);
 		List<Boolean> withBob = seen(key, alice, bob, carol, admin);
 		share(bizId, Sharing.role, "admin.AgentAdministrator");
 		List<Boolean> withRole = seen(key, alice, bob, carol, admin);
@@ -503,7 +578,7 @@ class StoredTaskH2Test extends AbstractSkyveTest {
 		share(bizId, Sharing.customer, null);
 		List<Boolean> withCustomer = seen(key, alice, bob, carol, admin);
 		Map<String, Object> notFound = assertRefused(AgentFixtures.call(AgentFixtures.principal(bob), AgentToolNames.DESCRIBE_TASK,
-																			Map.of(AgentToolNames.TASK_KEY, key.replace(alice.getBizId(), bob.getBizId()))),
+																			Map.of(AgentToolNames.TASK_KEY, key.replace(alice.getBizId(), bobId))),
 														AgentRefusal.NOT_FOUND);
 
 		assertAll(() -> assertEquals(List.of(Boolean.TRUE, Boolean.FALSE, Boolean.FALSE, Boolean.FALSE), asPrivate),
@@ -526,8 +601,9 @@ class StoredTaskH2Test extends AbstractSkyveTest {
 	void aSharedTaskRunsForTheUserItIsSharedWithWithTheirPermissionsAndNoMore() {
 		UserExtension aliceUser = agentUser(AGENT_USER, DEV);
 		AgentConversationClient bobReads = new AgentConversationClient(u, agentUser(AGENT_USER));
-		AgentFixtures.permit(bobReads.principal().user(), AgentFixture.DOCUMENT_NAME, DocumentPermission._R__C);
-		String readOnly = saved(aliceUser, "ReadOnlyClaim", "Makes a claim bob cannot.", Sharing.user, bobReads.principal().user().getId(),
+		User bobReader = bobReads.principal().user();
+		AgentFixtures.permit(bobReader, AgentFixture.DOCUMENT_NAME, DocumentPermission._R__C);
+		String readOnly = saved(aliceUser, "ReadOnlyClaim", "Makes a claim bob cannot.", Sharing.user, bobReader.getId(),
 									CLAIM_STEPS.formatted("ReadOnlyClaim"));
 		Map<String, Object> notCreated = assertRefused(run(bobReads, readOnly, Map.of()), DefaultTaskRunner.TASK_FAILED);
 
@@ -541,8 +617,9 @@ class StoredTaskH2Test extends AbstractSkyveTest {
 				""");
 		AgentConversationClient alice = new AgentConversationClient(u, aliceUser);
 		AgentConversationClient bobSees = new AgentConversationClient(u, agentUser(AGENT_USER));
-		AgentFixtures.permit(bobSees.principal().user(), AgentFixture.DOCUMENT_NAME, DocumentPermission.CRUDC);
-		String notes = saved(aliceUser, "NotesClaim", "Makes a claim with notes.", Sharing.user, bobSees.principal().user().getId(),
+		User bobSeer = bobSees.principal().user();
+		AgentFixtures.permit(bobSeer, AgentFixture.DOCUMENT_NAME, DocumentPermission.CRUDC);
+		String notes = saved(aliceUser, "NotesClaim", "Makes a claim with notes.", Sharing.user, bobSeer.getId(),
 								"<new document=\"AgentFixture\" /><set binding=\"reference\" expression=\"NotesClaim\" />" +
 									"<set binding=\"notes\" expression=\"Secret\" /><ok />");
 		Map<String, Object> notOnView = assertRefused(run(bobSees, notes, Map.of()), DefaultTaskRunner.TASK_FAILED);
@@ -673,9 +750,8 @@ class StoredTaskH2Test extends AbstractSkyveTest {
 	 * and returns its key.
 	 */
 	private String saved(UserExtension owner, String name, String description, Sharing sharing, String sharedWith, String steps, String contract) {
-		Persistence persistence = CORE.getPersistence();
-		User user = resolved(owner);
-		AbstractPersistence.get().setUser(user);
+		AbstractPersistence persistence = AbstractPersistence.get();
+		persistence.setUser(resolved(owner));
 		try {
 			Task task = Task.newInstance();
 			task.setModule(KITCHEN_SINK);
@@ -689,7 +765,7 @@ class StoredTaskH2Test extends AbstractSkyveTest {
 			return StoredTaskCatalogue.SAVED_PREFIX + KITCHEN_SINK + '.' + name + '@' + result.getBizUserId();
 		}
 		finally {
-			AbstractPersistence.get().setUser(u);
+			persistence.setUser(u);
 		}
 	}
 
@@ -698,8 +774,8 @@ class StoredTaskH2Test extends AbstractSkyveTest {
 	 * returns its bizId.
 	 */
 	private String override(UserExtension administrator, String description) throws Exception {
-		Persistence persistence = CORE.getPersistence();
-		AbstractPersistence.get().setUser(resolved(administrator));
+		AbstractPersistence persistence = AbstractPersistence.get();
+		persistence.setUser(resolved(administrator));
 		try {
 			Task task = Task.newInstance();
 			task.setModule(KITCHEN_SINK);
@@ -712,7 +788,7 @@ class StoredTaskH2Test extends AbstractSkyveTest {
 			return result.getBizId();
 		}
 		finally {
-			AbstractPersistence.get().setUser(u);
+			persistence.setUser(u);
 		}
 	}
 
@@ -737,15 +813,6 @@ class StoredTaskH2Test extends AbstractSkyveTest {
 		Task task = p.retrieve(Task.MODULE_NAME, Task.DOCUMENT_NAME, bizId);
 		assertNotNull(task);
 		return task.getSharing();
-	}
-
-	/** Returns a row's optimistic lock version. */
-	private static int bizVersion(String bizId) {
-		Number result = CORE.getPersistence().newSQL("select bizVersion from ADM_Task where bizId = :bizId")
-										.putParameter("bizId", bizId, false)
-										.scalarResult(Number.class);
-		assertNotNull(result, bizId);
-		return result.intValue();
 	}
 
 	/** Returns the number of system rows. */
@@ -821,6 +888,26 @@ class StoredTaskH2Test extends AbstractSkyveTest {
 		return result;
 	}
 
+	/** Returns a search's only task. */
+	private static org.skyve.agent.TaskEntry only(List<org.skyve.agent.TaskEntry> entries) {
+		assertEquals(1, entries.size(), entries::toString);
+		return entries.get(0);
+	}
+
+	/** Returns the task of the kitchen sink's override of the file task, which must have one. */
+	private static TaskMetaData overrideTask(DatabaseTaskCatalogue catalogue, User user) {
+		org.skyve.agent.TaskEntry entry = catalogue.override(user, KITCHEN_SINK, FILE_TASK);
+		assertNotNull(entry);
+		return entry.task();
+	}
+
+	/** Returns a page of the kitchen sink's tasks. */
+	private static Map<String, Object> page(AgentPrincipal agent, int start, int limit) {
+		return AgentFixtures.result(agent, AgentToolNames.SEARCH_TASKS, Map.of(AgentToolNames.MODULE_KEY, KITCHEN_SINK,
+																				AgentToolNames.START_KEY, Integer.valueOf(start),
+																				AgentToolNames.LIMIT_KEY, Integer.valueOf(limit)));
+	}
+
 	/** Describes a task, which must be found. */
 	private static Map<String, Object> describe(AgentPrincipal agent, String key) {
 		return AgentFixtures.result(agent, AgentToolNames.DESCRIBE_TASK, Map.of(AgentToolNames.TASK_KEY, key));
@@ -873,16 +960,16 @@ class StoredTaskH2Test extends AbstractSkyveTest {
 	 * has a row.
 	 */
 	private boolean inTasksList(String bizId, UserExtension user) {
-		Persistence persistence = CORE.getPersistence();
+		AbstractPersistence persistence = AbstractPersistence.get();
 		persistence.evictAllCached();
-		AbstractPersistence.get().setUser(resolved(user));
+		persistence.setUser(resolved(user));
 		try {
 			DocumentQuery query = persistence.newDocumentQuery(Task.MODULE_NAME, Task.DOCUMENT_NAME);
 			query.getFilter().addEquals(org.skyve.domain.Bean.DOCUMENT_ID, bizId);
 			return ! query.beanResults().isEmpty();
 		}
 		finally {
-			AbstractPersistence.get().setUser(u);
+			persistence.setUser(u);
 		}
 	}
 

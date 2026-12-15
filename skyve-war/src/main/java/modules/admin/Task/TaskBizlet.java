@@ -1,5 +1,6 @@
 package modules.admin.Task;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
@@ -12,7 +13,6 @@ import org.skyve.impl.agent.StoredTasks.Validated;
 import org.skyve.impl.metadata.repository.task.TaskMetaData;
 import org.skyve.impl.metadata.repository.task.TaskProblem;
 import org.skyve.impl.metadata.repository.task.TaskStore;
-import org.skyve.metadata.MetaDataException;
 import org.skyve.metadata.model.document.Bizlet;
 import org.skyve.metadata.user.User;
 import org.skyve.util.OWASP;
@@ -25,71 +25,92 @@ import modules.admin.domain.Task;
 
 /**
  * Guards every save of a stored agent task, the first of decision 12's four validation points: the task's XML is
- * parsed and validated against the customer's metadata with the rules of its namespace's store (P18: no Java
- * implementation, literal bizId, {@code confirmed="true"} or {@code surface}), each problem a message on the XML (an
- * EL gate refusal keeps its {@code [rule] message} form), through {@link StoredTasks#validate}, which types every
- * expression in the EL gate's task mode and never evaluates one with the full expression language. The row's name
- * must be its XML's.
+ * parsed once and validated against the customer's metadata with the rules of its namespace's store (P18: no Java
+ * implementation, literal bizId, {@code confirmed="true"} or {@code surface}) and the policies of Java actions read
+ * (P10, as a run checks it), each problem a message on the XML (an EL gate refusal keeps its {@code [rule] message}
+ * form), through {@link StoredTasks#validate(org.skyve.metadata.customer.Customer, String, String, String, TaskStore, boolean)},
+ * which types every expression in the EL gate's task mode and never evaluates one with the full expression language.
+ * The row's name must be its XML's. The XML is validated in {@link #preSave}, before the document's own validation, as
+ * what a save derives (the version, description and effect, which the document requires) comes from the parsed task.
  *
  * <p>A plain save never changes the namespace, sharing or target, and never writes a {@code system} row: only the
- * {@code Share} and {@code Override} actions do ({@link StoredDefinitions#checkPlainSave}). A {@code system} row is
- * one per module and name in the customer, whoever owns it, and only an {@code admin.AgentAdministrator} writes one.
- * A save derives the version, description, effect and the state of a row that validated.
+ * {@code Share} and {@code Override} actions do ({@link StoredDefinitions#checkPlainSave}); nor does an agent's plain
+ * save change the definition of a row shared beyond its owner. A {@code system} row is one per module and name in the
+ * customer, whoever owns it, and only an {@code admin.AgentAdministrator} writes or deletes one. A save derives the
+ * version, description, effect and the state of a row that validated. A save that only disables a row
+ * ({@link StoredDefinitions#isWithdrawal}) is neither validated nor derived, so that an invalid row or an override can
+ * be withdrawn.
  */
 public class TaskBizlet extends Bizlet<Task> {
 	/**
-	 * Refuses what only the actions may change, and derives the version, description, effect and state.
+	 * Refuses what only the actions may change, validates the task's XML and derives the version, description, effect
+	 * and state; for a withdrawal, only checks that a {@code system} row is withdrawn by an agent administrator.
 	 *
 	 * @param bean the task being saved
-	 * @throws ValidationException when a plain save changes the namespace, sharing or target, or writes a
-	 * 			{@code system} row, or when a user who does not administer agent tasks writes a {@code system} row
+	 * @throws ValidationException when a plain save changes the namespace, sharing or target, writes a {@code system}
+	 * 			row, or is an agent's change of the definition of a shared row; when a user who does not administer
+	 * 			agent tasks writes a {@code system} row; or with each problem of the task's XML
 	 */
 	@Override
 	public void preSave(Task bean) throws Exception {
-		StoredDefinitions.checkPlainSave(bean);
-		if (Namespace.system.equals(bean.getNamespace()) && (! StoredDefinitionStore.isAdministrator(CORE.getUser()))) {
+		User user = CORE.getUser();
+		boolean withdrawal = StoredDefinitions.isWithdrawal(bean);
+		if (! withdrawal) {
+			StoredDefinitions.checkPlainSave(bean, user);
+		}
+		boolean system = Namespace.system.equals(bean.getNamespace());
+		if (system && (! StoredDefinitionStore.isAdministrator(user))) {
 			throw new ValidationException(new Message(StoredDefinition.namespacePropertyName, Util.nullSafeI18n("admin.storedDefinition.systemByAdministrator")));
 		}
+		if (withdrawal) {
+			StoredDefinitions.undoDerived(bean, Task.effectPropertyName);
+			return;
+		}
+		String module = bean.getModule();
+		String name = bean.getName();
 		String xml = bean.getXml();
-		TaskMetaData task = null;
-		if (xml != null) {
-			try {
-				task = StoredTasks.parse(xml);
-			}
-			catch (@SuppressWarnings("unused") MetaDataException e) {
-				// validate() refuses it, with what the parser said
-			}
+		if ((module == null) || (name == null) || (xml == null)) {
+			// required, which the document's own validation reports
+			StoredDefinitions.derive(bean, null);
+			return;
 		}
-		StoredDefinitions.derive(bean, (task == null) ? null : task.getDescription());
-		if (task != null) {
-			bean.setEffect(Task.Effect.fromCode(task.getEffect().name()));
+		Validated validated = StoredTasks.validate(user.getCustomer(), module, name, xml, system ? TaskStore.system : TaskStore.saved, true);
+		List<TaskProblem> problems = validated.problems();
+		TaskMetaData task = validated.task();
+		if ((task == null) || (! problems.isEmpty())) {
+			List<Message> messages = new ArrayList<>(problems.size());
+			for (TaskProblem problem : problems) {
+				// a Message is markup and the line echoes the author's expressions and the parser's text
+				messages.add(new Message(StoredDefinition.xmlPropertyName, Objects.requireNonNull(OWASP.escapeHtml(StoredTasks.line(problem)))));
+			}
+			throw new ValidationException(messages);
 		}
+		StoredDefinitions.derive(bean, task.getDescription());
+		bean.setEffect(Task.Effect.fromCode(task.getEffect().name()));
 	}
 
 	/**
-	 * Validates the task's XML against the customer's metadata with the rules of its namespace's store, each problem a
-	 * message bound to the XML, and refuses a second {@code system} row of its module and name in the customer.
+	 * Refuses a second {@code system} row of the task's module and name in the customer; a withdrawal never makes one.
 	 *
 	 * @param bean the task being saved
 	 * @param e the messages, added to
 	 */
 	@Override
 	public void validate(Task bean, ValidationException e) throws Exception {
-		String module = bean.getModule();
-		String name = bean.getName();
-		String xml = bean.getXml();
-		if ((module == null) || (name == null) || (xml == null)) {
-			// required, which the document's own validation reports
-			return;
+		if (! StoredDefinitions.isWithdrawal(bean)) {
+			StoredDefinitions.checkOneSystemRow(bean, StoredTasks.TASK_DOCUMENT_NAME, e);
 		}
-		TaskStore store = Namespace.system.equals(bean.getNamespace()) ? TaskStore.system : TaskStore.saved;
-		Validated validated = StoredTasks.validate(CORE.getCustomer(), module, name, xml, store);
-		List<Message> messages = e.getMessages();
-		for (TaskProblem problem : validated.problems()) {
-			// a Message is markup and the line echoes the author's expressions and the parser's text
-			messages.add(new Message(StoredDefinition.xmlPropertyName, Objects.requireNonNull(OWASP.escapeHtml(StoredTasks.line(problem)))));
-		}
-		StoredDefinitions.checkOneSystemRow(bean, StoredTasks.TASK_DOCUMENT_NAME, e);
+	}
+
+	/**
+	 * Refuses the delete of a {@code system} row by a user who does not administer agent tasks.
+	 *
+	 * @param bean the task being deleted
+	 * @throws ValidationException when the delete is refused
+	 */
+	@Override
+	public void preDelete(Task bean) throws Exception {
+		StoredDefinitions.checkDelete(bean, CORE.getUser());
 	}
 
 	/**

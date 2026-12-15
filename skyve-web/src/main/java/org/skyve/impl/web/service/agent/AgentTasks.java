@@ -9,7 +9,6 @@ import org.skyve.agent.TaskCatalogue;
 import org.skyve.agent.TaskEntry;
 import org.skyve.agent.UnreadableTask;
 import org.skyve.impl.agent.StoredTasks;
-import org.skyve.impl.metadata.repository.task.TaskConfirm;
 import org.skyve.impl.metadata.repository.task.TaskEffect;
 import org.skyve.impl.metadata.repository.task.TaskHold;
 import org.skyve.impl.metadata.repository.task.TaskMetaData;
@@ -50,7 +49,9 @@ final class AgentTasks {
 	 * Answers {@value AgentToolNames#SEARCH_TASKS}: a page of the tasks the user can run, optionally those whose title or
 	 * description contains a text (ignoring case), of a module, or of at most an effect, in the catalogue's order.
 	 *
-	 * <p>Complexity: O(t) time, where t is the number of tasks of the customer's modules.
+	 * <p>Complexity: O(t) time, where t is the number of tasks of the customer's modules, parsing only the page's saved
+	 * tasks ({@link WholeTaskCatalogue#page}); the total counts each saved task the sharing predicate lets the user see,
+	 * so a page can hold fewer tasks than the limit while there are more.
 	 *
 	 * @param user the user the agent acts for; never {@code null}
 	 * @param arguments {@code text}, {@code module}, {@code effect}, {@code start} and {@code limit}, all optional;
@@ -88,12 +89,11 @@ final class AgentTasks {
 		int start = AgentTools.integer(arguments, AgentToolNames.START_KEY, 0, 0, Integer.MAX_VALUE);
 		int limit = AgentTools.integer(arguments, AgentToolNames.LIMIT_KEY, AgentToolNames.DEFAULT_TASKS_LIMIT, 1, AgentToolNames.MAX_TASKS_LIMIT);
 
-		List<TaskEntry> entries = CATALOGUE.search(user, text, module, effect);
-		int total = entries.size();
-		int from = Math.min(start, total);
-		int to = (int) Math.min((long) from + limit, total);
-		List<Map<String, Object>> tasks = new ArrayList<>(to - from);
-		for (TaskEntry entry : entries.subList(from, to)) {
+		WholeTaskCatalogue.Page page = WholeTaskCatalogue.page(user, text, module, effect, start, limit);
+		List<TaskEntry> entries = page.tasks();
+		int total = page.total();
+		List<Map<String, Object>> tasks = new ArrayList<>(entries.size());
+		for (TaskEntry entry : entries) {
 			Map<String, Object> task = new LinkedHashMap<>(8);
 			task.put(AgentToolNames.TASK_KEY, entry.key());
 			task.put(AgentToolNames.TITLE_KEY, entry.title());
@@ -112,7 +112,7 @@ final class AgentTasks {
 		result.put(AgentToolNames.START_KEY, Integer.valueOf(start));
 		result.put(AgentToolNames.LIMIT_KEY, Integer.valueOf(limit));
 		result.put(AgentToolNames.TOTAL_TASKS_KEY, Integer.valueOf(total));
-		result.put(AgentToolNames.MORE_KEY, Boolean.valueOf(to < total));
+		result.put(AgentToolNames.MORE_KEY, Boolean.valueOf((long) start + limit < total));
 		return result;
 	}
 
@@ -222,9 +222,8 @@ final class AgentTasks {
 	 * {@value TaskProblem#LOAD} problem saying only that, the log having why; for a stored task whose module is gone, a
 	 * {@value TaskProblem#MODULE} problem); else the validator's problems; else, for a task
 	 * with steps, the problems of its scan with the policies of Java actions read ({@code TaskValidator.scan(..., true)}),
-	 * which the validator does not read: an effect beyond the declared one, and an effect of deletes or more in a task
-	 * not confirmed {@code human} (a hold always raises the effect so far: a human action's to external); so that a task
-	 * that would reach a human Java action is refused before any step.
+	 * which the validator does not read ({@link StoredTasks#javaActionProblems}, the rule a stored task's save and the
+	 * startup check apply too); so that a task that would reach a human Java action is refused before any step.
 	 *
 	 * <p>Complexity: the validator's and the scan's, O(s) in the task's statements and its callees'.
 	 *
@@ -250,34 +249,7 @@ final class AgentTasks {
 			return new Checked(problems, null);
 		}
 		TaskScan scan = TaskValidator.scan(customer, module, task, true);
-		return new Checked((task.getSteps() == null) ? List.of() : javaActionProblems(task, scan), scan);
-	}
-
-	/**
-	 * Finds the problems that reading Java actions' policies adds to a task that validates, as the validator's own
-	 * effect and confirm rules would find them (the confirm texts a stored task meets are the views', which the
-	 * validator reads already).
-	 *
-	 * @param task the task, which has steps; never {@code null}
-	 * @param scan its scan with Java actions' policies read; never {@code null}
-	 * @return the problems; never {@code null}
-	 */
-	private static @Nonnull List<TaskProblem> javaActionProblems(@Nonnull TaskMetaData task, @Nonnull TaskScan scan) {
-		List<TaskProblem> result = new ArrayList<>(2);
-		TaskEffect declared = task.getEffect();
-		TaskEffect derived = scan.effect();
-		if (declared.compareTo(derived) < 0) {
-			result.add(new TaskProblem(TASK + "@effect",
-										TaskProblem.EFFECT,
-										"The steps can have the effect " + derived + " through the policy of a Java action, more than the declared " + declared));
-		}
-		TaskEffect effect = (declared.compareTo(derived) < 0) ? derived : declared;
-		if ((task.getConfirm() != TaskConfirm.human) && (effect.compareTo(TaskEffect.deletes) >= 0)) {
-			result.add(new TaskProblem(TASK + "@confirm",
-										TaskProblem.CONFIRM,
-										"A task whose effect is " + effect + " through the policy of a Java action needs confirm=\"human\""));
-		}
-		return result;
+		return new Checked((task.getSteps() == null) ? List.of() : StoredTasks.javaActionProblems(task, scan), scan);
 	}
 
 	/**
@@ -323,7 +295,7 @@ final class AgentTasks {
 	 * @return a new list; never {@code null}
 	 */
 	static @Nonnull List<Map<String, Object>> systemTasks(@Nonnull User user) {
-		List<TaskEntry> entries = WHOLE.search(user, null, null, null, AgentToolNames.MAX_SYSTEM_TASKS);
+		List<TaskEntry> entries = WholeTaskCatalogue.search(user, null, null, null, AgentToolNames.MAX_SYSTEM_TASKS);
 		int size = Math.min(entries.size(), AgentToolNames.MAX_SYSTEM_TASKS);
 		List<Map<String, Object>> result = new ArrayList<>(size);
 		for (TaskEntry entry : entries.subList(0, size)) {

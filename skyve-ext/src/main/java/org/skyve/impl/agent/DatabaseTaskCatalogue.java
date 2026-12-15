@@ -6,7 +6,6 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
@@ -38,8 +37,9 @@ import jakarta.annotation.Nullable;
  * change it, and carries its owner's user name for display; an override is keyed {@code <module>.<Name>}, as the file
  * task it replaces.
  *
- * <p>A listing filters by module, text and effect in the query, reading no XML; it then reads the XML of a page of
- * rows at a time, only of the rows it has not parsed, and stops once it has as many tasks as asked for. A row's task is
+ * <p>A listing filters by module, text and effect in the query, reading no XML ({@link #heads}); it then reads the XML
+ * of a page of rows at a time, only of the rows it has not parsed ({@link #entries}), and stops once it has as many
+ * tasks as asked for. A row's task is
  * parsed (against {@code task.xsd}) once per save: the parsed tasks are kept by the row's bizId and optimistic lock
  * version, the {@value #MAX_PARSED} used last, so that a search parses only what changed. (A write past Skyve that
  * changes a row's XML without its version is not seen until the row leaves the cache.)
@@ -71,9 +71,11 @@ public final class DatabaseTaskCatalogue implements StoredTaskCatalogue {
 	private static final Map<String, TaskMetaData> PARSED = Collections.synchronizedMap(new LeastRecentlyUsed(MAX_PARSED));
 
 	/**
-	 * A map that keeps at most a number of entries, dropping the one used least recently.
+	 * A map that keeps at most a number of entries, dropping the one used least recently. Two such maps are equal when
+	 * their entries are, as any two maps are: the capacity bounds the map and is no part of its value.
 	 */
-	private static final class LeastRecentlyUsed extends LinkedHashMap<String, TaskMetaData> {
+	@SuppressWarnings("java:S2160") // a map's equality is its entries'; the capacity is not part of it
+	static final class LeastRecentlyUsed extends LinkedHashMap<String, TaskMetaData> {
 		/** For serialisation, as a map is serialisable. */
 		private static final long serialVersionUID = -4170431829152618839L;
 		/** The most entries kept. */
@@ -130,41 +132,86 @@ public final class DatabaseTaskCatalogue implements StoredTaskCatalogue {
 	 * @param limit the most tasks wanted
 	 * @return the tasks; never {@code null}
 	 */
-	@SuppressWarnings("static-method") // the catalogue's search, with a limit, as the whole catalogue calls it
-	public @Nonnull List<TaskEntry> search(@Nonnull User user,
-											@Nullable String text,
-											@Nullable String module,
-											@Nullable TaskEffect effect,
-											@Nonnull Predicate<TaskEntry> listed,
-											int limit) {
+	public static @Nonnull List<TaskEntry> search(@Nonnull User user,
+													@Nullable String text,
+													@Nullable String module,
+													@Nullable TaskEffect effect,
+													@Nonnull Predicate<TaskEntry> listed,
+													int limit) {
+		List<StoredHead> heads = heads(user, text, module, effect);
 		Customer customer = user.getCustomer();
-		if (! StoredTasks.hasDocument(customer, StoredTasks.TASK_DOCUMENT_NAME)) {
-			return List.of();
-		}
-		List<StoredHead> heads = StoredDefinitionStore.visibleSavedHeads(user, StoredTasks.TASK_DOCUMENT_NAME, module, text, effectCodes(effect));
-		String lowerText = (text == null) ? null : text.toLowerCase(Locale.ROOT);
 		List<TaskEntry> result = new ArrayList<>();
+		int found = 0;
 		int size = heads.size();
-		for (int from = 0; (from < size) && (result.size() < limit); from += PAGE) {
-			List<StoredHead> page = heads.subList(from, Math.min(from + PAGE, size));
-			Set<String> ownerIds = new HashSet<>();
-			for (StoredHead head : page) {
-				ownerIds.add(head.ownerId());
-			}
-			Map<String, String> ownerNames = StoredDefinitionStore.userNames(ownerIds);
-			Map<String, TaskMetaData> tasks = parsed(page);
-			for (StoredHead head : page) {
-				String ownerId = head.ownerId();
-				TaskEntry entry = entry(customer, head.module(), head.name(), ownerId, tasks.get(head.bizId()), TaskStore.saved, ownerNames.get(ownerId));
-				if (((effect == null) || (entry.effect().compareTo(effect) <= 0)) &&
-						((lowerText == null) || matches(entry, head.description(), lowerText)) &&
-						listed.test(entry)) {
+		for (int from = 0; (from < size) && (found < limit); from += PAGE) {
+			for (TaskEntry entry : entries(customer, heads.subList(from, Math.min(from + PAGE, size)))) {
+				if ((found < limit) && listed.test(entry)) {
 					result.add(entry);
-					if (result.size() >= limit) {
-						break;
-					}
+					found++;
 				}
 			}
+		}
+		return result;
+	}
+
+	/**
+	 * Lists what a listing needs of the enabled saved rows the user may see that match the filters, in the catalogue's
+	 * order, reading no XML: so that a page of a listing counts every row and reads the XML of its own rows only
+	 * ({@link #entries}). The filters run in the query
+	 * ({@link StoredDefinitionStore#visibleSavedHeads}); a customer whose admin module does not list {@code admin.Task}
+	 * has none.
+	 *
+	 * <p>Complexity: two queries, the user's groups and the rows.
+	 *
+	 * @param user the user; never {@code null}
+	 * @param text words to match in the task's title and description (the description its last save derived), or
+	 * 			{@code null} for any
+	 * @param module the module the task must be in, or {@code null} for any
+	 * @param effect the strongest effect the task may declare, or {@code null} for any
+	 * @return the rows; never {@code null}
+	 */
+	public static @Nonnull List<StoredHead> heads(@Nonnull User user,
+													@Nullable String text,
+													@Nullable String module,
+													@Nullable TaskEffect effect) {
+		if (! StoredTasks.hasDocument(user.getCustomer(), StoredTasks.TASK_DOCUMENT_NAME)) {
+			return List.of();
+		}
+		return StoredDefinitionStore.visibleSavedHeads(user, StoredTasks.TASK_DOCUMENT_NAME, module, text, effectCodes(effect));
+	}
+
+	/**
+	 * Makes the catalogue's entries of some saved rows a listing read ({@link #heads}), with their owners' names, each
+	 * row's task parsed once per save ({@link #MAX_PARSED} kept).
+	 *
+	 * <p>Complexity: one query for the owners' names and one for the XML of the rows not parsed yet, so the rows are
+	 * best a page of a listing.
+	 *
+	 * @param customer the user's customer; never {@code null}
+	 * @param heads the rows; never {@code null}
+	 * @return the entries, in the rows' order; never {@code null}
+	 */
+	public static @Nonnull List<TaskEntry> entries(@Nonnull Customer customer, @Nonnull List<StoredHead> heads) {
+		Map<String, String> ownerNames = StoredDefinitionStore.userNames(ownerIds(heads));
+		Map<String, TaskMetaData> tasks = parsed(heads);
+		List<TaskEntry> result = new ArrayList<>(heads.size());
+		for (StoredHead head : heads) {
+			String ownerId = head.ownerId();
+			result.add(entry(customer, head.module(), head.name(), ownerId, tasks.get(head.bizId()), TaskStore.saved, ownerNames.get(ownerId)));
+		}
+		return result;
+	}
+
+	/**
+	 * Returns the owners of some rows.
+	 *
+	 * @param heads the rows; never {@code null}
+	 * @return their owners' bizIds; never {@code null}
+	 */
+	private static @Nonnull Set<String> ownerIds(@Nonnull List<StoredHead> heads) {
+		Set<String> result = new HashSet<>();
+		for (StoredHead head : heads) {
+			result.add(head.ownerId());
 		}
 		return result;
 	}
@@ -315,7 +362,8 @@ public final class DatabaseTaskCatalogue implements StoredTaskCatalogue {
 		return new TaskEntry(key,
 								module,
 								name,
-								Binder.toTitleCase(name),
+								// a row with no name (a write past Skyve) has no title
+								name.isEmpty() ? name : Binder.toTitleCase(name),
 								summary(description),
 								store,
 								task.getEffect(),
@@ -352,10 +400,20 @@ public final class DatabaseTaskCatalogue implements StoredTaskCatalogue {
 		}
 		for (Map.Entry<String, String> xml : StoredDefinitionStore.xmls(StoredTasks.TASK_DOCUMENT_NAME, unparsed.keySet()).entrySet()) {
 			String bizId = xml.getKey();
-			StoredHead head = unparsed.get(bizId);
-			result.put(bizId, parsed(bizId, head.bizVersion(), head.module(), head.name(), xml.getValue()));
+			result.put(bizId, parsed(unparsed.get(bizId), xml.getValue()));
 		}
 		return result;
+	}
+
+	/**
+	 * Returns the task of a row a listing read, parsed from its XML ({@link #parsed(String, int, String, String, String)}).
+	 *
+	 * @param head the row; never {@code null}
+	 * @param xml the row's XML; never {@code null}
+	 * @return the task; never {@code null}
+	 */
+	private static @Nonnull TaskMetaData parsed(@Nonnull StoredHead head, @Nonnull String xml) {
+		return parsed(head.bizId(), head.bizVersion(), head.module(), head.name(), xml);
 	}
 
 	/**
@@ -420,20 +478,6 @@ public final class DatabaseTaskCatalogue implements StoredTaskCatalogue {
 	 */
 	private static @Nonnull String cacheKey(@Nonnull String bizId, int version) {
 		return bizId + '#' + version;
-	}
-
-	/**
-	 * Indicates whether a saved task's title or the description its last save derived contains some text, ignoring
-	 * case: what the query's text filter keeps at least.
-	 *
-	 * @param entry the task; never {@code null}
-	 * @param description the row's description, or {@code null}
-	 * @param lowerText the text, in lower case; never {@code null}
-	 * @return {@code true} if it does
-	 */
-	private static boolean matches(@Nonnull TaskEntry entry, @Nullable String description, @Nonnull String lowerText) {
-		return entry.title().toLowerCase(Locale.ROOT).contains(lowerText) ||
-				((description != null) && description.toLowerCase(Locale.ROOT).contains(lowerText));
 	}
 
 	/**

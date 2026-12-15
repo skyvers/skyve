@@ -108,8 +108,9 @@ public class ValidateStoredDefinitionsMojo extends AbstractSkyveMojo {
 
 	/**
 	 * Returns the repository of the project's metadata, as {@code generateDomain} reads it: from the compiled classpath.
-	 * A test overrides it, as {@code SystemDocumentationMojo}'s do: the goal's repository reads the project's modules
-	 * from the classpath it configures, which the plugin's own tests do not have.
+	 * A test overrides it, as {@code SystemDocumentationMojo}'s do: a real repository reads a project's customer and
+	 * modules through {@code XMLMetaData}, whose schemas load once per JVM from the first base path it sees, and the
+	 * plugin's tests share one JVM with no project's metadata or schemas.
 	 *
 	 * @return the repository
 	 */
