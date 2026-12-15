@@ -23,6 +23,7 @@ import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 import org.junit.jupiter.api.AfterEach;
@@ -37,6 +38,7 @@ import org.skyve.impl.metadata.repository.behaviour.statement.StatementMetaData;
 import org.skyve.impl.metadata.repository.task.TaskHold.Kind;
 import org.skyve.impl.metadata.task.TaskActionStatement;
 import org.skyve.impl.metadata.task.TaskAddStatement;
+import org.skyve.impl.metadata.task.TaskAskStatement;
 import org.skyve.impl.metadata.task.TaskCallResult;
 import org.skyve.impl.metadata.task.TaskCallStatement;
 import org.skyve.impl.metadata.task.TaskCallWith;
@@ -1391,6 +1393,28 @@ class TaskValidatorH2Test extends AbstractH2Test {
 												"steps[11].delete@confirmed [storedConfirmed]"),
 										heads(TaskValidator.validate(c, kitchenSink, task, TaskStore.system))),
 					() -> assertEquals(List.of(), heads(validate(task))));
+	}
+
+	/**
+	 * An {@code ask} needs an option (which only code can leave out, the schema needing one), and each option's code
+	 * once, as an answer names its option by its code; a stored task's option code may not hold a bizId, as its other
+	 * attributes may not, where a task file's may.
+	 */
+	@Test
+	void anAsksOptionsAreOnePerCodeAndAStoredOnesHoldNoBizId() {
+		TaskMetaData none = steps("reads", "<ask variable=\"choice\" message=\"Which one?\"><option code=\"a\" label=\"The first\" /></ask>");
+		((TaskAskStatement) Objects.requireNonNull(none.getSteps()).getStatements().get(0)).getOptions().clear();
+		TaskMetaData twice = steps("reads", "<ask variable=\"choice\" message=\"Which one?\">" +
+												"<option code=\"a\" label=\"The first\" /><option code=\"a\" label=\"The first again\" />" +
+											"</ask>");
+		TaskMetaData bizId = steps("reads", "<ask variable=\"choice\" message=\"Which one?\">" +
+												"<option code=\"" + A_BIZ_ID + "\" label=\"That one\" />" +
+											"</ask>");
+
+		assertAll(() -> assertEquals(List.of("steps[0].ask [ask]"), heads(validate(none))),
+					() -> assertEquals(List.of("steps[0].ask.option[1]@code [ask]"), heads(validate(twice))),
+					() -> assertEquals(List.of("steps[0].ask.option[0]@code [storedBizId]"), heads(TaskValidator.validate(c, kitchenSink, bizId, TaskStore.system))),
+					() -> assertEquals(List.of(), heads(validate(bizId))));
 	}
 
 	/**

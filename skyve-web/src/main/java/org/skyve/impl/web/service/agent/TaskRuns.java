@@ -267,19 +267,6 @@ final class TaskRuns {
 	}
 
 	/**
-	 * Returns how many runs a principal key has, running or waiting.
-	 *
-	 * @param principalKey the principal's key; never {@code null}
-	 * @return the count
-	 */
-	static int count(@Nonnull String principalKey) {
-		synchronized (RUNS) {
-			List<TaskRun> runs = RUNS.get(principalKey);
-			return (runs == null) ? 0 : runs.size();
-		}
-	}
-
-	/**
 	 * Marks a run busy for the request that takes it.
 	 *
 	 * @param run the run, or {@code null}

@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.AGENT_USER;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.KITCHEN_SINK;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.args;
@@ -746,7 +747,7 @@ class AgentClientOnlyH2Test extends AbstractSkyveTest {
 	/**
 	 * A list grid's record opened in the conversation is not an answer to the view below, which keeps its record; the
 	 * record opened keeps its own while a second one, opened from it, is cancelled and the records below are read again;
-	 * neither record shows on the other.
+	 * neither record shows on the other. {@code observe} with {@code changes} walks the listed record's graph too.
 	 */
 	@Test
 	void aListedRecordKeepsItsRecordAcrossTheRereadBelow() {
@@ -763,6 +764,7 @@ class AgentClientOnlyH2Test extends AbstractSkyveTest {
 			Map<String, Object> opened = ok(zoomIn(c(marked), CATEGORIES, listed));
 			Map<String, Object> inner = ok(client.set(c(opened), AgentFixtureCategory.namePropertyName, categoryName));
 			Map<String, Object> created = ok(add(c(inner), CATEGORIES));
+			Map<String, Object> createdChanges = ok(client.call(AgentToolNames.OBSERVE, args(c(created), AgentToolNames.CHANGES_KEY, Boolean.TRUE)));
 			ok(client.call(AgentToolNames.CANCEL, args(c(created))));
 			Map<String, Object> back = ok(client.observe(conversation));
 			ok(client.call(AgentToolNames.CANCEL, args(conversation)));
@@ -773,6 +775,9 @@ class AgentClientOnlyH2Test extends AbstractSkyveTest {
 			assertAll(() -> assertEquals(List.of(lockRows), marked.get(AgentToolNames.CLIENT_OVERRIDES_KEY)),
 						() -> assertNull(opened.get(AgentToolNames.CLIENT_OVERRIDES_KEY), "nothing from below"),
 						() -> assertEquals(List.of(taxable), inner.get(AgentToolNames.CLIENT_OVERRIDES_KEY)),
+						() -> assertTrue(String.valueOf(createdChanges.get(AgentToolNames.CHANGES_KEY))
+												.contains("document=" + AgentFixtureCategory.DOCUMENT_NAME + ", bizId=" + createdChanges.get(Bean.DOCUMENT_ID) + ", created=true"),
+											"the listed record's graph is walked: " + createdChanges),
 						() -> assertNull(created.get(AgentToolNames.CLIENT_OVERRIDES_KEY), "nothing from below"),
 						() -> assertEquals(AgentFixtureCategory.DOCUMENT_NAME, back.get(AgentToolNames.DOCUMENT_KEY)),
 						() -> assertEquals(listed, back.get(Bean.DOCUMENT_ID)),

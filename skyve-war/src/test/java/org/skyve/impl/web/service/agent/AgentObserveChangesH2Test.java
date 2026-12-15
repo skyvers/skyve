@@ -97,7 +97,7 @@ class AgentObserveChangesH2Test extends AbstractSkyveTest {
 	/**
 	 * A stored grid fixture, renamed, with a row added and its stored row removed, lists its rename (from the stored
 	 * name), the row added and the row removed, against the rows it was loaded with; it is not {@code created}, and the
-	 * new row is listed as a created bean of its own.
+	 * new row is listed as a created bean of its own. Zoomed into the new row, both are listed.
 	 */
 	@Test
 	void rowsAddedAndRemovedAreListedAgainstTheStoredRows() {
@@ -115,6 +115,7 @@ class AgentObserveChangesH2Test extends AbstractSkyveTest {
 		Map<String, Object> second = ok(client.call(AgentToolNames.ADD, args(reopened, AgentToolNames.BINDING_KEY, ROWS)));
 		String secondRow = bizId(second);
 		reopened = client.setOk(c(second), "name", "Second");
+		List<Map<String, Object>> zoomed = changes(observeChanges(reopened));
 		reopened = c(ok(client.call(AgentToolNames.ZOOM_OUT, args(reopened))));
 		reopened = c(ok(client.call(AgentToolNames.REMOVE, args(reopened, AgentToolNames.BINDING_KEY, ROWS, AgentToolNames.ROW_KEY, firstRow))));
 
@@ -132,6 +133,10 @@ class AgentObserveChangesH2Test extends AbstractSkyveTest {
 											.contains(Map.of(AgentToolNames.BINDING_KEY, "removeCount", AgentToolNames.FROM_KEY, Integer.valueOf(0), AgentToolNames.TO_KEY, Integer.valueOf(1))),
 										"the view's counters are shown, so listed: " + fixture),
 					() -> assertEquals(List.of(Map.of(AgentToolNames.BINDING_KEY, ROWS, Bean.DOCUMENT_ID, secondRow)), fixture.get(AgentToolNames.ADDED_KEY)),
+					() -> assertTrue(String.valueOf(change(zoomed, secondRow).get(AgentToolNames.VALUES_KEY)).contains("to=Second"),
+										"zoomed into the row, its change is listed: " + zoomed),
+					() -> assertTrue(String.valueOf(change(zoomed, stored).get(AgentToolNames.VALUES_KEY)).contains("to=Renamed"),
+										"and the record's below it: " + zoomed),
 					() -> assertEquals(List.of(Map.of(AgentToolNames.BINDING_KEY, ROWS, Bean.DOCUMENT_ID, firstRow)), fixture.get(AgentToolNames.REMOVED_KEY)),
 					() -> assertEquals(Boolean.TRUE, row.get(AgentToolNames.CREATED_KEY)));
 	}

@@ -297,16 +297,24 @@ class McpAgentEndpointTest {
 	}
 
 	/**
-	 * A question is read from its conversation; one asked by a call that names no conversation, one whose conversation
-	 * the server will not show, one whose conversation waits for another question, and one whose buttons are not a list
-	 * fail with the reason.
+	 * A question is read from its conversation, each button labelled as the form's titled choices show it; a task
+	 * run's question, asked by a call that names no conversation, is read from its form alone. A question with no form,
+	 * one whose form lists no titled choices, one whose conversation the server will not show, one whose conversation
+	 * waits for another question, and one whose buttons are not a list fail with the reason.
 	 */
 	@Test
 	void aQuestionThatCannotBeReadFails() {
 		signIn();
-		String asked = "{\"resultType\":\"input_required\",\"requestState\":\"q1\",\"inputRequests\":{\"answer\":{}}}";
-		results(asked);
-		IllegalStateException noConversation = assertThrows(IllegalStateException.class, () -> endpoint.call("execute", NO_CONVERSATION));
+		String asked = asked("{\"const\":\"YES\",\"title\":\"YES\"},{\"const\":\"NO\",\"title\":\"NO\"}");
+		results("{\"resultType\":\"input_required\",\"requestState\":\"q1\",\"inputRequests\":{\"answer\":{}}}");
+		IllegalStateException noForm = assertThrows(IllegalStateException.class, () -> endpoint.call("execute", IN_C1));
+		results("{\"resultType\":\"input_required\",\"requestState\":\"q1\",\"inputRequests\":{\"answer\":{\"params\":{\"message\":\"M\"," +
+					"\"requestedSchema\":{\"properties\":{\"answer\":{\"type\":\"string\",\"title\":\"T\",\"enum\":[\"YES\"]}}}}}}}");
+		IllegalStateException noChoices = assertThrows(IllegalStateException.class, () -> endpoint.call("execute", IN_C1));
+		results(asked("{\"const\":\"a\",\"title\":\"The first\"},{\"const\":\"b\",\"title\":\"The second\"}"));
+		AgentAnswer runQuestion = endpoint.call("runTask", NO_CONVERSATION);
+		Map<String, Object> runDetail = runQuestion.detail();
+		Object runPending = (runDetail == null) ? null : runDetail.get("pendingQuestion");
 		results(asked);
 		respond(new Canned(404, null, "{\"error\":{\"message\":\"gone\"}}"));
 		IllegalStateException unobserved = assertThrows(IllegalStateException.class, () -> endpoint.call("execute", IN_C1));
@@ -319,12 +327,25 @@ class McpAgentEndpointTest {
 		Map<String, Object> detail = question.detail();
 		Object pending = (detail == null) ? null : detail.get("pendingQuestion");
 
-		assertAll(() -> assertEquals("execute asked a question, but names no conversation to read it from", noConversation.getMessage()),
+		assertAll(() -> assertEquals("Expected the question's form to be a JSON object, but it is null", noForm.getMessage()),
+					() -> assertTrue(noChoices.getMessage().startsWith("Expected the question's field to list its choices in oneOf"), noChoices.getMessage()),
+					() -> assertEquals(Map.of("id", "q1", "title", "T", "message", "M", "buttons", List.of("a", "b"),
+												"options", List.of(Map.of("code", "a", "label", "The first"), Map.of("code", "b", "label", "The second"))),
+										runPending),
 					() -> assertEquals("The server refused to observe the question of execute: HTTP 404: gone", unobserved.getMessage()),
 					() -> assertEquals("The conversation of execute waits for another question than the one it asked", another.getMessage()),
 					() -> assertEquals("Expected a list of button codes, but it is YES", buttons.getMessage()),
 					() -> assertEquals(AgentAnswer.QUESTION_PENDING, question.code()),
 					() -> assertEquals(Map.of("id", "q1", "title", "T", "message", "M", "buttons", List.of("YES", "NO")), pending));
+	}
+
+	/**
+	 * Returns an {@code input_required} for a question {@code q1} titled T with the message M, whose form lists the
+	 * titled choices given, as {@code /mcp} writes a question's form ({@code oneOf} of {@code const} and {@code title}).
+	 */
+	private static String asked(String choices) {
+		return "{\"resultType\":\"input_required\",\"requestState\":\"q1\",\"inputRequests\":{\"answer\":{\"params\":{\"message\":\"M\"," +
+				"\"requestedSchema\":{\"properties\":{\"answer\":{\"type\":\"string\",\"title\":\"T\",\"oneOf\":[" + choices + "]}}}}}}}";
 	}
 
 	/**
@@ -367,7 +388,7 @@ class McpAgentEndpointTest {
 			assertNull(recorded.signIn("demo", "admin", "admin", null));
 			results("{\"resultType\":\"input_required\",\"requestState\":\"h1\",\"inputRequests\":{\"confirm\":{\"params\":" +
 						"{\"message\":\"Delete it?\",\"requestedSchema\":{\"properties\":{\"confirm\":{\"title\":\"Jane Citizen\"}}}}}}}",
-					"{\"resultType\":\"input_required\",\"requestState\":\"q1\",\"inputRequests\":{\"answer\":{}}}",
+					asked("{\"const\":\"YES\",\"title\":\"Yes\"}"),
 					"{\"structuredContent\":{\"pendingQuestion\":{\"id\":\"q1\",\"title\":\"Jane Citizen\",\"message\":\"Go on?\",\"buttons\":[\"YES\"]}}}");
 			AgentAnswer held = recorded.call("delete", IN_C1);
 			AgentAnswer asked = recorded.call("execute", IN_C1);

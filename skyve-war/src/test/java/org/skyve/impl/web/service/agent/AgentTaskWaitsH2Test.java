@@ -15,6 +15,7 @@ import static org.skyve.impl.web.service.agent.AgentFixtures.agentUser;
 import static org.skyve.impl.web.service.agent.AgentFixtures.category;
 import static org.skyve.impl.web.service.agent.TaskFixtures.task;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -380,7 +381,7 @@ class AgentTaskWaitsH2Test extends AbstractSkyveTest {
 	/**
 	 * A question application code asks inside a run is passed on under the runner's id, and the person's answer
 	 * through the transport (a retry of {@code runTask}) answers the inner call in-process: the action runs again with
-	 * the answer, and the run is done.
+	 * the answer, and the run is done. A person who declines the question fails the run {@code declined} at the step.
 	 */
 	@Test
 	void aQuestionInsideARunIsAnsweredByThePerson() {
@@ -392,9 +393,11 @@ class AgentTaskWaitsH2Test extends AbstractSkyveTest {
 		WebContainer.setHttpServletRequestResponse(new MockHttpServletRequest("POST", "/mcp"), new MockHttpServletResponse());
 		AgentAnswer asked;
 		AgentAnswer answered;
+		AgentAnswer declined;
 		try {
 			asked = client.call(AgentToolNames.RUN_TASK, arguments);
 			answered = client.personAnswers(question(asked).id(), "OK", AgentToolNames.RUN_TASK, arguments);
+			declined = client.personAnswers(question(client.call(AgentToolNames.RUN_TASK, arguments)).id(), null, AgentToolNames.RUN_TASK, arguments);
 		}
 		finally {
 			WebContainer.clear();
@@ -404,7 +407,8 @@ class AgentTaskWaitsH2Test extends AbstractSkyveTest {
 
 		assertAll(() -> assertTrue(question.goingOn().contains("OK"), question.toString()),
 					() -> assertFalse(EXT.getTaskRunner().isRunWait(key(), question.id()), "used up"),
-					() -> done(answered));
+					() -> done(answered),
+					() -> assertEquals(TaskCaller.DECLINED, map(assertRefused(declined, DefaultTaskRunner.TASK_FAILED), DefaultTaskRunner.CAUSE_KEY).get(AgentToolNames.CODE_KEY)));
 	}
 
 	/**
@@ -542,6 +546,238 @@ class AgentTaskWaitsH2Test extends AbstractSkyveTest {
 					() -> assertThrows(TaskFailures.LimitReachedException.class, unpaused::checkTime));
 	}
 
+	/**
+	 * A wait inside a {@code forEach} resumes inside it: each item's row is added once, its question asked once, and
+	 * the run goes on at the next item, then after the loop, so the saved grid has one row an item and the last
+	 * answer is the output.
+	 */
+	@Test
+	void aWaitInsideALoopResumesAtItsNextStatement() {
+		tasks.put("LoopAsks", task("LoopAsks", "creates", null, """
+				<description>Adds a row for each item and asks about it.</description>
+				<inputs>
+					<input name="extra" document="AgentGridFixture" attribute="rows" max="3"><input name="name" attribute="name" /></input>
+				</inputs>
+				<outputs><output name="choice" type="text" /></outputs>
+				<steps>
+					<new document="AgentGridFixture" />
+					<set binding="name" expression="Looped" />
+					<forEach input="extra" var="item">
+						<add binding="rows" />
+						<set binding="name" expression="Row" />
+						<zoomOut />
+				""" + ASK + """
+					</forEach>
+					<ok />
+				</steps>
+				"""));
+
+		AgentQuestion first = question(client.call(AgentToolNames.RUN_TASK, arguments("LoopAsks", Map.of("extra", List.of(Map.of("name", "A"), Map.of("name", "B"))))));
+		AgentQuestion second = question(answer(first.id(), "a"));
+		Map<String, Object> done = done(answer(second.id(), "b"));
+		List<AgentGridFixture> grids = grids("Looped");
+		int rows = grids.isEmpty() ? -1 : grids.get(0).getRows().size();
+
+		assertAll(() -> assertEquals(Map.of(CHOICE, "b"), outputs(done)),
+					() -> assertEquals(1, grids.size(), "saved once"),
+					() -> assertEquals(2, rows, "one row an item, none added again"));
+	}
+
+	/**
+	 * A wait inside a called task resumes inside it, and a second wait there is passed on too: the callee's two answers
+	 * come back through the call's results.
+	 */
+	@Test
+	void aWaitInsideACallResumesInsideIt() {
+		tasks.put("AsksTwice", task("AsksTwice", "reads", null, """
+				<description>Asks twice.</description>
+				<outputs><output name="first" type="text" /><output name="second" type="text" /></outputs>
+				<steps>
+					<new document="AgentFixture" />
+					<ask variable="first" message="Which first?"><option code="a" label="A" /><option code="b" label="B" /></ask>
+					<ask variable="second" message="Which second?"><option code="c" label="C" /><option code="d" label="D" /></ask>
+				</steps>
+				"""));
+		tasks.put("CallsTwice", task("CallsTwice", "reads", null, """
+				<description>Calls Asks Twice.</description>
+				<outputs><output name="one" type="text" /><output name="two" type="text" /></outputs>
+				<steps>
+					<call task="AsksTwice">
+						<result output="first" variable="one" />
+						<result output="second" variable="two" />
+					</call>
+				</steps>
+				"""));
+
+		AgentQuestion first = question(run("CallsTwice"));
+		AgentQuestion second = question(answer(first.id(), "b"));
+		Map<String, Object> done = done(answer(second.id(), "c"));
+
+		assertAll(() -> assertEquals("Which second?", second.message()),
+					() -> assertEquals(Map.of("one", "b", "two", "c"), outputs(done)),
+					() -> assertEquals(0, AgentConversations.count(key()), "the callee's conversation is cancelled"));
+	}
+
+	/**
+	 * A Java task confirmed {@code preview} stops before its class runs, with nothing pending; {@code endTask} runs it.
+	 */
+	@Test
+	void aPreviewedJavaTaskStopsBeforeItsClassRuns() {
+		tasks.put("JavaPreview", task("JavaPreview", "reads", "preview", """
+				<description>Works out the tax, previewed first.</description>
+				<inputs><input name="amount" document="AgentFixture" attribute="amount" required="true" /></inputs>
+				<outputs><output name="tax" document="AgentFixture" attribute="amountTax" /></outputs>
+				<java className="modules.kitchensink.JavaClaimTask" />
+				"""));
+
+		Map<String, Object> preview = previewed(client.call(AgentToolNames.RUN_TASK, arguments("JavaPreview", Map.of("amount", "22.00"))));
+		Map<String, Object> done = done(endTask(preview.get(AgentToolNames.RUN_KEY), true));
+
+		assertAll(() -> assertEquals(Map.of(DefaultTaskRunner.STEP_KEY, TaskInterpreter.JAVA, DefaultTaskRunner.STATEMENT_KEY, TaskInterpreter.JAVA),
+										preview.get(AgentToolNames.STOPPED_BEFORE_KEY)),
+					() -> assertFalse(preview.containsKey(AgentToolNames.CONVERSATION_KEY), "no conversation is open yet"),
+					() -> assertEquals(0, new BigDecimal("2.00").compareTo(new BigDecimal(String.valueOf(outputs(done).get("tax")))), done.toString()));
+	}
+
+	/**
+	 * A run whose conversation the key's later conversations evicted (a key keeps 20) is ended when the agent answers
+	 * its question or the person confirms it, answering {@code taskEnded}.
+	 */
+	@Test
+	void aRunWhoseConversationWasEvictedEndsAtItsAnswerOrConfirmation() {
+		tasks.put("Confirmed", task("Confirmed", "creates", "human", SAVES.formatted("evicted")));
+
+		AgentQuestion asked = question(run(ASKS));
+		List<String> evicting = open(DefaultTaskRunner.MOST_OPEN_CONVERSATIONS);
+		AgentAnswer answered = answer(asked.id(), "a");
+		cancel(evicting);
+		AgentAnswer held = run("Confirmed");
+		AgentConfirmation confirmation = Objects.requireNonNull(held.confirmation(), () -> held.code() + ": " + held.message());
+		cancel(open(DefaultTaskRunner.MOST_OPEN_CONVERSATIONS));
+		AgentAnswer confirmed = client.confirm(confirmation.id(), AgentToolNames.RUN_TASK, arguments("Confirmed"));
+
+		assertAll(() -> assertRefused(answered, DefaultTaskRunner.TASK_ENDED),
+					() -> assertRefused(confirmed, DefaultTaskRunner.TASK_ENDED),
+					() -> assertTrue(claims("evicted").isEmpty()),
+					() -> assertEquals(0, TaskRuns.runConversations(key()), "both runs ended"));
+	}
+
+	/**
+	 * The run's confirmation lists at most 20 pending changes and says how many more there are, lists each row
+	 * gained, and counts the changes no view shows (Notes, hidden again by Show Notes) without listing them.
+	 */
+	@Test
+	void theRunsConfirmationListsAtMostTwentyChangesAndCountsHiddenOnes() {
+		tasks.put("ManyRows", task("ManyRows", "creates", "human", """
+				<description>Adds ten rows.</description>
+				<inputs>
+					<input name="extra" document="AgentGridFixture" attribute="rows" max="10"><input name="name" attribute="name" /></input>
+				</inputs>
+				<steps>
+					<new document="AgentGridFixture" />
+					<set binding="name" expression="Many" />
+					<forEach input="extra" var="item">
+						<add binding="rows" />
+						<set binding="name" expression="Row" />
+						<zoomOut />
+					</forEach>
+					<ok />
+				</steps>
+				<onFailure><cancel /></onFailure>
+				"""));
+		tasks.put("HiddenNotes", task("HiddenNotes", "creates", "human", """
+				<description>Writes notes, then hides them.</description>
+				<steps>
+					<new document="AgentFixture" />
+					<set binding="showNotes" expression="{el:true}" />
+					<set binding="notes" expression="Not for every eye" />
+					<set binding="showNotes" expression="{el:false}" />
+					<ok />
+				</steps>
+				"""));
+		List<Map<String, Object>> ten = new ArrayList<>(10);
+		for (int i = 0; i < 10; i++) {
+			ten.add(Map.of("name", "R" + i));
+		}
+
+		AgentAnswer many = client.call(AgentToolNames.RUN_TASK, arguments("ManyRows", Map.of("extra", ten)));
+		AgentAnswer hidden = run("HiddenNotes");
+		String manyMessage = Objects.requireNonNull(many.confirmation(), () -> many.code() + ": " + many.message()).message();
+		String hiddenMessage = Objects.requireNonNull(hidden.confirmation(), () -> hidden.code() + ": " + hidden.message()).message();
+
+		assertAll(() -> assertTrue(manyMessage.contains("AgentGridFixture (new) gains a row in rows"), manyMessage),
+					() -> assertTrue(manyMessage.matches("(?s).*\n- and \\d+ more.*"), manyMessage),
+					() -> assertEquals(20 + 1, manyMessage.split("\n- ").length - 1 - (manyMessage.contains("changes that no view shows") ? 1 : 0), manyMessage),
+					() -> assertTrue(hiddenMessage.contains("changes that no view shows"), hiddenMessage),
+					() -> assertFalse(hiddenMessage.contains("Not for every eye"), hiddenMessage));
+	}
+
+	/**
+	 * A view confirmation text the person was shown with the run (Approve's "Approve this claim?") is confirmed for them
+	 * when the run meets it, so the claim is saved and approved without asking again.
+	 */
+	@Test
+	void aConfirmationTextThePersonWasShownIsConfirmedForThem() {
+		category(FARES, AgentFixtureCategory.Kind.travel, true, true);
+		tasks.put("ApprovesConfirmed", task("ApprovesConfirmed", "updates", "human", """
+				<description>Saves and approves a claim.</description>
+				<steps>
+					<new document="AgentFixture" />
+					<set binding="kind" expression="Travel" />
+					<find binding="category" search="Fares" variable="categoryId" />
+					<set binding="category" expression="{el:categoryId}" />
+					<set binding="amount" expression="22.00" />
+					<set binding="reference" expression="approvedForThePerson" />
+					<save />
+					<action name="Approve" />
+					<ok />
+				</steps>
+				"""));
+		Map<String, Object> arguments = arguments("ApprovesConfirmed");
+
+		AgentAnswer held = client.call(AgentToolNames.RUN_TASK, arguments);
+		AgentConfirmation confirmation = Objects.requireNonNull(held.confirmation(), () -> held.code() + ": " + held.message() + ' ' + held.detail());
+		Map<String, Object> done = done(client.confirm(confirmation.id(), AgentToolNames.RUN_TASK, arguments));
+		List<AgentFixture> approved = claims("approvedForThePerson");
+
+		assertAll(() -> assertTrue(confirmation.message().contains("Approve this claim?"), confirmation.message()),
+					() -> assertEquals(1, approved.size(), done.toString()),
+					() -> assertEquals(Boolean.TRUE, approved.isEmpty() ? null : approved.get(0).getApproved()));
+	}
+
+	/**
+	 * A hold met inside an {@code onFailure}, where nothing waits, fails it with the hold's code: the delete there is
+	 * never run, so the claim the run saved stays.
+	 */
+	@Test
+	void aHoldInsideOnFailureFailsIt() {
+		category(FARES, AgentFixtureCategory.Kind.travel, true, true);
+		tasks.put("DeletesInCleanup", task("DeletesInCleanup", "deletes", "human", """
+				<description>Saves a claim, fails, then deletes it.</description>
+				<steps>
+					<new document="AgentFixture" />
+					<set binding="kind" expression="Travel" />
+					<find binding="category" search="Fares" variable="categoryId" />
+					<set binding="category" expression="{el:categoryId}" />
+					<set binding="amount" expression="22.00" />
+					<set binding="reference" expression="keptByTheCleanup" />
+					<save />
+					<fail message="x" />
+				</steps>
+				<onFailure><delete confirmed="true" /></onFailure>
+				"""));
+		Map<String, Object> arguments = arguments("DeletesInCleanup");
+
+		AgentAnswer held = client.call(AgentToolNames.RUN_TASK, arguments);
+		AgentConfirmation confirmation = Objects.requireNonNull(held.confirmation(), () -> held.code() + ": " + held.message() + ' ' + held.detail());
+		Map<String, Object> failed = assertRefused(client.confirm(confirmation.id(), AgentToolNames.RUN_TASK, arguments), DefaultTaskRunner.TASK_FAILED);
+		Map<String, Object> cleanup = map(failed, DefaultTaskRunner.CLEANUP_KEY);
+
+		assertAll(() -> assertEquals(AgentAnswer.HUMAN_CONFIRMATION_REQUIRED, map(cleanup, DefaultTaskRunner.CAUSE_KEY).get(AgentToolNames.CODE_KEY), failed.toString()),
+					() -> assertFalse(String.valueOf(cleanup).contains(confirmation.id()), "no id of the hold"),
+					() -> assertEquals(1, claims("keptByTheCleanup").size(), "the delete never ran"));
+	}
+
 	/** Returns the client's principal key. */
 	private String key() {
 		return client.principal().key();
@@ -554,9 +790,14 @@ class AgentTaskWaitsH2Test extends AbstractSkyveTest {
 
 	/** Builds the arguments of {@code runTask} for a task of the kitchen sink with no inputs. */
 	private static Map<String, Object> arguments(String name) {
+		return arguments(name, Map.of());
+	}
+
+	/** Builds the arguments of {@code runTask} for a task of the kitchen sink with its inputs. */
+	private static Map<String, Object> arguments(String name, Map<String, Object> inputs) {
 		Map<String, Object> result = new LinkedHashMap<>();
 		result.put(AgentToolNames.TASK_KEY, KITCHEN_SINK + '.' + name);
-		result.put(AgentToolNames.INPUTS_KEY, Map.of());
+		result.put(AgentToolNames.INPUTS_KEY, inputs);
 		return result;
 	}
 
@@ -639,6 +880,15 @@ class AgentTaskWaitsH2Test extends AbstractSkyveTest {
 		persistence.evictAllCached();
 		DocumentQuery query = persistence.newDocumentQuery(AgentFixture.MODULE_NAME, AgentFixture.DOCUMENT_NAME);
 		query.getFilter().addEquals(AgentFixture.referencePropertyName, reference);
+		return query.beanResults();
+	}
+
+	/** Returns the grid fixtures in the database with a name, as committed. */
+	private static List<AgentGridFixture> grids(String name) {
+		Persistence persistence = CORE.getPersistence();
+		persistence.evictAllCached();
+		DocumentQuery query = persistence.newDocumentQuery(AgentGridFixture.MODULE_NAME, AgentGridFixture.DOCUMENT_NAME);
+		query.getFilter().addEquals(AgentGridFixture.namePropertyName, name);
 		return query.beanResults();
 	}
 

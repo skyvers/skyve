@@ -13,7 +13,7 @@ import org.junit.jupiter.api.Test;
 /**
  * What a person confirmed for a run ({@link TaskCaller.Scope}): a hold is within it only when every operation's key
  * was shown, none is a delete, and each runs no more times than are left; a key shown with no count is allowed any
- * number; each use counts down; and only the confirmation texts shown are confirmed.
+ * number; each use counts down; and only the confirmation texts shown are confirmed. A reply's text keeps its id out.
  */
 @SuppressWarnings("static-method")
 class TaskCallerScopeTest {
@@ -52,6 +52,17 @@ class TaskCallerScopeTest {
 					() -> assertFalse(unshown),
 					() -> assertFalse(delete, "a delete is always asked"),
 					() -> assertFalse(none, "a hold with no operations"));
+	}
+
+	/**
+	 * A reply's text never shows its id, which would confirm or answer for the person.
+	 */
+	@Test
+	void aReplysTextHasNoId() {
+		String text = new TaskCaller.Reply("a-secret-id", "runTask", true, "OK", Map.of()).toString();
+
+		assertAll(() -> assertFalse(text.contains("a-secret-id"), text),
+					() -> assertTrue(text.contains("tool=runTask") && text.contains("code=OK"), text));
 	}
 
 	/**
