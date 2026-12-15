@@ -93,6 +93,8 @@ class TaskH2Test extends AbstractH2TestTruncate {
 	private static final String KITCHEN_SINK = "kitchensink";
 	private static final String NAME = "StoredClaim";
 	private static final String A_BIZ_ID = "4f1c2e1a-0b6d-4c1e-9a3f-2d5e6f7a8b9c";
+	/** What names the agent acting for a user, as the agent service sets it. */
+	private static final String ACTED_BY = "agent token probe (12345678)";
 
 	private User superUser;
 
@@ -645,7 +647,7 @@ class TaskH2Test extends AbstractH2TestTruncate {
 		List<String> byAgent;
 		Task personalChanged;
 		UserImpl acting = (UserImpl) alice;
-		acting.setActedBy("agent token probe (12345678)");
+		acting.setActedBy(ACTED_BY);
 		try {
 			sharedWithBob.setXml(injected);
 			byAgent = messages(sharedWithBob);
@@ -669,9 +671,59 @@ class TaskH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
+	 * An agent's plain save of a task shared beyond its owner neither moves it to another module, where its definition
+	 * still validates, nor enables it again once disabled, each refused naming the Share action, as either changes what
+	 * its sharees run with no person (correctness re-check R1, and R2's lesser case); an agent's disabling of it narrows
+	 * that and goes through. The owner's own save does both.
+	 */
+	@Test
+	void anAgentNeitherMovesNorEnablesAgainASharedTask() throws Exception {
+		UserExtension bob = commit(user("bobby", AGENT_USER, DEV));
+		User alice = signIn(commit(user("alice", AGENT_USER, DEV)));
+		Task plain = save(row("SharedPlain", PLAIN));
+		plain.setSharing(Sharing.user);
+		plain.setSharedWith(bob.getBizId());
+		String bizId = share(plain).getBizId();
+
+		List<String> moved;
+		Task disabled;
+		List<String> enabled;
+		UserImpl acting = (UserImpl) alice;
+		acting.setActedBy(ACTED_BY);
+		try {
+			moved = messages(module(reread(bizId), "admin"));
+			Task disabling = reread(bizId);
+			disabling.setEnabled(Boolean.FALSE);
+			disabled = save(disabling);
+			Task enabling = reread(bizId);
+			enabling.setEnabled(Boolean.TRUE);
+			enabled = messages(enabling);
+		}
+		finally {
+			acting.setActedBy(null);
+		}
+		Task stored = reread(bizId);
+		String storedModule = stored.getModule();
+		Boolean storedEnabled = stored.getEnabled();
+		stored.setEnabled(Boolean.TRUE);
+		Task byPerson = save(module(stored, "admin"));
+
+		assertAll(() -> assertEquals(List.of("module: An agent cannot change the definition of a task shared with others: change it yourself, " +
+												"or have the agent use the Share action, which a person confirms."), moved),
+					() -> assertEquals(Boolean.FALSE, disabled.getEnabled(), "an agent's disabling narrows what the sharees run"),
+					() -> assertEquals(List.of("enabled: An agent cannot enable again a task shared with others: enable it yourself, " +
+												"or have the agent use the Share action, which a person confirms."), enabled),
+					() -> assertEquals(KITCHEN_SINK, storedModule),
+					() -> assertEquals(Boolean.FALSE, storedEnabled),
+					() -> assertEquals("admin", byPerson.getModule(), "the owner's own save"),
+					() -> assertEquals(Boolean.TRUE, byPerson.getEnabled()),
+					() -> assertEquals(Sharing.user, byPerson.getSharing()));
+	}
+
+	/**
 	 * Overriding a user's saved task copies its module, name and definition into a new {@code system} row that the
-	 * administrator owns; the user's row stays their saved task, which they read and delete as before (correctness
-	 * review 3).
+	 * administrator owns, though the conversation set the user's row to {@code system}; the user's row stays their
+	 * saved task, which they read and delete as before (correctness review 3).
 	 */
 	@Test
 	void anOverrideOfAUsersSavedTaskIsACopyTheAdministratorOwns() throws Exception {
@@ -680,7 +732,9 @@ class TaskH2Test extends AbstractH2TestTruncate {
 		String definition = xml("NewAgentFixture", "creates", "Alice's own.", STEPS);
 		String aliceBizId = save(row("NewAgentFixture", definition)).getBizId();
 		User admin = signIn(commit(user("admin", AGENT_ADMINISTRATOR, DEV)));
-		Task loaded = reread(aliceBizId);
+		// a conversation's bean, detached as between requests, whose namespace it changed: not the stored one
+		Task loaded = Util.cloneBySerialization(reread(aliceBizId));
+		loaded.setNamespace(Namespace.system);
 
 		Task overridden = override().execute(loaded, null).getBean();
 		Persistence p = CORE.getPersistence();
@@ -746,7 +800,8 @@ class TaskH2Test extends AbstractH2TestTruncate {
 	/**
 	 * A save that only disables a task withdraws it without validating or deriving anything (correctness review 6): an
 	 * invalid saved task, even after a refused save in the conversation, and an override, which an agent administrator
-	 * withdraws. Its version, state and definition stay as stored.
+	 * withdraws. Its version, state and definition stay as stored. A disable that also changes the XML is no
+	 * withdrawal, and is validated.
 	 */
 	@Test
 	void aSaveThatOnlyDisablesATaskWithdrawsIt() throws Exception {
@@ -759,6 +814,10 @@ class TaskH2Test extends AbstractH2TestTruncate {
 			.execute();
 		p.commit(false);
 		p.begin();
+		Task alsoChanged = reread(bizId);
+		alsoChanged.setEnabled(Boolean.FALSE);
+		alsoChanged.setXml(xml(NAME, "creates", "Still broken.", STEPS.replace("\"reference\"", "\"removedField\"")));
+		List<String> notAWithdrawal = messages(alsoChanged);
 		Task invalid = reread(bizId);
 		invalid.setDescription("Refused.");
 		List<String> refused = messages(invalid);
@@ -774,6 +833,7 @@ class TaskH2Test extends AbstractH2TestTruncate {
 		Task overrideWithdrawn = save(overridden);
 
 		assertAll(() -> assertEquals(1, refused.size(), refused::toString),
+					() -> assertEquals(1, notAWithdrawal.size(), "a disable with a change of the XML is validated: " + notAWithdrawal),
 					() -> assertEquals(Boolean.FALSE, withdrawn.getEnabled()),
 					() -> assertEquals(Boolean.FALSE, stored.getEnabled()),
 					() -> assertEquals(State.invalid, stored.getState(), "not derived"),
@@ -783,8 +843,42 @@ class TaskH2Test extends AbstractH2TestTruncate {
 					() -> assertEquals(Namespace.system, overrideWithdrawn.getNamespace()));
 	}
 
+	/**
+	 * An agent never withdraws an override by a plain save, though its user is an agent administrator, as withdrawing
+	 * it can widen what every user of the customer runs (correctness re-check R2): it is refused naming the person's own
+	 * save and a delete, which a person confirms. The administrator withdraws it in the browser; the agent's plain save
+	 * enabling it again is refused as any plain save of an override is.
+	 */
+	@Test
+	void anAgentNeitherWithdrawsNorEnablesAgainAnOverride() throws Exception {
+		User admin = signIn(commit(user("admin", AGENT_ADMINISTRATOR, DEV)));
+		String bizId = override().execute(fileOverride(), null).getBean().getBizId();
+		Persistence p = CORE.getPersistence();
+		p.commit(false);
+		p.begin();
+
+		UserImpl acting = (UserImpl) admin;
+		List<String> withdrawnByAgent = agentEnables(acting, bizId, Boolean.FALSE);
+		Boolean afterAgent = reread(bizId).getEnabled();
+		Task byPerson = reread(bizId);
+		byPerson.setEnabled(Boolean.FALSE);
+		Task withdrawnByPerson = save(byPerson);
+		List<String> enabledByAgent = agentEnables(acting, bizId, Boolean.TRUE);
+		Boolean afterEnabling = reread(bizId).getEnabled();
+
+		assertAll(() -> assertEquals(List.of("enabled: An agent cannot withdraw an override: withdraw it yourself, " +
+												"or have the agent delete it, which a person confirms."), withdrawnByAgent),
+					() -> assertEquals(Boolean.TRUE, afterAgent),
+					() -> assertEquals(Boolean.FALSE, withdrawnByPerson.getEnabled(), "the administrator's own save"),
+					() -> assertEquals(List.of("namespace: Use the Override action to make or change an override."), enabledByAgent),
+					() -> assertEquals(Boolean.FALSE, afterEnabling));
+	}
+
 	// fixtures
 
+	/** A task of no document, which validates in any module. */
+	private static final String PLAIN = "<task xmlns=\"" + XMLMetaData.TASK_NAMESPACE + "\" name=\"SharedPlain\" effect=\"reads\">" +
+											"<description>A plain one.</description><steps><fail message=\"'no'\" /></steps></task>";
 	/** A task whose step sets a field whose change handler runs a human Java action (the review's probe). */
 	private static final String RUNS_HUMAN = "<task xmlns=\"" + XMLMetaData.TASK_NAMESPACE + "\" name=\"RunsHuman\" effect=\"updates\">" +
 												"<description>Runs a Java human action through a handler.</description><steps>" +
@@ -880,6 +974,19 @@ class TaskH2Test extends AbstractH2TestTruncate {
 		p.commit(false);
 		p.begin();
 		return result;
+	}
+
+	/** Returns what an agent's plain save of a stored task, setting only whether it is enabled, is refused with. */
+	private static List<String> agentEnables(UserImpl user, String bizId, Boolean enabled) {
+		user.setActedBy(ACTED_BY);
+		try {
+			Task task = reread(bizId);
+			task.setEnabled(enabled);
+			return messages(task);
+		}
+		finally {
+			user.setActedBy(null);
+		}
 	}
 
 	/** Returns what a save of a task is refused with, the problems on the XML only. */

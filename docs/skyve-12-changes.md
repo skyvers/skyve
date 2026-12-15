@@ -3032,10 +3032,12 @@ A task can now be kept as data, in admin's new "Agent Tasks" list (`admin.Task`)
   under its own key, `saved:<module>.<Name>@<owner bizId>`, after the task files, so it never takes a task file's
   place, and with its owner's name. It is private until its owner shares it with the `Share` action: with a user of
   their data group or a group they belong to. An agent administrator also shares with a role or the whole customer. A
-  plain save never changes the sharing or the namespace. An agent cannot change the definition of a task its user
-  has shared: the save is refused, naming `Share`, which a person confirms; the owner changes it in "Agent Tasks". A
-  shared task runs as the user who runs it, with their permissions; its owner's roles do not count. Unticking
-  "Enabled" and saving withdraws a task without validating it, so an invalid task or an override can be withdrawn.
+  plain save never changes the sharing or the namespace. An agent cannot change the module, name or definition of a
+  task its user has shared, nor enable it again once disabled: the save is refused, naming `Share`, which a person
+  confirms; the owner makes the change in "Agent Tasks". A shared task runs as the user who runs it, with their
+  permissions; its owner's roles do not count. Unticking "Enabled" and saving withdraws a task without validating it,
+  so an invalid task or an override can be withdrawn. An agent cannot withdraw an override: the administrator does it
+  in "Agent Tasks", or has the agent delete it, which a person confirms.
 - **Overrides.** A user with the new `admin.AgentAdministrator` role sees every stored task of the customer in the
   "Agent Tasks" list and its Export, and with the `Override` action replaces a module's task file for their customer only (namespace `system`, one per
   module and name). The override starts as the file's text, and its key is the file's. When the file changes after

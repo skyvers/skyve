@@ -106,10 +106,12 @@ public final class StoredDefinitions {
 	/**
 	 * Refuses a plain save that changes what only the actions may: a new or changed {@code system} row (only
 	 * {@code Override} writes one), a new row in any namespace but {@code saved} or shared with anyone, and a change of
-	 * an existing row's namespace, sharing or target (only {@code Share} changes sharing). An agent's change of the
-	 * definition of a row shared beyond its owner is refused too, naming {@code Share}, which applies the change once a
-	 * person confirms it (FOR-MIKE-3b 7): a plain save is never held for a person, so without this an agent could
-	 * rewrite what every user it is shared with runs. A person's own save goes through.
+	 * an existing row's namespace, sharing or target (only {@code Share} changes sharing). On a row shared beyond its
+	 * owner, an agent's change of anything that defines it (its module, name or XML) is refused too, and so is an
+	 * agent's enabling of it again, each naming {@code Share}, which applies the change once a person confirms it
+	 * (FOR-MIKE-3b 7): a plain save is never held for a person, so without this an agent could rewrite, move or
+	 * republish what every user it is shared with runs. An agent's disabling of it narrows what they run and goes
+	 * through, as does a person's own save.
 	 *
 	 * @param bean the definition being saved; never {@code null}
 	 * @param user the user saving it, whose {@link User#getActedBy()} names the agent acting for them, if one is;
@@ -134,8 +136,32 @@ public final class StoredDefinitions {
 			throw new ValidationException(new Message(StoredDefinition.sharingPropertyName, Util.nullSafeI18n("admin.storedDefinition.sharingByShare")));
 		}
 		// the sharing is the stored one here, as a change of it was refused
-		if (persisted && original.containsKey(StoredDefinition.xmlPropertyName) && (! Sharing.none.equals(sharing)) && (user.getActedBy() != null)) {
-			throw new ValidationException(new Message(StoredDefinition.xmlPropertyName, Util.nullSafeI18n("admin.storedDefinition.sharedXmlByShare")));
+		if (persisted && (! Sharing.none.equals(sharing)) && (user.getActedBy() != null)) {
+			for (String defining : DEFINING) {
+				if (original.containsKey(defining)) {
+					throw new ValidationException(new Message(defining, Util.nullSafeI18n("admin.storedDefinition.sharedDefinitionByShare")));
+				}
+			}
+			if (Boolean.FALSE.equals(original.get(StoredDefinition.enabledPropertyName)) && Boolean.TRUE.equals(bean.getEnabled())) {
+				throw new ValidationException(new Message(StoredDefinition.enabledPropertyName, Util.nullSafeI18n("admin.storedDefinition.sharedEnabledByShare")));
+			}
+		}
+	}
+
+	/**
+	 * Refuses an agent's withdrawal ({@link #isWithdrawal}) of a {@code system} row: an override is what every user of
+	 * the customer runs in place of the file task, and may exist to narrow it, so withdrawing it can widen what they run.
+	 * A person withdraws an override with their own save; an agent deletes it, which a person confirms. (A plain save
+	 * that enables a {@code system} row again is not a withdrawal and {@link #checkPlainSave} refuses it, from anyone.)
+	 *
+	 * @param bean the definition being withdrawn; never {@code null}
+	 * @param user the user saving it, whose {@link User#getActedBy()} names the agent acting for them, if one is;
+	 * 			never {@code null}
+	 * @throws ValidationException when the withdrawal is refused
+	 */
+	public static void checkWithdrawal(@Nonnull StoredDefinition bean, @Nonnull User user) {
+		if (Namespace.system.equals(bean.getNamespace()) && (user.getActedBy() != null)) {
+			throw new ValidationException(new Message(StoredDefinition.enabledPropertyName, Util.nullSafeI18n("admin.storedDefinition.systemWithdrawalByPerson")));
 		}
 	}
 
