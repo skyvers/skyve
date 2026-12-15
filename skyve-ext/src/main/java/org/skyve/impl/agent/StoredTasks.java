@@ -105,6 +105,15 @@ public final class StoredTasks {
 	private static final String UNMARSHAL_PREFIX = "Could not unmarshal task xml ";
 
 	/**
+	 * The most characters a stored task's XML may have: a task of steps is a few thousand, and a row's XML is read and
+	 * parsed by every catalogue search that does not have it parsed already.
+	 */
+	public static final int MAX_XML_LENGTH = 65_536;
+
+	/** What starts a document type declaration, which a task never needs and which could declare entities. */
+	private static final String DOCTYPE = "<!DOCTYPE";
+
+	/**
 	 * Prevents instances: the helpers are static.
 	 */
 	private StoredTasks() {
@@ -156,8 +165,9 @@ public final class StoredTasks {
 			problems.add(new TaskProblem(TASK_PATH, TaskProblem.LOAD, parseProblem(e, xml)));
 			return new Validated(null, problems);
 		}
-		if (! name.equals(task.getName())) {
-			problems.add(new TaskProblem(TASK_PATH + "@name", NAME_PROBLEM, "The task's name is " + task.getName() + ", not " + name));
+		String taskName = task.getName();
+		if (! name.equals(taskName)) {
+			problems.add(new TaskProblem(TASK_PATH + "@name", NAME_PROBLEM, "The task's name is " + taskName + ", not " + name));
 		}
 		if (module != null) {
 			problems.addAll(TaskValidator.validate(customer, module, task, store));
@@ -166,14 +176,37 @@ public final class StoredTasks {
 	}
 
 	/**
-	 * Parses a stored task's XML, validated against {@code task.xsd}.
+	 * Parses a stored task's XML, validated against {@code task.xsd}, refusing first what {@link #refusal} refuses.
 	 *
 	 * @param xml the XML; never {@code null}
 	 * @return the task; never {@code null}
-	 * @throws MetaDataException when the XML is not well formed or not valid against {@code task.xsd}
+	 * @throws MetaDataException when the XML is refused, not well formed or not valid against {@code task.xsd}
 	 */
 	public static @Nonnull TaskMetaData parse(@Nonnull String xml) {
+		String refusal = refusal(xml);
+		if (refusal != null) {
+			throw new MetaDataException(refusal);
+		}
 		return XMLMetaData.unmarshalTaskString(xml);
+	}
+
+	/**
+	 * Returns why a stored task's XML is refused before it is parsed: it is longer than {@value #MAX_XML_LENGTH}
+	 * characters, or it declares a document type (a task never needs one, and one can declare entities, which the
+	 * parser's secure processing limits but which nothing else in a task uses).
+	 *
+	 * @param xml the XML; never {@code null}
+	 * @return the refusal, or {@code null} when the XML may be parsed
+	 */
+	public static @Nullable String refusal(@Nonnull String xml) {
+		int length = xml.length();
+		if (length > MAX_XML_LENGTH) {
+			return "The XML is " + length + " characters, more than the " + MAX_XML_LENGTH + " a stored task may have";
+		}
+		if (xml.contains(DOCTYPE)) {
+			return "The XML declares a document type, which a stored task may not";
+		}
+		return null;
 	}
 
 	/**
@@ -185,6 +218,10 @@ public final class StoredTasks {
 	 * @return the problem; never {@code null}
 	 */
 	public static @Nonnull String parseProblem(@Nonnull MetaDataException e, @Nonnull String xml) {
+		String refusal = refusal(xml);
+		if (refusal != null) {
+			return refusal;
+		}
 		String message = String.valueOf(e.getMessage());
 		String echo = UNMARSHAL_PREFIX + xml + ": ";
 		if (message.startsWith(echo)) {

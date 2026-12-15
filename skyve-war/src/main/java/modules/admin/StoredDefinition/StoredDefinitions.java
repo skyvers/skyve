@@ -23,6 +23,7 @@ import org.skyve.metadata.user.Role;
 import org.skyve.metadata.user.User;
 import org.skyve.persistence.BizQL;
 import org.skyve.persistence.Persistence;
+import org.skyve.util.OWASP;
 import org.skyve.util.Util;
 
 import jakarta.annotation.Nonnull;
@@ -112,9 +113,11 @@ public final class StoredDefinitions {
 	}
 
 	/**
-	 * Sets what a save derives: the version (1 for a new row, one more when the XML changed), the description, and
-	 * the state of a definition that validated at its save ({@code valid}, no errors, the digest of none, now). The
-	 * save's validation refuses a definition that does not validate, so a saved row is valid when saved.
+	 * Sets what a save derives: the version (1 for a new row; for a stored one, the version it was stored with, one more
+	 * when the XML changed), the description, and the state of a definition that validated at its save
+	 * ({@code valid}, no errors, the digest of none, now). The save's validation refuses a definition that does not
+	 * validate, so a saved row is valid when saved. The version is worked out from the stored one, not the bean's, as a
+	 * refused save has already run this on the bean: so each saved change of the XML adds exactly one.
 	 *
 	 * @param bean the definition being saved; never {@code null}
 	 * @param description the description its XML gives, or {@code null} when the XML cannot be read
@@ -123,9 +126,13 @@ public final class StoredDefinitions {
 		if (! bean.isPersisted()) {
 			bean.setVersion(Integer.valueOf(1));
 		}
-		else if (bean.originalValues().containsKey(StoredDefinition.xmlPropertyName)) {
-			Integer version = bean.getVersion();
-			bean.setVersion(Integer.valueOf((version == null) ? 1 : version.intValue() + 1));
+		else {
+			Map<String, Serializable> original = bean.originalValues();
+			Integer version = original.containsKey(StoredDefinition.versionPropertyName) ?
+								(Integer) original.get(StoredDefinition.versionPropertyName) :
+								bean.getVersion();
+			int stored = (version == null) ? 0 : version.intValue();
+			bean.setVersion(Integer.valueOf(original.containsKey(StoredDefinition.xmlPropertyName) ? stored + 1 : Math.max(stored, 1)));
 		}
 		if (description != null) {
 			String text = description.strip().replaceAll("\\s+", " ");
@@ -163,7 +170,7 @@ public final class StoredDefinitions {
 														.scalarResult(Long.class);
 		Long others = CORE.getPersistence().withDocumentPermissionScopes(DocumentPermissionScope.customer, count);
 		if ((others != null) && (others.longValue() > 0)) {
-			e.getMessages().add(new Message(StoredDefinition.namePropertyName, Util.nullSafeI18n("admin.storedDefinition.oneSystemRow", module + '.' + name)));
+			e.getMessages().add(new Message(StoredDefinition.namePropertyName, Util.nullSafeI18n("admin.storedDefinition.oneSystemRow", OWASP.escapeHtml(module + '.' + name))));
 		}
 	}
 
@@ -209,7 +216,8 @@ public final class StoredDefinitions {
 	}
 
 	/**
-	 * Refuses a share that P16 does not allow: of a {@code system} row; by a user who neither owns the definition nor
+	 * Refuses a share that P16 does not allow: of a {@code system} row, or of a stored row whose namespace changed in the
+	 * conversation (which would turn an override into a saved task); by a user who neither owns the definition nor
 	 * administers agent tasks; with a role or the whole customer by a user who does not administer agent tasks; with a
 	 * target that is not one of {@link #shareTargets}; or naming a target for private or whole-customer sharing.
 	 *
@@ -218,7 +226,8 @@ public final class StoredDefinitions {
 	 * @throws ValidationException when the share is refused
 	 */
 	public static void checkShare(@Nonnull StoredDefinition bean, @Nonnull User user) {
-		if (Namespace.system.equals(bean.getNamespace())) {
+		if (Namespace.system.equals(bean.getNamespace()) ||
+				(bean.isPersisted() && bean.originalValues().containsKey(StoredDefinition.namespacePropertyName))) {
 			throw new ValidationException(new Message(StoredDefinition.sharingPropertyName, Util.nullSafeI18n("admin.storedDefinition.shareSystem")));
 		}
 		boolean administrator = StoredDefinitionStore.isAdministrator(user);

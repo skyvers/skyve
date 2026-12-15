@@ -1,6 +1,7 @@
 package modules.admin.Task;
 
 import java.util.List;
+import java.util.Objects;
 
 import org.skyve.CORE;
 import org.skyve.domain.messages.Message;
@@ -14,6 +15,7 @@ import org.skyve.impl.metadata.repository.task.TaskStore;
 import org.skyve.metadata.MetaDataException;
 import org.skyve.metadata.model.document.Bizlet;
 import org.skyve.metadata.user.User;
+import org.skyve.util.OWASP;
 import org.skyve.util.Util;
 
 import modules.admin.StoredDefinition.StoredDefinitions;
@@ -84,7 +86,8 @@ public class TaskBizlet extends Bizlet<Task> {
 		Validated validated = StoredTasks.validate(CORE.getCustomer(), module, name, xml, store);
 		List<Message> messages = e.getMessages();
 		for (TaskProblem problem : validated.problems()) {
-			messages.add(new Message(StoredDefinition.xmlPropertyName, StoredTasks.line(problem)));
+			// a Message is markup and the line echoes the author's expressions and the parser's text
+			messages.add(new Message(StoredDefinition.xmlPropertyName, Objects.requireNonNull(OWASP.escapeHtml(StoredTasks.line(problem)))));
 		}
 		StoredDefinitions.checkOneSystemRow(bean, StoredTasks.TASK_DOCUMENT_NAME, e);
 	}

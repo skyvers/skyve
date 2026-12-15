@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.TreeMap;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -21,6 +22,7 @@ import java.util.zip.ZipOutputStream;
 import org.skyve.domain.Bean;
 import org.skyve.domain.app.AppConstants;
 import org.skyve.impl.agent.StoredDefinitionStore.StoredRow;
+import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.repository.task.TaskProblem;
 import org.skyve.impl.metadata.repository.task.TaskStore;
 import org.skyve.metadata.customer.Customer;
@@ -92,6 +94,8 @@ public final class StoredDefinitionFiles {
 	 * @param module its module; never {@code null}
 	 * @param name its name; never {@code null}
 	 * @param xml its XML; never {@code null}
+	 * @param backup whether it was read from a backup, which holds every customer's rows, rather than from an export,
+	 * 			which holds one customer's
 	 */
 	public record Definition(@Nonnull String source,
 								@Nonnull String documentName,
@@ -99,7 +103,8 @@ public final class StoredDefinitionFiles {
 								@Nonnull String namespace,
 								@Nonnull String module,
 								@Nonnull String name,
-								@Nonnull String xml) {
+								@Nonnull String xml,
+								boolean backup) {
 		// a value
 	}
 
@@ -113,9 +118,10 @@ public final class StoredDefinitionFiles {
 	 * 			validation prevents, so that an export never writes outside its tree
 	 */
 	public static @Nonnull String path(@Nonnull String customerName, @Nonnull StoredRow row) {
+		String namespace = row.namespace();
 		StringBuilder result = new StringBuilder(128);
-		result.append(segment(customerName, row)).append('/').append(segment(row.namespace(), row)).append('/');
-		if (StoredTasks.SAVED.equals(row.namespace())) {
+		result.append(segment(customerName, row)).append('/').append(segment(namespace, row)).append('/');
+		if (StoredTasks.SAVED.equals(namespace)) {
 			result.append(segment(row.ownerId(), row)).append('/');
 		}
 		result.append(MODULES_FOLDER).append('/').append(segment(row.module(), row)).append('/').append(TASKS_FOLDER).append('/');
@@ -198,10 +204,11 @@ public final class StoredDefinitionFiles {
 		Enumeration<? extends ZipEntry> entries = zip.entries();
 		while (entries.hasMoreElements()) {
 			ZipEntry entry = entries.nextElement();
-			String documentName = tables.get(fileName(entry.getName()));
+			String entryName = entry.getName();
+			String documentName = tables.get(fileName(entryName));
 			if ((! entry.isDirectory()) && (documentName != null)) {
 				try (InputStream in = zip.getInputStream(entry)) {
-					result.addAll(backedUp(entry.getName(), documentName, in));
+					result.addAll(backedUp(entryName, documentName, in));
 				}
 			}
 		}
@@ -231,10 +238,12 @@ public final class StoredDefinitionFiles {
 	}
 
 	/**
-	 * Validates stored definitions against a customer's metadata as their saves do, with the rules of each one's
-	 * namespace, and refuses one that a backup redacted or that was exported from another customer.
+	 * Validates stored definitions against the project's metadata as their saves do, with the rules of each one's
+	 * namespace, and refuses one that a backup redacted. An export holds one customer's definitions, so one exported
+	 * from another customer is refused; a backup holds every customer's rows, so each is validated against its own
+	 * customer, and one of a customer the project does not have is refused.
 	 *
-	 * @param customer the customer of the project's metadata; never {@code null}
+	 * @param customer the customer of the project's metadata, which an export must be of; never {@code null}
 	 * @param definitions the definitions; never {@code null}
 	 * @return every problem, one a line, each naming where its definition was read; empty when all are valid; never
 	 * 			{@code null}
@@ -243,15 +252,24 @@ public final class StoredDefinitionFiles {
 	public static @Nonnull List<String> validate(@Nonnull Customer customer, @Nonnull List<Definition> definitions) {
 		List<String> result = new ArrayList<>();
 		String customerName = customer.getName();
+		Map<String, Optional<Customer>> customers = new TreeMap<>();
+		customers.put(customerName, Optional.of(customer));
 		for (Definition definition : definitions) {
 			String source = definition.source();
-			if (! StoredTasks.TASK_DOCUMENT_NAME.equals(definition.documentName())) {
-				throw new IllegalStateException(source + " is of admin." + definition.documentName() + ", which validateStoredDefinitions cannot validate");
+			String documentName = definition.documentName();
+			if (! StoredTasks.TASK_DOCUMENT_NAME.equals(documentName)) {
+				throw new IllegalStateException(source + " is of admin." + documentName + ", which validateStoredDefinitions cannot validate");
 			}
 			String xml = definition.xml();
 			String namespace = definition.namespace();
-			if (! customerName.equals(definition.customerName())) {
-				result.add(source + ": is of customer " + definition.customerName() + ", not " + customerName);
+			String definitionCustomerName = definition.customerName();
+			boolean backup = definition.backup();
+			Customer own = backup ?
+								customers.computeIfAbsent(definitionCustomerName, StoredDefinitionFiles::customer).orElse(null) :
+								(customerName.equals(definitionCustomerName) ? customer : null);
+			if (own == null) {
+				result.add(source + ": is of customer " + definitionCustomerName +
+							(backup ? ", which the project does not have" : ", not " + customerName));
 			}
 			else if (REDACTED.matcher(xml.strip()).matches()) {
 				result.add(source + ": the backup redacted the definition, so it cannot be validated; " +
@@ -259,7 +277,7 @@ public final class StoredDefinitionFiles {
 			}
 			else if (StoredTasks.SAVED.equals(namespace) || StoredTasks.SYSTEM.equals(namespace)) {
 				TaskStore store = StoredTasks.SYSTEM.equals(namespace) ? TaskStore.system : TaskStore.saved;
-				for (TaskProblem problem : StoredTasks.validate(customer, definition.module(), definition.name(), xml, store).problems()) {
+				for (TaskProblem problem : StoredTasks.validate(own, definition.module(), definition.name(), xml, store).problems()) {
 					result.add(source + ": " + StoredTasks.line(problem));
 				}
 			}
@@ -268,6 +286,17 @@ public final class StoredDefinitionFiles {
 			}
 		}
 		return result;
+	}
+
+	/**
+	 * Returns a customer of the project's metadata by name, for a backup's row.
+	 *
+	 * @param customerName the customer's name; never {@code null}
+	 * @return the customer, or empty when the project has no such customer
+	 * @throws org.skyve.metadata.MetaDataException when the customer's metadata cannot be read, which fails the goal
+	 */
+	private static @Nonnull Optional<Customer> customer(@Nonnull String customerName) {
+		return Optional.ofNullable(ProvidedRepositoryFactory.getNullSafe().getCustomer(customerName));
 	}
 
 	/**
@@ -322,7 +351,8 @@ public final class StoredDefinitionFiles {
 								segments[1],
 								segments[length - 3],
 								file.substring(0, file.length() - XML_SUFFIX.length()),
-								xml);
+								xml,
+								false);
 	}
 
 	/**
@@ -355,7 +385,8 @@ public final class StoredDefinitionFiles {
 										value(row, StoredTasks.NAMESPACE),
 										value(row, StoredTasks.MODULE),
 										value(row, StoredTasks.NAME),
-										value(row, StoredTasks.XML)));
+										value(row, StoredTasks.XML),
+										true));
 			row = reader.read(headers);
 		}
 		return result;

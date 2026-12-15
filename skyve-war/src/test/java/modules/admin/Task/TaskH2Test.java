@@ -23,15 +23,19 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.skyve.CORE;
+import org.skyve.agent.TaskEntry;
+import org.skyve.agent.UnreadableTask;
 import org.skyve.domain.Bean;
 import org.skyve.domain.PersistentBean;
 import org.skyve.domain.messages.Message;
 import org.skyve.domain.messages.UniqueConstraintViolationException;
 import org.skyve.domain.messages.ValidationException;
 import org.skyve.domain.types.Timestamp;
+import org.skyve.impl.agent.DatabaseTaskCatalogue;
 import org.skyve.impl.agent.StoredDefinitionStore;
 import org.skyve.impl.agent.StoredTasks;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
+import org.skyve.impl.metadata.repository.task.TaskProblem;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.XMLMetaData;
 import org.skyve.metadata.controller.AgentPolicy;
@@ -45,6 +49,8 @@ import org.skyve.persistence.Persistence;
 import org.skyve.util.Binder;
 import org.skyve.util.DataBuilder;
 import org.skyve.util.ExpressionEvaluator;
+import org.skyve.util.OWASP;
+import org.skyve.util.Util;
 import org.skyve.util.test.SkyveFixture.FixtureType;
 import org.skyve.web.WebContext;
 
@@ -99,8 +105,8 @@ class TaskH2Test extends AbstractH2TestTruncate {
 
 	/**
 	 * A valid task saves private in the saved namespace with its version 1, its XML's description (spaces collapsed)
-	 * and declared effect, and the state of a task that validated; a change of its XML adds one to its version, any
-	 * other change does not.
+	 * and declared effect, and the state of a task that validated; a saved change of its XML adds one to its version, a
+	 * refused one and any other change do not.
 	 */
 	@Test
 	void aValidTaskSavesWithWhatItDerives() {
@@ -114,6 +120,12 @@ class TaskH2Test extends AbstractH2TestTruncate {
 		again.setXml(xml(NAME, "creates", "Makes a better claim.", STEPS));
 		again = save(again);
 		Task changed = again;
+		Integer changedVersion = changed.getVersion();
+		changed.setXml(xml("Other", "creates", "Misnamed.", STEPS));
+		List<String> refused = messages(changed);
+		changed.setXml(xml(NAME, "creates", "Makes the best claim.", STEPS));
+		Task retried = save(changed);
+		Integer retriedVersion = retried.getVersion();
 
 		assertAll(() -> assertEquals(Namespace.saved, saved.getNamespace()),
 					() -> assertEquals(Sharing.none, saved.getSharing()),
@@ -127,19 +139,23 @@ class TaskH2Test extends AbstractH2TestTruncate {
 					() -> assertNotNull(saved.getValidatedTime()),
 					() -> assertEquals("Kitchen Sink.StoredClaim", saved.getBizKey()),
 					() -> assertEquals(Integer.valueOf(1), unchangedVersion, "a change of enabled only"),
-					() -> assertEquals(Integer.valueOf(2), changed.getVersion()),
-					() -> assertEquals("Makes a better claim.", changed.getDescription()));
+					() -> assertEquals(Integer.valueOf(2), changedVersion),
+					() -> assertEquals(1, refused.size(), refused::toString),
+					() -> assertEquals(Integer.valueOf(3), retriedVersion, "a refused save adds nothing to the version (S1)"),
+					() -> assertEquals("Makes the best claim.", retried.getDescription()));
 	}
 
 	/**
 	 * A saved task with a Java implementation, a literal bizId, {@code confirmed="true"} or {@code surface} is
 	 * refused at save with the problem (P18, checklist item 7), as is one whose name is not its XML's, a name that is
-	 * not one segment, a module the customer does not have, XML that cannot be read, and an expression the EL gate
-	 * refuses, whose message keeps the gate's {@code [rule] message}.
+	 * not one segment, a module the customer does not have, XML that cannot be read, is too long or declares a document
+	 * type, a problem echoing markup (as text), and an expression the EL gate refuses, whose message keeps the gate's
+	 * {@code [rule] message}.
 	 */
 	@Test
 	void eachRuleOfAStoredTaskIsRefusedAtSaveWithItsProblem() {
 		signIn(commit(user("alice", AGENT_USER, DEV)));
+		String longXml = xml(NAME, "creates", "Long.", STEPS + "<!--" + "x".repeat(StoredTasks.MAX_XML_LENGTH) + "-->");
 
 		assertAll(() -> assertEquals(List.of("java (storedJava): A stored task may not have a Java implementation"),
 										refusals(task("JavaTask", "reads", "Java.", null, "<java className=\"modules.kitchensink.NoSuchTask\" />"))),
@@ -154,11 +170,20 @@ class TaskH2Test extends AbstractH2TestTruncate {
 					() -> assertEquals(List.of("task@name (name): A stored task's name is a letter then letters, digits and underscores, not Stored.Claim",
 												"task@name (name): The task's name is StoredClaim, not Stored.Claim"),
 										refusals(row("Stored.Claim", xml(NAME, "creates", "Dotted.", STEPS)))),
+					() -> assertEquals(List.of("task@name (name): A stored task's name is a letter then letters, digits and underscores, not Claim<b>x</b>",
+												"task@name (name): The task's name is StoredClaim, not Claim<b>x</b>"),
+										refusals(row("Claim<b>x</b>", xml(NAME, "creates", "Marked up.", STEPS))),
+										"the problem is shown as text, not markup (N7)"),
 					() -> assertEquals(List.of("task (load): The XML is not valid against task.xsd: line 1, column 6: XML document structures must start and end within the same entity."),
 										refusals(row(NAME, "<task")), "not well formed, and without the XML the parser echoes"),
 					() -> assertTrue(refusals(row(NAME, "<task xmlns=\"" + XMLMetaData.TASK_NAMESPACE + "\" name=\"StoredClaim\" />")).get(0)
 															.startsWith("task (load): The XML is not valid against task.xsd: "),
 										"the parser's message without the XML it echoes"),
+					() -> assertEquals(List.of("task (load): The XML is " + longXml.length() + " characters, more than the 65536 a stored task may have"),
+										refusals(row(NAME, longXml)), "too long to parse (S3)"),
+					() -> assertEquals(List.of("task (load): The XML declares a document type, which a stored task may not"),
+										refusals(row(NAME, "<!DOCTYPE task [<!ENTITY e SYSTEM \"file:///etc/hosts\">]>" + xml(NAME, "creates", "&e;", STEPS))),
+										"a document type, which could declare entities (N1)"),
 					() -> assertEquals(List.of("task (module): Customer bizhub has no module nowhere"),
 										refusals(module(task(NAME, "creates", "Nowhere.", STEPS), "nowhere"))),
 					() -> assertTrue(refusals(task(NAME, "creates", "Asks the class.", STEPS.replace("expression=\"R-1\"", "expression=\"{el:reference.getClass()}\"")))
@@ -224,8 +249,8 @@ class TaskH2Test extends AbstractH2TestTruncate {
 	 * Sharing follows P16 (checklist item 11): an owner shares with one active user of their data group (any user
 	 * when they have none) but themselves, or one group they belong to, or back to private; only an agent
 	 * administrator shares with a role or the whole customer; a target that is not offered, a target with private or
-	 * whole-customer sharing, a {@code system} row, and a share by someone who neither owns the task nor administers
-	 * agent tasks, are refused. {@code Share} is held for a person when an agent runs it.
+	 * whole-customer sharing, a {@code system} row or one whose namespace changed in the conversation, and a share by
+	 * someone who neither owns the task nor administers agent tasks, are refused. {@code Share} is held for a person when an agent runs it.
 	 */
 	@Test
 	void sharingFollowsP16() throws Exception {
@@ -265,6 +290,10 @@ class TaskH2Test extends AbstractH2TestTruncate {
 		List<String> privateWithTarget = shareRefusals(withTeam);
 		withTeam.setSharedWith(null);
 		Task privateAgain = share(withTeam);
+		Task flipped = Util.cloneBySerialization(privateAgain);
+		flipped.setNamespace(Namespace.system);
+		flipped.setNamespace(Namespace.saved);
+		List<String> namespaceChanged = shareRefusals(flipped);
 
 		User bobUser = signIn(bob);
 		List<String> notOwner = shareRefusals(privateAgain, bobUser);
@@ -287,6 +316,8 @@ class TaskH2Test extends AbstractH2TestTruncate {
 					() -> assertEquals(Sharing.none, privateAgain.getSharing()),
 					() -> assertEquals(List.of(": Only the owner or an agent administrator can share this."), notOwner),
 					() -> assertEquals(List.of("sharing: An override is used by everyone and cannot be shared."), ofSystem),
+					() -> assertEquals(List.of("sharing: An override is used by everyone and cannot be shared."), namespaceChanged,
+										"a namespace changed in the conversation, as an override made a saved task would be (N2)"),
 					() -> assertEquals(alice.getId(), privateAgain.getBizUserId()),
 					() -> assertEquals(AgentPolicy.human, new Share().getAgentPolicy()));
 	}
@@ -548,8 +579,9 @@ class TaskH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
-	 * The store refuses a document without a table of its own, such as the mapped base, and two enabled overrides of
-	 * one module and name, which only a write past the Bizlet can make.
+	 * The store refuses a document without a table of its own, such as the mapped base; two enabled overrides of one
+	 * module and name, which only a write past the Bizlet can make, are the task's problem, not a failure of every
+	 * read of it (N6).
 	 */
 	@Test
 	void theStoreRefusesWhatOnlyAWritePastTheBizletCanMake() {
@@ -567,8 +599,9 @@ class TaskH2Test extends AbstractH2TestTruncate {
 
 		assertAll(() -> assertEquals("admin.StoredDefinition has no table",
 										assertThrows(IllegalStateException.class, () -> StoredDefinitionStore.table(StoredTasks.STORED_DEFINITION_DOCUMENT_NAME)).getMessage()),
-					() -> assertEquals("2 enabled system rows of admin.Task are kitchensink.StoredClaim",
-										assertThrows(IllegalStateException.class, () -> StoredDefinitionStore.system(StoredTasks.TASK_DOCUMENT_NAME, KITCHEN_SINK, NAME)).getMessage()));
+					() -> assertEquals(2, StoredDefinitionStore.system(StoredTasks.TASK_DOCUMENT_NAME, KITCHEN_SINK, NAME).size()),
+					() -> assertEquals(TaskProblem.DUPLICATE, problemCode(new DatabaseTaskCatalogue().override(CORE.getUser(), KITCHEN_SINK, NAME))),
+					() -> assertEquals(TaskProblem.DUPLICATE, problemCode(DatabaseTaskCatalogue.overrides(CORE.getUser(), KITCHEN_SINK).get(KITCHEN_SINK + '.' + NAME))));
 	}
 
 	// fixtures
@@ -664,9 +697,15 @@ class TaskH2Test extends AbstractH2TestTruncate {
 		List<String> result = new ArrayList<>();
 		for (String message : messages(task)) {
 			assertTrue(message.startsWith("xml: "), message);
-			result.add(message.substring(5));
+			// as the user is shown it: the message is markup
+			result.add(OWASP.messageText(message.substring(5)));
 		}
 		return result;
+	}
+
+	/** Returns the problem of a catalogue entry's stand-in, or {@code null} when its task is not one. */
+	private static @Nullable String problemCode(@Nullable TaskEntry entry) {
+		return ((entry != null) && (entry.task() instanceof UnreadableTask unreadable)) ? unreadable.getProblemCode() : null;
 	}
 
 	/** Makes the Override action, whose name hides {@code java.lang.Override} in its package. */

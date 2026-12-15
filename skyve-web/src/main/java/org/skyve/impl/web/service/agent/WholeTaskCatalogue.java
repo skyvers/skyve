@@ -8,9 +8,12 @@ import java.util.Map;
 import org.skyve.agent.StoredTaskCatalogue;
 import org.skyve.agent.TaskCatalogue;
 import org.skyve.agent.TaskEntry;
+import org.skyve.agent.UnreadableTask;
 import org.skyve.impl.agent.DatabaseTaskCatalogue;
 import org.skyve.impl.agent.StoredTasks;
 import org.skyve.impl.metadata.repository.task.TaskEffect;
+import org.skyve.impl.metadata.repository.task.TaskMetaData;
+import org.skyve.impl.metadata.repository.task.TaskStore;
 import org.skyve.metadata.module.Module;
 import org.skyve.metadata.user.User;
 
@@ -29,8 +32,10 @@ import jakarta.annotation.Nullable;
  * <li>A key {@value StoredTaskCatalogue#SAVED_PREFIX}{@code <module>.<Name>@<owner bizId>} is a saved task, which
  * never masks a file task, as its key is never a file task's.</li>
  * <li>Every store passes the same task-level visibility ({@link FileTaskCatalogue#isVisible}: the task's roles, and
- * the documents it opens and binds), on top of the sharing predicate of the database half; a stored task of a module
- * the customer does not have is no one's to see.</li>
+ * the documents it opens and binds), on top of the sharing predicate of the database half. A stored task that a
+ * deployment broke stays the task of those it is shared with, so that every run refuses it {@code taskInvalid} with
+ * its problem (P17): one whose module is gone is the database half's stand-in, and one whose first document is gone is
+ * seen, which the validator then reports.</li>
  * </ul>
  *
  * <p>A search lists the file tasks first, each replaced by its override, then the overrides of no file task, then the
@@ -84,11 +89,10 @@ final class WholeTaskCatalogue implements TaskCatalogue {
 		for (TaskEntry override : overrides.values()) {
 			addListed(user, override, lowerText, effect, result);
 		}
-		if (result.size() < limit) {
-			// the database half has filtered by text and effect already
-			for (TaskEntry saved : stored.search(user, text, module, effect)) {
-				addListed(user, saved, null, null, result);
-			}
+		int wanted = limit - result.size();
+		if (wanted > 0) {
+			// the database half filters by text and effect, and stops once it has as many as wanted
+			result.addAll(stored.search(user, text, module, effect, saved -> isListed(user, saved, null), wanted));
 		}
 		return result;
 	}
@@ -108,12 +112,41 @@ final class WholeTaskCatalogue implements TaskCatalogue {
 									@Nullable String lowerText,
 									@Nullable TaskEffect effect,
 									@Nonnull List<TaskEntry> result) {
-		Module module = StoredTasks.findModule(user.getCustomer(), entry.module());
-		if ((module != null) &&
-				FileTaskCatalogue.isListed(user, module, entry.task(), effect) &&
-				((lowerText == null) || FileTaskCatalogue.matches(entry, lowerText))) {
+		if (isListed(user, entry, effect) && ((lowerText == null) || FileTaskCatalogue.matches(entry, lowerText))) {
 			result.add(entry);
 		}
+	}
+
+	/**
+	 * Indicates whether a search lists a task to a user: its effect is at most the one asked for and the user may see
+	 * it ({@link #isSeen}).
+	 *
+	 * @param user the user; never {@code null}
+	 * @param entry the task; never {@code null}
+	 * @param effect the most effect asked for, or {@code null} for any
+	 * @return {@code true} if it is listed
+	 */
+	private static boolean isListed(@Nonnull User user, @Nonnull TaskEntry entry, @Nullable TaskEffect effect) {
+		return ((effect == null) || (entry.effect().compareTo(effect) <= 0)) && isSeen(user, entry);
+	}
+
+	/**
+	 * Indicates whether a user may see a task ({@link FileTaskCatalogue#isVisible}); a stored task whose module is gone
+	 * (the database half's stand-in) is seen, as the sharing predicate let it through, and so is one whose first
+	 * document is gone, so that it is refused with its problem rather than hidden.
+	 *
+	 * @param user the user; never {@code null}
+	 * @param entry the task; never {@code null}
+	 * @return {@code true} if they may
+	 */
+	private static boolean isSeen(@Nonnull User user, @Nonnull TaskEntry entry) {
+		boolean stored = (entry.store() != TaskStore.file);
+		TaskMetaData task = entry.task();
+		Module module = StoredTasks.findModule(user.getCustomer(), entry.module());
+		if (module == null) {
+			return stored && (task instanceof UnreadableTask);
+		}
+		return FileTaskCatalogue.isVisible(user, module, task, stored);
 	}
 
 	/**
@@ -140,17 +173,13 @@ final class WholeTaskCatalogue implements TaskCatalogue {
 	}
 
 	/**
-	 * Returns a stored task when the user may see it as a task ({@link FileTaskCatalogue#isVisible}).
+	 * Returns a stored task when the user may see it as a task ({@link #isSeen}).
 	 *
 	 * @param user the user; never {@code null}
 	 * @param entry the task, or {@code null}
 	 * @return the task, or {@code null} when there is none or the user may not see it
 	 */
 	private static @Nullable TaskEntry visible(@Nonnull User user, @Nullable TaskEntry entry) {
-		if (entry == null) {
-			return null;
-		}
-		Module module = StoredTasks.findModule(user.getCustomer(), entry.module());
-		return ((module != null) && FileTaskCatalogue.isVisible(user, module, entry.task())) ? entry : null;
+		return ((entry != null) && isSeen(user, entry)) ? entry : null;
 	}
 }

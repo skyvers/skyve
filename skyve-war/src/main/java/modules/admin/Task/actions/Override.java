@@ -12,6 +12,7 @@ import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.module.Module;
 import org.skyve.metadata.user.User;
 import org.skyve.util.SecurityUtil;
+import org.skyve.util.OWASP;
 import org.skyve.util.Util;
 import org.skyve.web.WebContext;
 
@@ -58,7 +59,7 @@ public class Override implements ServerSideAction<Task> {
 		String file = (module == null) ? null : StoredTasks.fileText(customer, module, name);
 		if (file == null) {
 			throw new ValidationException(new Message(StoredDefinition.namePropertyName,
-														Util.nullSafeI18n("admin.storedDefinition.overrideNoFile", moduleName + '.' + name)));
+														Util.nullSafeI18n("admin.storedDefinition.overrideNoFile", OWASP.escapeHtml(moduleName + '.' + name))));
 		}
 		String xml = bean.getXml();
 		if ((xml == null) || xml.isBlank()) {

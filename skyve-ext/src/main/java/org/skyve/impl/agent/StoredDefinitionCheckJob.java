@@ -36,6 +36,7 @@ import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.metadata.user.DocumentPermissionScope;
 import org.skyve.metadata.user.User;
 import org.skyve.persistence.Persistence;
+import org.skyve.util.OWASP;
 import org.skyve.util.SecurityUtil;
 import org.skyve.util.logging.SkyveLoggerFactory;
 import org.slf4j.Logger;
@@ -55,10 +56,15 @@ import jakarta.annotation.Nullable;
  * be read) and none is marked yet (decision 43: staleness is visible). The server always starts: nothing is skipped
  * and nothing fails the start (decision 12, P17). An invalid row stays listed, its runs refused {@code taskInvalid}.
  *
+ * <p>A row is checked on its own: a row that a write past Skyve left without a required column, or whose check throws,
+ * is marked invalid with that as its problem, and the check goes on to the next row (reporting, not skipping).
+ *
  * <p>It tells people only of the rows it changed, so that a restart, or a second node making the same writes, tells no
  * one twice: once per customer per run, each owner of a row newly invalid by a cockpit notification of their rows, each
  * {@code admin.AgentAdministrator} by one of every row newly invalid or newly stale, and the security log by one entry,
- * emailed. A notification reaches only a user who can use the cockpit; the email reaches the others.
+ * which Skyve emails to the security notifications address (else the support address) when email is configured. A
+ * notification reaches only a user who can use the cockpit: an owner who cannot is told by no one, and learns of it
+ * from the Tasks list, where the row shows invalid.
  *
  * <p>A customer whose admin module does not list {@code admin.Task} (its own copy of {@code admin.xml}) has no stored
  * tasks: it is logged at WARN and left. A customer's check that fails is logged, its writes rolled back, and the job
@@ -232,25 +238,50 @@ public class StoredDefinitionCheckJob implements Job {
 			String moduleName = row.module();
 			String name = row.name();
 			String bizId = row.bizId();
-			String errors = StoredTasks.errorLines(StoredTasks.validate(customer,
-																	moduleName,
-																	name,
-																	row.xml(),
-																	system ? TaskStore.system : TaskStore.saved).problems());
+			String ownerId = row.ownerId();
+			String errors = errors(customer, row, system);
 			String key = namespace + ' ' + moduleName + '.' + name;
 			if (! errors.isEmpty()) {
 				invalid++;
 			}
 			if (StoredDefinitionStore.markStatus(StoredTasks.TASK_DOCUMENT_NAME, bizId, errors, now) && (! errors.isEmpty())) {
-				newlyInvalid.add(new Found(row.ownerId(), key + ": " + errors.replace("\n", "\n    ")));
+				newlyInvalid.add(new Found(ownerId, key + ": " + errors.replace("\n", "\n    ")));
 			}
 			if (system &&
 					(! Objects.equals(fileDigest(customer, moduleName, name), row.overridesDigest())) &&
 					StoredDefinitionStore.markFileChanged(StoredTasks.TASK_DOCUMENT_NAME, bizId, now)) {
-				newlyStale.add(new Found(row.ownerId(), key + ": the task file changed since the override was made from it"));
+				newlyStale.add(new Found(ownerId, key + ": the task file changed since the override was made from it"));
 			}
 		}
 		return new Findings(rows.size(), invalid, newlyInvalid, newlyStale);
+	}
+
+	/**
+	 * Returns a row's problems as {@link StoredTasks#errorLines} writes them: the row's own problem when a write past
+	 * Skyve left it without a required column, else the validator's, or the check's failure when the validator throws,
+	 * so that one bad row is that row's problem and the check goes on to the others.
+	 *
+	 * @param customer the customer; never {@code null}
+	 * @param row the row; never {@code null}
+	 * @param system whether it is a {@code system} row
+	 * @return the problems, one a line, or empty when the row is valid; never {@code null}
+	 */
+	private static @Nonnull String errors(@Nonnull Customer customer, @Nonnull StoredRow row, boolean system) {
+		String problem = row.problem();
+		if (problem != null) {
+			return problem;
+		}
+		try {
+			return StoredTasks.errorLines(StoredTasks.validate(customer,
+																row.module(),
+																row.name(),
+																row.xml(),
+																system ? TaskStore.system : TaskStore.saved).problems());
+		}
+		catch (RuntimeException e) {
+			LOGGER.error("The check of stored agent task {} of customer {} failed, so it is marked invalid", row.bizId(), customer.getName(), e);
+			return "The check failed: " + e;
+		}
 	}
 
 	/**
@@ -311,9 +342,11 @@ public class StoredDefinitionCheckJob implements Job {
 				notify(customer, ownerId, "Your stored agent tasks are invalid", owner.getValue());
 			}
 		}
+		// the security log's email is HTML, and the lines echo expressions and parser text, so they go escaped; the
+		// cockpit shows a notification's text as text, so it goes as it is
 		SecurityUtil.log(SECURITY_EVENT,
 							"The startup check found " + newlyInvalid.size() + " stored agent task(s) of customer " + customer.getName() +
-								" newly invalid and " + newlyStale.size() + " override(s) newly stale:\n" + text(all),
+								" newly invalid and " + newlyStale.size() + " override(s) newly stale:\n" + OWASP.escapeHtml(text(all)),
 							true);
 	}
 

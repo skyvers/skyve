@@ -34,9 +34,10 @@ public class Share implements ServerSideAction<Task> {
 		User user = CORE.getUser();
 		StoredDefinitions.checkShare(bean, user);
 		Task result = StoredDefinitions.saveByAction(bean);
+		String sharedWith = result.getSharedWith();
 		SecurityUtil.log("Agent Task Shared",
 							"Agent task " + result.getModule() + '.' + result.getName() + " (" + result.getBizId() + ") shared as " +
-								result.getSharing().toCode() + ((result.getSharedWith() == null) ? "" : " with " + result.getSharedWith()),
+								result.getSharing().toCode() + ((sharedWith == null) ? "" : " with " + sharedWith),
 							false);
 		return new ServerSideActionResult<>(result);
 	}

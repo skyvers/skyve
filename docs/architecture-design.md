@@ -1572,8 +1572,9 @@ A stored task is a task's XML kept as a row of `admin.Task`, so that a user can 
 an agent administrator can change a task file for one customer.
 
 - **The documents** — `admin.StoredDefinition` is an abstract, mapped base (no table of its own) of what any stored
-  definition has: `namespace` (`saved` or `system`), `module`, `name`, `xml`, `version` (one more for each change of
-  the XML), `description` (from the XML), `enabled`, `sharing` and `sharedWith`, the validation state (`state`,
+  definition has: `namespace` (`saved` or `system`), `module`, `name`, `xml` (at most 65,536 characters, no
+  `<!DOCTYPE`), `version` (one more for each saved change of the XML, worked out from the stored version so a refused
+  save adds nothing), `description` (from the XML), `enabled`, `sharing` and `sharedWith`, the validation state (`state`,
   `errors`, `validatedTime`, `errorsDigest`, written by SQL) and an override's `overridesDigest` and
   `fileChangedTime`; the owner is `bizUserId`. `admin.Task` (`ADM_Task`) extends it with the derived `effect`, unique
   for a user on namespace, module and name. The shared code is a plain helper over the generated base class
@@ -1586,9 +1587,11 @@ an agent administrator can change a task file for one customer.
   the file for its key; an invalid one refuses the task (`taskInvalid`) and the file never runs in its place.
 - **Sharing (P16)** — a plain save never changes `namespace`, `sharing` or `sharedWith`; the `Share` action does. It
   sets one target: a user of the owner's data group or a group the owner belongs to, or, for an agent administrator,
-  a role or the whole customer. The catalogue shows a row to its owner, to the user, group members or role holders it
-  is shared with, to everyone of the customer for `customer`, and every row to an agent administrator, in customer
-  scope, never the document's scope alone. A shared task runs as the user who runs it, with their permissions; the
+  a role or the whole customer. The catalogue (what agents list, describe and run) shows a row to its owner, to the
+  user, group members or role holders it is shared with, and to everyone of the customer for `customer`: an agent
+  administrator's agent included, as for anyone else. An agent administrator sees every row of the customer in the
+  Tasks list (the document's customer scope), the export and the startup check. Every read is in customer scope,
+  never the document's scope alone. A shared task runs as the user who runs it, with their permissions; the
   owner's roles do not count. `Share` and `Override` have the agent policy `human`, so an agent's call is held for a
   person.
 - **Validation, at four points** — (1) the save (`TaskBizlet`): the XML is parsed and validated with
@@ -1604,7 +1607,17 @@ an agent administrator can change a task file for one customer.
   (cockpit notifications) and the security log (emailed) only of the rows it changed, so a restart or a second node
   tells no one twice; (4) every run and `describeTask`: `AgentTasks.check` re-validates the row against the current
   metadata, so the startup mark is for people, and a row a later deployment fixes runs again. A row whose XML cannot
-  be read is listed as an `UnreadableTask`, refused `taskInvalid`, never skipped.
+  be read, whose module is gone, that a write past Skyve left without a required column, or that is one of two
+  enabled overrides of a task, is listed as an `UnreadableTask` stand-in naming its problem, refused `taskInvalid`,
+  never skipped; one whose first document is gone stays listed and the validator reports it. The startup check marks
+  such a row invalid with its problem and goes on to the next. An export holds one customer's rows; a backup holds
+  every customer's, and the goal validates each row against its own customer.
+- **Reading at scale** — a listing reads no XML: the database half filters on namespace, enabled, module, effect,
+  name or description text and the sharing predicate in its query, then reads the XML of a page of 50 rows at a time,
+  only for rows not parsed yet, until the search's limit (`describeSystem`'s few tasks stop early). Parsed tasks, and
+  the stand-ins of XML that cannot be read (logged once), are kept in a least-recently-used map of 1,000 by row bizId
+  and `bizVersion`, so a save is seen at once; a write past Skyve that leaves `bizVersion` alone is not seen until the
+  entry goes.
 - **A customer whose admin module does not list `Task`** (its own copy of `admin.xml`) has no stored tasks: the
   catalogue lists its task files only, and the startup check logs it at WARN.
 

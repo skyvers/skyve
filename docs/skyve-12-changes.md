@@ -329,10 +329,13 @@ Work through this list. Each item links to the detail.
     `bean.amount.lessThan(0)`. See [Expressions in agent tasks](#expressions-in-agent-tasks).
 48. **A new table, `ADM_Task`, a new role, `admin.AgentAdministrator`, and a startup check of stored agent tasks.**
     With `ddlSync` on the table is made at startup; otherwise create it before you start, with the DDL in
-    [Stored tasks](#stored-tasks), or the admin menu's "Agent Tasks" fails and agents see task files only. There is no
+    [Stored tasks](#stored-tasks). Metadata that has `admin.Task` but a database without its table is a broken
+    deployment, and fails loudly: the admin menu's "Agent Tasks" fails, and so does every agent's `searchTasks`,
+    `describeTask` and `describeSystem`, until the table is made. There is no
     `ADM_StoredDefinition` table: `admin.StoredDefinition` is a mapped base. A project that keeps its own copy of the
     admin module (`admin.xml`) has no stored tasks until it takes the new documents, role, menu group and `qTasks`
-    query; a customer whose admin module does not list `Task` is logged at WARN by the startup check. An application
+    query: its agents see task files only, and the startup check logs each customer whose admin module does not list
+    `Task` at WARN. An application
     with an `admin.AgentAdministrator` role, or a document named `StoredDefinition` or `Task` in admin, renames its
     own. A backup taken before the upgrade restores with `ADM_Task` empty. See [Stored tasks](#stored-tasks).
 
@@ -2979,6 +2982,12 @@ nothing its caller could not. Three tools are new:
   need a person (a confirmation or a question) fails rather than asking, and a task whose `confirm` is not `none` is
   refused `unsupported`, for now.
 
+**Ending and declining a waiting run.** `endTask` with `{run, commit: false}` ends any waiting run of the agent's
+own, whether previewed or waiting for an answer or its user's confirmation, and answers `discarded` with what the run
+had saved; `commit: true` needs a preview. Over MCP, when the person declines a run's confirmation the answer names
+the run, which waits until it expires or `endTask` ends it; a declined question of a run answers the run's failure.
+A task whose `onFailure` reaches an `ask`, directly or through a `call`, is refused at validation.
+
 `describeSystem` also lists up to 20 of the user's tasks (`tasks`), and the instructions tell agents to look for a task
 before driving views. A read token now lists six tools and a write token 26. Each step's call is logged as before,
 with the run's id and task (`taskRun`) after the user: `... as <user> in task run <id> <module>.<Task> ...`.
@@ -3025,19 +3034,25 @@ A task can now be kept as data, in admin's new "Agent Tasks" list (`admin.Task`)
   their data group or a group they belong to. An agent administrator also shares with a role or the whole customer. A
   plain save never changes the sharing or the namespace. A shared task runs as the user who runs it, with their
   permissions; its owner's roles do not count.
-- **Overrides.** A user with the new `admin.AgentAdministrator` role sees every stored task of the customer, and
-  with the `Override` action replaces a module's task file for their customer only (namespace `system`, one per
+- **Overrides.** A user with the new `admin.AgentAdministrator` role sees every stored task of the customer in the
+  "Agent Tasks" list and its Export, and with the `Override` action replaces a module's task file for their customer only (namespace `system`, one per
   module and name). The override starts as the file's text, and its key is the file's. When the file changes after
   the override was made, the startup check marks the override (`fileChangedTime`, the "File Changed" column);
   `Override` on the override again clears the mark and records the file's current text as the one it was made from,
   keeping the override's definition (or taking the file's, when the definition was cleared first). An override
   that no longer validates refuses the task (`taskInvalid`); the file never runs in its place.
+- **What agents see.** An agent sees the stored tasks shared with its user, an agent administrator's agent included:
+  an administrator's agent does not list or run another user's private task, which the administrator still sees in
+  "Agent Tasks". A stored task that a deployment broke stays listed to those it is shared with, so that every run
+  refuses it `taskInvalid` naming the problem: one whose module is gone, or whose first document is gone, or whose
+  definition cannot be read, or one of two enabled overrides of one task.
 - **Agents ask a person.** `Share` and `Override` have the agent policy `human`: an agent's call waits for its user's
   confirmation.
 - **The rules of a stored task.** Its save validates it as a task file is validated, and more: no Java
   implementation, no literal `bizId`, no `confirmed="true"` (use `confirm="human"`), no `surface`, a name of a letter
   then letters, digits and underscores that is the XML's own, and every expression through the expression gate (see
-  [Expressions in agent tasks](#expressions-in-agent-tasks)). A save never evaluates the task's expressions. Each
+  [Expressions in agent tasks](#expressions-in-agent-tasks)). Its XML is at most 65,536 characters and has no
+  `<!DOCTYPE`. A save never evaluates the task's expressions. Each
   problem is a message on the definition, as `<path> (<code>): <message>`.
 - **Every run checks it again**, against the metadata as it is now, so a task that a deployment broke is refused
   `taskInvalid` with the problems, and one a later deployment fixed runs again. `describeTask` shows them under
@@ -3045,9 +3060,12 @@ A task can now be kept as data, in admin's new "Agent Tasks" list (`admin.Task`)
 - **The startup check.** On an instance that schedules jobs (`environment.jobScheduler`), once at startup, for each
   customer with `<agentRoles>`, Skyve validates every stored task against the metadata and writes its state, errors
   and validated time (the list's "State" column, and the task's "Errors"). It tells the owner of each task it finds newly invalid and
-  every agent administrator (cockpit notifications, for users who can use the cockpit) and writes one security log
-  entry, emailed as other security log entries are. It tells only of what changed, so a restart or a second server
-  tells no one again. A customer without `<agentRoles>` is not read.
+  every agent administrator by cockpit notifications, and writes one security log entry, emailed as other security
+  log entries are: to the security notifications address (else the support address), not to the owners. An owner who
+  cannot use the cockpit is not told, and sees the task's state in "Agent Tasks". It tells only of what changed, so a
+  restart or a second server tells no one again. A row the check cannot check (one a write past Skyve left without a
+  module, say) is marked invalid with that as its problem, and the check goes on to the others. A customer without
+  `<agentRoles>` is not read.
 - **The build.** "Export" on an agent task (agent administrators) downloads `<customer>-tasks.zip`, every stored
   task of the customer as task files: `<customer>/system/modules/<module>/tasks/<Name>.xml` and
   `<customer>/saved/<owner bizId>/modules/<module>/tasks/<Name>.xml`. The new goal validates such an export, its
@@ -3059,8 +3077,10 @@ A task can now be kept as data, in admin's new "Agent Tasks" list (`admin.Task`)
   ```
 
   Run it after changing metadata that stored tasks use (a removed field fails it). A backup taken with a data
-  sensitivity above `none` keeps the definitions (they are not sensitive); one exported from another customer is
-  refused.
+  sensitivity above `none` keeps the definitions (they are not sensitive). An export holds one customer's tasks, and
+  one exported from another customer than `-Dcustomer` is refused; a backup holds every customer's, and each row is
+  validated against its own customer (`-Dcustomer` names the one whose metadata finds the backup's tables), a row of a
+  customer the project does not have refused.
 - **Backups** carry `ADM_Task` with the rest of the data, and its definitions survive the backup's CSV exactly (new
   lines, quotes, commas and other scripts). A backup taken before the upgrade has no `ADM_Task`; its restore leaves
   the table empty, as for any table newer than a backup.

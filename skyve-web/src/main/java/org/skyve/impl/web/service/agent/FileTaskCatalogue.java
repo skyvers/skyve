@@ -215,6 +215,22 @@ final class FileTaskCatalogue implements TaskCatalogue {
 	 * @return {@code true} if the task is the user's to see
 	 */
 	static boolean isVisible(@Nonnull User user, @Nonnull Module module, @Nonnull TaskMetaData task) {
+		return isVisible(user, module, task, false);
+	}
+
+	/**
+	 * Indicates whether a task is the user's to see ({@link #isVisible(User, Module, TaskMetaData)}), where a first
+	 * {@code <new>} or {@code <open>} document that does not exist may count as the module: a stored task that a
+	 * deployment broke stays its users' to see, so that every run refuses it with the validator's problem (P17).
+	 *
+	 * @param user the user; never {@code null}
+	 * @param module the task's module; never {@code null}
+	 * @param task the task; never {@code null}
+	 * @param missingSeen whether a first document that does not exist leaves the task to those who can reach its module
+	 * 			rather than hiding it
+	 * @return {@code true} if the task is the user's to see
+	 */
+	static boolean isVisible(@Nonnull User user, @Nonnull Module module, @Nonnull TaskMetaData task, boolean missingSeen) {
 		String moduleName = module.getName();
 		List<TaskRole> roles = task.getRoles();
 		if ((! roles.isEmpty()) && roles.stream().noneMatch(role -> holds(user, moduleName, role.getName()))) {
@@ -232,22 +248,35 @@ final class FileTaskCatalogue implements TaskCatalogue {
 		}
 		TaskStatements steps = task.getSteps();
 		TaskStatement first = (steps == null) ? null : firstOpening(steps.getStatements());
-		if (first == null) {
-			return user.getAccessibleModuleNames().contains(moduleName);
+		Document document = (first == null) ? null : document(user, moduleName, first);
+		if (document != null) {
+			return AgentDiscovery.canOpen(user, document);
 		}
+		// no <new> or <open>, or a first document that does not exist where that leaves the task to the module
+		return ((first == null) || missingSeen) && user.getAccessibleModuleNames().contains(moduleName);
+	}
+
+	/**
+	 * Returns the document a {@code <new>} or {@code <open>} names.
+	 *
+	 * @param user the user, whose customer's document it is; never {@code null}
+	 * @param moduleName the task's module, for a statement that names no module; never {@code null}
+	 * @param opening the {@code <new>} or {@code <open>}; never {@code null}
+	 * @return the document, or {@code null} when it does not exist
+	 */
+	private static @Nullable Document document(@Nonnull User user, @Nonnull String moduleName, @Nonnull TaskStatement opening) {
 		String documentModuleName;
 		String documentName;
-		if (first instanceof TaskNewStatement newStatement) {
+		if (opening instanceof TaskNewStatement newStatement) {
 			documentModuleName = newStatement.getModule();
 			documentName = newStatement.getDocument();
 		}
 		else {
-			TaskOpenStatement open = (TaskOpenStatement) first;
+			TaskOpenStatement open = (TaskOpenStatement) opening;
 			documentModuleName = open.getModule();
 			documentName = open.getDocument();
 		}
-		Document document = document(user.getCustomer(), (documentModuleName == null) ? moduleName : documentModuleName, documentName);
-		return (document != null) && AgentDiscovery.canOpen(user, document);
+		return document(user.getCustomer(), (documentModuleName == null) ? moduleName : documentModuleName, documentName);
 	}
 
 	/**

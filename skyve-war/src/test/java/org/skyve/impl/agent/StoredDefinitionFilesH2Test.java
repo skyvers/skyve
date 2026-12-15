@@ -141,7 +141,7 @@ class StoredDefinitionFilesH2Test extends AbstractH2TestDispose {
 					() -> assertEquals(savedXml, xmlOf(fromPlain, NAME)),
 					() -> assertEquals(overriddenXml, xmlOf(fromPlain, FILE_TASK)),
 					() -> assertEquals("ADM_Task.csv row " + saved.getBizId(), definition(fromPlain, NAME).source()),
-					() -> assertEquals(new Definition("ADM_Task.csv row " + saved.getBizId(), "Task", CUSTOMER, "saved", KITCHEN_SINK, NAME, savedXml),
+					() -> assertEquals(new Definition("ADM_Task.csv row " + saved.getBizId(), "Task", CUSTOMER, "saved", KITCHEN_SINK, NAME, savedXml, true),
 										definition(fromPlain, NAME)),
 					() -> assertEquals(List.of(), problems),
 					() -> assertEquals(savedXml, xmlOf(fromRedacted, NAME)),
@@ -245,11 +245,11 @@ class StoredDefinitionFilesH2Test extends AbstractH2TestDispose {
 										"r1," + CUSTOMER + ",saved,kitchensink,StoredClaim,ab*****cd\n" +
 										"r2," + CUSTOMER + ",other,kitchensink,StoredClaim,\"" + valid.replace("\"", "\"\"") + "\"\n"));
 		Path noColumn = zip(Map.of("tables.txt", "{}\n", "ADM_Task.csv", "bizId,bizCustomer,namespace,module,name\n"));
-		StoredRow unsafe = new StoredRow("r3", KITCHEN_SINK, "../Claim", valid, "u1", "system", true, "none", null, "valid", null, null, null);
+		StoredRow unsafe = new StoredRow("r3", 0, KITCHEN_SINK, "../Claim", valid, "u1", "system", true, "none", null, "valid", null, null, null, null);
 
 		List<String> otherProblems = StoredDefinitionFiles.validate(customer, StoredDefinitionFiles.read(otherCustomer, customer));
 		List<String> backupProblems = StoredDefinitionFiles.validate(customer, StoredDefinitionFiles.read(backup, customer));
-		List<Definition> reports = List.of(new Definition("x", "Report", CUSTOMER, "saved", KITCHEN_SINK, NAME, valid));
+		List<Definition> reports = List.of(new Definition("x", "Report", CUSTOMER, "saved", KITCHEN_SINK, NAME, valid, false));
 
 		assertAll(() -> assertEquals(List.of("demo/system/modules/kitchensink/tasks/StoredClaim.xml: is of customer demo, not " + CUSTOMER), otherProblems),
 					() -> assertEquals(List.of("ADM_Task.csv row r1: the backup redacted the definition, so it cannot be validated; " +
@@ -267,6 +267,30 @@ class StoredDefinitionFilesH2Test extends AbstractH2TestDispose {
 										assertThrows(IllegalStateException.class, () -> StoredDefinitionFiles.validate(customer, reports)).getMessage()),
 					() -> assertEquals("The stored definition r3 cannot be exported, as ../Claim cannot be a folder or file name; correct its module or name",
 										assertThrows(IllegalStateException.class, () -> StoredDefinitionFiles.path(CUSTOMER, unsafe)).getMessage()));
+	}
+
+	/**
+	 * A backup holds every customer's rows, so each is validated against its own customer's metadata: a valid row of
+	 * another customer the project has passes, one of a module only this customer has is that customer's problem, and
+	 * one of a customer the project does not have is refused (S2).
+	 */
+	@Test
+	void eachBackupRowIsValidatedAgainstItsOwnCustomer() throws Exception {
+		Customer customer = superUser.getCustomer();
+		String valid = xml("Valid.", STEPS).replace("\"", "\"\"");
+		String header = "bizId,bizCustomer,namespace,module,name,xml\n";
+		Path backup = zip(Map.of("tables.txt", "{}\n",
+									"ADM_Task.csv", header +
+										"r1," + CUSTOMER + ",saved,kitchensink,StoredClaim,\"" + valid + "\"\n" +
+										"r2,demo,saved,kitchensink,StoredClaim,\"" + valid + "\"\n" +
+										"r3,demo,saved,test,StoredClaim,\"" + valid + "\"\n" +
+										"r4,nowhere,saved,kitchensink,StoredClaim,\"" + valid + "\"\n"));
+
+		List<String> problems = StoredDefinitionFiles.validate(customer, StoredDefinitionFiles.read(backup, customer));
+
+		assertEquals(List.of("ADM_Task.csv row r3: task (module): Customer demo has no module test",
+								"ADM_Task.csv row r4: is of customer nowhere, which the project does not have"),
+						problems);
 	}
 
 	// rows

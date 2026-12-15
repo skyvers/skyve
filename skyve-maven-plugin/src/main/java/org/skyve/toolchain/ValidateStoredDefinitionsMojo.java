@@ -29,7 +29,9 @@ import jakarta.annotation.Nonnull;
  *
  * <p>The definitions are an export ({@code admin}'s Agent Tasks, the Export action: the zip, or the folder it was
  * unzipped into) or a backup zip, whose tables of stored definitions are found from the metadata. Each is validated
- * as its save is ({@code admin.TaskBizlet}), with the rules of its namespace. A redacted backup is refused.
+ * as its save is ({@code admin.TaskBizlet}), with the rules of its namespace. An export is one customer's, and must be
+ * of the customer named; a backup holds every customer's rows, and each is validated against its own customer. A
+ * redacted backup is refused.
  *
  * <p>For example: {@code mvn skyve:validateStoredDefinitions -DstoredDefinitions=../acme-tasks.zip -Dcustomer=acme}.
  * The goal compiles the project first, as the validation reads its actions.
@@ -52,7 +54,8 @@ public class ValidateStoredDefinitionsMojo extends AbstractSkyveMojo {
 	private File storedDefinitions;
 
 	/**
-	 * The customer whose metadata the definitions are validated against; the project's only customer when not set.
+	 * The customer whose metadata an export's definitions are validated against, and that finds a backup's tables; the
+	 * project's only customer when not set.
 	 */
 	@Parameter(property = "customer")
 	private String customer;
@@ -87,7 +90,7 @@ public class ValidateStoredDefinitionsMojo extends AbstractSkyveMojo {
 			}
 			List<Definition> definitions = StoredDefinitionFiles.read(storedDefinitions.toPath(), c);
 			problems = StoredDefinitionFiles.validate(c, definitions);
-			LOGGER.info("Validated {} stored definition(s) of {} against customer {}", Integer.valueOf(definitions.size()), storedDefinitions, customerName);
+			LOGGER.info("Validated {} stored definition(s) of {} against customer {} (a backup's rows against their own customers)", Integer.valueOf(definitions.size()), storedDefinitions, customerName);
 		}
 		catch (MojoExecutionException e) {
 			throw e;
@@ -105,6 +108,8 @@ public class ValidateStoredDefinitionsMojo extends AbstractSkyveMojo {
 
 	/**
 	 * Returns the repository of the project's metadata, as {@code generateDomain} reads it: from the compiled classpath.
+	 * A test overrides it, as {@code SystemDocumentationMojo}'s do: the goal's repository reads the project's modules
+	 * from the classpath it configures, which the plugin's own tests do not have.
 	 *
 	 * @return the repository
 	 */

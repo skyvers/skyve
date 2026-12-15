@@ -14,7 +14,9 @@ import static org.mockito.Mockito.when;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -26,6 +28,7 @@ import org.skyve.CORE;
 import org.skyve.domain.PersistentBean;
 import org.skyve.domain.types.Timestamp;
 import org.skyve.impl.agent.StoredDefinitionCheckJob.Findings;
+import org.skyve.impl.agent.StoredDefinitionCheckJob.Found;
 import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.repository.customer.CustomerModuleRoleMetaData;
 import org.skyve.impl.metadata.repository.customer.CustomerRoleMetaData;
@@ -136,6 +139,43 @@ class StoredDefinitionCheckJobH2Test extends AbstractH2TestTruncate {
 					() -> assertEquals(1, second.invalid(), "still invalid"),
 					() -> assertEquals(List.of(), second.newlyInvalid(), "fact 8: found already"),
 					() -> assertArrayEquals(new int[] {1, 1, 1}, new int[] {securityLogs(), notifications(alice), notifications(admin)}, "fact 8: logged and told once"));
+	}
+
+	/**
+	 * A row the check cannot check is that row's problem and the check goes on to the others (N6): one a write past
+	 * Skyve left without a module or sharing is marked invalid naming the columns, and one whose XML is longer than a
+	 * stored task may have is marked invalid saying so (S3), beside a row broken by a metadata change.
+	 */
+	@Test
+	void aRowTheCheckCannotCheckIsItsOwnProblem() {
+		UserExtension alice = commit(user("alice", AGENT_USER, DEV));
+		UserExtension bob = commit(user("bobby", AGENT_USER, DEV));
+		UserExtension carol = commit(user("carol", AGENT_USER, DEV));
+		signIn(alice);
+		String noModule = commit(task(STEPS)).getBizId();
+		signIn(bob);
+		String tooLong = commit(task(STEPS)).getBizId();
+		signIn(carol);
+		String broken = commit(task(STEPS)).getBizId();
+		AbstractPersistence.get().setUser(superUser);
+		CORE.getPersistence().newSQL("update ADM_Task set module = null, sharing = null where bizId = :bizId").putParameter("bizId", noModule, false).execute();
+		commitAndBegin();
+		String longXml = task(STEPS + "<!--" + "x".repeat(StoredTasks.MAX_XML_LENGTH) + "-->").getXml();
+		setXml(tooLong, longXml);
+		breakXml(broken);
+
+		Findings findings = check();
+		Map<String, String> lines = new TreeMap<>();
+		for (Found found : findings.newlyInvalid()) {
+			lines.put(found.ownerId(), found.line());
+		}
+
+		assertAll(() -> assertArrayEquals(new int[] {3, 3, 3}, new int[] {findings.rows(), findings.invalid(), findings.newlyInvalid().size()}, "rows, invalid, newly invalid"),
+					() -> assertEquals("saved .StoredClaim: The row has no module, sharing, which only a write past Skyve can make", lines.get(alice.getBizId())),
+					() -> assertEquals("saved kitchensink.StoredClaim: task (load): The XML is " + longXml.length() + " characters, more than the 65536 a stored task may have",
+										lines.get(bob.getBizId())),
+					() -> assertTrue(String.valueOf(lines.get(carol.getBizId())).startsWith("saved kitchensink.StoredClaim: steps[1].set@binding (binding): "), lines::toString),
+					() -> assertEquals(modules.admin.domain.StoredDefinition.State.invalid, reread(noModule).getState()));
 	}
 
 	/**

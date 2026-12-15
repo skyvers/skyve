@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.AGENT_USER;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.args;
@@ -163,6 +164,115 @@ class StoredTaskH2Test extends AbstractSkyveTest {
 	}
 
 	/**
+	 * Every read of the store is the customer's own (S7): another customer's saved rows, private or shared with its
+	 * whole customer, and its override, are in no read of an agent administrator of this customer, nor of a plain
+	 * user: the share-checked listing, the overrides, all rows (the export and the startup check) and a find by key.
+	 * Before they move, the same reads find them, so the reads are not empty for another reason.
+	 */
+	@Test
+	void anotherCustomersRowsAreInNoRead() throws Exception {
+		UserExtension aliceUser = agentUser(AGENT_USER, DEV);
+		UserExtension adminUser = agentUser(AGENT_USER, AGENT_ADMINISTRATOR, DEV);
+		UserExtension bobUser = agentUser(AGENT_USER, DEV);
+		String mine = saved(aliceUser, SHARED, "Mine.", Sharing.none, null);
+		String ours = saved(aliceUser, "CustomerClaim", "Ours.", Sharing.none, null);
+		share(bizId(ours), Sharing.customer, null);
+		String overrideId = override(adminUser, "Overridden for the customer.");
+		List<String> moved = List.of(bizId(mine), bizId(ours), overrideId);
+		User admin = resolved(adminUser);
+		User bob = resolved(bobUser);
+
+		List<List<String>> before = reads(admin, bob, mine, ours);
+		sql("update ADM_Task set bizCustomer = 'demo' where bizId in ('" + String.join("', '", moved) + "')");
+		List<List<String>> after;
+		try {
+			after = reads(admin, bob, mine, ours);
+		}
+		finally {
+			// the truncate after each test deletes only the test customer's rows
+			sql("update ADM_Task set bizCustomer = '" + c.getName() + "' where bizId in ('" + String.join("', '", moved) + "')");
+		}
+
+		String oursId = moved.get(1);
+		assertAll(() -> assertEquals(List.of(List.of(oursId), List.of(oursId), List.of(overrideId), moved.stream().sorted().toList(), List.of(ours)), before),
+					() -> assertEquals(List.of(List.of(), List.of(), List.of(), List.of(), List.of()), after));
+	}
+
+	/**
+	 * Returns what the store's reads give an administrator and a plain user: the bizIds of the administrator's
+	 * share-checked listing, of the plain user's, of the overrides and of all rows (sorted), and the keys of the
+	 * private and customer-shared saved tasks that the administrator's find answers.
+	 */
+	private List<List<String>> reads(User admin, User bob, String mine, String ours) {
+		AbstractPersistence persistence = AbstractPersistence.get();
+		try {
+			persistence.setUser(admin);
+			List<String> adminListed = headIds(org.skyve.impl.agent.StoredDefinitionStore.visibleSavedHeads(admin, Task.DOCUMENT_NAME, null, null, null));
+			List<String> overrides = headIds(org.skyve.impl.agent.StoredDefinitionStore.systemHeads(Task.DOCUMENT_NAME, null));
+			List<String> all = new ArrayList<>();
+			for (org.skyve.impl.agent.StoredDefinitionStore.StoredRow row : org.skyve.impl.agent.StoredDefinitionStore.all(Task.DOCUMENT_NAME)) {
+				all.add(row.bizId());
+			}
+			all.sort(null);
+			org.skyve.impl.agent.DatabaseTaskCatalogue catalogue = new org.skyve.impl.agent.DatabaseTaskCatalogue();
+			List<String> found = new ArrayList<>();
+			for (String key : List.of(mine, ours)) {
+				if (catalogue.find(admin, key) != null) {
+					found.add(key);
+				}
+			}
+			persistence.setUser(bob);
+			List<String> bobListed = headIds(org.skyve.impl.agent.StoredDefinitionStore.visibleSavedHeads(bob, Task.DOCUMENT_NAME, null, null, null));
+			return List.of(adminListed, bobListed, overrides, all, found);
+		}
+		finally {
+			persistence.setUser(u);
+		}
+	}
+
+	/** Returns the bizIds of rows a listing read. */
+	private static List<String> headIds(List<org.skyve.impl.agent.StoredDefinitionStore.StoredHead> heads) {
+		List<String> result = new ArrayList<>(heads.size());
+		for (org.skyve.impl.agent.StoredDefinitionStore.StoredHead head : heads) {
+			result.add(head.bizId());
+		}
+		return result;
+	}
+
+	/**
+	 * A saved task whose module is gone, or whose first new document is gone, stays listed to its owner, is described
+	 * invalid naming the problem, and every run is refused {@code taskInvalid} with it, nothing run (P17, S5); it is
+	 * still no one else's to see.
+	 */
+	@Test
+	void aSavedTaskWhoseModuleOrFirstDocumentIsGoneIsListedAndRefused() {
+		UserExtension aliceUser = agentUser(AGENT_USER, DEV);
+		UserExtension bob = agentUser(AGENT_USER, DEV);
+		String moduleGone = saved(aliceUser, SHARED, "Makes a shared claim.", Sharing.none, null);
+		String documentGone = saved(aliceUser, "GoneDocumentClaim", "Makes a claim of a gone document.", Sharing.none, null);
+		sql("update ADM_Task set bizVersion = bizVersion + 1, module = 'nowhere' where bizId = '" + bizId(moduleGone) + "'");
+		sql("update ADM_Task set bizVersion = bizVersion + 1, xml = replace(xml, 'AgentFixture', 'GoneFixture') where bizId = '" + bizId(documentGone) + "'");
+		String movedKey = moduleGone.replace(KITCHEN_SINK + '.', "nowhere.");
+		AgentConversationClient alice = new AgentConversationClient(u, aliceUser);
+
+		List<String> listed = keys(list(AgentFixtures.result(alice.principal(), AgentToolNames.SEARCH_TASKS, Map.of()), AgentToolNames.TASKS_KEY));
+		Map<String, Object> movedDescribed = describe(alice.principal(), movedKey);
+		Map<String, Object> movedRun = assertRefused(run(alice, movedKey, Map.of()), TASK_INVALID);
+		Map<String, Object> goneDescribed = describe(alice.principal(), documentGone);
+		Map<String, Object> goneRun = assertRefused(run(alice, documentGone, Map.of()), TASK_INVALID);
+		List<Boolean> bobSees = seen(documentGone, bob);
+
+		assertAll(() -> assertTrue(listed.containsAll(List.of(movedKey, documentGone)), listed::toString),
+					() -> assertEquals(Map.of(AgentToolNames.PATH_KEY, "task", CODE, "module", AgentToolNames.MESSAGE_KEY, "Customer bizhub has no module nowhere"),
+										problems(movedDescribed, AgentToolNames.INVALID_KEY).get(0), movedDescribed::toString),
+					() -> assertEquals("module", problems(movedRun, DefaultTaskRunner.PROBLEMS_KEY).get(0).get(CODE), movedRun::toString),
+					() -> assertEquals("document", problems(goneDescribed, AgentToolNames.INVALID_KEY).get(0).get(CODE), goneDescribed::toString),
+					() -> assertEquals("document", problems(goneRun, DefaultTaskRunner.PROBLEMS_KEY).get(0).get(CODE), goneRun::toString),
+					() -> assertEquals(List.of(Boolean.FALSE), bobSees, "still private"),
+					() -> assertTrue(claims(SHARED).isEmpty(), "nothing ran"));
+	}
+
+	/**
 	 * A customer whose admin module does not list {@code admin.Task} (its own copy of {@code admin.xml}) has no stored
 	 * tasks: its users list and describe the file tasks only, and a saved task's key is no task (fact 9).
 	 */
@@ -195,27 +305,30 @@ class StoredTaskH2Test extends AbstractSkyveTest {
 
 	/**
 	 * An override that no longer validates, or whose XML cannot be read, is described invalid and refuses a run
-	 * {@code taskInvalid} with its problems; the file task it overrides never runs instead.
+	 * {@code taskInvalid} with its problems; the file task it overrides never runs instead. A change of the row's XML
+	 * that changes its version is seen at once.
 	 */
 	@Test
 	void anInvalidOverrideRefusesTheTaskAndNeverRunsTheFile() throws Exception {
 		AgentConversationClient alice = new AgentConversationClient(u, agentUser(AGENT_USER, DEV));
 		String bizId = override(agentUser(AGENT_USER, AGENT_ADMINISTRATOR, DEV), "Overridden.");
 		Map<String, Object> inputs = Map.of("kind", "travel", "amount", "12.50", "reference", "Override");
-		sql("update ADM_Task set xml = '" + xml(FILE_TASK, "creates", "Broken.", "<new document=\"AgentFixture\" /><set binding=\"noSuchBinding\" expression=\"x\" /><ok />") +
+		sql("update ADM_Task set bizVersion = bizVersion + 1, xml = '" + xml(FILE_TASK, "creates", "Broken.", "<new document=\"AgentFixture\" /><set binding=\"noSuchBinding\" expression=\"x\" /><ok />") +
 				"' where bizId = '" + bizId + "'");
 
 		Map<String, Object> broken = describe(alice.principal(), FILE_KEY);
 		Map<String, Object> refused = assertRefused(run(alice, FILE_KEY, inputs), TASK_INVALID);
-		sql("update ADM_Task set xml = '<task' where bizId = '" + bizId + "'");
+		sql("update ADM_Task set bizVersion = bizVersion + 1, xml = '<task' where bizId = '" + bizId + "'");
 		Map<String, Object> unreadable = describe(alice.principal(), FILE_KEY);
 		Map<String, Object> unreadableRun = assertRefused(run(alice, FILE_KEY, inputs), TASK_INVALID);
+		TaskMetaData unreadableKept = parsedCache().get(bizId + '#' + bizVersion(bizId));
 
 		assertAll(() -> assertEquals("system", broken.get(AgentToolNames.STORE_KEY)),
 					() -> assertEquals("binding", problems(broken, AgentToolNames.INVALID_KEY).get(0).get(CODE), broken::toString),
 					() -> assertEquals("binding", problems(refused, DefaultTaskRunner.PROBLEMS_KEY).get(0).get(CODE), refused::toString),
 					() -> assertEquals("load", problems(unreadable, AgentToolNames.INVALID_KEY).get(0).get(CODE), unreadable::toString),
 					() -> assertEquals("load", problems(unreadableRun, DefaultTaskRunner.PROBLEMS_KEY).get(0).get(CODE), unreadableRun::toString),
+					() -> assertTrue(unreadableKept instanceof org.skyve.agent.UnreadableTask, "XML that cannot be read is kept as its stand-in, not parsed and logged again (N8)"),
 					() -> assertTrue(claims("Override").isEmpty(), "the file task never ran"));
 	}
 
@@ -244,7 +357,8 @@ class StoredTaskH2Test extends AbstractSkyveTest {
 	/**
 	 * The search filters saved tasks by text as it does task files; a saved key that is not
 	 * {@code saved:<module>.<Name>@<owner>} is no task; the file catalogue on its own lists the file tasks; and the
-	 * parse cache, when full, starts again.
+	 * parse cache keeps a row's task by its bizId and version, so a search parses it once (S3), and when full drops
+	 * the task used least recently; the database half's search stops at a limit and applies its caller's test.
 	 */
 	@Test
 	void theSearchFiltersSavedTasksByTextAndAMalformedKeyIsNoTask() throws Exception {
@@ -261,22 +375,56 @@ class StoredTaskH2Test extends AbstractSkyveTest {
 		for (org.skyve.agent.TaskEntry entry : new FileTaskCatalogue().search(resolved(aliceUser), "agent fixture", KITCHEN_SINK, null)) {
 			files.add(entry.key());
 		}
+		String other = saved(aliceUser, "OtherClaim", "Makes another claim.", Sharing.none, null);
+		org.skyve.impl.agent.DatabaseTaskCatalogue catalogue = new org.skyve.impl.agent.DatabaseTaskCatalogue();
+		User resolvedAlice = resolved(aliceUser);
+		List<String> limited = new ArrayList<>();
+		for (org.skyve.agent.TaskEntry entry : catalogue.search(resolvedAlice, null, KITCHEN_SINK, null, entry -> true, 1)) {
+			limited.add(entry.key());
+		}
+		List<String> notListed = new ArrayList<>();
+		for (org.skyve.agent.TaskEntry entry : catalogue.search(resolvedAlice, null, KITCHEN_SINK, null, entry -> ! entry.key().equals(other), 5)) {
+			notListed.add(entry.key());
+		}
 		Map<String, TaskMetaData> parsed = parsedCache();
-		parsed.clear();
+		String rowKey = bizId(key) + '#' + bizVersion(bizId(key));
+		TaskMetaData kept = parsed.get(rowKey);
+		Map<String, Object> again = AgentFixtures.result(alice, AgentToolNames.SEARCH_TASKS, Map.of(AgentToolNames.TEXT_KEY, "shared claim"));
+		TaskMetaData keptAgain = parsed.get(rowKey);
 		java.lang.reflect.Field most = org.skyve.impl.agent.DatabaseTaskCatalogue.class.getDeclaredField("MAX_PARSED");
 		most.setAccessible(true);
-		for (int i = 0, l = most.getInt(null); i < l; i++) {
-			parsed.put("<task" + i, new TaskMetaData());
+		int capacity = most.getInt(null);
+		Map<String, Object> afterFull;
+		int sizeAfterFull;
+		boolean keptAfterFull;
+		boolean eldestKept;
+		try {
+			parsed.clear();
+			for (int i = 0; i < capacity; i++) {
+				parsed.put("filler#" + i, new TaskMetaData());
+			}
+			afterFull = describe(alice, key);
+			sizeAfterFull = parsed.size();
+			keptAfterFull = parsed.containsKey(rowKey);
+			eldestKept = parsed.containsKey("filler#0");
 		}
-		Map<String, Object> afterFull = describe(alice, key);
-		int sizeAfterFull = parsed.size();
+		finally {
+			parsed.clear();
+		}
 
 		assertAll(() -> assertEquals(List.of(key), keys(list(byText, AgentToolNames.TASKS_KEY))),
 					() -> assertEquals(List.of(), keys(list(byOtherText, AgentToolNames.TASKS_KEY))),
 					() -> assertEquals(List.of("notFound", "notFound", "notFound", "notFound", "notFound"), malformed),
 					() -> assertEquals(List.of(FILE_KEY), files),
+					() -> assertEquals(List.of(other), limited, "the search stops at the limit, in the catalogue's order"),
+					() -> assertEquals(List.of(key), notListed, "the caller's test of each task"),
+					() -> assertNotNull(kept, "the search kept the task by its row's bizId and version"),
+					() -> assertEquals(List.of(key), keys(list(again, AgentToolNames.TASKS_KEY))),
+					() -> assertSame(kept, keptAgain, "a second search does not parse it again"),
 					() -> assertEquals("Makes a shared claim.", afterFull.get(AgentToolNames.DESCRIPTION_KEY)),
-					() -> assertEquals(1, sizeAfterFull, "the full cache was cleared, then the task put in it"));
+					() -> assertEquals(capacity, sizeAfterFull, "the full cache keeps its size"),
+					() -> assertTrue(keptAfterFull, "the task is kept"),
+					() -> assertFalse(eldestKept, "in place of the task used least recently"));
 	}
 
 	/**
@@ -327,10 +475,10 @@ class StoredTaskH2Test extends AbstractSkyveTest {
 	}
 
 	/**
-	 * A saved task is seen (listed, described and run) by its owner, by the user, group or role it is shared with,
-	 * by everyone when shared with the whole customer, and by an agent administrator; by no one else (P16). A role
-	 * sharing that names no role, or a role without its module (only a write past Skyve makes either), shares with
-	 * no one.
+	 * A saved task is seen by an agent (listed, described and run) of its owner, of the user, group or role it is
+	 * shared with, and of everyone when shared with the whole customer; by no one else's (P16), an agent
+	 * administrator's included (FOR-MIKE-3b 5), who still sees it in the Tasks list. A role sharing that names no
+	 * role, or a role without its module (only a write past Skyve makes either), shares with no one.
 	 */
 	@Test
 	void aSavedTaskIsSeenOnlyByThoseItIsSharedWith() {
@@ -342,6 +490,7 @@ class StoredTaskH2Test extends AbstractSkyveTest {
 		String bizId = bizId(key);
 
 		List<Boolean> asPrivate = seen(key, alice, bob, carol, admin);
+		List<Boolean> listedPrivate = List.of(Boolean.valueOf(inTasksList(bizId, admin)), Boolean.valueOf(inTasksList(bizId, bob)));
 		share(bizId, Sharing.user, bob.getBizId());
 		List<Boolean> withBob = seen(key, alice, bob, carol, admin);
 		share(bizId, Sharing.role, "admin.AgentAdministrator");
@@ -356,11 +505,12 @@ class StoredTaskH2Test extends AbstractSkyveTest {
 																			Map.of(AgentToolNames.TASK_KEY, key.replace(alice.getBizId(), bob.getBizId()))),
 														AgentRefusal.NOT_FOUND);
 
-		assertAll(() -> assertEquals(List.of(Boolean.TRUE, Boolean.FALSE, Boolean.FALSE, Boolean.TRUE), asPrivate),
-					() -> assertEquals(List.of(Boolean.TRUE, Boolean.TRUE, Boolean.FALSE, Boolean.TRUE), withBob),
+		assertAll(() -> assertEquals(List.of(Boolean.TRUE, Boolean.FALSE, Boolean.FALSE, Boolean.FALSE), asPrivate),
+					() -> assertEquals(List.of(Boolean.TRUE, Boolean.FALSE), listedPrivate, "the administrator's Tasks list has it; bob's has not"),
+					() -> assertEquals(List.of(Boolean.TRUE, Boolean.TRUE, Boolean.FALSE, Boolean.FALSE), withBob),
 					() -> assertEquals(List.of(Boolean.TRUE, Boolean.FALSE, Boolean.FALSE, Boolean.TRUE), withRole),
-					() -> assertEquals(List.of(Boolean.TRUE, Boolean.FALSE, Boolean.FALSE, Boolean.TRUE), withNoRole, "a role sharing with no role"),
-					() -> assertEquals(List.of(Boolean.TRUE, Boolean.FALSE, Boolean.FALSE, Boolean.TRUE), withARoleOfNoModule, "a role without its module"),
+					() -> assertEquals(List.of(Boolean.TRUE, Boolean.FALSE, Boolean.FALSE, Boolean.FALSE), withNoRole, "a role sharing with no role"),
+					() -> assertEquals(List.of(Boolean.TRUE, Boolean.FALSE, Boolean.FALSE, Boolean.FALSE), withARoleOfNoModule, "a role without its module"),
 					() -> assertEquals(List.of(Boolean.TRUE, Boolean.TRUE, Boolean.TRUE, Boolean.TRUE), withCustomer),
 					() -> assertNotNull(notFound, "a key of another owner is no task"));
 	}
@@ -588,6 +738,15 @@ class StoredTaskH2Test extends AbstractSkyveTest {
 		return task.getSharing();
 	}
 
+	/** Returns a row's optimistic lock version. */
+	private static int bizVersion(String bizId) {
+		Number result = CORE.getPersistence().newSQL("select bizVersion from ADM_Task where bizId = :bizId")
+										.putParameter("bizId", bizId, false)
+										.scalarResult(Number.class);
+		assertNotNull(result, bizId);
+		return result.intValue();
+	}
+
 	/** Returns the number of system rows. */
 	private static int systemRows() {
 		Number result = CORE.getPersistence().newSQL("select count(*) from ADM_Task where namespace = 'system'").scalarResult(Number.class);
@@ -706,6 +865,24 @@ class StoredTaskH2Test extends AbstractSkyveTest {
 	@SuppressWarnings("unchecked")
 	private static List<Map<String, Object>> problems(Map<String, Object> map, String key) {
 		return (List<Map<String, Object>>) Objects.requireNonNull(map.get(key), () -> key + " in " + map);
+	}
+
+	/**
+	 * Indicates whether a user's Tasks list (admin's {@code Task} rows as the user's document permissions scope them)
+	 * has a row.
+	 */
+	private boolean inTasksList(String bizId, UserExtension user) {
+		Persistence persistence = CORE.getPersistence();
+		persistence.evictAllCached();
+		AbstractPersistence.get().setUser(resolved(user));
+		try {
+			DocumentQuery query = persistence.newDocumentQuery(Task.MODULE_NAME, Task.DOCUMENT_NAME);
+			query.getFilter().addEquals(org.skyve.domain.Bean.DOCUMENT_ID, bizId);
+			return ! query.beanResults().isEmpty();
+		}
+		finally {
+			AbstractPersistence.get().setUser(u);
+		}
 	}
 
 	/** Returns the committed claims with a reference. */
