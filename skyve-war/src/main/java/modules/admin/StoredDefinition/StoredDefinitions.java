@@ -49,10 +49,19 @@ import modules.admin.domain.StoredDefinition.Sharing;
  * <p>Threading: thread-safe; the definition an action is saving is kept per thread.
  */
 public final class StoredDefinitions {
+	/**
+	 * The most targets {@link #shareTargets} lists, so that a customer of many users, groups or roles does not read and
+	 * send them all at each render of the view. A target past the cap is still shared with ({@link #checkShare} tests the
+	 * target itself), and the target a definition already has is listed (see {@link #shareTargets}).
+	 */
+	public static final int MAX_SHARE_TARGETS = 100;
+
 	/** The definition that {@code Share} or {@code Override} is saving on this thread, whose Bizlet lets it change. */
 	private static final ThreadLocal<Bean> SAVING_BY_ACTION = new ThreadLocal<>();
 	/** The query parameter of a definition's owner. */
 	private static final String OWNER = "owner";
+	/** The query parameter of the one share target looked for. */
+	private static final String TARGET = "target";
 	/** The properties that define what a stored definition is and who runs it, which a withdrawal leaves alone. */
 	private static final List<String> DEFINING = List.of(StoredDefinition.namespacePropertyName,
 															StoredDefinition.modulePropertyName,
@@ -314,36 +323,82 @@ public final class StoredDefinitions {
 	}
 
 	/**
-	 * Returns whom a definition may be shared with as its {@code sharing} says (P16): for {@code user}, the active
-	 * users of the owner's data group (any of the customer's, when the owner has none) but the owner; for
-	 * {@code group}, the groups the owner belongs to; for {@code role}, every role of the customer's modules
-	 * ({@code <module>.<role>}), but only to an {@code admin.AgentAdministrator}; else no one, as private and
-	 * whole-customer sharing name no one.
+	 * Returns whom a definition may be shared with as its {@code sharing} says (P16), at most
+	 * {@value #MAX_SHARE_TARGETS} of them: for {@code user}, the active users of the owner's data group (any of the
+	 * customer's, when the owner has none) but the owner, by user name; for {@code group}, the groups the owner belongs
+	 * to, by name; for {@code role}, the roles of the customer's modules ({@code <module>.<role>}) in the modules' order,
+	 * but only to an {@code admin.AgentAdministrator}; else no one, as private and whole-customer sharing name no one.
+	 * When there are more, the first {@value #MAX_SHARE_TARGETS} are listed, and nothing says that there are more (a
+	 * dynamic domain cannot); but a target the definition already has, and may still have, is always listed, in place
+	 * of the last, so that the view shows its name and a save of the view keeps it.
+	 *
+	 * <p>Complexity: one query for the targets (two for users: the owner's data group, then the users), and, only when
+	 * the cap is reached without the definition's target, one more for that target.
 	 *
 	 * @param bean the definition; never {@code null}
 	 * @param user the user who shares it; never {@code null}
 	 * @return the targets, each the {@code sharedWith} code and its description; never {@code null}
 	 */
 	public static @Nonnull List<DomainValue> shareTargets(@Nonnull StoredDefinition bean, @Nonnull User user) {
+		List<DomainValue> result = targets(bean, user, null);
+		String sharedWith = bean.getSharedWith();
+		if ((sharedWith != null) && (result.size() == MAX_SHARE_TARGETS) && (! hasCode(result, sharedWith))) {
+			List<DomainValue> current = targets(bean, user, sharedWith);
+			if (! current.isEmpty()) {
+				// past the listed ones in the same order, so the order holds
+				result.set(MAX_SHARE_TARGETS - 1, current.get(0));
+			}
+		}
+		return result;
+	}
+
+	/**
+	 * Returns whom a definition may be shared with as its {@code sharing} says (see {@link #shareTargets}): the first
+	 * {@value #MAX_SHARE_TARGETS}, or only the one target asked for, when it is one of them by the same rule.
+	 *
+	 * @param bean the definition; never {@code null}
+	 * @param user the user who shares it; never {@code null}
+	 * @param target the one {@code sharedWith} code to look for, or {@code null} for the first targets
+	 * @return a new, changeable list of the targets, each the {@code sharedWith} code and its description, or an
+	 * 			unchangeable empty list when the sharing names no one; never {@code null}
+	 */
+	private static @Nonnull List<DomainValue> targets(@Nonnull StoredDefinition bean, @Nonnull User user, @Nullable String target) {
 		Sharing sharing = bean.getSharing();
 		String ownerId = Objects.requireNonNull(bean.getBizUserId(), "A stored definition has an owner");
 		if (Sharing.user.equals(sharing)) {
-			return users(ownerId);
+			return users(ownerId, target);
 		}
 		if (Sharing.group.equals(sharing)) {
-			return groups(ownerId);
+			return groups(ownerId, target);
 		}
 		if (Sharing.role.equals(sharing) && StoredDefinitionStore.isAdministrator(user)) {
-			return roles(user.getCustomer());
+			return roles(user.getCustomer(), target);
 		}
 		return List.of();
 	}
 
 	/**
+	 * Indicates whether domain values hold a code.
+	 *
+	 * @param values the values; never {@code null}
+	 * @param code the code; never {@code null}
+	 * @return {@code true} if one has it
+	 */
+	private static boolean hasCode(@Nonnull List<DomainValue> values, @Nonnull String code) {
+		for (DomainValue value : values) {
+			if (code.equals(value.getCode())) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
 	 * Refuses a share that P16 does not allow: of a {@code system} row, or of a stored row whose namespace changed in the
 	 * conversation (which would turn an override into a saved task); by a user who neither owns the definition nor
-	 * administers agent tasks; with a role or the whole customer by a user who does not administer agent tasks; with a
-	 * target that is not one of {@link #shareTargets}; or naming a target for private or whole-customer sharing.
+	 * administers agent tasks; with a role or the whole customer by a user who does not administer agent tasks; with no
+	 * target, or a target that is not one of those {@link #shareTargets} lists by its rule, whether listed under its cap
+	 * or not (the target itself is tested, not the list); or naming a target for private or whole-customer sharing.
 	 *
 	 * @param bean the definition, with the sharing and target asked for; never {@code null}
 	 * @param user the user who shares it; never {@code null}
@@ -369,22 +424,20 @@ public final class StoredDefinitions {
 			}
 			return;
 		}
-		for (DomainValue target : shareTargets(bean, user)) {
-			if (target.getCode().equals(sharedWith)) {
-				return;
-			}
+		if ((sharedWith == null) || targets(bean, user, sharedWith).isEmpty()) {
+			throw new ValidationException(new Message(StoredDefinition.sharedWithPropertyName, Util.nullSafeI18n("admin.storedDefinition.shareTarget")));
 		}
-		throw new ValidationException(new Message(StoredDefinition.sharedWithPropertyName, Util.nullSafeI18n("admin.storedDefinition.shareTarget")));
 	}
 
 	/**
-	 * Returns the active users of an owner's data group (any of the customer's, when the owner has none) but the owner,
-	 * by user name.
+	 * Returns the first {@value #MAX_SHARE_TARGETS} active users of an owner's data group (any of the customer's, when
+	 * the owner has none) but the owner, by user name, or only the one asked for when they are one of them by that rule.
 	 *
 	 * @param ownerId the owner's bizId; never {@code null}
+	 * @param target the one user's bizId to look for, or {@code null} for the first users
 	 * @return the users, each their bizId and user name; never {@code null}
 	 */
-	private static @Nonnull List<DomainValue> users(@Nonnull String ownerId) {
+	private static @Nonnull List<DomainValue> users(@Nonnull String ownerId, @Nullable String target) {
 		String user = "{" + AppConstants.ADMIN_MODULE_NAME + '.' + AppConstants.USER_DOCUMENT_NAME + '}';
 		Persistence persistence = CORE.getPersistence();
 		return persistence.withDocumentPermissionScopes(DocumentPermissionScope.customer, p -> {
@@ -397,44 +450,67 @@ public final class StoredDefinitions {
 			if (dataGroupId != null) {
 				bizQL.append(" and bean.dataGroup.bizId = :dataGroup");
 			}
+			if (target != null) {
+				bizQL.append(" and bean.bizId = :").append(TARGET);
+			}
 			bizQL.append(" order by bean.").append(AppConstants.USER_NAME_ATTRIBUTE_NAME);
 			BizQL query = p.newBizQL(bizQL.toString()).putParameter(OWNER, ownerId);
 			if (dataGroupId != null) {
 				query.putParameter("dataGroup", dataGroupId);
 			}
-			return values(query.tupleResults());
+			return values(target(query, target).setMaxResults(MAX_SHARE_TARGETS).tupleResults());
 		});
 	}
 
 	/**
-	 * Returns the groups an owner belongs to, by name.
+	 * Returns the first {@value #MAX_SHARE_TARGETS} groups an owner belongs to, by name, or only the one asked for when
+	 * the owner belongs to it.
 	 *
 	 * @param ownerId the owner's bizId; never {@code null}
+	 * @param target the one group's bizId to look for, or {@code null} for the first groups
 	 * @return the groups, each its bizId and name; never {@code null}
 	 */
-	private static @Nonnull List<DomainValue> groups(@Nonnull String ownerId) {
+	private static @Nonnull List<DomainValue> groups(@Nonnull String ownerId, @Nullable String target) {
 		String bizQL = "select g.bizId, g.name from {" + AppConstants.ADMIN_MODULE_NAME + '.' + AppConstants.USER_DOCUMENT_NAME +
-						"} as u inner join u." + AppConstants.GROUPS_ATTRIBUTE_NAME + " as g where u.bizId = :" + OWNER + " order by g.name";
-		Function<Persistence, List<DomainValue>> select = p -> values(p.newBizQL(bizQL).putParameter(OWNER, ownerId).tupleResults());
+						"} as u inner join u." + AppConstants.GROUPS_ATTRIBUTE_NAME + " as g where u.bizId = :" + OWNER +
+						((target == null) ? "" : " and g.bizId = :" + TARGET) + " order by g.name";
+		Function<Persistence, List<DomainValue>> select = p -> values(target(p.newBizQL(bizQL).putParameter(OWNER, ownerId), target)
+																			.setMaxResults(MAX_SHARE_TARGETS)
+																			.tupleResults());
 		return CORE.getPersistence().withDocumentPermissionScopes(DocumentPermissionScope.customer, select);
 	}
 
 	/**
-	 * Returns every role of the customer's modules, named {@code <module>.<role>}.
+	 * Puts the one target a query looks for, if it looks for one.
+	 *
+	 * @param query the query, naming {@value #TARGET} when there is a target; never {@code null}
+	 * @param target the target, or {@code null} for none
+	 * @return the query; never {@code null}
+	 */
+	private static @Nonnull BizQL target(@Nonnull BizQL query, @Nullable String target) {
+		return (target == null) ? query : query.putParameter(TARGET, target);
+	}
+
+	/**
+	 * Returns the first {@value #MAX_SHARE_TARGETS} roles of the customer's modules, named {@code <module>.<role>}, in
+	 * the modules' order, or only the one asked for when the customer has it.
 	 *
 	 * @param customer the customer; never {@code null}
+	 * @param target the one role to look for, as {@code <module>.<role>}, or {@code null} for the first roles
 	 * @return the roles; never {@code null}
 	 */
-	private static @Nonnull List<DomainValue> roles(@Nonnull Customer customer) {
+	private static @Nonnull List<DomainValue> roles(@Nonnull Customer customer, @Nullable String target) {
 		List<DomainValue> result = new ArrayList<>();
 		for (Module module : customer.getModules()) {
 			String moduleName = module.getName();
 			for (Role role : module.getRoles()) {
 				String name = moduleName + '.' + role.getName();
-				result.add(new DomainValue(name, name));
+				if ((target == null) || target.equals(name)) {
+					result.add(new DomainValue(name, name));
+				}
 			}
 		}
-		return result;
+		return (result.size() > MAX_SHARE_TARGETS) ? new ArrayList<>(result.subList(0, MAX_SHARE_TARGETS)) : result;
 	}
 
 	/**

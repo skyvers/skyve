@@ -38,15 +38,14 @@ import jakarta.annotation.Nullable;
  * task it replaces.
  *
  * <p>A listing filters by module, text and effect in the query, reading no XML ({@link #heads}); it then reads the XML
- * of a page of rows at a time, only of the rows it has not parsed ({@link #entries}), and stops once it has as many
- * tasks as asked for. A row's task is
- * parsed (against {@code task.xsd}) once per save: the parsed tasks are kept by the row's bizId and optimistic lock
- * version, the {@value #MAX_PARSED} used last, so that a search parses only what changed. (A write past Skyve that
- * changes a row's XML without its version is not seen until the row leaves the cache.)
+ * of a page of rows at a time ({@link #entries}), and stops once it has as many tasks as asked for. A row's task is
+ * parsed (against {@code task.xsd}) once per content: the parsed tasks are kept by the row's bizId and the SHA-256 of
+ * its XML, the {@value #MAX_PARSED} used last, so that a search parses only what changed, and a change of the XML is
+ * seen at the next read however it was written (a save, or a write past Skyve that leaves {@code bizVersion} alone).
  *
  * <p>A row that cannot be used as it is stays listed with an {@link UnreadableTask} stand-in carrying its problem, and
  * a run refuses it {@code taskInvalid}: XML that cannot be parsed or is refused before parsing (logged at WARN once
- * per version, with its bizId, never its XML), a required column with no value, a module the customer no longer has
+ * per content, with its bizId, never its XML), a required column with no value, a module the customer no longer has
  * (P17: a deployment that removed it), and two enabled rows of one key (a write past Skyve, as a save refuses a
  * second). A customer whose admin module does not list {@code admin.Task} (its own copy of {@code admin.xml}) has no
  * stored tasks.
@@ -67,7 +66,7 @@ public final class DatabaseTaskCatalogue implements StoredTaskCatalogue {
 	/** The logger. */
 	private static final Logger LOGGER = SkyveLoggerFactory.getLogger(DatabaseTaskCatalogue.class);
 
-	/** The tasks parsed so far (stand-ins of XML that cannot be parsed included), by row bizId and version. */
+	/** The tasks parsed so far (stand-ins of XML that cannot be parsed included), by row bizId and XML digest. */
 	private static final Map<String, TaskMetaData> PARSED = Collections.synchronizedMap(new LeastRecentlyUsed(MAX_PARSED));
 
 	/**
@@ -121,7 +120,7 @@ public final class DatabaseTaskCatalogue implements StoredTaskCatalogue {
 	 * stopping once there are as many as asked for.
 	 *
 	 * <p>Complexity: two queries (the user's groups and the rows, no XML), then, a page of {@value #PAGE} rows at a
-	 * time until the limit, one for the owners' names and one for the XML of the rows not parsed yet, each parsed once.
+	 * time until the limit, one for the owners' names and one for the page's XML, each content parsed once.
 	 *
 	 * @param user the user; never {@code null}
 	 * @param text words to match in the task's title and description (the description its last save derived), or
@@ -182,10 +181,10 @@ public final class DatabaseTaskCatalogue implements StoredTaskCatalogue {
 
 	/**
 	 * Makes the catalogue's entries of some saved rows a listing read ({@link #heads}), with their owners' names, each
-	 * row's task parsed once per save ({@link #MAX_PARSED} kept).
+	 * row's task parsed once per content ({@link #MAX_PARSED} kept).
 	 *
-	 * <p>Complexity: one query for the owners' names and one for the XML of the rows not parsed yet, so the rows are
-	 * best a page of a listing.
+	 * <p>Complexity: one query for the owners' names and one for the rows' XML, so the rows are best a page of a
+	 * listing; O(c) in the characters of their XML for its digests.
 	 *
 	 * @param customer the user's customer; never {@code null}
 	 * @param heads the rows; never {@code null}
@@ -373,51 +372,34 @@ public final class DatabaseTaskCatalogue implements StoredTaskCatalogue {
 	}
 
 	/**
-	 * Returns the tasks of a page of rows by bizId: from the parsed tasks kept, and the others parsed from their XML,
-	 * read in one query; a row with a problem of its own, or whose XML cannot be used, a stand-in.
+	 * Returns the tasks of a page of rows by bizId: each row's XML read in one query, then its task from the parsed
+	 * tasks kept for that content, or parsed; a row with a problem of its own, or whose XML cannot be used, a stand-in.
 	 *
 	 * @param heads the rows; never {@code null}
 	 * @return the tasks by bizId, without a row that is gone since it was listed; never {@code null}
 	 */
 	private static @Nonnull Map<String, TaskMetaData> parsed(@Nonnull List<StoredHead> heads) {
 		Map<String, TaskMetaData> result = new HashMap<>();
-		Map<String, StoredHead> unparsed = new HashMap<>();
+		Map<String, StoredHead> usable = new HashMap<>();
 		for (StoredHead head : heads) {
-			String bizId = head.bizId();
 			String problem = head.problem();
-			if (problem != null) {
-				result.put(bizId, unusable(head.name(), problem));
+			if (problem == null) {
+				usable.put(head.bizId(), head);
 			}
 			else {
-				TaskMetaData task = PARSED.get(cacheKey(bizId, head.bizVersion()));
-				if (task == null) {
-					unparsed.put(bizId, head);
-				}
-				else {
-					result.put(bizId, task);
-				}
+				result.put(head.bizId(), unusable(head.name(), problem));
 			}
 		}
-		for (Map.Entry<String, String> xml : StoredDefinitionStore.xmls(StoredTasks.TASK_DOCUMENT_NAME, unparsed.keySet()).entrySet()) {
+		for (Map.Entry<String, String> xml : StoredDefinitionStore.xmls(StoredTasks.TASK_DOCUMENT_NAME, usable.keySet()).entrySet()) {
 			String bizId = xml.getKey();
-			result.put(bizId, parsed(unparsed.get(bizId), xml.getValue()));
+			StoredHead head = usable.get(bizId);
+			result.put(bizId, parsed(bizId, head.module(), head.name(), xml.getValue()));
 		}
 		return result;
 	}
 
 	/**
-	 * Returns the task of a row a listing read, parsed from its XML ({@link #parsed(String, int, String, String, String)}).
-	 *
-	 * @param head the row; never {@code null}
-	 * @param xml the row's XML; never {@code null}
-	 * @return the task; never {@code null}
-	 */
-	private static @Nonnull TaskMetaData parsed(@Nonnull StoredHead head, @Nonnull String xml) {
-		return parsed(head.bizId(), head.bizVersion(), head.module(), head.name(), xml);
-	}
-
-	/**
-	 * Returns a row's task, parsed once per version, or a stand-in.
+	 * Returns a row's task, parsed once per content, or a stand-in.
 	 *
 	 * @param row the row; never {@code null}
 	 * @return the task; never {@code null}
@@ -425,28 +407,28 @@ public final class DatabaseTaskCatalogue implements StoredTaskCatalogue {
 	private static @Nonnull TaskMetaData parsed(@Nonnull StoredRow row) {
 		String name = row.name();
 		String problem = row.problem();
-		if (problem != null) {
-			return unusable(name, problem);
-		}
-		String bizId = row.bizId();
-		int version = row.bizVersion();
-		TaskMetaData result = PARSED.get(cacheKey(bizId, version));
-		return (result == null) ? parsed(bizId, version, row.module(), name, row.xml()) : result;
+		return (problem == null) ? parsed(row.bizId(), row.module(), name, row.xml()) : unusable(name, problem);
 	}
 
 	/**
-	 * Parses a row's XML and keeps the task, or for XML that cannot be used an {@link UnreadableTask}, logged at WARN
-	 * with the row's bizId (once per version, as the stand-in is kept too).
+	 * Returns the task of a row's XML as kept for that content, or parses the XML and keeps the task, or for XML that
+	 * cannot be used an {@link UnreadableTask}, logged at WARN with the row's bizId (once per content, as the stand-in
+	 * is kept too).
+	 *
+	 * <p>Complexity: O(c) in the XML's characters for its digest, and a parse when the content is not kept.
 	 *
 	 * @param bizId the row's bizId; never {@code null}
-	 * @param version the row's optimistic lock version
 	 * @param module the row's module; never {@code null}
 	 * @param name the row's name; never {@code null}
 	 * @param xml the row's XML; never {@code null}
 	 * @return the task; never {@code null}
 	 */
-	private static @Nonnull TaskMetaData parsed(@Nonnull String bizId, int version, @Nonnull String module, @Nonnull String name, @Nonnull String xml) {
-		TaskMetaData result;
+	private static @Nonnull TaskMetaData parsed(@Nonnull String bizId, @Nonnull String module, @Nonnull String name, @Nonnull String xml) {
+		String key = bizId + '#' + StoredTasks.digest(xml);
+		TaskMetaData result = PARSED.get(key);
+		if (result != null) {
+			return result;
+		}
 		try {
 			result = StoredTasks.parse(xml);
 		}
@@ -454,7 +436,7 @@ public final class DatabaseTaskCatalogue implements StoredTaskCatalogue {
 			LOGGER.warn("Stored agent task {} ({}.{}) cannot be read: {}", bizId, module, name, StoredTasks.parseProblem(e, xml));
 			result = new UnreadableTask(name);
 		}
-		PARSED.put(cacheKey(bizId, version), result);
+		PARSED.put(key, result);
 		return result;
 	}
 
@@ -467,17 +449,6 @@ public final class DatabaseTaskCatalogue implements StoredTaskCatalogue {
 	 */
 	private static @Nonnull TaskMetaData unusable(@Nonnull String name, @Nonnull String problem) {
 		return new UnreadableTask(name, "The task's definition cannot be used.", TaskProblem.LOAD, problem);
-	}
-
-	/**
-	 * Returns the key a row's parsed task is kept by.
-	 *
-	 * @param bizId the row's bizId; never {@code null}
-	 * @param version the row's optimistic lock version
-	 * @return the key; never {@code null}
-	 */
-	private static @Nonnull String cacheKey(@Nonnull String bizId, int version) {
-		return bizId + '#' + version;
 	}
 
 	/**

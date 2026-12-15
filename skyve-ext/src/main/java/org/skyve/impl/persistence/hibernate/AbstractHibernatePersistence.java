@@ -849,6 +849,8 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 	/**
 	 * Normalise and rethrow persistence exceptions as Skyve domain exceptions.
 	 * A {@link QuestionException} is rethrown as it is, without being logged.
+	 * An expected refusal ({@link #expectedRefusal(Throwable)}) is logged at INFO with its message, and its stack
+	 * trace at DEBUG; anything else at ERROR with its stack trace.
 	 *
 	 * @param t The throwable to interpret.
 	 * @param operationType The persistence operation being performed.
@@ -862,7 +864,15 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 		if (t instanceof QuestionException question) {
 			throw question;
 		}
-		LOGGER.error(t.getMessage(), t);
+		Throwable refusal = expectedRefusal(t);
+		if (refusal == null) {
+			LOGGER.error(t.getMessage(), t);
+		}
+		else {
+			// an ordinary user mistake, which the user is shown: not a failure of the server
+			LOGGER.info("Refused with {}: {}", refusal.getClass().getSimpleName(), refusal.getMessage());
+			LOGGER.debug("The stack trace of the refusal", t);
+		}
 		if (t instanceof jakarta.persistence.OptimisticLockException) {
 			if (bean == null) {
 				throw new DomainException(t);
@@ -922,6 +932,27 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 			}
 			throw new DomainException(t);
 		}
+	}
+
+	/**
+	 * Returns the refusal that a throwable caught by a save or delete rethrows, when it is an expected one: a
+	 * {@link ValidationException} (a Bizlet's, an interceptor's or an action's refusal, or Skyve's validation of the
+	 * bean against its document), a {@link UniqueConstraintViolationException} (Skyve's check of a document's unique
+	 * constraints before the save) or a {@link ReferentialConstraintViolationException} (a delete that a reference
+	 * blocks). These are an ordinary user's mistakes, which the user is shown, not failures of the server. What
+	 * {@link #treatPersistenceThrowable} rethrows is the throwable itself when it is a {@link DomainException} or a
+	 * {@link MetaDataException}, else its cause, so the refusal is looked for in that one place.
+	 *
+	 * @param t The throwable caught.
+	 * @return The expected refusal, or {@code null} when it is not one.
+	 */
+	static @Nullable Throwable expectedRefusal(@Nonnull Throwable t) {
+		Throwable thrown = ((t instanceof DomainException) || (t instanceof MetaDataException)) ? t : t.getCause();
+		return ((thrown instanceof ValidationException) ||
+					(thrown instanceof UniqueConstraintViolationException) ||
+					(thrown instanceof ReferentialConstraintViolationException)) ?
+				thrown :
+				null;
 	}
 
 	/**

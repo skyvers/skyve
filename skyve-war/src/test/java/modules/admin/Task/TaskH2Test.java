@@ -1,6 +1,7 @@
 package modules.admin.Task;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -9,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -17,6 +19,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.TreeMap;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
@@ -390,6 +393,174 @@ class TaskH2Test extends AbstractH2TestTruncate {
 					() -> assertEquals(DEV, roleShared),
 					() -> assertEquals(Sharing.customer, withCustomer.getSharing()),
 					() -> assertEquals(alice.getId(), withCustomer.getBizUserId(), "the owner stays"));
+	}
+
+	/**
+	 * The users offered to share with are capped at {@value StoredDefinitions#MAX_SHARE_TARGETS}, by user name, with
+	 * more to offer; a target among them leaves the list as it is.
+	 */
+	@Test
+	void theUsersOfferedAreCapped() throws Exception {
+		List<String> fillers = fillers(StoredDefinitions.MAX_SHARE_TARGETS);
+		UserExtension past = commit(user("zz-past", AGENT_USER, DEV));
+		signIn(commit(user("alice", AGENT_USER, DEV)));
+		Task task = save(task(NAME, "creates", "Shared.", STEPS));
+		task.setSharing(Sharing.user);
+
+		List<DomainValue> offered = Objects.requireNonNull(new TaskBizlet().getDynamicDomainValues(StoredDefinition.sharedWithPropertyName, task));
+		List<String> codes = codes(offered);
+		task.setSharedWith(fillers.get(0));
+		List<String> listedCodes = codes(new TaskBizlet().getDynamicDomainValues(StoredDefinition.sharedWithPropertyName, task));
+
+		assertAll(() -> assertEquals(StoredDefinitions.MAX_SHARE_TARGETS, offered.size(), "never more than the cap"),
+					() -> assertEquals(fillers, codes, "the first by user name"),
+					() -> assertFalse(codes.contains(past.getBizId()), "past the cap"),
+					() -> assertEquals(fillers, listedCodes, "a target already listed leaves the list as it is"));
+	}
+
+	/**
+	 * A user past the cap, whom the list does not offer, is still shared with, and is then offered, in place of the
+	 * last, as the Shared With field and the person's question name them; an inactive user past the cap is refused.
+	 */
+	@Test
+	void aUserPastTheCapIsSharedWithAndThenOffered() throws Exception {
+		List<String> fillers = fillers(StoredDefinitions.MAX_SHARE_TARGETS);
+		UserExtension past = commit(user("zz-past", AGENT_USER, DEV));
+		String pastId = past.getBizId();
+		UserExtension inactive = user("zz-past-inactive", AGENT_USER, DEV);
+		inactive.setInactive(Boolean.TRUE);
+		String inactiveId = commit(inactive).getBizId();
+		signIn(commit(user("alice", AGENT_USER, DEV)));
+		Task task = save(task(NAME, "creates", "Shared.", STEPS));
+		task.setSharing(Sharing.user);
+		task.setSharedWith(inactiveId);
+		List<String> inactiveRefused = shareRefusals(task);
+		List<String> inactiveOffered = codes(new TaskBizlet().getDynamicDomainValues(StoredDefinition.sharedWithPropertyName, task));
+
+		task.setSharedWith(pastId);
+		Task shared = share(task);
+		String sharedId = shared.getBizId();
+		List<DomainValue> offered = Objects.requireNonNull(new TaskBizlet().getDynamicDomainValues(StoredDefinition.sharedWithPropertyName, shared));
+		List<String> codes = codes(offered);
+		List<String> expected = new ArrayList<>(fillers.subList(0, StoredDefinitions.MAX_SHARE_TARGETS - 1));
+		expected.add(pastId);
+		String shareTarget = shared.getShareTarget();
+		Task stored = reread(sharedId);
+
+		assertAll(() -> assertEquals(List.of(Sharing.user, pastId), List.of(stored.getSharing(), stored.getSharedWith()), "shared with, past the cap"),
+					() -> assertEquals(expected, codes, "the target in place of the last, so never more than the cap"),
+					() -> assertEquals("zz-past", offered.get(StoredDefinitions.MAX_SHARE_TARGETS - 1).getLocalisedDescription()),
+					() -> assertEquals("the user zz-past", shareTarget),
+					() -> assertEquals(List.of("sharedWith: Choose whom to share with from the list."), inactiveRefused),
+					() -> assertEquals(fillers, inactiveOffered, "a target outside the rule is not offered"));
+	}
+
+	/**
+	 * A group the owner does not belong to (though they belong to another), no target, and a role the customer does not
+	 * have, are refused, as the share tests the target itself; an administrator shares the owner's task with a user of
+	 * the owner's.
+	 */
+	@Test
+	void aTargetOutsideTheRuleIsRefused() throws Exception {
+		GroupExtension mine = commit(group("Mine"));
+		GroupExtension other = commit(group("Other"));
+		UserExtension bob = commit(user("bobby", AGENT_USER, DEV));
+		String bobId = bob.getBizId();
+		UserExtension alice = user("alice", AGENT_USER, DEV);
+		alice.addGroupsElement(mine);
+		signIn(commit(alice));
+		Task task = save(task(NAME, "creates", "Shared.", STEPS));
+		task.setSharing(Sharing.group);
+		task.setSharedWith(other.getBizId());
+		List<String> notAMember = shareRefusals(task);
+		task.setSharedWith(null);
+		List<String> none = shareRefusals(task);
+		signIn(commit(user("admin", AGENT_ADMINISTRATOR, DEV)));
+		task.setSharing(Sharing.role);
+		task.setSharedWith("kitchensink.nosuchrole");
+		List<String> noSuchRole = shareRefusals(task);
+		task.setSharing(Sharing.user);
+		task.setSharedWith(bobId);
+		String sharedId = share(task).getBizId();
+
+		List<String> refused = List.of("sharedWith: Choose whom to share with from the list.");
+		assertAll(() -> assertEquals(refused, notAMember, "a group the owner is not in"),
+					() -> assertEquals(refused, none, "no target"),
+					() -> assertEquals(refused, noSuchRole, "a role the customer does not have"),
+					() -> assertEquals(bobId, reread(sharedId).getSharedWith(), "the owner's user, shared by an administrator"));
+	}
+
+	/**
+	 * The groups offered are capped too, by name, and a group of the owner's past the cap is shared with.
+	 */
+	@Test
+	void theGroupsOfferedAreCapped() throws Exception {
+		Persistence p = CORE.getPersistence();
+		List<GroupExtension> groups = new ArrayList<>();
+		for (int i = 0; i <= StoredDefinitions.MAX_SHARE_TARGETS; i++) {
+			groups.add(p.save(group(String.format("G%03d", Integer.valueOf(i)))));
+		}
+		UserExtension alice = user("alice", AGENT_USER, DEV);
+		for (GroupExtension group : groups) {
+			alice.addGroupsElement(group);
+		}
+		signIn(commit(alice));
+		Task task = save(task(NAME, "creates", "Shared.", STEPS));
+		task.setSharing(Sharing.group);
+
+		List<String> offered = codes(new TaskBizlet().getDynamicDomainValues(StoredDefinition.sharedWithPropertyName, task));
+		List<String> expected = new ArrayList<>();
+		for (GroupExtension group : groups.subList(0, StoredDefinitions.MAX_SHARE_TARGETS)) {
+			expected.add(group.getBizId());
+		}
+		String pastId = groups.get(StoredDefinitions.MAX_SHARE_TARGETS).getBizId();
+		task.setSharedWith(pastId);
+		String sharedId = share(task).getBizId();
+
+		assertAll(() -> assertEquals(expected, offered, "the first by name, never more than the cap"),
+					() -> assertEquals(pastId, reread(sharedId).getSharedWith(), "a group past the cap is shared with"));
+	}
+
+	/**
+	 * The roles offered to an agent administrator are capped too, in the modules' order, and a role past the cap that
+	 * the customer has is shared with and offered in place of the last.
+	 */
+	@Test
+	void theRolesOfferedAreCapped() {
+		List<Module> modules = new ArrayList<>();
+		List<String> roleNames = new ArrayList<>();
+		for (int m = 0; m < 3; m++) {
+			List<org.skyve.metadata.user.Role> roles = new ArrayList<>();
+			for (int r = 0; r < 40; r++) {
+				org.skyve.metadata.user.Role role = mock(org.skyve.metadata.user.Role.class);
+				when(role.getName()).thenReturn("role" + r);
+				roles.add(role);
+				roleNames.add("module" + m + ".role" + r);
+			}
+			Module module = mock(Module.class);
+			when(module.getName()).thenReturn("module" + m);
+			when(module.getRoles()).thenReturn(roles);
+			modules.add(module);
+		}
+		Customer customer = mock(Customer.class);
+		when(customer.getModules()).thenReturn(modules);
+		User administrator = mock(User.class);
+		when(administrator.getCustomer()).thenReturn(customer);
+		when(Boolean.valueOf(administrator.isInRole("admin", "AgentAdministrator"))).thenReturn(Boolean.TRUE);
+		Task task = Task.newInstance();
+		task.setBizUserId(A_BIZ_ID);
+		task.setSharing(Sharing.role);
+
+		List<String> offered = codes(StoredDefinitions.shareTargets(task, administrator));
+		String past = roleNames.get(StoredDefinitions.MAX_SHARE_TARGETS + 5);
+		task.setSharedWith(past);
+		List<String> offeredWithPast = codes(StoredDefinitions.shareTargets(task, administrator));
+		List<String> expected = new ArrayList<>(roleNames.subList(0, StoredDefinitions.MAX_SHARE_TARGETS - 1));
+		expected.add(past);
+
+		assertAll(() -> assertEquals(roleNames.subList(0, StoredDefinitions.MAX_SHARE_TARGETS), offered, "the first, in the modules' order"),
+					() -> assertEquals(expected, offeredWithPast, "a role past the cap that the task has, in place of the last"),
+					() -> assertDoesNotThrow(() -> StoredDefinitions.checkShare(task, administrator), "a role past the cap is shared with"));
 	}
 
 	/**
@@ -1197,6 +1368,22 @@ class TaskH2Test extends AbstractH2TestTruncate {
 			role.setRoleName(roleName);
 			result.addRolesElement(role);
 		}
+		return result;
+	}
+
+	/**
+	 * Commits active users who use agents, named {@code A000} on, which sort before the tests' other users (the harness's
+	 * {@code TestUser} among them), and returns their bizIds in that order.
+	 */
+	private static List<String> fillers(int count) {
+		Persistence p = CORE.getPersistence();
+		List<String> result = new ArrayList<>(count);
+		for (int i = 0; i < count; i++) {
+			result.add(p.save(user(String.format("A%03d", Integer.valueOf(i)), AGENT_USER, DEV)).getBizId());
+		}
+		p.commit(false);
+		p.evictAllCached();
+		p.begin();
 		return result;
 	}
 

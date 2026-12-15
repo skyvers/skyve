@@ -10,7 +10,6 @@ import java.util.function.Function;
 
 import org.skyve.CORE;
 import org.skyve.domain.Bean;
-import org.skyve.domain.PersistentBean;
 import org.skyve.domain.app.AppConstants;
 import org.skyve.domain.types.Enumeration;
 import org.skyve.domain.types.Timestamp;
@@ -74,7 +73,6 @@ public final class StoredDefinitionStore {
 	 * A stored definition's row, as the store reads it.
 	 *
 	 * @param bizId the row's bizId; never {@code null}
-	 * @param bizVersion the row's optimistic lock version, which every save of the row changes
 	 * @param module the definition's module; never {@code null}, and empty when the column is
 	 * @param name the definition's name; never {@code null}, and empty when the column is
 	 * @param xml the definition; never {@code null}, and empty when the column is
@@ -90,7 +88,6 @@ public final class StoredDefinitionStore {
 	 * @param problem why the row cannot be used (a required column with no value), or {@code null}
 	 */
 	public record StoredRow(@Nonnull String bizId,
-							int bizVersion,
 							@Nonnull String module,
 							@Nonnull String name,
 							@Nonnull String xml,
@@ -111,7 +108,6 @@ public final class StoredDefinitionStore {
 	 * What a listing reads of a row: all but its XML and status.
 	 *
 	 * @param bizId the row's bizId; never {@code null}
-	 * @param bizVersion the row's optimistic lock version, which every save of the row changes
 	 * @param module the definition's module; never {@code null}, and empty when the column is
 	 * @param name the definition's name; never {@code null}, and empty when the column is
 	 * @param ownerId the owner's user bizId; never {@code null}, and empty when the column is
@@ -121,7 +117,6 @@ public final class StoredDefinitionStore {
 	 * @param problem why the row cannot be used (a required column with no value), or {@code null}
 	 */
 	public record StoredHead(@Nonnull String bizId,
-								int bizVersion,
 								@Nonnull String module,
 								@Nonnull String name,
 								@Nonnull String ownerId,
@@ -134,7 +129,6 @@ public final class StoredDefinitionStore {
 
 	/** The bindings a listing projects ({@link StoredHead}). */
 	private static final List<String> HEAD_PROJECTED = List.of(Bean.DOCUMENT_ID,
-																PersistentBean.VERSION_NAME,
 																StoredTasks.MODULE,
 																StoredTasks.NAME,
 																Bean.USER_ID,
@@ -144,7 +138,6 @@ public final class StoredDefinitionStore {
 
 	/** The bindings every read of whole rows projects ({@link StoredRow}). */
 	private static final List<String> PROJECTED = List.of(Bean.DOCUMENT_ID,
-															PersistentBean.VERSION_NAME,
 															StoredTasks.MODULE,
 															StoredTasks.NAME,
 															StoredTasks.XML,
@@ -573,7 +566,6 @@ public final class StoredDefinitionStore {
 		for (Bean bean : beans) {
 			List<String> missing = new ArrayList<>(1);
 			result.add(new StoredRow(bean.getBizId(),
-										version(bean),
 										required(bean, StoredTasks.MODULE, missing),
 										required(bean, StoredTasks.NAME, missing),
 										required(bean, StoredTasks.XML, missing),
@@ -604,7 +596,6 @@ public final class StoredDefinitionStore {
 		for (Bean bean : beans) {
 			List<String> missing = new ArrayList<>(1);
 			result.add(new StoredHead(bean.getBizId(),
-										version(bean),
 										required(bean, StoredTasks.MODULE, missing),
 										required(bean, StoredTasks.NAME, missing),
 										required(bean, Bean.USER_ID, missing),
@@ -614,17 +605,6 @@ public final class StoredDefinitionStore {
 										problem(missing)));
 		}
 		return result;
-	}
-
-	/**
-	 * Returns a projected row's optimistic lock version.
-	 *
-	 * @param bean the projected row; never {@code null}
-	 * @return the version, or 0 for none
-	 */
-	private static int version(@Nonnull Bean bean) {
-		Object result = Binder.get(bean, PersistentBean.VERSION_NAME);
-		return (result instanceof Number number) ? number.intValue() : 0;
 	}
 
 	/**

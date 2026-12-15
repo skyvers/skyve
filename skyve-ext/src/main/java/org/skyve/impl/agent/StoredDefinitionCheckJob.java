@@ -36,6 +36,7 @@ import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.metadata.user.DocumentPermissionScope;
 import org.skyve.metadata.user.User;
 import org.skyve.persistence.Persistence;
+import org.skyve.util.Mail;
 import org.skyve.util.OWASP;
 import org.skyve.util.SecurityUtil;
 import org.skyve.util.logging.SkyveLoggerFactory;
@@ -63,9 +64,12 @@ import jakarta.annotation.Nullable;
  * <p>It tells people only of the rows it changed, so that a restart, or a second node making the same writes, tells no
  * one twice: once per customer per run, each owner of a row newly invalid by a cockpit notification of their rows, each
  * {@code admin.AgentAdministrator} by one of every row newly invalid or newly stale, and the security log by one entry,
- * which Skyve emails to the security notifications address (else the support address) when email is configured. A
- * notification reaches only a user who can use the cockpit: an owner who cannot is told by no one, and learns of it
- * from the Tasks list, where the row shows invalid.
+ * which Skyve emails to the security notifications address (else the support address) when email is configured. An
+ * owner who cannot use the cockpit ({@link User#canUseCockpit()}) is emailed instead, at their contact's email
+ * address, through Skyve's mail service: which of their tasks (module and name) are now invalid and that "Agent
+ * Tasks" shows the problems, never the XML or the problem text. An owner who cannot use the cockpit and has no email
+ * address is named in the security log entry as not told. An owner who is gone, inactive, or whose roles cannot be
+ * read is told by no one, and the row shows invalid in the Tasks list.
  *
  * <p>A customer whose admin module does not list {@code admin.Task} (its own copy of {@code admin.xml}) has no stored
  * tasks: it is logged at WARN and left. A customer's check that fails is logged, its writes rolled back, and the job
@@ -85,6 +89,8 @@ public class StoredDefinitionCheckJob implements Job {
 	static final String USER_NAME = "storedDefinitionCheck";
 	/** The type of the security log entry of a customer's newly invalid or stale stored tasks. */
 	static final String SECURITY_EVENT = "Stored Agent Task Invalid";
+	/** The title of an owner's notification, and the subject of their email, of their rows newly invalid. */
+	static final String OWNER_TITLE = "Your stored agent tasks are invalid";
 	/** The most lines of problems in one notification or security log entry; the rest are counted. */
 	static final int MAX_LINES = 20;
 
@@ -95,9 +101,11 @@ public class StoredDefinitionCheckJob implements Job {
 	 * A row the check changed: newly invalid, or an override whose file task newly changed.
 	 *
 	 * @param ownerId the owner's user bizId; never {@code null}
+	 * @param task the task's module (its title, when the customer has it) and name, as its owner knows it; never
+	 * 			{@code null}
 	 * @param line what to tell of it, starting with its namespace, module and name; never {@code null}
 	 */
-	record Found(@Nonnull String ownerId, @Nonnull String line) {
+	record Found(@Nonnull String ownerId, @Nonnull String task, @Nonnull String line) {
 		// a value
 	}
 
@@ -246,16 +254,31 @@ public class StoredDefinitionCheckJob implements Job {
 			if (rowInvalid) {
 				invalid++;
 			}
+			String task = taskName(customer, moduleName, name);
 			if (StoredDefinitionStore.markStatus(StoredTasks.TASK_DOCUMENT_NAME, bizId, errors, now) && rowInvalid) {
-				newlyInvalid.add(new Found(ownerId, key + ": " + errors.replace("\n", "\n    ")));
+				newlyInvalid.add(new Found(ownerId, task, key + ": " + errors.replace("\n", "\n    ")));
 			}
 			if (system &&
 					(! Objects.equals(fileDigest(customer, moduleName, name), row.overridesDigest())) &&
 					StoredDefinitionStore.markFileChanged(StoredTasks.TASK_DOCUMENT_NAME, bizId, now)) {
-				newlyStale.add(new Found(ownerId, key + ": the task file changed since the override was made from it"));
+				newlyStale.add(new Found(ownerId, task, key + ": the task file changed since the override was made from it"));
 			}
 		}
 		return new Findings(rows.size(), invalid, newlyInvalid, newlyStale);
+	}
+
+	/**
+	 * Returns a task's module and name as its owner knows them: the module's title when the customer has the module,
+	 * else its name, then a full stop and the task's name.
+	 *
+	 * @param customer the customer; never {@code null}
+	 * @param moduleName the task's module; never {@code null}
+	 * @param name the task's name; never {@code null}
+	 * @return the text; never {@code null}
+	 */
+	private static @Nonnull String taskName(@Nonnull Customer customer, @Nonnull String moduleName, @Nonnull String name) {
+		Module module = StoredTasks.findModule(customer, moduleName);
+		return ((module == null) ? moduleName : module.getLocalisedTitle()) + '.' + name;
 	}
 
 	/**
@@ -311,8 +334,8 @@ public class StoredDefinitionCheckJob implements Job {
 	}
 
 	/**
-	 * Tells the owners of the rows newly invalid, the customer's agent administrators and the security log (emailed)
-	 * what the check changed; nothing when it changed nothing.
+	 * Tells the owners of the rows newly invalid (in the cockpit, or by email when they cannot use it), the customer's
+	 * agent administrators and the security log (emailed) what the check changed; nothing when it changed nothing.
 	 *
 	 * @param customer the customer; never {@code null}
 	 * @param findings what the check found; never {@code null}
@@ -337,22 +360,92 @@ public class StoredDefinitionCheckJob implements Job {
 		for (String administratorId : administratorIds) {
 			notify(customer, administratorId, title, all);
 		}
-		Map<String, List<String>> byOwner = new LinkedHashMap<>();
+		Map<String, List<Found>> byOwner = new LinkedHashMap<>();
 		for (Found found : newlyInvalid) {
-			byOwner.computeIfAbsent(found.ownerId(), k -> new ArrayList<>()).add(found.line());
+			byOwner.computeIfAbsent(found.ownerId(), k -> new ArrayList<>()).add(found);
 		}
-		for (Map.Entry<String, List<String>> owner : byOwner.entrySet()) {
+		List<String> untold = new ArrayList<>();
+		for (Map.Entry<String, List<Found>> owner : byOwner.entrySet()) {
 			String ownerId = owner.getKey();
-			if (! administratorIds.contains(ownerId)) {
-				notify(customer, ownerId, "Your stored agent tasks are invalid", owner.getValue());
+			String untoldName = tellOwner(customer, ownerId, owner.getValue(), administratorIds.contains(ownerId));
+			if (untoldName != null) {
+				untold.add(untoldName);
 			}
 		}
 		// the security log's email is HTML, and the lines echo expressions and parser text, so they go escaped; the
 		// cockpit shows a notification's text as text, so it goes as it is
+		String notTold = untold.isEmpty() ?
+							"" :
+							"\nNot told, as they cannot use the cockpit and have no email address: " + OWASP.escapeHtml(String.join(", ", untold));
 		SecurityUtil.log(SECURITY_EVENT,
 							"The startup check found " + invalidCount + " stored agent task(s) of customer " + customer.getName() +
-								" newly invalid and " + staleCount + " override(s) newly stale:\n" + OWASP.escapeHtml(text(all)),
+								" newly invalid and " + staleCount + " override(s) newly stale:\n" + OWASP.escapeHtml(text(all)) + notTold,
 							true);
+	}
+
+	/**
+	 * Tells an owner of their rows newly invalid: by a cockpit notification of the rows when they can use the cockpit
+	 * (unless they are an agent administrator, whose notification of every row names them), else by an email naming
+	 * the tasks, at their contact's email address. An owner who is gone, inactive, or whose roles cannot be read is not
+	 * told.
+	 *
+	 * @param customer the customer; never {@code null}
+	 * @param ownerId the owner's user bizId; never {@code null}
+	 * @param found the owner's rows newly invalid; never {@code null}
+	 * @param administrator whether the owner is an agent administrator, already notified of every row
+	 * @return the owner's user name when they cannot use the cockpit and have no email address, so were not told, else
+	 * 			{@code null}
+	 */
+	private static @Nullable String tellOwner(@Nonnull Customer customer, @Nonnull String ownerId, @Nonnull List<Found> found, boolean administrator) {
+		User owner = user(customer, ownerId);
+		if (owner == null) {
+			return null;
+		}
+		List<String> tasks = new ArrayList<>(found.size());
+		List<String> lines = new ArrayList<>(found.size());
+		for (Found row : found) {
+			tasks.add(row.task());
+			lines.add(row.line());
+		}
+		if (owner.canUseCockpit()) {
+			if (! administrator) {
+				EXT.getCockpit().notify(owner).title(OWNER_TITLE).text(text(lines)).send();
+			}
+			return null;
+		}
+		String email = email(ownerId);
+		if (email == null) {
+			return owner.getName();
+		}
+		EXT.getMailService().sendMailAsync(new Mail().addTo(email).subject(OWNER_TITLE).body(ownerMail(tasks)).html());
+		return null;
+	}
+
+	/**
+	 * Returns the body of the email to an owner who cannot use the cockpit: which of their tasks are invalid and where
+	 * to see why, but never a task's XML or problems, which can echo what it reads.
+	 *
+	 * @param tasks the tasks' modules and names; never {@code null}
+	 * @return the HTML body; never {@code null}
+	 */
+	static @Nonnull String ownerMail(@Nonnull List<String> tasks) {
+		return "<p>The check of stored agent tasks at the server's start found that these agent tasks of yours are now invalid, " +
+				"so agents cannot run them:</p><p>" + Objects.requireNonNull(OWASP.escapeHtml(text(tasks))).replace("\n", "<br/>") +
+				"</p><p>Sign in and open Agent Tasks in the Admin module to see each task's problems, then correct or disable it.</p>";
+	}
+
+	/**
+	 * Returns the email address of a user's contact.
+	 *
+	 * @param userId the user's bizId; never {@code null}
+	 * @return the address, or {@code null} when the user has no contact or the contact has no address
+	 */
+	private static @Nullable String email(@Nonnull String userId) {
+		String bizQL = "select bean." + AppConstants.CONTACT_ATTRIBUTE_NAME + '.' + AppConstants.EMAIL1_ATTRIBUTE_NAME + " from {" +
+						AppConstants.ADMIN_MODULE_NAME + '.' + AppConstants.USER_DOCUMENT_NAME + "} as bean where bean." + Bean.DOCUMENT_ID + " = :userId";
+		Function<Persistence, String> select = p -> p.newBizQL(bizQL).putParameter("userId", userId).scalarResult(String.class);
+		String result = CORE.getPersistence().withDocumentPermissionScopes(DocumentPermissionScope.customer, select);
+		return ((result == null) || result.isBlank()) ? null : result;
 	}
 
 	/**

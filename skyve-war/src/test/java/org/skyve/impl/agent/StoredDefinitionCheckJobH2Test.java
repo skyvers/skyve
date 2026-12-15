@@ -3,6 +3,7 @@ package org.skyve.impl.agent;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -15,6 +16,7 @@ import static org.mockito.Mockito.when;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 
@@ -29,6 +31,7 @@ import org.skyve.domain.PersistentBean;
 import org.skyve.domain.types.Timestamp;
 import org.skyve.impl.agent.StoredDefinitionCheckJob.Findings;
 import org.skyve.impl.agent.StoredDefinitionCheckJob.Found;
+import org.skyve.impl.mail.CaptureMailService;
 import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.repository.customer.CustomerModuleRoleMetaData;
 import org.skyve.impl.metadata.repository.customer.CustomerRoleMetaData;
@@ -40,6 +43,7 @@ import org.skyve.metadata.module.Module.DocumentRef;
 import org.skyve.metadata.user.User;
 import org.skyve.persistence.Persistence;
 import org.skyve.util.DataBuilder;
+import org.skyve.util.Mail;
 import org.skyve.util.test.SkyveFixture.FixtureType;
 
 import modules.admin.User.UserExtension;
@@ -61,6 +65,8 @@ class StoredDefinitionCheckJobH2Test extends AbstractH2TestTruncate {
 	private static final String AGENT_USER = "admin.AgentUser";
 	private static final String AGENT_ADMINISTRATOR = "admin.AgentAdministrator";
 	private static final String DEV = "kitchensink.dev";
+	/** A role that no other test lists as a cockpit role. */
+	private static final String BASIC_USER = "admin.BasicUser";
 	private static final String KITCHEN_SINK = "kitchensink";
 	private static final String NAME = "StoredClaim";
 	/** Steps that make, name and save a claim. */
@@ -233,6 +239,112 @@ class StoredDefinitionCheckJobH2Test extends AbstractH2TestTruncate {
 		finally {
 			if (added) {
 				cockpitRoles.remove(AGENT_ADMINISTRATOR);
+			}
+		}
+	}
+
+	/**
+	 * An owner who cannot use the cockpit is emailed at their contact's address, once: the email names the task's module
+	 * and name and where to see its problems, never its XML or problems; a second check, with the same digest, mails no
+	 * one (fact 8). The agent administrator, who can use the cockpit, gets their notification and no email.
+	 */
+	@Test
+	void anOwnerOffTheCockpitIsMailedOnce() {
+		cockpitRoles.remove(AGENT_USER);
+		boolean added = cockpitRoles.add(AGENT_ADMINISTRATOR);
+		CaptureMailService mail = new CaptureMailService();
+		mail.install();
+		try {
+			UserExtension alice = commit(withEmail(user("alice", AGENT_USER, DEV), "alice@example.com"));
+			UserExtension admin = commit(withEmail(user("admin", AGENT_USER, AGENT_ADMINISTRATOR, DEV), "admin@example.com"));
+			signIn(alice);
+			breakXml(commit(task(STEPS)).getBizId());
+
+			Findings first = check();
+			List<Mail> firstSent = List.copyOf(mail.getSent());
+			check();
+			List<Mail> secondSent = List.copyOf(mail.getSent());
+
+			assertEquals(1, firstSent.size(), firstSent::toString);
+			Mail sent = firstSent.get(0);
+			String body = String.valueOf(sent.getBody());
+			assertAll(() -> assertEquals(1, first.newlyInvalid().size()),
+						() -> assertEquals(Set.of("alice@example.com"), sent.getRecipientEmailAddresses()),
+						() -> assertEquals(StoredDefinitionCheckJob.OWNER_TITLE, sent.getSubject()),
+						() -> assertTrue(body.contains("Kitchen Sink." + NAME), body),
+						() -> assertTrue(body.contains("Agent Tasks"), body),
+						() -> assertFalse(body.contains("removedField"), "no problem text: " + body),
+						() -> assertFalse(body.contains("steps"), "no problem path: " + body),
+						() -> assertFalse(body.contains("&lt;task") || body.contains("<task"), "no XML: " + body),
+						() -> assertEquals(0, notifications(alice), "not in the cockpit"),
+						() -> assertEquals(1, notifications(admin), "the administrator in the cockpit"),
+						() -> assertEquals(firstSent, secondSent, "fact 8: a second check mails no one"));
+		}
+		finally {
+			mail.uninstall();
+			if (added) {
+				cockpitRoles.remove(AGENT_ADMINISTRATOR);
+			}
+		}
+	}
+
+	/**
+	 * An owner who can use the cockpit is notified there and not emailed.
+	 */
+	@Test
+	void anOwnerOnTheCockpitIsNotMailed() {
+		CaptureMailService mail = new CaptureMailService();
+		mail.install();
+		try {
+			UserExtension alice = commit(withEmail(user("alice", AGENT_USER, DEV), "alice@example.com"));
+			signIn(alice);
+			breakXml(commit(task(STEPS)).getBizId());
+
+			Findings findings = check();
+
+			assertAll(() -> assertEquals(1, findings.newlyInvalid().size()),
+						() -> assertEquals(1, notifications(alice)),
+						() -> assertEquals(List.of(), mail.getSent(), "no email"));
+		}
+		finally {
+			mail.uninstall();
+		}
+	}
+
+	/**
+	 * An owner who cannot use the cockpit and has no email address is not told, and the security log entry names them
+	 * as not told; an owner of the cockpit is not named.
+	 */
+	@Test
+	void anOwnerOffTheCockpitWithNoEmailIsNamedInTheSecurityLog() {
+		cockpitRoles.remove(AGENT_USER);
+		boolean added = cockpitRoles.add(BASIC_USER);
+		CaptureMailService mail = new CaptureMailService();
+		mail.install();
+		try {
+			UserExtension carol = commit(user("carol", AGENT_USER, DEV, BASIC_USER));
+			UserExtension alice = commit(user("alice", AGENT_USER, DEV));
+			// a user's save requires an email address, which a write past Skyve, or an older row, can leave out
+			CORE.getPersistence().newSQL("update ADM_Contact set email1 = null where bizId = :bizId")
+									.putParameter("bizId", Objects.requireNonNull(alice.getContact()).getBizId(), false)
+									.execute();
+			commitAndBegin();
+			signIn(alice);
+			breakXml(commit(task(STEPS)).getBizId());
+			signIn(carol);
+			breakXml(commit(task(STEPS)).getBizId());
+
+			check();
+			String logged = securityLogMessage();
+
+			assertAll(() -> assertEquals(List.of(), mail.getSent(), "no email"),
+						() -> assertEquals(1, notifications(carol), "carol is told in the cockpit"),
+						() -> assertTrue(logged.endsWith("\nNot told, as they cannot use the cockpit and have no email address: alice"), logged));
+		}
+		finally {
+			mail.uninstall();
+			if (added) {
+				cockpitRoles.remove(BASIC_USER);
 			}
 		}
 	}
@@ -611,6 +723,15 @@ class StoredDefinitionCheckJobH2Test extends AbstractH2TestTruncate {
 		return result.intValue();
 	}
 
+	/** Returns the message of the check's one security log entry. */
+	private static String securityLogMessage() {
+		String result = CORE.getPersistence().newSQL("select eventMessage from ADM_SecurityLog where eventType = :eventType")
+												.putParameter("eventType", StoredDefinitionCheckJob.SECURITY_EVENT, false)
+												.scalarResult(String.class);
+		assertNotNull(result);
+		return result;
+	}
+
 	/** Returns the number of cockpit notifications a user has. */
 	private static int notifications(UserExtension user) {
 		Number result = CORE.getPersistence().newSQL("select count(*) from ADM_Notification where bizUserId = :userId")
@@ -636,6 +757,12 @@ class StoredDefinitionCheckJobH2Test extends AbstractH2TestTruncate {
 			result.addRolesElement(role);
 		}
 		return result;
+	}
+
+	/** Sets the email address of an unsaved user's contact. */
+	private static UserExtension withEmail(UserExtension user, String email) {
+		Objects.requireNonNull(user.getContact()).setEmail1(email);
+		return user;
 	}
 
 	/** Makes a committed user the thread's persistence user, resolved as a sign in does. */

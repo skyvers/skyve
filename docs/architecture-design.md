@@ -1668,7 +1668,11 @@ an agent administrator can change a task file for one customer.
   refused naming `Share`, which saves the row as it stands once a person confirms it (the engine holds actions, not
   plain saves); disabling it, which narrows what its sharees run, goes through, as does a person's own save. It
   sets one target: a user of the owner's data group or a group the owner belongs to, or, for an agent administrator,
-  a role or the whole customer. The catalogue (what agents list, describe and run) shows a row to its owner, to the
+  a role or the whole customer. "Shared With" offers at most 100 targets (`StoredDefinitions.MAX_SHARE_TARGETS`: users
+  and groups by name, roles in the modules' order), and the row's own target in place of the last when it is past
+  them, so the view names it and keeps it; `Share` tests the target chosen against the rule itself, so a target past
+  the cap is accepted and one outside the rule refused. The engine checks an agent's `set` of a combo against what it
+  offers, so neither a person nor an agent can choose a new target past the cap through the view. The catalogue (what agents list, describe and run) shows a row to its owner, to the
   user, group members or role holders it is shared with, and to everyone of the customer for `customer`: an agent
   administrator's agent included, as for anyone else; a row whose module is gone, only to its owner and agent
   administrators. The catalogue reads by the sharing predicate, not the `admin.Task` privilege, so the share is the
@@ -1694,21 +1698,23 @@ an agent administrator can change a task file for one customer.
   by a conditional SQL update (only when the
   errors' digest changed), marks an override whose file changed, and tells the owners, the agent administrators
   (cockpit notifications) and the security log (emailed) only of the rows it changed, so a restart or a second node
-  tells no one twice; (4) every run and `describeTask`: `AgentTasks.check` re-validates the row against the current
+  tells no one twice; an owner who cannot use the cockpit (`User.canUseCockpit()`) is emailed at their contact's
+  address through Skyve's mail service, naming the tasks and "Agent Tasks", never the XML or the problems, and one
+  with no address is named in the security log entry as not told; (4) every run and `describeTask`: `AgentTasks.check` re-validates the row against the current
   metadata, so the startup mark is for people, and a row a later deployment fixes runs again. A row whose XML cannot
   be read, whose module is gone, that a write past Skyve left without a required column, or that is one of two
   enabled overrides of a task, is listed as an `UnreadableTask` stand-in naming its problem, refused `taskInvalid`,
   never skipped; one whose first document is gone stays listed and the validator reports it. The startup check marks
   such a row invalid with its problem and goes on to the next. An export holds one customer's rows; a backup holds
   every customer's, and the goal validates each row against its own customer.
-- **Reading at scale** — a listing reads no XML: the database half filters on namespace, enabled, module, effect,
-  name or description text (its wildcards escaped) and the sharing predicate in its query, then reads the XML of a
-  page of 50 rows at a time, only for rows not parsed yet, until the search's limit (`describeSystem`'s few tasks stop
-  early). `searchTasks` counts the saved rows from that query and parses only the page's rows; a row on the page that
-  its roles hide is counted but not shown, so a page can be short while there are more. Parsed tasks, and
-  the stand-ins of XML that cannot be read (logged once), are kept in a least-recently-used map of 1,000 by row bizId
-  and `bizVersion`, so a save is seen at once; a write past Skyve that leaves `bizVersion` alone is not seen until the
-  entry goes.
+- **Reading at scale** — a listing reads no XML for rows its query leaves out: the database half filters on
+  namespace, enabled, module, effect, name or description text (its wildcards escaped) and the sharing predicate in
+  its query, then reads the XML of a page of 50 rows at a time until the search's limit (`describeSystem`'s few tasks
+  stop early). `searchTasks` counts the saved rows from that query and parses only the page's rows; a row on the page
+  that its roles hide is counted but not shown, so a page can be short while there are more. Parsed tasks, and
+  the stand-ins of XML that cannot be read (logged once per content), are kept in a least-recently-used map of 1,000
+  by row bizId and the SHA-256 of the XML, so a change of the XML is seen at the next read however it was written: a
+  save, or a write past Skyve that leaves `bizVersion` alone.
 - **A customer whose admin module does not list `Task`** (its own copy of `admin.xml`) has no stored tasks: the
   catalogue lists its task files only, and the startup check logs it at WARN.
 

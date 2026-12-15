@@ -133,7 +133,8 @@ public class TaskBizlet extends Bizlet<Task> {
 	}
 
 	/**
-	 * Gives whom the task may be shared with, as its sharing says, for {@code sharedWith}.
+	 * Gives whom the task may be shared with, as its sharing says, for {@code sharedWith}: at most
+	 * {@value StoredDefinitions#MAX_SHARE_TARGETS}, the task's own target among them ({@link StoredDefinitions#shareTargets}).
 	 *
 	 * @param attributeName the attribute
 	 * @param bean the task

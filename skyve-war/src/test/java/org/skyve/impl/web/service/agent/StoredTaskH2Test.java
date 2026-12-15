@@ -425,6 +425,13 @@ class StoredTaskH2Test extends AbstractSkyveTest {
 			whole.add(entry.key());
 		}
 		share(bizId(key), Sharing.customer, null);
+		TaskMetaData afterShare = only(catalogue.search(resolvedAlice, "shared claim", KITCHEN_SINK, null)).task();
+		Persistence persistence = CORE.getPersistence();
+		persistence.evictAllCached();
+		Task stored = persistence.retrieve(Task.MODULE_NAME, Task.DOCUMENT_NAME, bizId(key));
+		assertNotNull(stored);
+		stored.setXml(xml(SHARED, "creates", "Makes a shared claim again.", CLAIM_STEPS.formatted(SHARED)));
+		AgentFixtures.commit(stored);
 		TaskMetaData afterSave = only(catalogue.search(resolvedAlice, "shared claim", KITCHEN_SINK, null)).task();
 
 		assertAll(() -> assertEquals(List.of(key), keys(list(byText, AgentToolNames.TASKS_KEY))),
@@ -436,8 +443,44 @@ class StoredTaskH2Test extends AbstractSkyveTest {
 					() -> assertEquals(List.of(key), notListed, "the caller's test of each task"),
 					() -> assertSame(first, second, "a second search does not parse the row again"),
 					() -> assertEquals(List.of(key), whole, "the whole catalogue's search, files and saved tasks, with no limit"),
-					() -> assertNotSame(second, afterSave, "a save is parsed again"),
-					() -> assertEquals("Makes a shared claim.", afterSave.getDescription()));
+					() -> assertSame(second, afterShare, "a save that leaves the XML alone is not parsed again"),
+					() -> assertNotSame(second, afterSave, "a save of new XML is parsed again"),
+					() -> assertEquals("Makes a shared claim again.", afterSave.getDescription()));
+	}
+
+	/**
+	 * A write of a saved task's XML past Skyve, which leaves {@code bizVersion} as it was, is seen by the next search,
+	 * find and run, as the parsed tasks are kept by their XML's content (S6 D25's known limit, decision 176).
+	 */
+	@Test
+	void aWriteOfTheXmlPastSkyveIsSeenThoughItKeepsBizVersion() {
+		UserExtension aliceUser = agentUser(AGENT_USER, DEV);
+		AgentConversationClient alice = new AgentConversationClient(u, aliceUser);
+		String key = saved(aliceUser, SHARED, "Makes a shared claim.", Sharing.none, null);
+		String bizId = bizId(key);
+		User resolvedAlice = resolved(aliceUser);
+		DatabaseTaskCatalogue catalogue = new DatabaseTaskCatalogue();
+		String searched = only(catalogue.search(resolvedAlice, null, KITCHEN_SINK, null)).task().getDescription();
+		org.skyve.agent.TaskEntry found = catalogue.find(resolvedAlice, key);
+		assertNotNull(found);
+		String foundDescription = found.task().getDescription();
+		int version = bizVersion(bizId);
+		sql("update ADM_Task set xml = '" + xml(SHARED, "creates", "Makes a rewritten claim.", CLAIM_STEPS.formatted("Rewritten")) +
+				"' where bizId = '" + bizId + "'");
+
+		int versionAfter = bizVersion(bizId);
+		String searchedAfter = only(catalogue.search(resolvedAlice, null, KITCHEN_SINK, null)).task().getDescription();
+		org.skyve.agent.TaskEntry foundAfter = catalogue.find(resolvedAlice, key);
+		assertNotNull(foundAfter);
+		String foundAfterDescription = foundAfter.task().getDescription();
+		done(run(alice, key, Map.of()));
+
+		assertAll(() -> assertEquals(version, versionAfter, "the write left bizVersion alone"),
+					() -> assertEquals(List.of("Makes a shared claim.", "Makes a shared claim."), List.of(searched, foundDescription), "before the write"),
+					() -> assertEquals("Makes a rewritten claim.", searchedAfter, "the next search"),
+					() -> assertEquals("Makes a rewritten claim.", foundAfterDescription, "the next find"),
+					() -> assertEquals(1, claims("Rewritten").size(), "the next run runs the steps written"),
+					() -> assertTrue(claims(SHARED).isEmpty(), "not the steps before the write"));
 	}
 
 	/**
@@ -716,6 +759,38 @@ class StoredTaskH2Test extends AbstractSkyveTest {
 	}
 
 	/**
+	 * An agent sets Shared With only to a target the field offers, as the engine checks a combo's value against its
+	 * domain: a user past the cap of {@value StoredDefinitions#MAX_SHARE_TARGETS}, whom {@code Share} accepts, is refused
+	 * {@code notOffered}; once a person has shared the task with them, the field offers them and the agent's set of them
+	 * goes through.
+	 */
+	@Test
+	void anAgentSetsOnlyAnOfferedTargetSoNotOnePastTheCap() {
+		Persistence persistence = CORE.getPersistence();
+		for (int i = 0; i < StoredDefinitions.MAX_SHARE_TARGETS; i++) {
+			persistence.save(AgentFixtures.user(String.format("a%03d", Integer.valueOf(i)), AGENT_USER, DEV));
+		}
+		AgentFixtures.commit();
+		String pastId = AgentFixtures.commit(AgentFixtures.user("zz-past", AGENT_USER, DEV)).getBizId();
+		UserExtension aliceUser = agentUser(AGENT_USER, DEV);
+		AgentConversationClient alice = new AgentConversationClient(u, aliceUser);
+		String bizId = bizId(saved(aliceUser, SHARED, "Makes a shared claim.", Sharing.none, null));
+
+		String conversation = c(ok(alice.call(AgentToolNames.OPEN, AgentConversationClient.open(Task.MODULE_NAME, Task.DOCUMENT_NAME, bizId))));
+		conversation = c(ok(alice.set(conversation, StoredDefinition.sharingPropertyName, "user")));
+		AgentAnswer pastTheCap = alice.set(conversation, StoredDefinition.sharedWithPropertyName, pastId);
+		String pastTheCapCode = pastTheCap.code();
+		share(bizId, Sharing.user, pastId);
+		String again = c(ok(alice.call(AgentToolNames.OPEN, AgentConversationClient.open(Task.MODULE_NAME, Task.DOCUMENT_NAME, bizId))));
+		AgentAnswer theTasksOwn = alice.set(again, StoredDefinition.sharedWithPropertyName, pastId);
+		String theTasksOwnCode = theTasksOwn.code();
+
+		assertAll(() -> assertEquals(AgentRefusal.NOT_OFFERED, pastTheCapCode, pastTheCap::message),
+					() -> assertNull(theTasksOwnCode, theTasksOwn::message),
+					() -> assertEquals(Sharing.user, sharing(bizId)));
+	}
+
+	/**
 	 * A held action's question is its {@code agentConfirm} formatted against the record only when every part in braces
 	 * reads what an agent may see, as plain text: a template naming a {@code secret} attribute is never formatted, and
 	 * the action's confirmation text is asked instead; markup in the template or a value is not kept; an action with
@@ -895,6 +970,15 @@ class StoredTaskH2Test extends AbstractSkyveTest {
 										.scalarResult(String.class);
 		assertNotNull(result, key);
 		return result;
+	}
+
+	/** Returns a row's {@code bizVersion} as stored. */
+	private static int bizVersion(String bizId) {
+		Number result = CORE.getPersistence().newSQL("select bizVersion from ADM_Task where bizId = :bizId")
+										.putParameter("bizId", bizId, false)
+										.scalarResult(Number.class);
+		assertNotNull(result, bizId);
+		return result.intValue();
 	}
 
 	/** Runs SQL and commits. */

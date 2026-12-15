@@ -1371,6 +1371,20 @@ and its causes and suppressed exceptions number more than 1,000. A call at a lev
 logged, such as `debug("...", e)` with DEBUG off, now returns before it looks at its arguments
 or the exception.
 
+### Refused saves are logged at INFO
+
+A save or delete that Skyve refuses as a user's mistake used to be logged at ERROR, with its
+stack trace, by `org.skyve.impl.persistence.hibernate.AbstractHibernatePersistence`, so a busy
+server's log filled with ERROR lines that were not failures. These refusals are now logged at
+INFO, as `Refused with ValidationException: <message>`, without a stack trace; the stack trace
+is logged at DEBUG. They are a `ValidationException` (a Bizlet's, an interceptor's or an
+action's refusal, or a required or invalid value), a `UniqueConstraintViolationException`
+(Skyve's check of a unique constraint) and a `ReferentialConstraintViolationException` (a delete
+that a reference blocks). Anything else that fails a save or delete, such as an error in the
+database, an optimistic lock failure or a security exception, is logged at ERROR with its stack
+trace, as before. What is thrown is unchanged. A log monitor that counted these ERROR lines
+should count the INFO lines instead.
+
 ### Expressions in stored templates
 
 Skyve expressions (`{binding}`, `{el:...}`, `{rtel:...}`, `{bean:...}` and the others) in text that a user saves in a
@@ -3036,7 +3050,9 @@ A task can now be kept as data, in admin's new "Agent Tasks" list (`admin.Task`)
 - **Saved tasks.** A user with `admin.AgentUser` keeps their own tasks (namespace `saved`). Each is listed to agents
   under its own key, `saved:<module>.<Name>@<owner bizId>`, after the task files, so it never takes a task file's
   place, and with its owner's name. It is private until its owner shares it with the `Share` action: with a user of
-  their data group or a group they belong to. An agent administrator also shares with a role or the whole customer. A
+  their data group or a group they belong to. An agent administrator also shares with a role or the whole customer.
+  "Shared With" offers at most 100 users, groups or roles (users and groups by name, roles in the modules' order), and
+  the task's own target when it is past them; `Share` accepts any target the rule allows, listed or not. A
   plain save never changes the sharing or the namespace. An agent cannot change the module, name or definition of a
   task its user has shared, nor enable it again once disabled: the save is refused, naming `Share`, which a person
   confirms; the owner makes the change in "Agent Tasks". A shared task runs as the user who runs it, with their
@@ -3073,14 +3089,17 @@ A task can now be kept as data, in admin's new "Agent Tasks" list (`admin.Task`)
   `<!DOCTYPE`. A save never evaluates the task's expressions. Each
   problem is a message on the definition, as `<path> (<code>): <message>`.
 - **Every run checks it again**, against the metadata as it is now, so a task that a deployment broke is refused
-  `taskInvalid` with the problems, and one a later deployment fixed runs again. `describeTask` shows them under
+  `taskInvalid` with the problems, and one a later deployment fixed runs again. A definition changed in the database
+  directly (by SQL, leaving `bizVersion` alone) is seen at the next search, describe or run. `describeTask` shows them under
   `invalid`.
 - **The startup check.** On an instance that schedules jobs (`environment.jobScheduler`), once at startup, for each
   customer with `<agentRoles>`, Skyve validates every stored task against the metadata and writes its state, errors
   and validated time (the list's "State" column, and the task's "Errors"). It tells the owner of each task it finds newly invalid and
   every agent administrator by cockpit notifications, and writes one security log entry, emailed as other security
-  log entries are: to the security notifications address (else the support address), not to the owners. An owner who
-  cannot use the cockpit is not told, and sees the task's state in "Agent Tasks". It tells only of what changed, so a
+  log entries are: to the security notifications address (else the support address). An owner who cannot use the
+  cockpit is emailed instead, at their contact's email address, with the module and name of each task now invalid and
+  a pointer to "Agent Tasks" for the problems (never the definition or the problems themselves); one with no email
+  address is named in the security log entry as not told. It tells only of what changed, so a
   restart or a second server tells no one again. A row the check cannot check (one a write past Skyve left without a
   module, say) is marked invalid with that as its problem, and the check goes on to the others. A customer without
   `<agentRoles>` is not read.
