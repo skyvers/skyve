@@ -3,6 +3,7 @@ package org.skyve.impl.web.service.agent;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -66,6 +67,8 @@ class AgentTaskWaitsH2Test extends AbstractSkyveTest {
 	private static final String KITCHEN_SINK = TaskFixtures.KITCHEN_SINK;
 	private static final String FARES = "Fares";
 	private static final String CHOICE = "choice";
+	private static final String HUMAN_ACTION = "kitchensink.AgentGridFixture.HumanAction";
+	private static final String META_HUMAN = "kitchensink.AgentGridFixture.MetaHuman";
 	/** A task that opens a claim and asks which of two options, its choice the output. */
 	private static final String ASKS = "Asks";
 	/** The steps of {@link #ASKS} after its {@code new}. */
@@ -451,7 +454,7 @@ class AgentTaskWaitsH2Test extends AbstractSkyveTest {
 		String message = confirmation.message();
 		assertAll(() -> assertEquals("steps[2]", detail.get(DefaultTaskRunner.STEP_KEY), detail.toString()),
 					() -> assertEquals("set", detail.get(DefaultTaskRunner.STATEMENT_KEY)),
-					() -> assertTrue(message.contains("kitchensink.AgentGridFixture.HumanAction"), message),
+					() -> assertTrue(message.contains(HUMAN_ACTION), message),
 					() -> assertEquals(Integer.valueOf(1), gridFixture(bizId).getHumanCount()));
 	}
 
@@ -492,7 +495,7 @@ class AgentTaskWaitsH2Test extends AbstractSkyveTest {
 		String branchesMessage = branches.message();
 		String overRowsMessage = overRows.message();
 		assertAll(() -> assertTrue(branchesMessage.contains("kitchensink.AgentGridFixture.MetaHuman: 2 times"), branchesMessage),
-					() -> assertEquals(Map.of("kitchensink.AgentGridFixture.MetaHuman", Integer.valueOf(2)), branches.operations()),
+					() -> assertEquals(Map.of(META_HUMAN, Integer.valueOf(2)), branches.operations()),
 					() -> assertTrue(overRowsMessage.contains("kitchensink.AgentGridFixture.MetaHuman: as many times as the run reaches it"), overRowsMessage),
 					() -> assertEquals(Map.of(), overRows.operations()));
 	}
@@ -1076,9 +1079,103 @@ class AgentTaskWaitsH2Test extends AbstractSkyveTest {
 		Map<String, Object> done = done(client.confirm(confirmation.id(), AgentToolNames.RUN_TASK, arguments));
 		String bizId = (String) list(done, AgentToolNames.SAVED_KEY).get(0).get(Bean.DOCUMENT_ID);
 
-		assertAll(() -> assertEquals(Map.of("kitchensink.AgentGridFixture.HumanAction", Integer.valueOf(2), "kitchensink.AgentGridFixture.MetaHuman", Integer.valueOf(1)),
+		assertAll(() -> assertEquals(Map.of(HUMAN_ACTION, Integer.valueOf(2), META_HUMAN, Integer.valueOf(1)),
 										confirmation.operations()),
 					() -> assertEquals(Integer.valueOf(3), gridFixture(bizId).getHumanCount()));
+	}
+
+	/**
+	 * After the person's yes to a run confirmed {@code human}, a hold past the count they were shown is asked again,
+	 * under a new runner id, before it runs. Past Count's confirmation shows Human Action once (its one statement), and
+	 * Run Human's change handler then runs it a second time; Calls Meta Human's shows Meta Human once (its one
+	 * statement), and the task it calls then runs Meta Human a second time. Each run waits at the second run, showing
+	 * that action once. Past Count, confirmed again, is saved with Human Action run twice; Calls Meta Human, ended
+	 * without commit at that wait, saves nothing.
+	 */
+	@Test
+	void aHoldPastTheCountThePersonWasShownIsAskedAgain() {
+		tasks.put("PastCount", task("PastCount", "external", "human", """
+				<description>Runs Human Action, then a handler that runs it again.</description>
+				<steps>
+					<new document="AgentGridFixture" />
+					<set binding="name" expression="PastCount" />
+					<action name="HumanAction" />
+					<set binding="runHuman" expression="{el:true}" />
+					<ok />
+				</steps>
+				"""));
+		tasks.put("MetaHumanCallee", task("MetaHumanCallee", "external", "human", """
+				<description>Runs Meta Human.</description>
+				<steps>
+					<new document="AgentGridFixture" />
+					<set binding="name" expression="MetaHumanCallee" />
+					<action name="MetaHuman" />
+					<ok />
+				</steps>
+				"""));
+		tasks.put("CallsMetaHuman", task("CallsMetaHuman", "external", "human", """
+				<description>Runs Meta Human, then calls a task that runs it again.</description>
+				<steps>
+					<new document="AgentGridFixture" />
+					<set binding="name" expression="CallsMetaHuman" />
+					<action name="MetaHuman" />
+					<call task="MetaHumanCallee" />
+					<ok />
+				</steps>
+				"""));
+		Map<String, Object> pastCount = arguments("PastCount");
+		Map<String, Object> callsMetaHuman = arguments("CallsMetaHuman");
+
+		AgentConfirmation pastCountRun = confirmation(client.call(AgentToolNames.RUN_TASK, pastCount));
+		String pastCountRunId = pastCountRun.id();
+		AgentAnswer pastCountHeld = client.confirm(pastCountRunId, AgentToolNames.RUN_TASK, pastCount);
+		Map<String, Object> pastCountDetail = assertRefused(pastCountHeld, AgentAnswer.HUMAN_CONFIRMATION_REQUIRED);
+		AgentConfirmation pastCountAgain = confirmation(pastCountHeld);
+		String pastCountAgainId = pastCountAgain.id();
+		Map<String, Object> done = done(client.confirm(pastCountAgainId, AgentToolNames.RUN_TASK, pastCount));
+		String bizId = (String) list(done, AgentToolNames.SAVED_KEY).get(0).get(Bean.DOCUMENT_ID);
+		AgentConfirmation callsRun = confirmation(client.call(AgentToolNames.RUN_TASK, callsMetaHuman));
+		AgentAnswer callsHeld = client.confirm(callsRun.id(), AgentToolNames.RUN_TASK, callsMetaHuman);
+		Map<String, Object> callsDetail = assertRefused(callsHeld, AgentAnswer.HUMAN_CONFIRMATION_REQUIRED);
+		AgentConfirmation callsAgain = confirmation(callsHeld);
+		Map<String, Object> discarded = ended(endTask(callsDetail.get(AgentToolNames.RUN_KEY), false));
+
+		Map<String, Integer> humanOnce = Map.of(HUMAN_ACTION, Integer.valueOf(1));
+		Map<String, Integer> metaHumanOnce = Map.of(META_HUMAN, Integer.valueOf(1));
+		assertAll(() -> assertEquals(humanOnce, pastCountRun.operations(), "Past Count shows Human Action once"),
+					() -> assertEquals(humanOnce, pastCountAgain.operations()),
+					() -> assertNotEquals(pastCountRunId, pastCountAgainId),
+					() -> assertEquals("steps[3]", pastCountDetail.get(DefaultTaskRunner.STEP_KEY), pastCountDetail.toString()),
+					() -> assertEquals("set", pastCountDetail.get(DefaultTaskRunner.STATEMENT_KEY)),
+					() -> assertEquals(Integer.valueOf(2), gridFixture(bizId).getHumanCount(), "Human Action by its statement and by the handler"),
+					() -> assertEquals(metaHumanOnce, callsRun.operations(), "Calls Meta Human shows Meta Human once"),
+					() -> assertEquals(metaHumanOnce, callsAgain.operations()),
+					() -> assertEquals("action", callsDetail.get(DefaultTaskRunner.STATEMENT_KEY), callsDetail.toString()),
+					() -> assertEquals(List.of(), discarded.get(AgentToolNames.SAVED_KEY)),
+					() -> assertTrue(grids("CallsMetaHuman").isEmpty(), "nothing is saved before a second yes"),
+					() -> assertTrue(grids("MetaHumanCallee").isEmpty(), "nothing is saved before a second yes"));
+	}
+
+	/**
+	 * A previewed run whose conversation the key's later conversations evicted (a key keeps 20) answers
+	 * {@code taskEnded} to {@code endTask}, with or without {@code commit}, and saves nothing.
+	 */
+	@Test
+	void aPreviewedRunWhoseConversationWasEvictedIsEnded() {
+		tasks.put("Previews", task("Previews", "creates", "preview", SAVES.formatted("evictedPreview")));
+		Map<String, Object> preview = previewed(run("Previews"));
+		Object run = preview.get(AgentToolNames.RUN_KEY);
+
+		cancel(open(DefaultTaskRunner.MOST_OPEN_CONVERSATIONS));
+		AgentAnswer evicted = client.observe((String) preview.get(AgentToolNames.CONVERSATION_KEY));
+		AgentAnswer ended = endTask(run, true);
+		AgentAnswer again = endTask(run, false);
+
+		assertAll(() -> assertRefused(evicted, AgentRefusal.CONVERSATION_ENDED),
+					() -> assertRefused(ended, DefaultTaskRunner.TASK_ENDED),
+					() -> assertRefused(again, DefaultTaskRunner.TASK_ENDED),
+					() -> assertTrue(claims("evictedPreview").isEmpty()),
+					() -> assertEquals(0, TaskRuns.runConversations(key()), "the run ended"));
 	}
 
 	/**
@@ -1183,6 +1280,11 @@ class AgentTaskWaitsH2Test extends AbstractSkyveTest {
 		for (String conversation : conversations) {
 			client.call(AgentToolNames.CANCEL, args(conversation));
 		}
+	}
+
+	/** Asserts an answer asks the person to confirm, and returns its confirmation. */
+	private static AgentConfirmation confirmation(AgentAnswer answer) {
+		return Objects.requireNonNull(answer.confirmation(), () -> answer.code() + ": " + answer.message() + ' ' + answer.detail());
 	}
 
 	/** Asserts a run asks a question, and returns it. */

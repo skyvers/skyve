@@ -4,6 +4,9 @@ import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.spy;
 import static org.skyve.impl.web.service.agent.mcp.McpClient.AGENT_USER;
 import static org.skyve.impl.web.service.agent.mcp.McpClient.issue;
 import static org.skyve.impl.web.service.agent.mcp.McpClient.list;
@@ -11,6 +14,7 @@ import static org.skyve.impl.web.service.agent.mcp.McpClient.result;
 import static org.skyve.impl.web.service.agent.mcp.McpClient.user;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -21,9 +25,15 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.skyve.CORE;
+import org.skyve.EXT;
+import org.skyve.agent.AgentAnswer;
+import org.skyve.agent.AgentConfirmation;
+import org.skyve.agent.AgentPrincipal;
+import org.skyve.agent.AgentService;
 import org.skyve.agent.StoredTaskCatalogue;
 import org.skyve.domain.types.Decimal2;
 import org.skyve.domain.types.Decimal5;
+import org.skyve.impl.agent.AgentServiceStaticSingleton;
 import org.skyve.impl.agent.AgentTokens;
 import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
@@ -410,6 +420,72 @@ class McpTaskH2Test extends AbstractH2TestTruncate {
 					() -> assertEquals(McpServlet.HUMAN_DECLINED, declined.get("code"), declined.toString()),
 					() -> assertEquals("discarded", discarded.get("status"), discarded.toString()),
 					() -> assertTrue(exists(keptId), "a declined delete deletes nothing"));
+	}
+
+	/**
+	 * An inner call's id never reaches the agent (checklist item 2.5): a run confirmed {@code human} calls a task that
+	 * deletes a claim, and the delete's hold, met by the run's inner call, is passed on as the runner's own wait. No
+	 * confirmation id the engine gave an inner call appears anywhere in what the agent receives over the wire, whose
+	 * {@code requestState} is the runner's; the person's yes to it deletes the claim.
+	 */
+	@Test
+	void anInnerCallsIdNeverReachesTheAgent() throws Exception {
+		tasks.put("DeleteClaim", TaskFixtures.task("DeleteClaim", "deletes", "human", """
+				<description>Deletes the claim its input names.</description>
+				<inputs><input name="claim" type="text" /></inputs>
+				<steps>
+					<open document="AgentFixture" bizId="{el:claim}" />
+					<delete confirmed="true" />
+				</steps>
+				"""));
+		tasks.put("CallsDelete", TaskFixtures.task("CallsDelete", "deletes", "human", """
+				<description>Calls Delete Claim.</description>
+				<inputs><input name="claim" type="text" /></inputs>
+				<steps>
+					<call task="DeleteClaim"><with input="claim" expression="{el:claim}" /></call>
+				</steps>
+				"""));
+		McpClient person = new McpClient(superUser).token(issue(user("innerIds", AGENT_USER, DEV), AgentTokens.WRITE_SCOPE)).capabilities(FORM_ELICITATION);
+		String bizId = claim().getBizId();
+		Map<String, Object> arguments = Map.of(TASK, KITCHEN_SINK + ".CallsDelete", "inputs", Map.of("claim", bizId));
+		List<String> innerIds = new ArrayList<>();
+		AgentService original = EXT.getAgentService();
+		AgentService spied = spy(original);
+		doAnswer(invocation -> {
+			AgentAnswer answer = (AgentAnswer) invocation.callRealMethod();
+			AgentPrincipal principal = invocation.getArgument(0);
+			AgentConfirmation confirmation = answer.confirmation();
+			if ((principal.taskRun() != null) && (confirmation != null)) {
+				innerIds.add(confirmation.id());
+			}
+			return answer;
+		}).when(spied).call(any(), any(), any());
+		AgentServiceStaticSingleton.set(spied);
+		List<String> wire = new ArrayList<>(3);
+		Map<String, Object> askedDelete;
+		Map<String, Object> done;
+		try {
+			MockHttpServletResponse runResponse = person.post(person.call(RUN_TASK, arguments));
+			wire.add(runResponse.getContentAsString());
+			MockHttpServletResponse deleteResponse = person.post(person.retry(RUN_TASK, arguments, result(runResponse).get("requestState"), ACCEPT));
+			wire.add(deleteResponse.getContentAsString());
+			askedDelete = result(deleteResponse);
+			MockHttpServletResponse doneResponse = person.post(person.retry(RUN_TASK, arguments, askedDelete.get("requestState"), ACCEPT));
+			wire.add(doneResponse.getContentAsString());
+			done = result(doneResponse);
+		}
+		finally {
+			AgentServiceStaticSingleton.set(original);
+		}
+		String received = String.join("\n", wire);
+
+		Object requestState = askedDelete.get("requestState");
+		assertAll(() -> assertFalse(innerIds.isEmpty(), "the delete's hold is met by an inner call"),
+					() -> assertTrue(String.valueOf(form(askedDelete).get("message")).contains("Do you want to delete this Agent Fixture?"), askedDelete.toString()),
+					() -> assertFalse(innerIds.contains(requestState), "the agent holds the runner's id"),
+					() -> assertTrue(innerIds.stream().noneMatch(received::contains), () -> innerIds + " in " + received),
+					() -> assertEquals(Boolean.FALSE, done.get("isError"), done.toString()),
+					() -> assertFalse(exists(bizId), "deleted after the yes"));
 	}
 
 	/**
