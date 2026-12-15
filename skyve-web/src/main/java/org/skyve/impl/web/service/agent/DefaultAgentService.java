@@ -1411,7 +1411,7 @@ public class DefaultAgentService implements AgentService {
 				}
 				case AgentToolNames.OBSERVE -> {
 					AgentTools.refuseOtherArguments(arguments, AgentToolNames.CONVERSATION_KEY, AgentToolNames.CHANGES_KEY);
-					yield Boolean.TRUE.equals(AgentTools.optionalBoolean(arguments, AgentToolNames.CHANGES_KEY)) ? engine.observeChanges() : engine.observe();
+					yield AgentTools.optionalBoolean(arguments, AgentToolNames.CHANGES_KEY) ? engine.observeChanges() : engine.observe();
 				}
 				case AgentToolNames.ZOOM_IN -> {
 					AgentTools.refuseOtherArguments(arguments, AgentToolNames.CONVERSATION_KEY, AgentToolNames.BINDING_KEY, AgentToolNames.ROW_KEY);

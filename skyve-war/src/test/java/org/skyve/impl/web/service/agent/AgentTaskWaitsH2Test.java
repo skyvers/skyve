@@ -811,8 +811,8 @@ class AgentTaskWaitsH2Test extends AbstractSkyveTest {
 	}
 
 	/** Answers a run's question as the agent, through {@code answer} without {@code c}. */
-	private AgentAnswer answer(String id, String code) {
-		return client.call(AgentToolNames.ANSWER, Map.of(AgentToolNames.ID_KEY, id, AgentToolNames.CODE_KEY, code));
+	private AgentAnswer answer(String questionId, String code) {
+		return client.call(AgentToolNames.ANSWER, Map.of(AgentToolNames.ID_KEY, questionId, AgentToolNames.CODE_KEY, code));
 	}
 
 	/** Ends a previewed run. */

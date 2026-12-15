@@ -853,7 +853,6 @@ final class AgentTools {
 		properties.put(AgentToolNames.DELETED_KEY, bool());
 		Map<String, Object> run = runProperties();
 		// a task run's saved records, or an ok's saved: the run's array schema, its type widened to a boolean too
-		@SuppressWarnings("unchecked")
 		Map<String, Object> saved = new LinkedHashMap<>((Map<String, Object>) run.get(AgentToolNames.SAVED_KEY));
 		saved.put(TYPE, List.of(TYPE_BOOLEAN, TYPE_ARRAY));
 		run.put(AgentToolNames.SAVED_KEY, saved);
