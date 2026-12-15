@@ -455,13 +455,7 @@ final class TaskCaller {
 	 * @return the tool's result; never {@code null}
 	 */
 	private @Nonnull Map<String, Object> perform(@Nonnull String tool, @Nonnull Map<String, Object> arguments, boolean step) {
-		Reply carried = reply;
-		if ((carried != null) && carried.tool().equals(tool)) {
-			reply = null;
-		}
-		else {
-			carried = null;
-		}
+		Reply carried = takeReply(tool);
 		// a reply carries the arguments the engine bound its confirmation or question to
 		Map<String, Object> wire = (carried == null) ? json(arguments) : new LinkedHashMap<>(carried.wire());
 		// an OK answers no observation of what it saved: the record's is the one before it, observed first if need be
@@ -494,6 +488,21 @@ final class TaskCaller {
 			throw reach(tooManyConversations());
 		}
 		return result;
+	}
+
+	/**
+	 * Takes the reply the next call of a tool carries, if it is for this tool.
+	 *
+	 * @param tool the tool being called; never {@code null}
+	 * @return the reply, now used up, or {@code null} for none for this tool
+	 */
+	private @Nullable Reply takeReply(@Nonnull String tool) {
+		Reply carried = reply;
+		if ((carried == null) || (! carried.tool().equals(tool))) {
+			return null;
+		}
+		reply = null;
+		return carried;
 	}
 
 	/**
