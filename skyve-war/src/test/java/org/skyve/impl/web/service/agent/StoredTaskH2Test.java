@@ -32,14 +32,17 @@ import org.skyve.agent.AgentConfirmation;
 import org.skyve.agent.AgentPrincipal;
 import org.skyve.agent.StoredTaskCatalogue;
 import org.skyve.impl.agent.DatabaseTaskCatalogue;
+import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.repository.task.TaskInput;
 import org.skyve.impl.metadata.repository.task.TaskMetaData;
 import org.skyve.impl.metadata.repository.task.TaskProblem;
+import org.skyve.impl.metadata.view.ActionImpl;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.util.XMLMetaData;
 import org.skyve.metadata.model.Attribute.AttributeType;
+import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.module.Module;
 import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.metadata.user.DocumentPermission;
@@ -598,9 +601,7 @@ class StoredTaskH2Test extends AbstractSkyveTest {
 
 	/**
 	 * A task that alice saved and shared runs for bob with bob's permissions and no more (checklist item 10): bob
-	 * without create on the claim is refused with no claim written; a field bob cannot see is refused (the guard's
-	 * {@code invisible}: the field is on the view, which shows it only to the kitchen sink's role), though alice can set
-	 * it; and alice losing her role changes nothing for bob.
+	 * without create on the claim is refused where the claim would be written, and no claim is written.
 	 */
 	@Test
 	void aSharedTaskRunsForTheUserItIsSharedWithWithTheirPermissionsAndNoMore() {
@@ -610,8 +611,22 @@ class StoredTaskH2Test extends AbstractSkyveTest {
 		AgentFixtures.permit(bobReader, AgentFixture.DOCUMENT_NAME, DocumentPermission._R__C);
 		String readOnly = saved(aliceUser, "ReadOnlyClaim", "Makes a claim bob cannot.", Sharing.user, bobReader.getId(),
 									CLAIM_STEPS.formatted("ReadOnlyClaim"));
-		Map<String, Object> notCreated = assertRefused(run(bobReads, readOnly, Map.of()), DefaultTaskRunner.TASK_FAILED);
 
+		Map<String, Object> notCreated = failed(run(bobReads, readOnly, Map.of()));
+
+		assertAll(() -> assertEquals(AgentRefusal.SECURITY, map(notCreated, CAUSE).get(CODE), notCreated::toString),
+					() -> assertEquals("steps[2]", notCreated.get(DefaultTaskRunner.STEP_KEY), "refused where it would be written, at ok"),
+					() -> assertTrue(claims("ReadOnlyClaim").isEmpty(), "no claim is written"));
+	}
+
+	/**
+	 * A field that bob, whom alice shared her task with, cannot see is refused for him (checklist item 10: the guard's
+	 * {@code invisible}, as the field is on the view, which shows it only to the kitchen sink's role), though alice
+	 * sets it in the same task.
+	 */
+	@Test
+	void aSharedTaskRefusesAFieldTheUserItIsSharedWithCannotSee() {
+		UserExtension aliceUser = agentUser(AGENT_USER, DEV);
 		AgentFixtures.substituteView(c, KITCHEN_SINK, AgentFixture.DOCUMENT_NAME, """
 				<form>
 					<column />
@@ -627,32 +642,41 @@ class StoredTaskH2Test extends AbstractSkyveTest {
 		String notes = saved(aliceUser, "NotesClaim", "Makes a claim with notes.", Sharing.user, bobSeer.getId(),
 								"<new document=\"AgentFixture\" /><set binding=\"reference\" expression=\"NotesClaim\" />" +
 									"<set binding=\"notes\" expression=\"Secret\" /><ok />");
-		Map<String, Object> notOnView = assertRefused(run(bobSees, notes, Map.of()), DefaultTaskRunner.TASK_FAILED);
+
+		Map<String, Object> notOnView = failed(run(bobSees, notes, Map.of()));
 		Map<String, Object> aliceRan = done(run(alice, notes, Map.of()));
 
+		assertAll(() -> assertEquals("invisible", map(notOnView, CAUSE).get(CODE), notOnView::toString),
+					() -> assertEquals("steps[2]", notOnView.get(DefaultTaskRunner.STEP_KEY), notOnView::toString),
+					() -> assertEquals(1, claims("NotesClaim").size(), aliceRan::toString));
+	}
+
+	/**
+	 * alice losing the role her shared task needs changes nothing for bob, whom she shared it with and who holds the
+	 * role (checklist item 10): the task runs as bob before and after.
+	 */
+	@Test
+	void anOwnerLosingARoleChangesNothingForTheUserATaskIsSharedWith() {
+		UserExtension aliceUser = agentUser(AGENT_USER, DEV);
 		AgentConversationClient bob = new AgentConversationClient(u, agentUser(AGENT_USER, DEV));
 		String roleTask = saved(aliceUser, "RoleClaim", "Makes a claim for the role.", Sharing.user, bob.principal().user().getId(),
 									"<new document=\"AgentFixture\" /><set binding=\"reference\" expression=\"RoleClaim\" /><ok />", "<roles><role name=\"dev\" /></roles>");
+
 		Map<String, Object> before = done(run(bob, roleTask, Map.of()));
 		withoutRoles(aliceUser);
 		Map<String, Object> after = done(run(bob, roleTask, Map.of()));
 
-		assertAll(() -> assertEquals(AgentRefusal.SECURITY, map(notCreated, CAUSE).get(CODE), notCreated::toString),
-					() -> assertEquals("steps[2]", notCreated.get(DefaultTaskRunner.STEP_KEY), "refused where it would be written, at ok"),
-					() -> assertTrue(claims("ReadOnlyClaim").isEmpty(), "no claim is written"),
-					() -> assertEquals("invisible", map(notOnView, CAUSE).get(CODE), notOnView::toString),
-					() -> assertEquals("steps[2]", notOnView.get(DefaultTaskRunner.STEP_KEY), notOnView::toString),
-					() -> assertEquals(1, claims("NotesClaim").size(), aliceRan::toString),
-					() -> assertEquals(AgentToolNames.DONE_STATUS, before.get(AgentToolNames.STATUS_KEY)),
+		assertAll(() -> assertEquals(AgentToolNames.DONE_STATUS, before.get(AgentToolNames.STATUS_KEY)),
 					() -> assertEquals(AgentToolNames.DONE_STATUS, after.get(AgentToolNames.STATUS_KEY), "alice losing her role changes nothing for bob"),
 					() -> assertEquals(2, claims("RoleClaim").size()));
 	}
 
 	/**
 	 * An agent's {@code Share} and {@code Override} are held for a person (checklist item 8): nothing changes until
-	 * the person confirms, then the action runs. The person is asked, titled with the task; the override's question says
-	 * that every user of the customer will run it in place of the file. (The share's question does not name whom it
-	 * shares with: the hold reads only the action's fixed confirmation text, FOR-MIKE-3b 10.)
+	 * the person confirms, then the action runs. The person is asked, titled with the task: the share's question names
+	 * whom it shares with (its {@code agentConfirm}, formatted against the task as it is, FOR-MIKE-3b 10 (a)); the
+	 * override's question says that every user of the customer will run it in place of the file. Each action's own
+	 * confirmation text, which the browser shows, is the agent's to confirm first.
 	 */
 	@Test
 	void sharingAndOverridingAreHeldForAPersonWhenAnAgentDoesThem() {
@@ -664,7 +688,7 @@ class StoredTaskH2Test extends AbstractSkyveTest {
 		String conversation = c(ok(alice.call(AgentToolNames.OPEN, AgentConversationClient.open(Task.MODULE_NAME, Task.DOCUMENT_NAME, bizId))));
 		conversation = c(ok(alice.set(conversation, StoredDefinition.sharingPropertyName, "user")));
 		conversation = c(ok(alice.set(conversation, StoredDefinition.sharedWithPropertyName, bob.getBizId())));
-		Map<String, Object> shareArgs = args(conversation, AgentToolNames.NAME_KEY, "Share");
+		Map<String, Object> shareArgs = args(conversation, AgentToolNames.NAME_KEY, "Share", AgentToolNames.CONFIRMED_KEY, Boolean.TRUE);
 		AgentConfirmation shareAsked = confirmation(alice.call(AgentToolNames.ACTION, shareArgs));
 		Sharing whileAsked = sharing(bizId);
 		ok(alice.confirm(shareAsked.id(), AgentToolNames.ACTION, shareArgs));
@@ -680,7 +704,8 @@ class StoredTaskH2Test extends AbstractSkyveTest {
 		int systemRowsWhileAsked = systemRows();
 		ok(admin.confirm(overrideAsked.id(), AgentToolNames.ACTION, overrideArgs));
 
-		assertAll(() -> assertEquals("Run Share?", shareAsked.message()),
+		String bobName = bob.getUserName();
+		assertAll(() -> assertEquals("Run Share? This shares Kitchen Sink." + SHARED + " with the user " + bobName + '.', shareAsked.message()),
 					() -> assertEquals("Agent Task: Kitchen Sink." + SHARED, shareAsked.title()),
 					() -> assertEquals("Run Override? Every user of the customer will run this task in place of the task file. Continue?", overrideAsked.message()),
 					() -> assertEquals("Agent Task: Kitchen Sink." + FILE_TASK, overrideAsked.title()),
@@ -688,6 +713,35 @@ class StoredTaskH2Test extends AbstractSkyveTest {
 					() -> assertEquals(Sharing.user, confirmed),
 					() -> assertEquals(0, systemRowsWhileAsked, "nothing is overridden before the person confirms"),
 					() -> assertEquals(1, systemRows()));
+	}
+
+	/**
+	 * A held action's question is its {@code agentConfirm} formatted against the record only when every part in braces
+	 * reads what an agent may see, as plain text: a template naming a {@code secret} attribute is never formatted, and
+	 * the action's confirmation text is asked instead; markup in the template or a value is not kept; an action with
+	 * neither adds no question.
+	 */
+	@Test
+	void aHeldActionsQuestionFormatsOnlyWhatAnAgentMaySee() {
+		UserExtension alice = agentUser(AGENT_USER, DEV);
+		alice.setNewPassword("s3cret-value");
+		CustomerImpl customer = (CustomerImpl) u.getCustomer();
+		PolicyGate gate = new PolicyGate(u, customer, Map.of());
+		Document userDocument = customer.getModule(Task.MODULE_NAME).getDocument(customer, modules.admin.domain.User.DOCUMENT_NAME);
+		ActionImpl secret = new ActionImpl();
+		secret.setConfirmationText("Reset the password?");
+		secret.getProperties().put(PolicyGate.AGENT_CONFIRM_PROPERTY, "Set the password of {userName} to {newPassword}?");
+		ActionImpl described = new ActionImpl();
+		described.getProperties().put(PolicyGate.AGENT_CONFIRM_PROPERTY, "Reset <b>{userName}</b>?");
+
+		String secretQuestion = gate.question(userDocument, alice, secret);
+		String describedQuestion = gate.question(userDocument, alice, described);
+		String none = gate.question(userDocument, alice, new ActionImpl());
+
+		String aliceName = alice.getUserName();
+		assertAll(() -> assertEquals("Reset the password?", secretQuestion, "a secret attribute is never formatted"),
+					() -> assertEquals("Reset " + aliceName + '?', describedQuestion),
+					() -> assertNull(none));
 	}
 
 	/**
@@ -937,6 +991,11 @@ class StoredTaskH2Test extends AbstractSkyveTest {
 		String code = answer.code();
 		assertNull(code, () -> code + ": " + answer.message() + ' ' + answer.detail());
 		return Objects.requireNonNull(answer.result());
+	}
+
+	/** Returns the result of a run that failed as {@value DefaultTaskRunner#TASK_FAILED}, which it must have. */
+	private static Map<String, Object> failed(AgentAnswer answer) {
+		return assertRefused(answer, DefaultTaskRunner.TASK_FAILED);
 	}
 
 	/** Returns the person's confirmation an answer holds, which must be held. */

@@ -3,6 +3,7 @@
 		title="admin.task.edit.title"
 		xsi:schemaLocation="http://www.skyve.org/xml/view ../../../../schemas/view.xsd"
 		xmlns="http://www.skyve.org/xml/view"
+		xmlns:c="http://www.skyve.org/xml/common"
 		xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
 	<form border="true" responsiveWidth="12">
 		<column percentageWidth="20" responsiveWidth="3" />
@@ -89,7 +90,12 @@
 	<actions>
 		<defaults />
 		<action className="Share" displayName="admin.task.actions.share.displayName"
-			toolTip="admin.task.actions.share.toolTip" iconStyleClass="fa-solid fa-share-nodes" invisible="system" />
+			toolTip="admin.task.actions.share.toolTip" iconStyleClass="fa-solid fa-share-nodes" invisible="system"
+			confirm="admin.task.actions.share.confirm">
+			<properties>
+				<c:property key="agentConfirm">admin.task.actions.share.agentConfirm</c:property>
+			</properties>
+		</action>
 		<action className="Override" displayName="admin.task.actions.override.displayName"
 			toolTip="admin.task.actions.override.toolTip" iconStyleClass="fa-solid fa-code-branch"
 			confirm="admin.task.actions.override.confirm" />

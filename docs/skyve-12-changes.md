@@ -2449,7 +2449,12 @@ a field's or grid's server handler); see [Tagging actions for agents](#tagging-a
 runs on the agent's `confirmed: true` alone. A delete, or a call that reaches a `human` action (its button, or a `set`,
 `select`, `remove` or `zoomOut` whose handlers run it), needs the person, not the agent: it is refused
 `humanConfirmationRequired` and nothing of the call is kept, so that the person does it in Skyve, unless the agent's MCP
-client can ask the person. A record changed or deleted elsewhere since the conversation read it is refused `invalid` at
+client can ask the person. The person is asked "Run <action>?" with the action's question: by default its `confirm`
+text; a view action can give the person's question its own text, which may name what the action will do to the record,
+in an `agentConfirm` property (`<properties><c:property key="agentConfirm">i18n key or text</c:property></properties>`),
+formatted against the record when every `{binding}` in it is one an agent may see (not `secret`, not view-only), else
+the `confirm` text is asked. The browsers never show `agentConfirm`, and show `confirm` as it is, without formatting a
+`{binding}`, so keep `confirm` free of them. A record changed or deleted elsewhere since the conversation read it is refused `invalid` at
 the agent's delete, before anyone is asked. A client of MCP revision 2026-07-28 that declares form elicitation is asked
 instead (`input_required`, with a form whose message names the operation, such as "Run Send Now?", and one yes-or-no
 question naming the record), and the call runs again when the person accepts with yes; if the record has changed since
@@ -3055,7 +3060,10 @@ A task can now be kept as data, in admin's new "Agent Tasks" list (`admin.Task`)
   administrators. `searchTasks` counts every task it can list and reads the definitions of its page only; a task its
   roles hide from the user is counted but not shown, so a page can hold fewer tasks than asked while `more` is true.
 - **Agents ask a person.** `Share` and `Override` have the agent policy `human`: an agent's call waits for its user's
-  confirmation.
+  confirmation. Both ask in the browser first ("Share this task as Sharing and Shared With say?"), which an agent
+  confirms with `confirmed: true`. The person is told whom a share is for ("This shares Kitchen Sink.SavedClaim with the
+  user bob.", "... with everyone in the customer.") and that an override replaces the task file for every user of the
+  customer. `admin.Task` has a new extension class, `TaskExtension`, and a never-stored attribute, `shareTarget`.
 - **The rules of a stored task.** Its save validates it as a task file is validated, and more: no Java
   implementation, no literal `bizId`, no `confirmed="true"` (use `confirm="human"`), no `surface`, a name of a letter
   then letters, digits and underscores that is the XML's own, and every expression through the expression gate (see

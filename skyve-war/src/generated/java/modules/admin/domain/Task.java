@@ -9,6 +9,7 @@ import jakarta.xml.bind.annotation.XmlType;
 import java.util.List;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import modules.admin.Task.TaskExtension;
 import org.skyve.CORE;
 import org.skyve.domain.messages.DomainException;
 import org.skyve.domain.types.Enumeration;
@@ -32,7 +33,7 @@ import org.skyve.util.Util;
 @XmlType
 @XmlRootElement
 @Generated(value = "org.skyve.impl.generate.OverridableDomainGenerator")
-public class Task extends StoredDefinition {
+public abstract class Task extends StoredDefinition {
 	/**
 	 * For Serialization
 	 * @hidden
@@ -49,6 +50,9 @@ public class Task extends StoredDefinition {
 
 	/** @hidden */
 	public static final String effectPropertyName = "effect";
+
+	/** @hidden */
+	public static final String shareTargetPropertyName = "shareTarget";
 
 	/**
 	 * Effect
@@ -132,6 +136,16 @@ public class Task extends StoredDefinition {
 	 **/
 	private Effect effect = Effect.reads;
 
+	/**
+	 * Shared With, in Words
+	 * <br/>
+	 * Whom the sharing and target name, in words: "the user Bob Smith", "the group Finance", "the role
+					Kitchen Sink Dev", "everyone in the customer" or "no one". Never stored. The getter is overridden in
+					the extension class. The Share action's agentConfirm names it, so that a person asked to confirm an
+					agent's share sees whom it shares with.
+	 **/
+	private String shareTarget;
+
 	@Override
 	@XmlTransient
 	public String getBizModule() {
@@ -144,7 +158,7 @@ public class Task extends StoredDefinition {
 		return Task.DOCUMENT_NAME;
 	}
 
-	public static Task newInstance() {
+	public static TaskExtension newInstance() {
 		try {
 			return AdminDocument.TASK.toDocument(CORE.getUser().getCustomer()).newInstance(CORE.getUser());
 		}
@@ -183,6 +197,23 @@ public class Task extends StoredDefinition {
 	public void setEffect(Effect effect) {
 		preset(effectPropertyName, effect);
 		this.effect = effect;
+	}
+
+	/**
+	 * {@link #shareTarget} accessor.
+	 * @return	The value.
+	 **/
+	public String getShareTarget() {
+		return shareTarget;
+	}
+
+	/**
+	 * {@link #shareTarget} mutator.
+	 * @param shareTarget	The new value.
+	 **/
+	@XmlElement
+	public void setShareTarget(String shareTarget) {
+		this.shareTarget = shareTarget;
 	}
 
 	/**
