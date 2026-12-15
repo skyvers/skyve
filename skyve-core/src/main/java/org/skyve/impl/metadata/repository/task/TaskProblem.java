@@ -103,4 +103,10 @@ public record TaskProblem(@Nonnull String path, @Nonnull String code, @Nonnull S
 	public static final String STORED_CONFIRMED = "storedConfirmed";
 	/** A stored task with a {@code surface} (P18). */
 	public static final String STORED_SURFACE = "storedSurface";
+	/**
+	 * A {@code call} of a saved task (P18): a task file, or an administrator's override of one, may not call one, and a
+	 * saved task's call of one cannot be resolved when the task is validated, as it would be resolved with the
+	 * caller's visibility, which no validation has.
+	 */
+	public static final String STORED_CALL = "storedCall";
 }

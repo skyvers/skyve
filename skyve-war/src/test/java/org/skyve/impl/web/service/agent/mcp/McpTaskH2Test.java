@@ -21,6 +21,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.skyve.CORE;
+import org.skyve.agent.StoredTaskCatalogue;
+import org.skyve.domain.types.Decimal2;
 import org.skyve.domain.types.Decimal5;
 import org.skyve.impl.agent.AgentTokens;
 import org.skyve.impl.metadata.customer.CustomerImpl;
@@ -28,15 +30,19 @@ import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.repository.task.TaskMetaData;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
+import org.skyve.impl.util.XMLMetaData;
 import org.skyve.impl.web.service.agent.AgentSchemas;
 import org.skyve.impl.web.service.agent.TaskFixtures;
 import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.metadata.user.User;
 import org.skyve.persistence.DocumentQuery;
+import org.skyve.persistence.Persistence;
 import org.skyve.util.JSON;
 import org.springframework.mock.web.MockHttpServletResponse;
 
 import modules.admin.User.UserExtension;
+import modules.admin.domain.Task;
+import modules.kitchensink.domain.AgentFixture;
 import modules.kitchensink.domain.AgentFixtureCategory;
 import modules.kitchensink.domain.AgentGridFixture;
 import util.AbstractH2TestTruncate;
@@ -65,6 +71,8 @@ class McpTaskH2Test extends AbstractH2TestTruncate {
 	private static final String ANSWER = "answer";
 	/** The client capabilities of a client that can ask its person through a form. */
 	private static final Map<String, Object> FORM_ELICITATION = Map.of("elicitation", Map.of("form", Map.of()));
+	/** The person's yes to a form. */
+	private static final Map<String, Object> ACCEPT = Map.of("confirm", Map.of("action", "accept", "content", Map.of("confirm", Boolean.TRUE)));
 
 	private User superUser;
 	private boolean addedAgentRole;
@@ -324,6 +332,102 @@ class McpTaskH2Test extends AbstractH2TestTruncate {
 					() -> assertEquals("taskFailed", failed.get("code"), failed.toString()),
 					() -> assertTrue(failed.get("run") instanceof String, failed.toString()),
 					() -> assertTrue(failed.containsKey("saved"), failed.toString()));
+	}
+
+	/**
+	 * A saved task that deletes, confirmed {@code human}, over the client's forms (checklist item 7): the person
+	 * accepts the run's form, then the delete's, whose field is titled with the record it deletes; the claim is deleted
+	 * only after that yes. A declined delete form is {@code humanDeclined} naming the run, which {@code endTask} without
+	 * {@code commit} discards, and that claim stays.
+	 */
+	@Test
+	void aSavedTaskThatDeletesIsConfirmedThroughTheFormNamingTheRecord() throws Exception {
+		UserExtension owner = user("savedDeleter", AGENT_USER, DEV);
+		McpClient person = new McpClient(superUser).token(issue(owner, AgentTokens.WRITE_SCOPE)).capabilities(FORM_ELICITATION);
+		AgentFixture deleted = claim();
+		AgentFixture kept = claim();
+		String key = savedDelete(owner);
+		Map<String, Object> deleting = Map.of(TASK, key, "inputs", Map.of("claim", deleted.getBizId()));
+		Map<String, Object> keeping = Map.of(TASK, key, "inputs", Map.of("claim", kept.getBizId()));
+
+		Map<String, Object> askedRun = result(person.post(person.call(RUN_TASK, deleting)));
+		Map<String, Object> askedDelete = result(person.post(person.retry(RUN_TASK, deleting, askedRun.get("requestState"), ACCEPT)));
+		boolean keptWhileAsked = exists(deleted.getBizId());
+		Map<String, Object> done = result(person.post(person.retry(RUN_TASK, deleting, askedDelete.get("requestState"), ACCEPT)));
+		Map<String, Object> askedRunToKeep = result(person.post(person.call(RUN_TASK, keeping)));
+		Map<String, Object> askedDeleteToKeep = result(person.post(person.retry(RUN_TASK, keeping, askedRunToKeep.get("requestState"), ACCEPT)));
+		Map<String, Object> declined = refusal(result(person.post(person.retry(RUN_TASK, keeping, askedDeleteToKeep.get("requestState"),
+																				Map.of("confirm", Map.of("action", "decline"))))));
+		Map<String, Object> discarded = ok(person, END_TASK, Map.of("run", Objects.requireNonNull(declined.get("run"), declined::toString), "commit", Boolean.FALSE));
+
+		Map<?, ?> deleteForm = form(askedDelete);
+		Map<?, ?> deleteField = (Map<?, ?>) ((Map<?, ?>) ((Map<?, ?>) deleteForm.get("requestedSchema")).get("properties")).get("confirm");
+		assertAll(() -> assertEquals("input_required", askedRun.get("resultType"), askedRun.toString()),
+					() -> assertTrue(String.valueOf(form(askedRun).get("message")).contains("Do you want to delete this Agent Fixture?"), askedRun.toString()),
+					() -> assertEquals("input_required", askedDelete.get("resultType"), askedDelete.toString()),
+					() -> assertEquals("Do you want to delete this Agent Fixture?", deleteForm.get("message")),
+					() -> assertEquals("Agent Fixture: " + deleted.getBizKey(), deleteField.get("title"), "the delete names its record"),
+					() -> assertTrue(keptWhileAsked, "nothing is deleted before the person's yes"),
+					() -> assertEquals(Boolean.FALSE, done.get("isError"), done.toString()),
+					() -> assertFalse(exists(deleted.getBizId()), "deleted after the yes"),
+					() -> assertEquals(McpServlet.HUMAN_DECLINED, declined.get("code"), declined.toString()),
+					() -> assertEquals("discarded", discarded.get("status"), discarded.toString()),
+					() -> assertTrue(exists(kept.getBizId()), "a declined delete deletes nothing"));
+	}
+
+	/**
+	 * Returns the parameters of an {@code input_required} result's confirmation form.
+	 */
+	private static Map<?, ?> form(Map<String, Object> asked) {
+		return (Map<?, ?>) ((Map<?, ?>) ((Map<?, ?>) Objects.requireNonNull(asked.get("inputRequests"), asked::toString)).get("confirm")).get("params");
+	}
+
+	/**
+	 * Commits a claim of 22.00 in a category of its own.
+	 */
+	private static AgentFixture claim() {
+		AgentFixtureCategory category = AgentFixtureCategory.newInstance();
+		category.setName("Deleted " + System.nanoTime());
+		category.setKind(AgentFixtureCategory.Kind.travel);
+		category.setTaxRate(new Decimal5("0.10000"));
+		category.setTaxable(Boolean.TRUE);
+		category.setActive(Boolean.TRUE);
+		AgentFixture result = AgentFixture.newInstance();
+		result.setKind(AgentFixture.Kind.travel);
+		result.setCategory(McpClient.commit(category));
+		result.setAmount(new Decimal2("22.00"));
+		return McpClient.commit(result);
+	}
+
+	/**
+	 * Saves and commits, as its owner would (the Task Bizlet validates it), a saved task that deletes the claim its
+	 * input names, confirmed {@code human}, and returns its key.
+	 */
+	private String savedDelete(UserExtension owner) {
+		User user = ProvidedRepositoryFactory.getNullSafe().retrieveUser(superUser.getCustomerName() + '/' + owner.getUserName());
+		AbstractPersistence.get().setUser(Objects.requireNonNull(user));
+		try {
+			Task task = Task.newInstance();
+			task.setModule(KITCHEN_SINK);
+			task.setName("DeleteClaim");
+			task.setXml("<task xmlns=\"" + XMLMetaData.TASK_NAMESPACE + "\" name=\"DeleteClaim\" effect=\"deletes\" confirm=\"human\">" +
+							"<description>Deletes a claim.</description><inputs><input name=\"claim\" type=\"text\" required=\"true\" /></inputs>" +
+							"<steps><open document=\"AgentFixture\" bizId=\"{el:claim}\" /><delete /></steps></task>");
+			Task result = McpClient.commit(task);
+			return StoredTaskCatalogue.SAVED_PREFIX + KITCHEN_SINK + ".DeleteClaim@" + result.getBizUserId();
+		}
+		finally {
+			AbstractPersistence.get().setUser(superUser);
+		}
+	}
+
+	/**
+	 * Indicates whether a claim is committed.
+	 */
+	private static boolean exists(String bizId) {
+		Persistence persistence = CORE.getPersistence();
+		persistence.evictAllCached();
+		return persistence.retrieve(AgentFixture.MODULE_NAME, AgentFixture.DOCUMENT_NAME, bizId) != null;
 	}
 
 	/**

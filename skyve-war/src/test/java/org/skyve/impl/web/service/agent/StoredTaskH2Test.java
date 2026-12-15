@@ -33,6 +33,7 @@ import org.skyve.agent.StoredTaskCatalogue;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.repository.task.TaskInput;
 import org.skyve.impl.metadata.repository.task.TaskMetaData;
+import org.skyve.impl.metadata.repository.task.TaskProblem;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.util.XMLMetaData;
@@ -602,9 +603,8 @@ class StoredTaskH2Test extends AbstractSkyveTest {
 	}
 
 	/**
-	 * A file task that calls a saved task is refused (P18) at its {@code call}, through the whole catalogue as at a run.
-	 * The validator resolves a callee from the task files only, so it reports the saved key's {@code saved:<module>}
-	 * as no module of the customer.
+	 * A file task that calls a saved task is refused (P18) at its {@code call} as {@code storedCall}, through the whole
+	 * catalogue as at a run.
 	 */
 	@Test
 	void aFileTaskThatCallsASavedTaskIsRefused() {
@@ -616,7 +616,8 @@ class StoredTaskH2Test extends AbstractSkyveTest {
 
 		Map<String, Object> refused = assertRefused(run(alice, KITCHEN_SINK + ".CallsSaved", Map.of()), TASK_INVALID);
 
-		assertEquals("steps[0].call@task", problems(refused, DefaultTaskRunner.PROBLEMS_KEY).get(0).get(AgentToolNames.PATH_KEY), refused::toString);
+		assertEquals(Map.of(AgentToolNames.PATH_KEY, "steps[0].call@task", CODE, TaskProblem.STORED_CALL, AgentToolNames.MESSAGE_KEY, "A task file may not call a saved task (P18)"),
+						problems(refused, DefaultTaskRunner.PROBLEMS_KEY).get(0), refused::toString);
 	}
 
 	/**

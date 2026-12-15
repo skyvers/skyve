@@ -1076,13 +1076,22 @@ final class TaskWalker implements TaskStatementVisitor {
 	}
 
 	/**
-	 * Resolves a {@code call}'s callee for the customer: a name in this task's module, or {@code <module>.<Name>}.
+	 * Resolves a {@code call}'s callee for the customer: a name in this task's module, or {@code <module>.<Name>}. A
+	 * saved task's key ({@value TaskStore#SAVED_PREFIX}) is refused, whatever the caller (P18).
 	 *
 	 * @param at the statement's path; never {@code null}
 	 * @param name the {@code task} attribute; never {@code null}
 	 * @return the callee, or {@code null} (reported) if it does not resolve
 	 */
 	private @Nullable Callee callee(@Nonnull String at, @Nonnull String name) {
+		if (name.startsWith(TaskStore.SAVED_PREFIX)) {
+			problem(at + AT_TASK,
+					TaskProblem.STORED_CALL,
+					(store == TaskStore.saved) ?
+						"A saved task may not call a saved task (P18): it would be resolved with the caller's visibility, which validation does not have" :
+						"A task file may not call a saved task (P18)");
+			return null;
+		}
 		int dot = name.indexOf('.');
 		String moduleName = (dot < 0) ? module.getName() : name.substring(0, dot);
 		String taskName = name.substring(dot + 1);

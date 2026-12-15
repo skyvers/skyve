@@ -3,6 +3,7 @@ package org.skyve.agent;
 import java.util.List;
 
 import org.skyve.impl.metadata.repository.task.TaskEffect;
+import org.skyve.impl.metadata.repository.task.TaskStore;
 import org.skyve.metadata.user.User;
 
 import jakarta.annotation.Nonnull;
@@ -32,7 +33,7 @@ import jakarta.annotation.Nullable;
  */
 public interface StoredTaskCatalogue {
 	/** The start of a saved task's key: {@code saved:<module>.<Name>@<owner bizId>}. */
-	String SAVED_PREFIX = "saved:";
+	String SAVED_PREFIX = TaskStore.SAVED_PREFIX;
 
 	/**
 	 * Lists the saved tasks the user may see that match the filters (never the {@code system} overrides, which

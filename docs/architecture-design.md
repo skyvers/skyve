@@ -1568,7 +1568,9 @@ flowchart LR
   for a person who cannot be asked does not hold its place until it expires. A fault while a request checks a run it
   took ends the run, so a run is never left busy. A run that ends any way cancels every conversation it still holds.
   Nothing waits inside `onFailure`: an `ask` there, or a `call` there of a task whose steps ask, is refused at
-  validation (`ask`); a hold there fails it, and a `find` there with candidates fails `ambiguous`.
+  validation (`ask`); a hold there fails it, and a `find` there with candidates fails `ambiguous`. No task calls a
+  saved task (`saved:` key, P18): a task file, an override or a saved task is refused at the `call` (`storedCall`),
+  as validation has no caller whose visibility would resolve it; a saved task may call a task file.
 - **Replies** (`DefaultAgentService.gate`) — a confirmation or an answer whose id the runner keeps
   (`TaskRunner.isRunWait`) goes to the runner (`confirm`, `answer`); every other stays the conversation's, so the MCP
   retry paths are unchanged. The agent answers a run's question with `answer` and no `c`; a person's answer comes
@@ -1657,8 +1659,8 @@ an agent administrator can change a task file for one customer.
   person.
 - **Validation, at four points** — (1) the save (`TaskBizlet`): the XML is parsed and validated with
   `TaskValidator` and the rules of its namespace's store (`saved` or `system`, P18: no Java implementation, no
-  literal bizId, no `confirmed="true"`, no `surface`, and every expression through the expression gate, never full
-  EL), its name must be the XML's and one segment; (2) the build: the `Export` action exports the stored tasks as task
+  literal bizId, no `confirmed="true"`, no `surface`, no `call` of a saved task, and every expression through the
+  expression gate, never full EL), its name must be the XML's and one segment; (2) the build: the `Export` action exports the stored tasks as task
   files (`<customer>/system/modules/<module>/tasks/<Name>.xml`, `<customer>/saved/<owner>/modules/...`) and the
   Maven goal `validateStoredDefinitions` validates such an export, or a backup zip's tables, against the project's
   metadata (`StoredDefinitionFiles`, finding the tables of the base's derived documents from metadata); (3) startup:

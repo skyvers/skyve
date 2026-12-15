@@ -13,5 +13,8 @@ public enum TaskStore {
 	/** A task a user saved in the database, under the {@code saved} namespace. */
 	saved,
 	/** An administrator's override of a file task, kept in the database under the {@code system} namespace. */
-	system
+	system;
+
+	/** The start of a saved task's key: {@code saved:<module>.<Name>@<owner bizId>}. */
+	public static final String SAVED_PREFIX = "saved:";
 }
