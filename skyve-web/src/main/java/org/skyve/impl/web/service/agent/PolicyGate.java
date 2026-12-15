@@ -10,6 +10,7 @@ import java.util.Set;
 
 import org.skyve.domain.Bean;
 import org.skyve.domain.messages.SecurityException;
+import org.skyve.impl.bind.BindUtil;
 import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.repository.task.AgentViewWidgets;
 import org.skyve.impl.metadata.view.event.EventAction;
@@ -22,6 +23,7 @@ import org.skyve.metadata.user.User;
 import org.skyve.metadata.view.Action;
 import org.skyve.metadata.view.View;
 import org.skyve.util.OWASP;
+import org.skyve.util.Util;
 
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
@@ -38,6 +40,14 @@ import jakarta.annotation.Nullable;
  * <p>Threading: thread-confined; one instance per call, with its engine.
  */
 final class PolicyGate {
+	/**
+	 * The view action property whose value (an i18n key, or text) is the person's question for the action when an
+	 * agent's call is held for them, in place of the action's {@code confirm} text: it may name what the action will do
+	 * to the record with {@code {binding}} parts, formatted against the record as it is when the person confirms. The
+	 * browsers never show it, so their {@code confirm} text stays free of bindings, which they do not format.
+	 */
+	static final String AGENT_CONFIRM_PROPERTY = "agentConfirm";
+
 	/** How long the person has to confirm a held call (a delete, or a call that reaches an action tagged human). */
 	static final long CONFIRMATION_MILLIS = 5L * 60L * 1000L;
 
@@ -434,8 +444,8 @@ final class PolicyGate {
 
 	/**
 	 * Holds the call for the person's confirmation of actions tagged {@code human}: asks them to run the
-	 * actions, by their labels, each with how many times the call runs it when more than once, with their confirmation
-	 * texts, on the record the call works on, as it is when they run (for a set, with its own values set).
+	 * actions, by their labels, each with how many times the call runs it when more than once, with their questions
+	 * ({@link #question}), on the record the call works on, as it is when they run (for a set, with its own values set).
 	 *
 	 * @param document the document of the record the actions run on; must not be {@code null}
 	 * @param bean the record the actions run on, which titles the question; must not be {@code null}
@@ -460,9 +470,9 @@ final class PolicyGate {
 			if (runs > 1) {
 				labels.append(" (").append(runs).append(" times)");
 			}
-			String confirmation = confirmation(action);
-			if (confirmation != null) {
-				texts.append(' ').append(confirmation);
+			String question = question(document, bean, action);
+			if (question != null) {
+				texts.append(' ').append(question);
 			}
 		}
 		return hold(operations,
@@ -528,6 +538,29 @@ final class PolicyGate {
 		String article = (kind.charAt(0) == 'u') ? " is an " : " is a ";
 		return new AgentRefusal(AgentRefusal.UNSUPPORTED,
 								what + article + kind + " action, which agents cannot run yet: nothing ran");
+	}
+
+	/**
+	 * Returns the person's question for a held action, as plain text: its {@value #AGENT_CONFIRM_PROPERTY} property,
+	 * localised and formatted against the record, when every part in braces reads only what an agent may see
+	 * ({@link AgentDiscovery#isExpressionDescribed}, as the record's title), so that the question never shows the
+	 * person's agent client a {@code secret} or view-only value; otherwise its confirmation text
+	 * ({@link #confirmation}). A value formatted into the question is data: the question is sanitised to plain text.
+	 *
+	 * @param document the record's document; must not be {@code null}
+	 * @param bean the record, as it is when the person runs the action; must not be {@code null}
+	 * @param action the held action; must not be {@code null}
+	 * @return the question, or {@code null} when the action has neither
+	 */
+	@Nullable String question(@Nonnull Document document, @Nonnull Bean bean, @Nonnull Action action) {
+		String template = action.getProperties().get(AGENT_CONFIRM_PROPERTY);
+		if (template != null) {
+			String localised = Util.nullSafeI18n(template);
+			if (AgentDiscovery.isExpressionDescribed(customer, document, localised)) {
+				return OWASP.messageText(BindUtil.formatMessage(localised, bean));
+			}
+		}
+		return confirmation(action);
 	}
 
 	/**

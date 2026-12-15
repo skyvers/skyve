@@ -911,7 +911,7 @@
 		<filter name="adminSnapshotUserIdFilter" condition="bizUserId=:userIdParam"/>
 	</class>
 
-	<class name="modules.admin.domain.Task" table="ADM_Task" entity-name="adminTask">
+	<class name="modules.admin.Task.TaskExtension" table="ADM_Task" entity-name="adminTask">
 		<id name="bizId" length="36" />
 		<version name="bizVersion" unsaved-value="null" />
 		<property name="bizLock" type="OptimisticLock" length="271" not-null="true" />

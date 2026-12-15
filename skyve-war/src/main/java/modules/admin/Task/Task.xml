@@ -34,6 +34,18 @@
 				<value code="external" name="external" description="admin.task.effect.external.description" />
 			</values>
 		</enum>
+		<text name="shareTarget" audited="false" persistent="false" trackChanges="false" usage="domain">
+			<documentation>
+				<![CDATA[
+					Whom the sharing and target name, in words: "the user Bob Smith", "the group Finance", "the role
+					Kitchen Sink Dev", "everyone in the customer" or "no one". Never stored. The getter is overridden in
+					the extension class. The Share action's agentConfirm names it, so that a person asked to confirm an
+					agent's share sees whom it shares with.
+				]]>
+			</documentation>
+			<displayName>admin.task.shareTarget.displayName</displayName>
+			<length>500</length>
+		</text>
 	</attributes>
 	<conditions>
 		<condition name="system">

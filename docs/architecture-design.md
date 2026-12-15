@@ -1395,7 +1395,12 @@ flowchart LR
   assigns a value: conditions, lookup queries and list models, dynamic domains and setters), and the person is asked about the record the handlers run on, as the conversation has it
   (below the frame, for `zoomOut` and a zoomed-in `remove`; for `set`, with the call's own values set, none of their
   handlers run, so that a value the call would refuse refuses it first), naming each action with how many times the
-  call runs it ("Run Human Action (3 times)?"). The confirmation covers that many runs of each action, keyed by module,
+  call runs it ("Run Human Action (3 times)?"), followed by each action's question: its view action's `agentConfirm`
+  property (an i18n key or text) formatted against that record, when every `{binding}` part is one an agent may see
+  (`AgentDiscovery.isExpressionDescribed`, as for the record's title), else its view `confirm` text; the question is
+  plain text, a formatted value data. `agentConfirm` is for the agent's hold only: the browsers show `confirm` as it is
+  and format no binding in it, so `confirm` stays free of them (`Share`'s names whom it shares with:
+  "This shares Kitchen Sink.SavedClaim with the user bob."). The confirmation covers that many runs of each action, keyed by module,
   document and class, and a run beyond them is held again. A policy that cannot be read
   (a class that is not a server-side action) is refused `unsupported`, never taken as `allow`. The observation lists
   each offered action with its `policy` (`human` or `never`; absent when `allow`), so an agent knows that a person
@@ -1671,7 +1676,10 @@ an agent administrator can change a task file for one customer.
   Tasks list (the document's customer scope), the export and the startup check. Every read is in customer scope,
   never the document's scope alone. A shared task runs as the user who runs it, with their permissions; the
   owner's roles do not count. `Share` and `Override` have the agent policy `human`, so an agent's call is held for a
-  person.
+  person, after the agent confirms the action's `confirm` text. The person's question for `Share` names whom it shares
+  with (its `agentConfirm`, through `Task.shareTarget`, a read-only, never-stored attribute that `TaskExtension`
+  computes from the sharing and the target's name as "Shared With" shows it); for `Override`, that every user of the
+  customer will run it in place of the task file.
 - **Validation, at four points** — (1) the save (`TaskBizlet.preSave`, one parse): the XML is validated with
   `TaskValidator` and the rules of its namespace's store (`saved` or `system`, P18: no Java implementation, no
   literal bizId, no `confirmed="true"`, no `surface`, no `call` of a saved task, and every expression through the
