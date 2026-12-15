@@ -1478,7 +1478,9 @@ flowchart LR
   `humanDeclined` without calling the service. A question is asked the same way: `input_required` with one string field
   whose `enum` is the buttons that go on, titled with the record, and the question's id as `requestState`; the retry's
   choice calls `AgentService.answer`, and a decline, cancel or acceptance without a choice uses the question up through
-  it and is refused `humanDeclined`. A `download` result's base64 `data` is taken out of the structured content and sent
+  it and is refused `humanDeclined`. A retry with a `requestState` that answers nothing asks again: a task run's wait
+  is answered again as the run answered it (`DefaultTaskRunner.askedOf`), never by running the task afresh, a
+  `runTask` retry whose wait is gone is refused `confirmationExpired`, and any other call is made again. A `download` result's base64 `data` is taken out of the structured content and sent
   as a second content block: an `image` block for PNG, JPEG, GIF and WebP whose bytes start with that format's
   signature, otherwise an embedded `resource` with a `skyve:content/<binding>/<file name>` URI and the file's `text` for
   a text, JSON, XML or CSV type whose bytes decode strictly in the charset its type names (UTF-8 when it names none
@@ -1549,8 +1551,10 @@ flowchart LR
   question fails the run with the hold or question inside and nothing attached; a file task's run waits instead (see
   below). In `onFailure`, a `cancel` with no record open does nothing.
 - **Waits and the run store** (`TaskRuns`, `TaskRun`) — a file task's run can wait: at an `ask` (`<ask variable
-  title message>` with `<option code label/>` children) or a `find` that found 2 to 20 candidates (each candidate's
-  bizId as the code, its description as the label; none is `noMatch`, more than 20 `tooMany`), answered
+  title message>` with `<option code label/>` children; a title and a label at most 100 characters, a message at most
+  500, checked at validation) or a `find` that found 2 to 20 candidates (each candidate's bizId as the code, its
+  description as the label, candidates that share a description told apart as `Fares (1)`, `Fares (2)`; none is
+  `noMatch`, more than 20 `tooMany`), answered
   `questionPending` with an `AgentQuestion`; at a hold or a question of application code inside one of its calls,
   passed on as `humanConfirmationRequired` or `questionPending`; and at its preview or its confirmation (below). Each
   wait gets a new runner id (a UUID); the inner call's id stays in the store, and the person's or agent's reply resumes

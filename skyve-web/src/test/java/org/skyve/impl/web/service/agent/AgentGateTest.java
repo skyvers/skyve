@@ -155,10 +155,11 @@ class AgentGateTest {
 		IllegalStateException other = new IllegalStateException("bug");
 		DefaultAgentService.Replying confirmation = DefaultAgentService.Replying.CONFIRMATION;
 		AgentAnswer expiredAnswer = DefaultAgentService.refusal(ended, DefaultAgentService.Replying.QUESTION);
+		String expiredMessage = expiredAnswer.message();
 		assertAll(() -> assertRefused(AgentRefusal.CONVERSATION_ENDED, DefaultAgentService.refusal(ended, DefaultAgentService.Replying.NOTHING)),
 					() -> assertRefused(AgentRefusal.CONFIRMATION_EXPIRED, DefaultAgentService.refusal(ended, confirmation)),
 					() -> assertRefused(AgentRefusal.CONFIRMATION_EXPIRED, expiredAnswer),
-					() -> assertTrue(expiredAnswer.message().contains("question"), expiredAnswer.message()),
+					() -> assertTrue(expiredMessage.contains("question"), expiredMessage),
 					() -> assertRefused(AgentRefusal.SECURITY, security),
 					() -> assertEquals("You do not have access", security.message()),
 					() -> assertRefused(AgentRefusal.CONVERSATION_ENDED, conversationEnded),
@@ -260,8 +261,9 @@ class AgentGateTest {
 	}
 
 	private static void assertRefused(String code, AgentAnswer answer) {
-		assertAll(() -> assertEquals(code, answer.code(), answer.message()),
-					() -> assertNotNull(answer.message()),
+		String message = answer.message();
+		assertAll(() -> assertEquals(code, answer.code(), message),
+					() -> assertNotNull(message),
 					() -> assertNull(answer.result()));
 	}
 }

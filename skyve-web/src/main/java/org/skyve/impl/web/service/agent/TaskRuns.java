@@ -9,7 +9,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 
-import org.skyve.agent.AgentQuestion;
+import org.skyve.agent.AgentAnswer;
 import org.skyve.impl.web.service.agent.TaskFailures.LimitReachedException;
 import org.skyve.impl.web.service.agent.TaskInterpreter.Resume;
 import org.skyve.impl.web.service.agent.TaskInterpreter.Wait;
@@ -112,20 +112,20 @@ final class TaskRuns {
 	 * @param wait why it waits; never {@code null}
 	 * @param cursor where it stands; never {@code null}
 	 * @param waitId the id issued for its question or confirmation, or {@code null} for a preview
-	 * @param question the question it asks, or {@code null}
+	 * @param asked what the run answered at its wait (its question or confirmation), or {@code null} for a preview
 	 * @param expires when the wait expires, in epoch milliseconds
 	 */
 	static void suspend(@Nonnull TaskRun run,
 						@Nonnull Wait wait,
 						@Nonnull Deque<Resume> cursor,
 						@Nullable String waitId,
-						@Nullable AgentQuestion question,
+						@Nullable AgentAnswer asked,
 						long expires) {
 		synchronized (RUNS) {
 			run.wait = wait;
 			run.cursor = cursor;
 			run.waitId = waitId;
-			run.question = question;
+			run.asked = asked;
 			run.expires = expires;
 			run.boundTool = null;
 			run.boundDigest = null;
@@ -142,7 +142,7 @@ final class TaskRuns {
 	static void resumed(@Nonnull TaskRun run) {
 		synchronized (RUNS) {
 			run.waitId = null;
-			run.question = null;
+			run.asked = null;
 			run.expires = Long.MAX_VALUE;
 		}
 	}
@@ -264,6 +264,22 @@ final class TaskRuns {
 		synchronized (RUNS) {
 			TaskRun run = waiting(principalKey, id);
 			return ((run != null) && (now < run.expires)) ? run.getId() : null;
+		}
+	}
+
+	/**
+	 * Returns what a run answered at the wait an id names (its question, or the confirmation it waits for), if the
+	 * store keeps the wait for a principal key and it has not expired. It never uses the wait up.
+	 *
+	 * @param principalKey the caller's principal key; never {@code null}
+	 * @param id the wait's id; never {@code null}
+	 * @param now the time, in epoch milliseconds
+	 * @return the answer, or {@code null} when the store keeps no such wait for the key
+	 */
+	static @Nullable AgentAnswer askedOf(@Nonnull String principalKey, @Nonnull String id, long now) {
+		synchronized (RUNS) {
+			TaskRun run = waiting(principalKey, id);
+			return ((run != null) && (now < run.expires)) ? run.asked : null;
 		}
 	}
 

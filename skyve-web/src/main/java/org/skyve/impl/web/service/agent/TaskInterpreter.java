@@ -1536,19 +1536,43 @@ final class TaskInterpreter implements TaskStatementVisitor {
 				detail.put(DefaultTaskRunner.CANDIDATES_KEY, candidates);
 				throw new StepFailedException(DefaultTaskRunner.AMBIGUOUS, total + " records matched", detail, path, statement);
 			}
-			List<AgentQuestion.Option> options = new ArrayList<>(candidates.size());
-			for (Map<String, Object> candidate : candidates) {
-				String bizId = String.valueOf(candidate.get(Bean.DOCUMENT_ID));
-				Object description = candidate.get(AgentToolNames.DESCRIPTION_KEY);
-				options.add(new AgentQuestion.Option(bizId, (description == null) ? bizId : description.toString()));
-			}
-			throw suspend(new Wait(WaitKind.ASK, path, statement, variable, frame().entry.title(), total + " records matched: choose one", options, null));
+			throw suspend(new Wait(WaitKind.ASK, path, statement, variable, frame().entry.title(), total + " records matched: choose one", options(candidates), null));
 		}
 		Object row = rows.isEmpty() ? null : rows.get(0);
 		if ((row instanceof Map<?, ?> entry) && (entry.get(Bean.DOCUMENT_ID) instanceof String bizId)) {
 			return bizId;
 		}
 		throw new IllegalStateException("The record found has no bizId");
+	}
+
+	/**
+	 * Returns the options of an ambiguous {@code find}'s question: each candidate's bizId as the code and its
+	 * description as the label (its bizId when it has none). Candidates that share a description are told apart by
+	 * their place among those that share it, such as {@code Fares (2)}, so that the person is never shown two choices
+	 * alike.
+	 *
+	 * @param candidates the candidates ({@link #candidates}); never {@code null}
+	 * @return the options, in the candidates' order; never {@code null}
+	 */
+	static @Nonnull List<AgentQuestion.Option> options(@Nonnull List<Map<String, Object>> candidates) {
+		int size = candidates.size();
+		List<String> codes = new ArrayList<>(size);
+		List<String> labels = new ArrayList<>(size);
+		for (Map<String, Object> candidate : candidates) {
+			String code = String.valueOf(candidate.get(Bean.DOCUMENT_ID));
+			Object description = candidate.get(AgentToolNames.DESCRIPTION_KEY);
+			codes.add(code);
+			labels.add((description == null) ? code : description.toString());
+		}
+		List<AgentQuestion.Option> result = new ArrayList<>(size);
+		for (int i = 0; i < size; i++) {
+			String label = labels.get(i);
+			if (Collections.frequency(labels, label) > 1) {
+				label = label + " (" + Collections.frequency(labels.subList(0, i + 1), label) + ')';
+			}
+			result.add(new AgentQuestion.Option(codes.get(i), label));
+		}
+		return result;
 	}
 
 	/**

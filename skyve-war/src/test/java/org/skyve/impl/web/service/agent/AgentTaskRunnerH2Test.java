@@ -231,8 +231,10 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 		String taskRun = done.get(AgentToolNames.RUN_KEY) + " " + KITCHEN_SINK + '.' + MAKE_CLAIM;
 		List<List<String>> taskRows = audits(byTask);
 		List<List<String>> handRows = audits(byHand);
-		List<String> taskRuns = new ArrayList<>(taskRows.size());
-		List<String> handRuns = new ArrayList<>(handRows.size());
+		int taskSize = taskRows.size();
+		List<String> taskRuns = new ArrayList<>(taskSize);
+		int handSize = handRows.size();
+		List<String> handRuns = new ArrayList<>(handSize);
 		for (List<String> row : taskRows) {
 			taskRuns.add(row.remove(TASK_RUN_COLUMN));
 		}
@@ -241,8 +243,8 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 		}
 		assertAll(() -> assertFalse(taskRows.isEmpty(), "the task's claim is audited"),
 					() -> assertEquals(handRows, taskRows),
-					() -> assertEquals(Collections.nCopies(taskRows.size(), taskRun), taskRuns),
-					() -> assertEquals(Collections.nCopies(handRows.size(), "null"), handRuns));
+					() -> assertEquals(Collections.nCopies(taskSize, taskRun), taskRuns),
+					() -> assertEquals(Collections.nCopies(handSize, "null"), handRuns));
 	}
 
 	/**
@@ -422,14 +424,15 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 
 		AgentAnswer answer = run("Deleting", Map.of("claim", bizId));
 		Map<String, Object> cause = map(assertRefused(answer, TASK_FAILED), CAUSE);
-		int open = openConversations(client.principal().key());
+		String key = client.principal().key();
+		int open = openConversations(key);
 		AgentAnswer stepAnswer = run("DeleteStep", Map.of("claim", bizId));
 
 		assertAll(() -> assertEquals(AgentAnswer.HUMAN_CONFIRMATION_REQUIRED, cause.get(CODE), cause.toString()),
 					() -> assertNull(answer.confirmation(), "no confirmation attached"),
 					() -> assertNull(answer.question()),
 					() -> assertRefused(stepAnswer, AgentAnswer.HUMAN_CONFIRMATION_REQUIRED),
-					() -> assertTrue(EXT.getTaskRunner().isRunWait(client.principal().key(), Objects.requireNonNull(stepAnswer.confirmation()).id()),
+					() -> assertTrue(EXT.getTaskRunner().isRunWait(key, Objects.requireNonNull(stepAnswer.confirmation()).id()),
 										"the runner keeps the run's confirmation"),
 					() -> assertEquals(0, open, "the run's conversations are cancelled"),
 					() -> assertNotNull(AgentFixtures.retrieve(u, bizId), "the claim is not deleted"));
@@ -460,20 +463,22 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 		Map<String, Object> detail = assertRefused(answer, AgentAnswer.QUESTION_PENDING);
 		Map<String, Object> pending = map(detail, AgentRefusal.PENDING_QUESTION_KEY);
 		AgentQuestion question = Objects.requireNonNull(answer.question(), "the question");
-		int open = openConversations(client.principal().key());
-		boolean kept = EXT.getTaskRunner().isRunWait(client.principal().key(), question.id());
+		String key = client.principal().key();
+		int open = openConversations(key);
+		String questionId = question.id();
+		boolean kept = EXT.getTaskRunner().isRunWait(key, questionId);
 		AgentAnswer resumed;
 		DialogsStaticSingleton.setDefault();
 		WebContainer.setHttpServletRequestResponse(new MockHttpServletRequest("POST", "/mcp"), new MockHttpServletResponse());
 		try {
-			resumed = client.call(AgentToolNames.ANSWER, Map.of(AgentToolNames.ID_KEY, question.id(), AgentToolNames.CODE_KEY, "OK"));
+			resumed = client.call(AgentToolNames.ANSWER, Map.of(AgentToolNames.ID_KEY, questionId, AgentToolNames.CODE_KEY, "OK"));
 		}
 		finally {
 			WebContainer.clear();
 			DialogsStaticSingleton.set(new TestDialogs());
 		}
 
-		assertAll(() -> assertEquals(question.id(), pending.get(AgentToolNames.ID_KEY), pending.toString()),
+		assertAll(() -> assertEquals(questionId, pending.get(AgentToolNames.ID_KEY), pending.toString()),
 					() -> assertEquals(Boolean.TRUE, detail.get(AgentRefusal.ASKED_KEY)),
 					() -> assertNotNull(detail.get(AgentToolNames.RUN_KEY), detail.toString()),
 					() -> assertNull(answer.confirmation()),
@@ -481,7 +486,7 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 					() -> assertEquals(1, open, "the run's conversation stays open while it waits"),
 					() -> assertTrue(claims(AgentAnswer.QUESTION_PENDING).isEmpty(), "onFailure did not run"),
 					() -> done(resumed),
-					() -> assertEquals(0, openConversations(client.principal().key()), "the run's conversations are cancelled once it ends"));
+					() -> assertEquals(0, openConversations(key), "the run's conversations are cancelled once it ends"));
 	}
 
 	/**

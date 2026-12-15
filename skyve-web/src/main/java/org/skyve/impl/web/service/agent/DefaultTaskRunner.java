@@ -243,9 +243,16 @@ public final class DefaultTaskRunner implements TaskRunner {
 			outcome = AgentToolNames.DONE_STATUS;
 		}
 		catch (RunWaitsException e) {
-			result = suspend(state, e);
-			waits = true;
-			outcome = e.getWait().kind().name();
+			try {
+				result = suspend(state, e);
+				waits = true;
+				outcome = e.getWait().kind().name();
+			}
+			catch (RuntimeException fault) {
+				// a fault answering the wait (such as reading the pending changes) ends the run as any fault of the runner
+				outcome = TASK_FAILED;
+				result = unexpected(state, key, fault);
+			}
 		}
 		catch (StepFailedException | ExpressionFailedException | LimitReachedException e) {
 			outcome = code(e);
@@ -264,15 +271,8 @@ public final class DefaultTaskRunner implements TaskRunner {
 			result = new AgentAnswer(null, TASK_FAILED, message(failure) + "; then its onFailure failed too", ran(detail, state), null, null);
 		}
 		catch (RuntimeException e) {
-			// a fault of the runner, not of the task: the agent hears the run and what it saved, the log the rest
-			LOGGER.warn("Agent task run {} of {} failed unexpectedly", run, OWASP.sanitiseLog(key), e);
-			Map<String, Object> cause = new LinkedHashMap<>(4);
-			cause.put(AgentToolNames.CODE_KEY, EXCEPTION_CODE);
-			cause.put(AgentToolNames.MESSAGE_KEY, "The run failed unexpectedly; the server's log has run " + run);
-			Map<String, Object> detail = new LinkedHashMap<>(4);
-			detail.put(CAUSE_KEY, cause);
 			outcome = TASK_FAILED;
-			result = new AgentAnswer(null, TASK_FAILED, "The task failed unexpectedly", ran(detail, state), null, null);
+			result = unexpected(state, key, e);
 		}
 		finally {
 			if (! waits) {
@@ -289,6 +289,25 @@ public final class DefaultTaskRunner implements TaskRunner {
 			}
 		}
 		return result;
+	}
+
+	/**
+	 * Answers a fault of the runner, not of the task: the agent hears the run and what it saved, the log the rest.
+	 *
+	 * @param state the run; never {@code null}
+	 * @param key the task's key; never {@code null}
+	 * @param fault the fault; never {@code null}
+	 * @return the answer, {@value #TASK_FAILED} with the cause {@value #EXCEPTION_CODE}; never {@code null}
+	 */
+	private static @Nonnull AgentAnswer unexpected(@Nonnull TaskRun state, @Nonnull String key, @Nonnull RuntimeException fault) {
+		String run = state.getId();
+		LOGGER.warn("Agent task run {} of {} failed unexpectedly", run, OWASP.sanitiseLog(key), fault);
+		Map<String, Object> cause = new LinkedHashMap<>(4);
+		cause.put(AgentToolNames.CODE_KEY, EXCEPTION_CODE);
+		cause.put(AgentToolNames.MESSAGE_KEY, "The run failed unexpectedly; the server's log has run " + run);
+		Map<String, Object> detail = new LinkedHashMap<>(4);
+		detail.put(CAUSE_KEY, cause);
+		return new AgentAnswer(null, TASK_FAILED, "The task failed unexpectedly", ran(detail, state), null, null);
 	}
 
 	/**
@@ -393,13 +412,14 @@ public final class DefaultTaskRunner implements TaskRunner {
 		}
 		detail.put(AgentRefusal.PENDING_QUESTION_KEY, DefaultAgentService.observed(question));
 		detail.put(AgentRefusal.ASKED_KEY, Boolean.TRUE);
-		wait(state, wait, cursor, id, question, TaskRuns.WAIT_MILLIS);
-		return new AgentAnswer(null,
-								AgentAnswer.QUESTION_PENDING,
-								"The task run asks a question and waits for its answer: ask your user, then call answer with the question's id and their choice (no c)",
-								detail,
-								null,
-								question);
+		AgentAnswer result = new AgentAnswer(null,
+												AgentAnswer.QUESTION_PENDING,
+												"The task run asks a question and waits for its answer: ask your user, then call answer with the question's id and their choice (no c)",
+												detail,
+												null,
+												question);
+		wait(state, wait, cursor, id, result, TaskRuns.WAIT_MILLIS);
+		return result;
 	}
 
 	/**
@@ -419,13 +439,14 @@ public final class DefaultTaskRunner implements TaskRunner {
 		String id = UUID.randomUUID().toString();
 		AgentConfirmation inner = Objects.requireNonNull(Objects.requireNonNull(wait.call()).getAnswer().confirmation(), "The confirmation of a held call");
 		String message = inner.message();
-		wait(state, wait, cursor, id, null, TaskRuns.WAIT_MILLIS);
-		return new AgentAnswer(null,
-								AgentAnswer.HUMAN_CONFIRMATION_REQUIRED,
-								"The task run waits for your user to confirm: " + message,
-								detail,
-								new AgentConfirmation(id, message, inner.title(), inner.operations()),
-								null);
+		AgentAnswer result = new AgentAnswer(null,
+												AgentAnswer.HUMAN_CONFIRMATION_REQUIRED,
+												"The task run waits for your user to confirm: " + message,
+												detail,
+												new AgentConfirmation(id, message, inner.title(), inner.operations()),
+												null);
+		wait(state, wait, cursor, id, result, TaskRuns.WAIT_MILLIS);
+		return result;
 	}
 
 	/**
@@ -479,14 +500,14 @@ public final class DefaultTaskRunner implements TaskRunner {
 			detail.put(AgentToolNames.CONVERSATION_KEY, current);
 		}
 		String id = UUID.randomUUID().toString();
-		AgentConfirmation confirmation = confirmation(state, id);
-		wait(state, wait, cursor, id, null, TaskRuns.WAIT_MILLIS);
-		return new AgentAnswer(null,
-								AgentAnswer.HUMAN_CONFIRMATION_REQUIRED,
-								"The task run waits for your user to confirm it before it commits anything",
-								detail,
-								confirmation,
-								null);
+		AgentAnswer result = new AgentAnswer(null,
+												AgentAnswer.HUMAN_CONFIRMATION_REQUIRED,
+												"The task run waits for your user to confirm it before it commits anything",
+												detail,
+												confirmation(state, id),
+												null);
+		wait(state, wait, cursor, id, result, TaskRuns.WAIT_MILLIS);
+		return result;
 	}
 
 	/**
@@ -496,18 +517,18 @@ public final class DefaultTaskRunner implements TaskRunner {
 	 * @param wait why it waits; never {@code null}
 	 * @param cursor where it stands; never {@code null}
 	 * @param id the id issued for its question or confirmation, or {@code null} for a preview
-	 * @param question the question it asks, or {@code null}
+	 * @param asked what the run answers at its wait (its question or confirmation), or {@code null} for a preview
 	 * @param millis how long the wait is kept
 	 */
 	private static void wait(@Nonnull TaskRun state,
 								@Nonnull Wait wait,
 								@Nonnull Deque<Resume> cursor,
 								@Nullable String id,
-								@Nullable AgentQuestion question,
+								@Nullable AgentAnswer asked,
 								long millis) {
 		long now = System.currentTimeMillis();
 		state.getCaller().pause(now);
-		TaskRuns.suspend(state, wait, cursor, id, question, now + millis);
+		TaskRuns.suspend(state, wait, cursor, id, asked, now + millis);
 	}
 
 	/**
@@ -933,7 +954,8 @@ public final class DefaultTaskRunner implements TaskRunner {
 													@Nonnull String tool,
 													@Nonnull Map<String, Object> arguments,
 													long now) {
-		AgentQuestion question = state.question;
+		AgentAnswer asked = state.asked;
+		AgentQuestion question = (asked == null) ? null : asked.question();
 		// the agent's answer names this wait; a person's retry of an earlier answer names that one's
 		boolean agent = AgentToolNames.ANSWER.equals(tool) && id.equals(arguments.get(AgentToolNames.ID_KEY));
 		if ((question == null) || ((! agent) && (! isBound(state, tool, arguments)))) {
@@ -974,12 +996,8 @@ public final class DefaultTaskRunner implements TaskRunner {
 			refused = checks.check();
 		}
 		catch (RuntimeException e) {
-			try {
-				TaskRuns.abandon(state);
-			}
-			catch (RuntimeException f) {
-				e.addSuppressed(f);
-			}
+			// forgotten with its conversations (in-memory removals), never left busy
+			TaskRuns.abandon(state);
 			throw e;
 		}
 		return (refused == null) ? proceed(state, now, code) : refused;
@@ -1009,6 +1027,19 @@ public final class DefaultTaskRunner implements TaskRunner {
 	 */
 	public static @Nullable String runOf(@Nonnull String principalKey, @Nonnull String id) {
 		return TaskRuns.runOf(principalKey, id, System.currentTimeMillis());
+	}
+
+	/**
+	 * Returns what a run answered at the wait an id names (its question, or the confirmation it waits for), if this
+	 * node's run store keeps the wait for a principal key, so that a transport can ask the person again when a retry
+	 * answers nothing, rather than make the call afresh and run the task again. It never uses the wait up.
+	 *
+	 * @param principalKey the caller's principal key; never {@code null}
+	 * @param id the wait's id; never {@code null}
+	 * @return the answer, or {@code null} when the store keeps no such wait for the key
+	 */
+	public static @Nullable AgentAnswer askedOf(@Nonnull String principalKey, @Nonnull String id) {
+		return TaskRuns.askedOf(principalKey, id, System.currentTimeMillis());
 	}
 
 	/**

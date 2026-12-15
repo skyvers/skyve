@@ -148,17 +148,21 @@ class AgentTaskFixturesH2Test extends AbstractSkyveTest {
 
 		AgentAnswer asked = client.call(AgentToolNames.RUN_TASK, arguments);
 		AgentConfirmation run = Objects.requireNonNull(asked.confirmation(), () -> asked.code() + ": " + asked.message() + " " + asked.detail());
-		AgentAnswer held = client.confirm(run.id(), AgentToolNames.RUN_TASK, arguments);
+		String runId = run.id();
+		AgentAnswer held = client.confirm(runId, AgentToolNames.RUN_TASK, arguments);
 		AgentConfirmation delete = Objects.requireNonNull(held.confirmation(), () -> held.code() + ": " + held.message() + " " + held.detail());
 		boolean staysWhileHeld = exists(bizId);
-		AgentAnswer deleted = client.confirm(delete.id(), AgentToolNames.RUN_TASK, arguments);
+		String deleteId = delete.id();
+		AgentAnswer deleted = client.confirm(deleteId, AgentToolNames.RUN_TASK, arguments);
 
+		String runMessage = run.message();
+		String deleteTitle = delete.title();
 		assertAll(() -> assertRefused(asked, AgentAnswer.HUMAN_CONFIRMATION_REQUIRED),
-					() -> assertTrue(run.message().contains("Each delete is asked of you as the run meets it."), run.message()),
-					() -> assertTrue(run.message().contains("Do you want to delete this Agent Fixture?"), run.message()),
+					() -> assertTrue(runMessage.contains("Each delete is asked of you as the run meets it."), runMessage),
+					() -> assertTrue(runMessage.contains("Do you want to delete this Agent Fixture?"), runMessage),
 					() -> assertRefused(held, AgentAnswer.HUMAN_CONFIRMATION_REQUIRED),
-					() -> assertNotEquals(run.id(), delete.id()),
-					() -> assertTrue(delete.title().contains("Claim for 22.00"), "titled with the record: " + delete.title()),
+					() -> assertNotEquals(runId, deleteId),
+					() -> assertTrue(deleteTitle.contains("Claim for 22.00"), "titled with the record: " + deleteTitle),
 					() -> assertTrue(staysWhileHeld, "the claim stays while the delete is held"),
 					() -> done(deleted),
 					() -> assertFalse(exists(bizId), "the claim is deleted"));
@@ -187,6 +191,7 @@ class AgentTaskFixturesH2Test extends AbstractSkyveTest {
 		Map<String, Object> failed = assertRefused(declined, DefaultTaskRunner.TASK_FAILED);
 		AgentFixture left = retrieve(AgentFixture.MODULE_NAME, AgentFixture.DOCUMENT_NAME, (String) saved(failed).get(0).get(Bean.DOCUMENT_ID));
 
+		String declinedMessage = declined.message();
 		assertAll(() -> assertEquals("Approval", question.title()),
 					() -> assertEquals("Approve the claim?", question.message()),
 					() -> assertEquals(List.of(new AgentQuestion.Option("approve", "Approve it"), new AgentQuestion.Option("leave", "Leave it unapproved")),
@@ -197,7 +202,7 @@ class AgentTaskFixturesH2Test extends AbstractSkyveTest {
 					() -> assertEquals(Boolean.TRUE, approved.getApproved()),
 					() -> assertEquals(TaskCaller.DECLINED, cause(failed).get(AgentToolNames.CODE_KEY), failed.toString()),
 					() -> assertEquals("steps[7]", failed.get(DefaultTaskRunner.STEP_KEY), failed.toString()),
-					() -> assertTrue(String.valueOf(declined.message()).contains("onFailure"), declined.message()),
+					() -> assertTrue(String.valueOf(declinedMessage).contains("onFailure"), declinedMessage),
 					() -> assertNotEquals(Boolean.TRUE, left.getApproved(), "the saved claim stays unapproved"));
 	}
 
@@ -220,6 +225,24 @@ class AgentTaskFixturesH2Test extends AbstractSkyveTest {
 					() -> assertTrue(question.options().stream().anyMatch(option -> taxi.equals(option.code()) && "Taxi Fares".equals(option.label())), question.toString()),
 					() -> assertEquals(taxi, outputs(done).get("categoryId")),
 					() -> assertEquals(taxi, (category == null) ? null : category.getBizId()));
+	}
+
+	/**
+	 * Candidates of the find that share a description are told apart by their place among those that share it, so the
+	 * person is never shown two choices alike; a description no other candidate has is shown as it is.
+	 */
+	@Test
+	void askCategoryTellsApartCategoriesThatShareADescription() {
+		category(FARES, AgentFixtureCategory.Kind.travel, true, true);
+		category(FARES, AgentFixtureCategory.Kind.travel, true, true);
+		category("Taxi Fares", AgentFixtureCategory.Kind.travel, true, true);
+
+		AgentAnswer asked = run("AskCategory", Map.of("kind", "Travel", "category", "Fares", "amount", new BigDecimal("22.00")));
+		AgentQuestion question = Objects.requireNonNull(asked.question(), () -> asked.code() + ": " + asked.message() + " " + asked.detail());
+		List<String> labels = question.options().stream().map(AgentQuestion.Option::label).toList();
+
+		assertAll(() -> assertEquals(Set.of(FARES + " (1)", FARES + " (2)", "Taxi Fares"), Set.copyOf(labels)),
+					() -> assertEquals(3, labels.size(), labels::toString));
 	}
 
 	/**
@@ -278,8 +301,9 @@ class AgentTaskFixturesH2Test extends AbstractSkyveTest {
 		Map<String, Object> done = done(client.confirm(confirmation.id(), AgentToolNames.RUN_TASK, arguments));
 		AgentGridFixture grid = retrieve(AgentGridFixture.MODULE_NAME, AgentGridFixture.DOCUMENT_NAME, (String) saved(done).get(0).get(Bean.DOCUMENT_ID));
 
-		assertAll(() -> assertTrue(confirmation.message().contains("kitchensink.AgentGridFixture.MetaHuman: 2 times"), confirmation.message()),
-					() -> assertTrue(confirmation.message().contains("kitchensink.AgentGridFixture.HumanAction: as many times as the run reaches it"), confirmation.message()),
+		String message = confirmation.message();
+		assertAll(() -> assertTrue(message.contains("kitchensink.AgentGridFixture.MetaHuman: 2 times"), message),
+					() -> assertTrue(message.contains("kitchensink.AgentGridFixture.HumanAction: as many times as the run reaches it"), message),
 					() -> assertEquals(Map.of("kitchensink.AgentGridFixture.MetaHuman", Integer.valueOf(2)), confirmation.operations()),
 					() -> assertEquals(Integer.valueOf(3), grid.getHumanCount(), "Meta Human twice and Human Action once"),
 					() -> assertEquals(Boolean.TRUE, grid.getRunHuman()));
@@ -395,7 +419,8 @@ class AgentTaskFixturesH2Test extends AbstractSkyveTest {
 	 * Asserts a call answered a result, not a refusal, and returns it.
 	 */
 	private static Map<String, Object> done(AgentAnswer answer) {
-		assertEquals(null, answer.code(), answer.code() + ": " + answer.message() + ' ' + answer.detail());
+		String code = answer.code();
+		assertEquals(null, code, code + ": " + answer.message() + ' ' + answer.detail());
 		return Objects.requireNonNull(answer.result());
 	}
 

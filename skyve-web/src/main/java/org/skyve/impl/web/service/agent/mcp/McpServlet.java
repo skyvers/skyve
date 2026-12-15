@@ -695,8 +695,9 @@ public class McpServlet extends HttpServlet {
 	 * person (see {@link #formElicitation(Map)}), else refused with its code and message and never its id. A retry
 	 * carrying a {@code requestState} is the person's answer: an {@code accept} whose form says {@code true} runs the
 	 * held call through {@link AgentService#confirm}; any other answer is refused {@value #HUMAN_DECLINED}, naming the tool, without
-	 * calling the service (and, for a task run's wait, naming the run, which still waits: {@link #declined}); a retry with no answer to the form is called again, so that the person is asked again, as
-	 * MCP's multi round-trip pattern says. An answer with no {@code requestState} answers nothing the server asked, so
+	 * calling the service (and, for a task run's wait, naming the run, which still waits: {@link #declined}); a retry with no answer to the form asks the person again, as MCP's multi round-trip pattern
+	 * says: a task run's wait is answered again as the run answered it, never by running the task afresh
+	 * ({@link #unanswered}), and any other call is made again. An answer with no {@code requestState} answers nothing the server asked, so
 	 * the call is made afresh, but malformed {@code inputResponses} are refused with or without one.
 	 *
 	 * <p>A call whose application code asked a question ({@value AgentRefusal#QUESTION_PENDING}, {@code asked}) is
@@ -754,11 +755,16 @@ public class McpServlet extends HttpServlet {
 			LOGGER.info("MCP tools/call {}: the person did not confirm it", name);
 			answer = declined(principal, name, requestState);
 		}
+		else if ((requestState != null) && (personsAnswer == PersonsAnswer.CONFIRMED)) {
+			begin(principal);
+			answer = service.confirm(principal, requestState, name, argumentMap);
+		}
+		else if (requestState != null) {
+			answer = unanswered(service, principal, name, argumentMap, requestState);
+		}
 		else {
 			begin(principal);
-			answer = ((requestState != null) && (personsAnswer == PersonsAnswer.CONFIRMED)) ?
-						service.confirm(principal, requestState, name, argumentMap) :
-						service.call(principal, name, argumentMap);
+			answer = service.call(principal, name, argumentMap);
 		}
 
 		String code = answer.code();
@@ -793,6 +799,39 @@ public class McpServlet extends HttpServlet {
 		result.put("structuredContent", structured);
 		result.put(IS_ERROR, Boolean.FALSE);
 		return result;
+	}
+
+	/**
+	 * Answers a retry that carries a {@code requestState} but answers nothing the server asked. A task run's wait is
+	 * asked again, as the run answered it, and nothing runs: making the call afresh would start the task again and
+	 * commit its earlier statements twice (review 3b correctness 1). A {@value AgentToolNames#RUN_TASK} retry whose wait
+	 * the run store no longer keeps is refused {@value AgentRefusal#CONFIRMATION_EXPIRED}, for the same reason. Any
+	 * other call is made again, so that a held conversation call asks the person again.
+	 *
+	 * @param service the agent service; must not be {@code null}
+	 * @param principal the authenticated agent; must not be {@code null}
+	 * @param name the tool; must not be {@code null}
+	 * @param arguments the call's arguments; must not be {@code null}
+	 * @param requestState the wait's id the retry carries; must not be {@code null}
+	 * @return the answer; never {@code null}
+	 */
+	private static @Nonnull AgentAnswer unanswered(@Nonnull AgentService service,
+													@Nonnull AgentPrincipal principal,
+													@Nonnull String name,
+													@Nonnull Map<String, Object> arguments,
+													@Nonnull String requestState) {
+		AgentAnswer asked = DefaultTaskRunner.askedOf(principal.key(), requestState);
+		if (asked != null) {
+			LOGGER.info("MCP tools/call {}: the retry answers nothing, so the task run's wait is asked again", name);
+			return asked;
+		}
+		if (AgentToolNames.RUN_TASK.equals(name)) {
+			return new AgentAnswer(null,
+									AgentRefusal.CONFIRMATION_EXPIRED,
+									"The task run's wait this retry carries has expired, was answered or ended, and the retry answers nothing, so the task was not run again: run it afresh");
+		}
+		begin(principal);
+		return service.call(principal, name, arguments);
 	}
 
 	/**

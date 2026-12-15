@@ -68,6 +68,10 @@ public final class TaskValidator {
 	 * depth limit is at least this.
 	 */
 	public static final int MAX_CALL_DEPTH = 5;
+	/** The most characters of an {@code ask}'s title or an option's label, as of a stored definition's name. */
+	public static final int MAX_ASK_LABEL = 100;
+	/** The most characters of an {@code ask}'s message, as of a stored definition's description. */
+	public static final int MAX_ASK_MESSAGE = 500;
 
 	/** The path of the task's root element, for the problems of its attributes. */
 	private static final String TASK = "task";

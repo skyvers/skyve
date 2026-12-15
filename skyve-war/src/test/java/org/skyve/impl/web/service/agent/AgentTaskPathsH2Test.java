@@ -433,17 +433,20 @@ class AgentTaskPathsH2Test extends AbstractSkyveTest {
 		Map<String, Object> ungridded = assertRefused(run("Ungridded", Map.of()), TASK_FAILED);
 		Map<String, Object> callsWithout = assertRefused(run("CallsWithout", Map.of()), DefaultTaskRunner.TASK_INVALID);
 
+		String filedMessage = filed.message();
+		String openedByNothingMessage = openedByNothing.message();
+		String refiledMessage = refiled.message();
 		assertAll(() -> assertRefused(listing, AgentRefusal.TYPE_MISMATCH),
 					() -> assertEquals("inputs[0]@default", problem(badDefault).get(AgentToolNames.PATH_KEY), badDefault.toString()),
 					() -> assertRefused(filed, TASK_EXPRESSION),
-					() -> assertTrue(Objects.requireNonNull(filed.message()).contains("cannot be given as a file"), filed.message()),
-					() -> assertTrue(Objects.requireNonNull(refiled.message()).contains("not base64"), refiled.message()),
+					() -> assertTrue(Objects.requireNonNull(filedMessage).contains("cannot be given as a file"), filedMessage),
+					() -> assertTrue(Objects.requireNonNull(refiledMessage).contains("not base64"), refiledMessage),
 					() -> assertRefused(refiled, TASK_EXPRESSION),
 					() -> assertEquals(Map.of("fileName", "good.txt", "contentType", "text/plain", "size", Long.valueOf(2)), good.get("f"), "the size, not the bytes"),
 					() -> assertTrue(codes(looped).contains("forEach"), looped.toString()),
 					() -> assertEquals(List.of("type"), codes(openedByNumber), openedByNumber.toString()),
 					() -> assertRefused(openedByNothing, TASK_EXPRESSION),
-					() -> assertTrue(Objects.requireNonNull(openedByNothing.message()).contains("is null"), openedByNothing.message()),
+					() -> assertTrue(Objects.requireNonNull(openedByNothingMessage).contains("is null"), openedByNothingMessage),
 					() -> assertEquals("steps[1].then[0]", nested.get(STEP), "the statement inside, not the if"),
 					() -> assertEquals(List.of("noRecord"), codes(unopened), unopened.toString()),
 					() -> assertEquals(List.of("binding"), codes(unbound), unbound.toString()),

@@ -2,7 +2,7 @@ package org.skyve.impl.web.service.agent;
 
 import java.util.Deque;
 
-import org.skyve.agent.AgentQuestion;
+import org.skyve.agent.AgentAnswer;
 import org.skyve.agent.TaskEntry;
 import org.skyve.impl.metadata.repository.task.TaskScan;
 import org.skyve.impl.web.service.agent.TaskInterpreter.Frame;
@@ -46,8 +46,11 @@ final class TaskRun {
 	@Nullable Deque<Resume> cursor = null;
 	/** The id the runner issued for the wait's question or confirmation, or {@code null} for a preview or none. */
 	@Nullable String waitId = null;
-	/** The question the run asks while it waits at one, or {@code null}. */
-	@Nullable AgentQuestion question = null;
+	/**
+	 * What the run answered when it stopped at its wait (its question, or the confirmation it waits for), or
+	 * {@code null} for a preview or while it runs: a retry that answers nothing is answered it again.
+	 */
+	@Nullable AgentAnswer asked = null;
 	/** When the wait expires, in epoch milliseconds. */
 	long expires = Long.MAX_VALUE;
 	/** The tool of the request the wait answered, which a person's reply must retry, or {@code null} before it is bound. */

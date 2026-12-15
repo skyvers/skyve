@@ -144,11 +144,12 @@ class McpTaskH2Test extends AbstractH2TestTruncate {
 		List<String> read = names(tools(reader));
 		List<String> write = names(tools(writer));
 
+		int writeSize = write.size();
 		assertAll(() -> assertTrue(read.containsAll(List.of(SEARCH_TASKS, DESCRIBE_TASK)), read.toString()),
 					() -> assertFalse(read.contains(RUN_TASK), read.toString()),
 					() -> assertFalse(read.contains(END_TASK), read.toString()),
 					() -> assertTrue(write.containsAll(List.of(SEARCH_TASKS, DESCRIBE_TASK)), write.toString()),
-					() -> assertEquals(List.of(RUN_TASK, END_TASK), write.subList(write.size() - 2, write.size()), write.toString()));
+					() -> assertEquals(List.of(RUN_TASK, END_TASK), write.subList(writeSize - 2, writeSize), write.toString()));
 	}
 
 	/**
@@ -335,6 +336,40 @@ class McpTaskH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
+	 * A retry that carries a run's {@code requestState} but answers nothing (no {@code inputResponses}, or none for the
+	 * form) asks the person the same question again, under the same id, and runs nothing: the claim the run saved
+	 * before its question is saved once (review 3b correctness 1); the person's answer then resumes the run. A
+	 * {@code runTask} retry whose wait is gone is refused {@code confirmationExpired} and does not run the task again.
+	 */
+	@Test
+	void aRetryThatAnswersNothingAsksTheRunsWaitAgainAndRunsNothing() throws Exception {
+		tasks.put(ASK_APPROVAL, TaskFixtures.file(ASK_APPROVAL));
+		McpClient person = new McpClient(superUser).token(issue(user("formRetry", AGENT_USER, DEV), AgentTokens.WRITE_SCOPE)).capabilities(FORM_ELICITATION);
+		Map<String, Object> arguments = Map.of(TASK, KITCHEN_SINK + '.' + ASK_APPROVAL,
+												"inputs", Map.of("kind", "Travel", "category", "Fares", "amount", "22.00"));
+
+		Map<String, Object> asked = result(person.post(person.call(RUN_TASK, arguments)));
+		Object requestState = asked.get("requestState");
+		Map<String, Object> noResponses = result(person.post(person.retry(RUN_TASK, arguments, requestState, null)));
+		Map<String, Object> emptyResponses = result(person.post(person.retry(RUN_TASK, arguments, requestState, Map.of())));
+		int claimsWhileAsked = allClaims();
+		Map<String, Object> answered = result(person.post(person.retry(RUN_TASK, arguments, requestState,
+																		Map.of(ANSWER, Map.of("action", "accept", "content", Map.of(ANSWER, "leave"))))));
+		Map<String, Object> gone = refusal(result(person.post(person.retry(RUN_TASK, arguments, requestState, null))));
+		int claimsAtTheEnd = allClaims();
+
+		assertAll(() -> assertEquals("input_required", noResponses.get("resultType"), noResponses.toString()),
+					() -> assertEquals(requestState, noResponses.get("requestState"), "the same wait"),
+					() -> assertEquals(asked.get("inputRequests"), noResponses.get("inputRequests"), "the same question"),
+					() -> assertEquals("input_required", emptyResponses.get("resultType"), emptyResponses.toString()),
+					() -> assertEquals(requestState, emptyResponses.get("requestState")),
+					() -> assertEquals(1, claimsWhileAsked, "the claim saved before the question is saved once"),
+					() -> assertEquals(Boolean.FALSE, answered.get("isError"), answered.toString()),
+					() -> assertEquals("confirmationExpired", gone.get("code"), gone.toString()),
+					() -> assertEquals(1, claimsAtTheEnd, "a retry of a gone wait does not run the task again"));
+	}
+
+	/**
 	 * A saved task that deletes, confirmed {@code human}, over the client's forms (checklist item 7): the person
 	 * accepts the run's form, then the delete's, whose field is titled with the record it deletes; the claim is deleted
 	 * only after that yes. A declined delete form is {@code humanDeclined} naming the run, which {@code endTask} without
@@ -347,12 +382,14 @@ class McpTaskH2Test extends AbstractH2TestTruncate {
 		AgentFixture deleted = claim();
 		AgentFixture kept = claim();
 		String key = savedDelete(owner);
-		Map<String, Object> deleting = Map.of(TASK, key, "inputs", Map.of("claim", deleted.getBizId()));
-		Map<String, Object> keeping = Map.of(TASK, key, "inputs", Map.of("claim", kept.getBizId()));
+		String deletedId = deleted.getBizId();
+		Map<String, Object> deleting = Map.of(TASK, key, "inputs", Map.of("claim", deletedId));
+		String keptId = kept.getBizId();
+		Map<String, Object> keeping = Map.of(TASK, key, "inputs", Map.of("claim", keptId));
 
 		Map<String, Object> askedRun = result(person.post(person.call(RUN_TASK, deleting)));
 		Map<String, Object> askedDelete = result(person.post(person.retry(RUN_TASK, deleting, askedRun.get("requestState"), ACCEPT)));
-		boolean keptWhileAsked = exists(deleted.getBizId());
+		boolean keptWhileAsked = exists(deletedId);
 		Map<String, Object> done = result(person.post(person.retry(RUN_TASK, deleting, askedDelete.get("requestState"), ACCEPT)));
 		Map<String, Object> askedRunToKeep = result(person.post(person.call(RUN_TASK, keeping)));
 		Map<String, Object> askedDeleteToKeep = result(person.post(person.retry(RUN_TASK, keeping, askedRunToKeep.get("requestState"), ACCEPT)));
@@ -369,10 +406,10 @@ class McpTaskH2Test extends AbstractH2TestTruncate {
 					() -> assertEquals("Agent Fixture: " + deleted.getBizKey(), deleteField.get("title"), "the delete names its record"),
 					() -> assertTrue(keptWhileAsked, "nothing is deleted before the person's yes"),
 					() -> assertEquals(Boolean.FALSE, done.get("isError"), done.toString()),
-					() -> assertFalse(exists(deleted.getBizId()), "deleted after the yes"),
+					() -> assertFalse(exists(deletedId), "deleted after the yes"),
 					() -> assertEquals(McpServlet.HUMAN_DECLINED, declined.get("code"), declined.toString()),
 					() -> assertEquals("discarded", discarded.get("status"), discarded.toString()),
-					() -> assertTrue(exists(kept.getBizId()), "a declined delete deletes nothing"));
+					() -> assertTrue(exists(keptId), "a declined delete deletes nothing"));
 	}
 
 	/**
@@ -419,6 +456,15 @@ class McpTaskH2Test extends AbstractH2TestTruncate {
 		finally {
 			AbstractPersistence.get().setUser(superUser);
 		}
+	}
+
+	/**
+	 * Returns how many claims are committed.
+	 */
+	private static int allClaims() {
+		Persistence persistence = CORE.getPersistence();
+		persistence.evictAllCached();
+		return persistence.newDocumentQuery(AgentFixture.MODULE_NAME, AgentFixture.DOCUMENT_NAME).beanResults().size();
 	}
 
 	/**

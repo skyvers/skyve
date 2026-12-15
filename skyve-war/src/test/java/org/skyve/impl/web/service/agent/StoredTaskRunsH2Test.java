@@ -94,26 +94,31 @@ class StoredTaskRunsH2Test extends AbstractSkyveTest {
 		String key = saved("DeleteClaim", "deletes", "human", "Deletes a claim.",
 							"<inputs><input name=\"claim\" type=\"text\" required=\"true\" /></inputs>" +
 							"<steps><open document=\"AgentFixture\" bizId=\"{el:claim}\" /><delete /></steps>");
-		Map<String, Object> arguments = arguments(key, Map.of("claim", deleted.getBizId()));
+		String deletedId = deleted.getBizId();
+		Map<String, Object> arguments = arguments(key, Map.of("claim", deletedId));
 
 		AgentConfirmation run = held(client.call(AgentToolNames.RUN_TASK, arguments));
-		boolean keptWhileTheRunIsAsked = exists(deleted.getBizId());
-		AgentConfirmation delete = held(client.confirm(run.id(), AgentToolNames.RUN_TASK, arguments));
-		boolean keptWhileTheDeleteIsAsked = exists(deleted.getBizId());
-		AgentAnswer done = client.confirm(delete.id(), AgentToolNames.RUN_TASK, arguments);
-		boolean gone = ! exists(deleted.getBizId());
+		boolean keptWhileTheRunIsAsked = exists(deletedId);
+		String runId = run.id();
+		AgentConfirmation delete = held(client.confirm(runId, AgentToolNames.RUN_TASK, arguments));
+		boolean keptWhileTheDeleteIsAsked = exists(deletedId);
+		String deleteId = delete.id();
+		AgentAnswer done = client.confirm(deleteId, AgentToolNames.RUN_TASK, arguments);
+		boolean gone = ! exists(deletedId);
 
-		Map<String, Object> declining = arguments(key, Map.of("claim", kept.getBizId()));
+		String keptId = kept.getBizId();
+		Map<String, Object> declining = arguments(key, Map.of("claim", keptId));
 		AgentConfirmation declinedRun = held(client.call(AgentToolNames.RUN_TASK, declining));
 		AgentAnswer declinedDelete = client.confirm(declinedRun.id(), AgentToolNames.RUN_TASK, declining);
 		held(declinedDelete);
 		Object declinedRunId = Objects.requireNonNull(declinedDelete.detail()).get(AgentToolNames.RUN_KEY);
 		AgentAnswer ended = endTask(declinedRunId, false);
 
-		assertAll(() -> assertTrue(run.message().contains(DELETE_MESSAGE), run.message()),
-					() -> assertTrue(run.message().contains("Each delete is asked of you as the run meets it."), run.message()),
+		String runMessage = run.message();
+		assertAll(() -> assertTrue(runMessage.contains(DELETE_MESSAGE), runMessage),
+					() -> assertTrue(runMessage.contains("Each delete is asked of you as the run meets it."), runMessage),
 					() -> assertTrue(keptWhileTheRunIsAsked, "nothing is deleted before the person confirms the run"),
-					() -> assertNotEquals(run.id(), delete.id()),
+					() -> assertNotEquals(runId, deleteId),
 					() -> assertEquals(DELETE_MESSAGE, delete.message()),
 					() -> assertEquals("Agent Fixture: " + deleted.getBizKey(), delete.title(), "the delete names its record"),
 					() -> assertTrue(keptWhileTheDeleteIsAsked, "nothing is deleted before the person confirms the delete"),
@@ -121,7 +126,7 @@ class StoredTaskRunsH2Test extends AbstractSkyveTest {
 					() -> assertTrue(gone, "deleted once the person confirmed"),
 					() -> assertTrue(declinedRunId instanceof String, declinedDelete::toString),
 					() -> assertEquals(AgentToolNames.DISCARDED_STATUS, ok(ended).get(AgentToolNames.STATUS_KEY)),
-					() -> assertTrue(exists(kept.getBizId()), "a delete the person did not confirm deletes nothing"));
+					() -> assertTrue(exists(keptId), "a delete the person did not confirm deletes nothing"));
 	}
 
 	/**
@@ -156,11 +161,12 @@ class StoredTaskRunsH2Test extends AbstractSkyveTest {
 								"<ok /></steps>");
 
 		AgentAnswer asked = client.call(AgentToolNames.RUN_TASK, arguments(key, Map.of()));
-		AgentQuestion question = Objects.requireNonNull(asked.question(), () -> asked.code() + ": " + asked.message() + ' ' + asked.detail());
+		String askedCode = asked.code();
+		AgentQuestion question = Objects.requireNonNull(asked.question(), () -> askedCode + ": " + asked.message() + ' ' + asked.detail());
 		List<AgentFixture> whileAsked = claims("AskedClaim");
 		Map<String, Object> done = ok(client.call(AgentToolNames.ANSWER, Map.of(AgentToolNames.ID_KEY, question.id(), AgentToolNames.CODE_KEY, "b")));
 
-		assertAll(() -> assertEquals(AgentAnswer.QUESTION_PENDING, asked.code()),
+		assertAll(() -> assertEquals(AgentAnswer.QUESTION_PENDING, askedCode),
 					() -> assertEquals("Which one?", question.message()),
 					() -> assertEquals(List.of(), whileAsked),
 					() -> assertEquals(AgentToolNames.DONE_STATUS, done.get(AgentToolNames.STATUS_KEY), done::toString),

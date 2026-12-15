@@ -205,11 +205,9 @@ final class TaskCaller {
 		 */
 		void use(@Nonnull Map<String, Integer> operations) {
 			for (Map.Entry<String, Integer> operation : operations.entrySet()) {
-				String key = operation.getKey();
-				Integer runs = left.get(key);
-				if (runs != null) {
-					left.put(key, Integer.valueOf(runs.intValue() - operation.getValue().intValue()));
-				}
+				int used = operation.getValue().intValue();
+				// a null count is any number, which stays so
+				left.computeIfPresent(operation.getKey(), (key, runs) -> Integer.valueOf(runs.intValue() - used));
 			}
 		}
 

@@ -135,8 +135,10 @@ class AgentTaskRunAuditH2Test extends AbstractSkyveTest {
 
 		List<List<String>> taskRows = audits(byTask);
 		List<List<String>> handRows = audits(byHand);
-		List<String> taskRuns = new ArrayList<>(taskRows.size());
-		List<String> handRuns = new ArrayList<>(handRows.size());
+		int taskSize = taskRows.size();
+		List<String> taskRuns = new ArrayList<>(taskSize);
+		int handSize = handRows.size();
+		List<String> handRuns = new ArrayList<>(handSize);
 		for (List<String> row : taskRows) {
 			taskRuns.add(row.remove(TASK_RUN_COLUMN));
 		}
@@ -147,8 +149,8 @@ class AgentTaskRunAuditH2Test extends AbstractSkyveTest {
 
 		assertAll(() -> assertFalse(taskRows.isEmpty(), "the previewed claim is audited"),
 					() -> assertEquals(handRows, taskRows),
-					() -> assertEquals(Collections.nCopies(taskRows.size(), taskRun), taskRuns),
-					() -> assertEquals(Collections.nCopies(handRows.size(), "null"), handRuns));
+					() -> assertEquals(Collections.nCopies(taskSize, taskRun), taskRuns),
+					() -> assertEquals(Collections.nCopies(handSize, "null"), handRuns));
 	}
 
 	/** Runs a task file of the kitchen sink through {@code runTask} as the client's agent. */
@@ -172,7 +174,8 @@ class AgentTaskRunAuditH2Test extends AbstractSkyveTest {
 
 	/** Asserts a call answered a result, and returns it. */
 	private static Map<String, Object> ok(AgentAnswer answer) {
-		assertNull(answer.code(), () -> answer.code() + ": " + answer.message() + ' ' + answer.detail());
+		String code = answer.code();
+		assertNull(code, () -> code + ": " + answer.message() + ' ' + answer.detail());
 		return Objects.requireNonNull(answer.result());
 	}
 

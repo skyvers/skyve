@@ -24,6 +24,7 @@ class TaskWalkerSavedCallH2Test extends AbstractSkyveTest {
 	private static final String SAVED = "saved:kitchensink.SharedClaim@01a2781e-0335-708a-ad23-a55913b116ae";
 	private static final String CALL = "<call task=\"" + SAVED + "\" />";
 	private static final String FILE_MESSAGE = "A task file may not call a saved task (P18)";
+	private static final String SYSTEM_MESSAGE = "An administrator's override may not call a saved task (P18)";
 	private static final String SAVED_MESSAGE = "A saved task may not call a saved task (P18): it would be resolved with the caller's visibility, which validation does not have";
 
 	/** Each place a call can be, in a task file, an override and a saved task. */
@@ -40,7 +41,7 @@ class TaskWalkerSavedCallH2Test extends AbstractSkyveTest {
 					() -> assertEquals(List.of("steps[0].if.then[0].call@task (storedCall): " + FILE_MESSAGE), problems(inIf, TaskStore.file)),
 					() -> assertEquals(List.of("steps[0].forEach[0].call@task (storedCall): " + FILE_MESSAGE), problems(inLoop, TaskStore.file)),
 					() -> assertEquals(List.of("onFailure[0].call@task (storedCall): " + FILE_MESSAGE), problems(inOnFailure, TaskStore.file)),
-					() -> assertEquals(List.of("steps[0].call@task (storedCall): " + FILE_MESSAGE), problems(steps, TaskStore.system)),
+					() -> assertEquals(List.of("steps[0].call@task (storedCall): " + SYSTEM_MESSAGE), problems(steps, TaskStore.system)),
 					() -> assertEquals(List.of("steps[0].call@task (storedCall): " + SAVED_MESSAGE), problems(steps, TaskStore.saved)),
 					() -> assertEquals(List.of("onFailure[0].call@task (storedCall): " + SAVED_MESSAGE), problems(inOnFailure, TaskStore.saved)));
 	}

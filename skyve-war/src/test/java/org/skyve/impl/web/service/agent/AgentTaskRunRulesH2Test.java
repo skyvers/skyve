@@ -39,6 +39,7 @@ import org.skyve.agent.UnreadableTask;
 import org.skyve.domain.Bean;
 import org.skyve.impl.agent.AgentServiceStaticSingleton;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
+import org.skyve.impl.metadata.repository.task.TaskInput;
 import org.skyve.impl.metadata.repository.task.TaskMetaData;
 import org.skyve.impl.metadata.repository.task.TaskProblem;
 import org.skyve.impl.persistence.AbstractPersistence;
@@ -608,9 +609,11 @@ class AgentTaskRunRulesH2Test extends AbstractSkyveTest {
 		}
 		AgentAnswer totalledLimit = run("Paged", Map.of("fixture", fixtureId));
 
+		String totalledMessage = totalledLimit.message();
+		String untotalledMessage = untotalledLimit.message();
 		assertAll(() -> assertNull(untotalled.code(), untotalled::message),
-					() -> assertTrue(untotalledLimit.message().contains("has more than " + (rows - 5) + " items"), untotalledLimit.message()),
-					() -> assertTrue(totalledLimit.message().contains("has " + rows + " items"), totalledLimit.message()));
+					() -> assertTrue(untotalledMessage.contains("has more than " + (rows - 5) + " items"), untotalledMessage),
+					() -> assertTrue(totalledMessage.contains("has " + rows + " items"), totalledMessage));
 	}
 
 	/**
@@ -849,8 +852,9 @@ class AgentTaskRunRulesH2Test extends AbstractSkyveTest {
 		User blind = spy(user);
 		doReturn(Boolean.FALSE).when(blind).canAccessDocument(argThat((Document document) -> "AgentFixtureCategory".equals(document.getName())));
 
-		Map<String, Object> seen = (Map<String, Object>) map(AttributeSchemas.inputs(user, KITCHEN_SINK, task.getInputs(), false), PROPERTIES).get("category");
-		Map<String, Object> unseen = (Map<String, Object>) map(AttributeSchemas.inputs(blind, KITCHEN_SINK, task.getInputs(), false), PROPERTIES).get("category");
+		List<TaskInput> inputs = task.getInputs();
+		Map<String, Object> seen = (Map<String, Object>) map(AttributeSchemas.inputs(user, KITCHEN_SINK, inputs, false), PROPERTIES).get("category");
+		Map<String, Object> unseen = (Map<String, Object>) map(AttributeSchemas.inputs(blind, KITCHEN_SINK, inputs, false), PROPERTIES).get("category");
 
 		assertAll(() -> assertEquals("kitchensink.AgentFixtureCategory", map(seen, AgentToolNames.X_SKYVE_KEY).get(AgentToolNames.DOCUMENT_KEY), seen.toString()),
 					() -> assertTrue(((String) seen.get(JsonSchemas.DESCRIPTION)).contains("AgentFixtureCategory"), seen.toString()),
@@ -880,8 +884,9 @@ class AgentTaskRunRulesH2Test extends AbstractSkyveTest {
 	 */
 	@SuppressWarnings("unchecked")
 	private static Object retotalled(Object answer, boolean change, Integer total) {
-		if (change && (answer instanceof AgentAnswer agentAnswer) && (agentAnswer.result() != null)) {
-			Map<String, Object> result = new LinkedHashMap<>(agentAnswer.result());
+		Map<String, Object> answered = (answer instanceof AgentAnswer agentAnswer) ? agentAnswer.result() : null;
+		if (change && (answered != null)) {
+			Map<String, Object> result = new LinkedHashMap<>(answered);
 			if (result.get(AgentToolNames.GRIDS_KEY) instanceof List<?> grids) {
 				List<Object> copies = new ArrayList<>();
 				for (Object grid : grids) {

@@ -7,6 +7,9 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.spy;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.AGENT_USER;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.args;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.assertRefused;
@@ -29,8 +32,11 @@ import org.skyve.CORE;
 import org.skyve.EXT;
 import org.skyve.agent.AgentAnswer;
 import org.skyve.agent.AgentConfirmation;
+import org.skyve.agent.AgentPrincipal;
 import org.skyve.agent.AgentQuestion;
+import org.skyve.agent.AgentService;
 import org.skyve.domain.Bean;
+import org.skyve.impl.agent.AgentServiceStaticSingleton;
 import org.skyve.impl.dialog.DialogsStaticSingleton;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.repository.task.TaskMetaData;
@@ -197,10 +203,11 @@ class AgentTaskWaitsH2Test extends AbstractSkyveTest {
 		long after = System.currentTimeMillis();
 
 		TaskRuns.forget(before + TaskRuns.WAIT_MILLIS - 1);
-		boolean keptBefore = EXT.getTaskRunner().isRunWait(key(), question.id());
+		String questionId = question.id();
+		boolean keptBefore = EXT.getTaskRunner().isRunWait(key(), questionId);
 		TaskRuns.forget(after + TaskRuns.WAIT_MILLIS);
 		int openAtFive = AgentConversations.count(key());
-		AgentAnswer expired = answer(question.id(), "a");
+		AgentAnswer expired = answer(questionId, "a");
 		TaskRuns.forget(after + TaskRuns.PREVIEW_MILLIS);
 		int openAtThirty = AgentConversations.count(key());
 		AgentAnswer ended = endTask(previewRun, true);
@@ -269,12 +276,14 @@ class AgentTaskWaitsH2Test extends AbstractSkyveTest {
 		Map<String, Object> detail = assertRefused(asked, AgentAnswer.HUMAN_CONFIRMATION_REQUIRED);
 		AgentConfirmation confirmation = Objects.requireNonNull(asked.confirmation());
 		ok(client.set((String) detail.get(AgentToolNames.CONVERSATION_KEY), AgentFixture.referencePropertyName, "edited"));
-		AgentAnswer expired = client.confirm(confirmation.id(), AgentToolNames.RUN_TASK, arguments);
-		AgentAnswer again = client.confirm(confirmation.id(), AgentToolNames.RUN_TASK, arguments);
+		String confirmationId = confirmation.id();
+		AgentAnswer expired = client.confirm(confirmationId, AgentToolNames.RUN_TASK, arguments);
+		AgentAnswer again = client.confirm(confirmationId, AgentToolNames.RUN_TASK, arguments);
 		AgentAnswer unedited = client.call(AgentToolNames.RUN_TASK, arguments);
 		AgentAnswer confirmed = client.confirm(Objects.requireNonNull(unedited.confirmation()).id(), AgentToolNames.RUN_TASK, arguments);
 
-		assertAll(() -> assertTrue(confirmation.message().contains("reference null -> human"), confirmation.message()),
+		String message = confirmation.message();
+		assertAll(() -> assertTrue(message.contains("reference null -> human"), message),
 					() -> assertRefused(expired, AgentRefusal.CONFIRMATION_EXPIRED),
 					() -> assertEquals(detail.get(AgentToolNames.RUN_KEY), Objects.requireNonNull(expired.detail()).get(AgentToolNames.RUN_KEY)),
 					() -> assertRefused(again, AgentRefusal.CONFIRMATION_EXPIRED),
@@ -328,9 +337,10 @@ class AgentTaskWaitsH2Test extends AbstractSkyveTest {
 		Map<String, Object> arguments = arguments(ASKS);
 		AgentQuestion question = question(client.call(AgentToolNames.RUN_TASK, arguments));
 
-		AgentAnswer outside = answer(question.id(), "z");
-		AgentAnswer chosen = answer(question.id(), "a");
-		AgentAnswer twice = answer(question.id(), "a");
+		String questionId = question.id();
+		AgentAnswer outside = answer(questionId, "z");
+		AgentAnswer chosen = answer(questionId, "a");
+		AgentAnswer twice = answer(questionId, "a");
 		AgentQuestion second = question(client.call(AgentToolNames.RUN_TASK, arguments));
 		AgentAnswer person = client.personAnswers(second.id(), "b", AgentToolNames.RUN_TASK, arguments);
 
@@ -361,18 +371,20 @@ class AgentTaskWaitsH2Test extends AbstractSkyveTest {
 		arguments.put(AgentToolNames.INPUTS_KEY, Map.of("claim", bizId));
 
 		AgentAnswer asked = client.call(AgentToolNames.RUN_TASK, arguments);
-		AgentConfirmation run = Objects.requireNonNull(asked.confirmation(), () -> asked.code() + ": " + asked.message() + ' ' + asked.detail());
+		Map<String, Object> askedDetail = asked.detail();
+		AgentConfirmation run = Objects.requireNonNull(asked.confirmation(), () -> asked.code() + ": " + asked.message() + ' ' + askedDetail);
 		AgentAnswer held = client.confirm(run.id(), AgentToolNames.RUN_TASK, arguments);
 		AgentConfirmation confirmation = Objects.requireNonNull(held.confirmation(), () -> held.code() + ": " + held.message() + ' ' + held.detail());
 		Map<String, Object> detail = assertRefused(held, AgentAnswer.HUMAN_CONFIRMATION_REQUIRED);
-		boolean kept = EXT.getTaskRunner().isRunWait(key(), confirmation.id());
-		AgentAnswer done = client.confirm(confirmation.id(), AgentToolNames.RUN_TASK, arguments);
+		String confirmationId = confirmation.id();
+		boolean kept = EXT.getTaskRunner().isRunWait(key(), confirmationId);
+		AgentAnswer done = client.confirm(confirmationId, AgentToolNames.RUN_TASK, arguments);
 		Persistence persistence = CORE.getPersistence();
 		persistence.evictAllCached();
 
 		assertAll(() -> assertEquals("steps[1]", detail.get(DefaultTaskRunner.STEP_KEY), detail.toString()),
 					() -> assertEquals("delete", detail.get(DefaultTaskRunner.STATEMENT_KEY)),
-					() -> assertEquals(detail.get(AgentToolNames.RUN_KEY), Objects.requireNonNull(asked.detail()).get(AgentToolNames.RUN_KEY), "the same run"),
+					() -> assertEquals(detail.get(AgentToolNames.RUN_KEY), Objects.requireNonNull(askedDetail).get(AgentToolNames.RUN_KEY), "the same run"),
 					() -> assertTrue(kept, "the runner keeps the hold under its own id"),
 					() -> done(done),
 					() -> assertNull(persistence.retrieve(AgentFixture.MODULE_NAME, AgentFixture.DOCUMENT_NAME, bizId), "deleted"));
@@ -436,9 +448,10 @@ class AgentTaskWaitsH2Test extends AbstractSkyveTest {
 		Map<String, Object> done = done(client.confirm(confirmation.id(), AgentToolNames.RUN_TASK, arguments));
 		String bizId = (String) list(done, AgentToolNames.SAVED_KEY).get(0).get(Bean.DOCUMENT_ID);
 
+		String message = confirmation.message();
 		assertAll(() -> assertEquals("steps[2]", detail.get(DefaultTaskRunner.STEP_KEY), detail.toString()),
 					() -> assertEquals("set", detail.get(DefaultTaskRunner.STATEMENT_KEY)),
-					() -> assertTrue(confirmation.message().contains("kitchensink.AgentGridFixture.HumanAction"), confirmation.message()),
+					() -> assertTrue(message.contains("kitchensink.AgentGridFixture.HumanAction"), message),
 					() -> assertEquals(Integer.valueOf(1), gridFixture(bizId).getHumanCount()));
 	}
 
@@ -476,9 +489,11 @@ class AgentTaskWaitsH2Test extends AbstractSkyveTest {
 		AgentConfirmation branches = Objects.requireNonNull(run("Branches").confirmation());
 		AgentConfirmation overRows = Objects.requireNonNull(run("OverRows").confirmation());
 
-		assertAll(() -> assertTrue(branches.message().contains("kitchensink.AgentGridFixture.MetaHuman: 2 times"), branches.message()),
+		String branchesMessage = branches.message();
+		String overRowsMessage = overRows.message();
+		assertAll(() -> assertTrue(branchesMessage.contains("kitchensink.AgentGridFixture.MetaHuman: 2 times"), branchesMessage),
 					() -> assertEquals(Map.of("kitchensink.AgentGridFixture.MetaHuman", Integer.valueOf(2)), branches.operations()),
-					() -> assertTrue(overRows.message().contains("kitchensink.AgentGridFixture.MetaHuman: as many times as the run reaches it"), overRows.message()),
+					() -> assertTrue(overRowsMessage.contains("kitchensink.AgentGridFixture.MetaHuman: as many times as the run reaches it"), overRowsMessage),
 					() -> assertEquals(Map.of(), overRows.operations()));
 	}
 
@@ -513,6 +528,31 @@ class AgentTaskWaitsH2Test extends AbstractSkyveTest {
 	}
 
 	/**
+	 * An {@code onFailure} of a run confirmed {@code preview} that fails before its first committing statement cannot
+	 * commit, as the preview was never shown: its {@code ok} fails the cleanup {@code unsupported}, and nothing is saved.
+	 */
+	@Test
+	void anOnFailureCannotCommitBeforeTheRunIsConfirmed() {
+		tasks.put("CommitsInCleanup", task("CommitsInCleanup", "creates", "preview", """
+				<description>Fails, then saves in its cleanup.</description>
+				<steps>
+					<new document="AgentFixture" />
+					<set binding="reference" expression="savedByTheCleanup" />
+					<fail message="x" />
+				</steps>
+				<onFailure><ok /></onFailure>
+				"""));
+
+		Map<String, Object> failed = assertRefused(run("CommitsInCleanup"), DefaultTaskRunner.TASK_FAILED);
+		Map<String, Object> cleanup = map(failed, DefaultTaskRunner.CLEANUP_KEY);
+
+		assertAll(() -> assertEquals(AgentRefusal.UNSUPPORTED, map(cleanup, DefaultTaskRunner.CAUSE_KEY).get(AgentToolNames.CODE_KEY), failed.toString()),
+					() -> assertTrue(String.valueOf(cleanup).contains("An onFailure cannot commit before the run is confirmed"), cleanup.toString()),
+					() -> assertTrue(claims("savedByTheCleanup").isEmpty()),
+					() -> assertEquals(0, AgentConversations.count(key())));
+	}
+
+	/**
 	 * The agent's {@code answer} without {@code c} for an id the runner does not keep, and {@code endTask} for an
 	 * unknown run, are refused as expired and ended; {@code endTask} without {@code commit} is a bad request. The
 	 * runner itself, asked to confirm or answer an id it does not keep (as a wait that expired between the service's
@@ -520,11 +560,13 @@ class AgentTaskWaitsH2Test extends AbstractSkyveTest {
 	 */
 	@Test
 	void anUnknownRunOrWaitIsEndedOrExpired() {
+		AgentPrincipal principal = client.principal();
+
 		assertAll(() -> assertRefused(answer("unknown", "a"), AgentRefusal.CONFIRMATION_EXPIRED),
 					() -> assertRefused(endTask("unknown", true), DefaultTaskRunner.TASK_ENDED),
 					() -> assertRefused(client.call(AgentToolNames.END_TASK, Map.of(AgentToolNames.RUN_KEY, "unknown")), AgentRefusal.BAD_REQUEST),
-					() -> assertRefused(EXT.getTaskRunner().confirm(client.principal(), "unknown", AgentToolNames.RUN_TASK, Map.of()), AgentRefusal.CONFIRMATION_EXPIRED),
-					() -> assertRefused(EXT.getTaskRunner().answer(client.principal(), "unknown", "a", AgentToolNames.ANSWER, Map.of()), AgentRefusal.CONFIRMATION_EXPIRED));
+					() -> assertRefused(EXT.getTaskRunner().confirm(principal, "unknown", AgentToolNames.RUN_TASK, Map.of()), AgentRefusal.CONFIRMATION_EXPIRED),
+					() -> assertRefused(EXT.getTaskRunner().answer(principal, "unknown", "a", AgentToolNames.ANSWER, Map.of()), AgentRefusal.CONFIRMATION_EXPIRED));
 	}
 
 	/**
@@ -537,13 +579,14 @@ class AgentTaskWaitsH2Test extends AbstractSkyveTest {
 		long now = System.currentTimeMillis();
 		long started = now - 600_000L;
 		TaskCaller.Budget budget = new TaskCaller.Budget(10, 10, 60, 2, 2, 10, 100);
-		TaskCaller worked = new TaskCaller(client.principal(), budget, started);
+		AgentPrincipal principal = client.principal();
+		TaskCaller worked = new TaskCaller(principal, budget, started);
 		worked.pause(started + 1_000L);
-		worked.resume(client.principal(), now);
-		TaskCaller overran = new TaskCaller(client.principal(), budget, started);
+		worked.resume(principal, now);
+		TaskCaller overran = new TaskCaller(principal, budget, started);
 		overran.pause(started + 61_000L);
-		overran.resume(client.principal(), now);
-		TaskCaller unpaused = new TaskCaller(client.principal(), budget, started);
+		overran.resume(principal, now);
+		TaskCaller unpaused = new TaskCaller(principal, budget, started);
 
 		assertAll(worked::checkTime,
 					() -> assertThrows(TaskFailures.LimitReachedException.class, overran::checkTime),
@@ -749,7 +792,8 @@ class AgentTaskWaitsH2Test extends AbstractSkyveTest {
 		Map<String, Object> done = done(client.confirm(confirmation.id(), AgentToolNames.RUN_TASK, arguments));
 		List<AgentFixture> approved = claims("approvedForThePerson");
 
-		assertAll(() -> assertTrue(confirmation.message().contains("Approve this claim?"), confirmation.message()),
+		String message = confirmation.message();
+		assertAll(() -> assertTrue(message.contains("Approve this claim?"), message),
 					() -> assertEquals(1, approved.size(), done.toString()),
 					() -> assertEquals(Boolean.TRUE, approved.isEmpty() ? null : approved.get(0).getApproved()));
 	}
@@ -779,11 +823,12 @@ class AgentTaskWaitsH2Test extends AbstractSkyveTest {
 
 		AgentAnswer held = client.call(AgentToolNames.RUN_TASK, arguments);
 		AgentConfirmation confirmation = Objects.requireNonNull(held.confirmation(), () -> held.code() + ": " + held.message() + ' ' + held.detail());
-		Map<String, Object> failed = assertRefused(client.confirm(confirmation.id(), AgentToolNames.RUN_TASK, arguments), DefaultTaskRunner.TASK_FAILED);
+		String confirmationId = confirmation.id();
+		Map<String, Object> failed = assertRefused(client.confirm(confirmationId, AgentToolNames.RUN_TASK, arguments), DefaultTaskRunner.TASK_FAILED);
 		Map<String, Object> cleanup = map(failed, DefaultTaskRunner.CLEANUP_KEY);
 
 		assertAll(() -> assertEquals(AgentAnswer.HUMAN_CONFIRMATION_REQUIRED, map(cleanup, DefaultTaskRunner.CAUSE_KEY).get(AgentToolNames.CODE_KEY), failed.toString()),
-					() -> assertFalse(String.valueOf(cleanup).contains(confirmation.id()), "no id of the hold"),
+					() -> assertFalse(String.valueOf(cleanup).contains(confirmationId), "no id of the hold"),
 					() -> assertEquals(1, claims("keptByTheCleanup").size(), "the delete never ran"));
 	}
 
@@ -815,21 +860,24 @@ class AgentTaskWaitsH2Test extends AbstractSkyveTest {
 		Map<String, Object> arguments = arguments("Confirmed");
 
 		AgentAnswer human = client.call(AgentToolNames.RUN_TASK, arguments);
-		AgentConfirmation confirmation = Objects.requireNonNull(human.confirmation(), () -> human.code() + ": " + human.message() + ' ' + human.detail());
-		Object humanRun = Objects.requireNonNull(human.detail()).get(AgentToolNames.RUN_KEY);
+		Map<String, Object> humanDetail = human.detail();
+		AgentConfirmation confirmation = Objects.requireNonNull(human.confirmation(), () -> human.code() + ": " + human.message() + ' ' + humanDetail);
+		Object humanRun = Objects.requireNonNull(humanDetail).get(AgentToolNames.RUN_KEY);
 		AgentAnswer asking = run("SavesThenAsks");
 		AgentQuestion asked = question(asking);
 		Object askingRun = Objects.requireNonNull(asking.detail()).get(AgentToolNames.RUN_KEY);
 		AgentAnswer third = run(ASKS);
 		AgentAnswer committed = endTask(humanRun, true);
-		boolean stillWaits = EXT.getTaskRunner().isRunWait(key(), confirmation.id());
+		String confirmationId = confirmation.id();
+		boolean stillWaits = EXT.getTaskRunner().isRunWait(key(), confirmationId);
 		Map<String, Object> discarded = ended(endTask(humanRun, false));
-		AgentAnswer late = client.confirm(confirmation.id(), AgentToolNames.RUN_TASK, arguments);
+		AgentAnswer late = client.confirm(confirmationId, AgentToolNames.RUN_TASK, arguments);
 		AgentAnswer started = run(ASKS);
 		Map<String, Object> askDiscarded = ended(endTask(askingRun, false));
 		AgentAnswer lateAnswer = answer(asked.id(), "a");
 
-		assertAll(() -> assertTrue(Objects.requireNonNull(third.message()).contains("endTask"), third.message()),
+		String thirdMessage = third.message();
+		assertAll(() -> assertTrue(Objects.requireNonNull(thirdMessage).contains("endTask"), thirdMessage),
 					() -> assertEquals(TaskRuns.RUNS_LIMIT, assertRefused(third, DefaultTaskRunner.TASK_LIMIT).get(AgentToolNames.LIMIT_KEY)),
 					() -> assertRefused(committed, AgentRefusal.BAD_REQUEST),
 					() -> assertTrue(stillWaits, "a commit of a run that is not at a preview leaves it waiting"),
@@ -951,11 +999,13 @@ class AgentTaskWaitsH2Test extends AbstractSkyveTest {
 				"""));
 
 		AgentQuestion first = question(run("AsksTwice"));
-		Map<String, Object> answered = answerArguments(first.id(), "a");
+		String firstId = first.id();
+		Map<String, Object> answered = answerArguments(firstId, "a");
 		AgentQuestion second = question(client.call(AgentToolNames.ANSWER, answered));
-		AgentAnswer anotherCall = client.personAnswers(second.id(), "c", AgentToolNames.ANSWER, answerArguments(first.id(), "b"));
-		boolean stillWaits = EXT.getTaskRunner().isRunWait(key(), second.id());
-		AgentAnswer retried = client.personAnswers(second.id(), "d", AgentToolNames.ANSWER, answered);
+		String secondId = second.id();
+		AgentAnswer anotherCall = client.personAnswers(secondId, "c", AgentToolNames.ANSWER, answerArguments(firstId, "b"));
+		boolean stillWaits = EXT.getTaskRunner().isRunWait(key(), secondId);
+		AgentAnswer retried = client.personAnswers(secondId, "d", AgentToolNames.ANSWER, answered);
 
 		assertAll(() -> assertRefused(anotherCall, AgentRefusal.CONFIRMATION_EXPIRED),
 					() -> assertTrue(stillWaits, "the question still waits"),
@@ -1031,6 +1081,39 @@ class AgentTaskWaitsH2Test extends AbstractSkyveTest {
 					() -> assertEquals(Integer.valueOf(3), gridFixture(bizId).getHumanCount()));
 	}
 
+	/**
+	 * A fault while a run's wait is answered (here its pending changes cannot be read, so the preview cannot be shown)
+	 * answers {@code taskFailed} with the cause {@code exception}, the run and what it saved, as any other fault of the
+	 * runner; the run has ended, with nothing saved and nothing left open.
+	 */
+	@Test
+	void aFaultWhileAWaitIsAnsweredFailsTheRunWithWhatItSaved() {
+		tasks.put("Previews", task("Previews", "creates", "preview", SAVES.formatted("faulted")));
+		AgentService original = EXT.getAgentService();
+		AgentService spied = spy(original);
+		doAnswer(invocation -> (AgentToolNames.OBSERVE.equals(invocation.getArgument(1)) &&
+									((Map<?, ?>) invocation.getArgument(2)).containsKey(AgentToolNames.CHANGES_KEY)) ?
+										new AgentAnswer(null, AgentRefusal.BAD_REQUEST, "No changes") :
+										invocation.callRealMethod())
+			.when(spied).call(any(), any(), any());
+		AgentServiceStaticSingleton.set(spied);
+		AgentAnswer answer;
+		try {
+			answer = run("Previews");
+		}
+		finally {
+			AgentServiceStaticSingleton.set(original);
+		}
+		Map<String, Object> failed = assertRefused(answer, DefaultTaskRunner.TASK_FAILED);
+		int open = AgentConversations.count(key());
+
+		assertAll(() -> assertEquals(DefaultTaskRunner.EXCEPTION_CODE, map(failed, DefaultTaskRunner.CAUSE_KEY).get(AgentToolNames.CODE_KEY), failed.toString()),
+					() -> assertEquals(List.of(), failed.get(AgentToolNames.SAVED_KEY), failed.toString()),
+					() -> assertTrue(failed.get(AgentToolNames.RUN_KEY) instanceof String, failed.toString()),
+					() -> assertEquals(0, open, "the run has ended"),
+					() -> assertTrue(claims("faulted").isEmpty()));
+	}
+
 	/** Returns the client's principal key. */
 	private String key() {
 		return client.principal().key();
@@ -1071,13 +1154,15 @@ class AgentTaskWaitsH2Test extends AbstractSkyveTest {
 
 	/** Asserts a call is held for the person's confirmation, and returns the confirmation. */
 	private static AgentConfirmation heldConfirmation(AgentAnswer answer) {
-		assertEquals(AgentAnswer.HUMAN_CONFIRMATION_REQUIRED, answer.code(), () -> answer.code() + ": " + answer.message() + ' ' + answer.detail());
+		String code = answer.code();
+		assertEquals(AgentAnswer.HUMAN_CONFIRMATION_REQUIRED, code, () -> code + ": " + answer.message() + ' ' + answer.detail());
 		return Objects.requireNonNull(answer.confirmation());
 	}
 
 	/** Asserts a run is discarded, checks it against {@code endTask}'s output schema, and returns it. */
 	private static Map<String, Object> ended(AgentAnswer answer) {
-		assertNull(answer.code(), () -> answer.code() + ": " + answer.message() + ' ' + answer.detail());
+		String code = answer.code();
+		assertNull(code, () -> code + ": " + answer.message() + ' ' + answer.detail());
 		Map<String, Object> result = Objects.requireNonNull(answer.result());
 		AgentSchemas.assertValid(result, Objects.requireNonNull(AgentTools.tool(AgentToolNames.END_TASK)).outputSchema(), AgentToolNames.END_TASK);
 		assertEquals(AgentToolNames.DISCARDED_STATUS, result.get(AgentToolNames.STATUS_KEY));
@@ -1102,13 +1187,15 @@ class AgentTaskWaitsH2Test extends AbstractSkyveTest {
 
 	/** Asserts a run asks a question, and returns it. */
 	private static AgentQuestion question(AgentAnswer answer) {
-		assertEquals(AgentAnswer.QUESTION_PENDING, answer.code(), () -> answer.code() + ": " + answer.message() + ' ' + answer.detail());
+		String code = answer.code();
+		assertEquals(AgentAnswer.QUESTION_PENDING, code, () -> code + ": " + answer.message() + ' ' + answer.detail());
 		return Objects.requireNonNull(answer.question());
 	}
 
 	/** Asserts a run previewed, checks the preview against {@code runTask}'s output schema, and returns it. */
 	private static Map<String, Object> previewed(AgentAnswer answer) {
-		assertNull(answer.code(), () -> answer.code() + ": " + answer.message() + ' ' + answer.detail());
+		String code = answer.code();
+		assertNull(code, () -> code + ": " + answer.message() + ' ' + answer.detail());
 		Map<String, Object> result = Objects.requireNonNull(answer.result());
 		AgentSchemas.assertValid(result, Objects.requireNonNull(AgentTools.tool(AgentToolNames.RUN_TASK)).outputSchema(), AgentToolNames.RUN_TASK);
 		assertEquals(AgentToolNames.PREVIEWED_STATUS, result.get(AgentToolNames.STATUS_KEY));
@@ -1117,7 +1204,8 @@ class AgentTaskWaitsH2Test extends AbstractSkyveTest {
 
 	/** Asserts a run is done, checks it against {@code runTask}'s output schema, and returns it. */
 	private static Map<String, Object> done(AgentAnswer answer) {
-		assertNull(answer.code(), () -> answer.code() + ": " + answer.message() + ' ' + answer.detail());
+		String code = answer.code();
+		assertNull(code, () -> code + ": " + answer.message() + ' ' + answer.detail());
 		Map<String, Object> result = Objects.requireNonNull(answer.result());
 		AgentSchemas.assertValid(result, Objects.requireNonNull(AgentTools.tool(AgentToolNames.RUN_TASK)).outputSchema(), AgentToolNames.RUN_TASK);
 		assertEquals(AgentToolNames.DONE_STATUS, result.get(AgentToolNames.STATUS_KEY));
@@ -1126,7 +1214,8 @@ class AgentTaskWaitsH2Test extends AbstractSkyveTest {
 
 	/** Asserts a call answered a result, and returns it. */
 	private static Map<String, Object> ok(AgentAnswer answer) {
-		assertNull(answer.code(), () -> answer.code() + ": " + answer.message() + ' ' + answer.detail());
+		String code = answer.code();
+		assertNull(code, () -> code + ": " + answer.message() + ' ' + answer.detail());
 		return Objects.requireNonNull(answer.result());
 	}
 

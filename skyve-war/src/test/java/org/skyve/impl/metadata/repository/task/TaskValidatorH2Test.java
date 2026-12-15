@@ -1333,9 +1333,10 @@ class TaskValidatorH2Test extends AbstractH2Test {
 									"<new document=\"AgentFixture\" /><action name=\"Approve\" /><cancel />" +
 									"<new document=\"EscapingFixture\" /><save /><cancel />");
 		TaskScan scan = TaskValidator.scan(c, kitchenSink, task, false);
-		assertAll(() -> assertEquals(2, scan.confirms().size(), scan.confirms().toString()),
-					() -> assertEquals("Approve this claim?", scan.confirms().get(0)),
-					() -> assertTrue(scan.confirms().get(1).contains("save confirm"), scan.confirms().toString()),
+		List<String> confirms = scan.confirms();
+		assertAll(() -> assertEquals(2, confirms.size(), confirms.toString()),
+					() -> assertEquals("Approve this claim?", confirms.get(0)),
+					() -> assertTrue(confirms.get(1).contains("save confirm"), confirms.toString()),
 					// a file task with confirm="none" confirms each text itself
 					() -> assertEquals(List.of("steps[1].action [confirm]", "steps[4].save [confirm]"), heads(validate(task))),
 					() -> assertEquals(List.of("task@confirm [confirm]"), heads(TaskValidator.validate(c, kitchenSink, task, TaskStore.saved))));
@@ -1422,6 +1423,34 @@ class TaskValidatorH2Test extends AbstractH2Test {
 	}
 
 	/**
+	 * An {@code ask}'s title and each option's label are at most {@value TaskValidator#MAX_ASK_LABEL} characters and
+	 * its message at most {@value TaskValidator#MAX_ASK_MESSAGE}, in a task file as in a stored task; at the caps they
+	 * are valid. An ask built in code without its message and variable has them as required problems, not an
+	 * exception.
+	 */
+	@Test
+	void anAsksTextIsCapped() {
+		String label = "l".repeat(TaskValidator.MAX_ASK_LABEL);
+		String message = "m".repeat(TaskValidator.MAX_ASK_MESSAGE);
+		TaskMetaData atTheCaps = steps("reads", "<ask variable=\"choice\" title=\"" + label + "\" message=\"" + message + "\">" +
+													"<option code=\"a\" label=\"" + label + "\" /></ask>");
+		TaskMetaData overTheCaps = steps("reads", "<ask variable=\"choice\" title=\"" + label + "t\" message=\"" + message + "m\">" +
+													"<option code=\"a\" label=\"" + label + "\" /><option code=\"b\" label=\"" + label + "l\" /></ask>");
+		List<String> over = List.of("steps[0].ask@message [ask]", "steps[0].ask@title [ask]", "steps[0].ask.option[1]@label [ask]");
+		TaskMetaData unwritten = steps("reads", "<ask variable=\"choice\" message=\"Which one?\"><option code=\"a\" label=\"The first\" /></ask>");
+		List<TaskStatement> statements = Objects.requireNonNull(unwritten.getSteps()).getStatements();
+		TaskAskStatement bare = new TaskAskStatement();
+		bare.getOptions().addAll(((TaskAskStatement) statements.get(0)).getOptions());
+		statements.set(0, bare);
+
+		assertAll(() -> assertEquals(List.of(), heads(validate(atTheCaps))),
+					() -> assertEquals(List.of("steps[0].ask@message [required]", "steps[0].ask@variable [required]"), heads(validate(unwritten)),
+										"an ask built in code without its message and variable"),
+					() -> assertEquals(over, heads(validate(overTheCaps))),
+					() -> assertEquals(over, heads(TaskValidator.validate(c, kitchenSink, overTheCaps, TaskStore.saved))));
+	}
+
+	/**
 	 * Nothing waits inside an {@code onFailure}, so an {@code ask} it reaches is refused at validation: directly, in an
 	 * {@code if}, in a {@code forEach}, and through a {@code call} of a task whose steps ask (reported at the call). The
 	 * same {@code ask} and {@code call} in the steps are valid.
@@ -1495,7 +1524,8 @@ class TaskValidatorH2Test extends AbstractH2Test {
 		ActionMetaData unknown = XMLMetaData.unmarshalActionString(action("<set binding=\"name\" expression=\"{el:bean.name}\" />"));
 		unknown.getStatements().add(mock(StatementMetaData.class));
 		IllegalStateException e = assertThrows(IllegalStateException.class, () -> TaskValidator.validateAction(c, grid, unknown));
-		assertTrue(e.getMessage().contains("No validation for the behaviour statement"), e.getMessage());
+		String message = e.getMessage();
+		assertTrue(message.contains("No validation for the behaviour statement"), message);
 	}
 
 	/**
