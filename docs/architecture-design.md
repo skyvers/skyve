@@ -1499,8 +1499,9 @@ caller could not.
 
 ```mermaid
 flowchart LR
-    Tools["searchTasks, describeTask (read)<br/>runTask (write)"] --> Catalogue["TaskCatalogue<br/>(FileTaskCatalogue)"]
+    Tools["searchTasks, describeTask (read)<br/>runTask, endTask (write)"] --> Catalogue["TaskCatalogue<br/>(FileTaskCatalogue)"]
     Tools --> Runner["TaskRunner<br/>(EXT.getTaskRunner)"]
+    Runner --> Runs["TaskRuns<br/>(waiting runs)"]
     Runner --> Interpreter["TaskInterpreter<br/>(statements) / JavaTasks"]
     Interpreter --> Caller["TaskCaller<br/>(budget, conversations)"]
     Caller -->|"AgentService.call<br/>(as the principal)"| Service["DefaultAgentService<br/>gate + ConversationEngine"]
@@ -1515,7 +1516,7 @@ flowchart LR
   A task's title is its name split at its capitals; its summary is its description's first sentence, at most 200
   characters.
 - **The tools** (`AgentTasks`, registered in `AgentTools`) — `searchTasks` and `describeTask` are read tools,
-  `runTask` a write tool, so a `read` token lists the first two only. `describeTask` answers the contract: the inputs
+  `runTask` and `endTask` write tools, so a `read` token lists the first two only. `describeTask` answers the contract: the inputs
   and outputs as JSON Schema from one mapper (`AttributeSchemas`, the same attribute shapes the runner decodes inputs
   by, so the two cannot drift), each property with an `x-skyve` object (attribute type, domain type, constant or
   enumerated values, document, display binding, group and bound attribute) for a form drawn from the contract, plus
@@ -1540,9 +1541,56 @@ flowchart LR
   as `cleanup`), never after `taskLimit`. What the run saved before it failed stays saved, and every failure's detail
   lists it under `saved` (a Java task's saves included, as `TaskCaller` records every `ok` and `save`) with the run
   id; an unexpected exception is logged with the run id and answered `taskFailed` with the cause `exception`. Every
-  conversation it left open is cancelled. A step that would hold for a person or ask a question fails the run with
-  the hold or question inside and nothing attached: nothing resumes a run. In `onFailure`, a `cancel` with no record
-  open does nothing.
+  conversation it left open is cancelled when it ends. A Java task's call that would hold for a person or ask a
+  question fails the run with the hold or question inside and nothing attached; a file task's run waits instead (see
+  below). In `onFailure`, a `cancel` with no record open does nothing.
+- **Waits and the run store** (`TaskRuns`, `TaskRun`) — a file task's run can wait: at an `ask` (`<ask variable
+  title message>` with `<option code label/>` children) or a `find` that found 2 to 20 candidates (each candidate's
+  bizId as the code, its description as the label; none is `noMatch`, more than 20 `tooMany`), answered
+  `questionPending` with an `AgentQuestion`; at a hold or a question of application code inside one of its calls,
+  passed on as `humanConfirmationRequired` or `questionPending`; and at its preview or its confirmation (below). Each
+  wait gets a new runner id (a UUID); the inner call's id stays in the store, and the person's or agent's reply resumes
+  the inner call in-process. The interpreter keeps an explicit cursor (the frame, each statement list and index, each
+  loop's items and iteration, each `call`) and a resumed run goes on from the statement after the wait, or reruns the
+  statement whose call waited, never an earlier statement, with its frames, variables, conversations, budget (whose
+  `maxSeconds` counts working time only), `saved` list and `taskRun`. The store is node-local, per principal key: at
+  most 2 runs (`maxRuns`) and 10 conversations held by runs between them (`maxRunConversations`); a run is refused
+  before it starts when its key keeps 15 conversations (`maxConversationsAtStart`), all `taskLimit`. A wait is kept 5
+  minutes, a preview 30 minutes from when it was answered; then the run is forgotten and its conversations removed.
+  A run that one request is working on is `busy` to any other; a run that is unknown, expired, or lost one of its
+  conversations is `taskEnded`. A run that ends any way cancels every conversation it still holds. Nothing waits
+  inside `onFailure`: an `ask` or a hold there fails it, and a `find` there with candidates fails `ambiguous`.
+- **Replies** (`DefaultAgentService.gate`) — a confirmation or an answer whose id the runner keeps
+  (`TaskRunner.isRunWait`) goes to the runner (`confirm`, `answer`); every other stays the conversation's, so the MCP
+  retry paths are unchanged. The agent answers a run's question with `answer` and no `c`; a person's answer comes
+  through form elicitation, a decline failing the `ask` so that its `onFailure` runs. A person's reply must retry the
+  call whose answer issued the wait (its tool and a digest of its arguments, recorded by the gate), else
+  `confirmationExpired` and the run waits on. Each request that resumes a run carries the run's `taskRun`, so its
+  audit rows name the run.
+- **Preview and `endTask`** (`confirm="preview"`) — the run stops before its first committing statement (`save`,
+  `ok`, `delete`, `action`, or the first such statement inside a `call`) and answers `{run, status: "previewed",
+  pending, stoppedBefore: {step, statement}, c}`, `pending` being each open conversation's changes as `observe` with
+  `changes: true` lists them. The caller may edit those conversations with the ordinary tools; `endTask {run, commit:
+  true}` runs the rest from where it stopped and answers as `runTask`, and `commit: false` cancels the conversations
+  and saves nothing. Over MCP a preview and its commit are four calls: `searchTasks`, `describeTask`, `runTask`,
+  `endTask`.
+- **The run's confirmation** (`confirm="human"`) — the run stops before its first committing statement (or at a hold
+  or a view confirmation text met before it) and asks the person once: the pending changes so far, the view
+  confirmation texts the run will meet, and each `human`-policy action it may reach (from the validator's scan, so one
+  reached only through a handler too), with its count where the inputs fix it (an `action` inside `forEach` over an
+  input), else "as many times as the run reaches it"; the confirmation's `operations` hold the fixed counts. The
+  confirmation is bound to a digest of the run's open conversations: an edit to one of them before the person answers
+  expires it and ends the run. Once confirmed, the run passes `confirmed` only for a confirmation text the person was
+  shown and confirms a `human` hold in-process only when its operations are within what was shown; any other hold is
+  asked again, and each delete is asked of the person as it is met, titled with its record. A client without
+  elicitation is refused `humanConfirmationRequired`, and nothing is committed.
+- **`observe` with `changes`** (`ConversationEngine.observeChanges`) — every changed bean of the conversation's graph:
+  `{module, document, bizId, created, values: [{binding, from, to}], added: [{binding, bizId}], removed: [{binding,
+  bizId}]}`, values as the wire writes them, rows diffed against the collection's stored snapshot, filtered by the view
+  guard; a change no frame shows, or of a `secret` attribute, is counted under `hiddenChanges`, never listed.
+- **The person's question form** (`McpServlet`) — a question, a run's or a bizlet's, is asked as one required string
+  whose choices are `oneOf` of `{const, title}` (the code and its label), the titled single-select form of the
+  2025-11-25 elicitation schema; form elicitation is offered only on revision 2026-07-28.
 - **`TaskInterpreter`, `TaskCaller`, `JavaTasks`** — the interpreter walks the statements, keeping a stack of the
   conversations it opened and each task level's variables and base (the conversations open when it started); a called
   task starts with no record of its own: a level's current record is never one of its base, so neither its steps nor
@@ -1559,8 +1607,8 @@ flowchart LR
   a run never evicts the agent's own conversations), `stepsPerMinute` 3,000 per user, and `maxStatements` 10,000
   statements). A limit once reached is sticky: every later call is refused with it, and a Java task that caught it
   still ends `taskLimit`, whatever it throws after. A Java task (`TaskImplementation`) gets a
-  `TaskContext` whose `call` is one engine call as the caller; it may not call `runTask`, `answer` or the catalogue
-  tools.
+  `TaskContext` whose `call` is one engine call as the caller; it may not call `runTask`, `endTask`, `answer` or the
+  catalogue tools.
 
 #### Expressions
 

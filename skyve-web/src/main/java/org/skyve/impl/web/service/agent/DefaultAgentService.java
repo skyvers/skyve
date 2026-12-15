@@ -462,11 +462,10 @@ public class DefaultAgentService implements AgentService {
 	private static @Nonnull AgentAnswer endTask(@Nonnull AgentPrincipal principal, @Nonnull Map<String, Object> arguments) {
 		AgentTools.refuseOtherArguments(arguments, AgentToolNames.RUN_KEY, AgentToolNames.COMMIT_KEY);
 		String run = AgentTools.requiredString(arguments, AgentToolNames.RUN_KEY);
-		Boolean commit = AgentTools.optionalBoolean(arguments, AgentToolNames.COMMIT_KEY);
-		if (commit == null) {
+		if (arguments.get(AgentToolNames.COMMIT_KEY) == null) {
 			throw new AgentRefusal(AgentRefusal.BAD_REQUEST, "endTask needs commit: true to run the rest, false to discard");
 		}
-		return EXT.getTaskRunner().end(principal, run, commit.booleanValue());
+		return EXT.getTaskRunner().end(principal, run, AgentTools.optionalBoolean(arguments, AgentToolNames.COMMIT_KEY));
 	}
 
 	/**

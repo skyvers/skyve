@@ -319,7 +319,9 @@ public final class DefaultTaskRunner implements TaskRunner {
 	 * {@value AgentAnswer#QUESTION_PENDING} with the question under a new id; a hold inside it,
 	 * {@value AgentAnswer#HUMAN_CONFIRMATION_REQUIRED} with the engine's confirmation under a new id, its operations
 	 * kept; at the first committing statement of a run confirmed {@code preview}, the preview; of a run confirmed
-	 * {@code human}, the run's confirmation ({@link #confirmation}). An inner call's id never leaves the run store.
+	 * {@code human}, the run's confirmation ({@link #confirmation}), with the conversation it stopped on as {@code c}
+	 * (an edit to it before the person confirms expires the confirmation). An inner call's id never leaves the run
+	 * store.
 	 *
 	 * @param state the run; never {@code null}
 	 * @param waits the run's wait, with its cursor; never {@code null}
@@ -382,6 +384,11 @@ public final class DefaultTaskRunner implements TaskRunner {
 			}
 			wait(state, wait, cursor, null, null, TaskRuns.PREVIEW_MILLIS);
 			return new AgentAnswer(previewed, null, null);
+		}
+		// confirmed human: the run's own confirmation, with the conversation it stopped on for the agent to observe
+		String current = state.getInterpreter().currentWebId();
+		if (current != null) {
+			detail.put(AgentToolNames.CONVERSATION_KEY, current);
 		}
 		String id = UUID.randomUUID().toString();
 		AgentConfirmation confirmation = confirmation(state, id);

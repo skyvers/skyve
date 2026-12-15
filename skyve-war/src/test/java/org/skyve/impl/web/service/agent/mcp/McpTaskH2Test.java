@@ -43,7 +43,8 @@ import util.AbstractH2TestTruncate;
  * the two catalogue tools and not {@code runTask}; each answer's structured content holds to the tool's output schema
  * as {@code tools/list} gave it; and a run that fails is a tool error {@code taskFailed} whose step and inner refusal
  * are in the error, with the inner code and message under {@code cause}, so that the transport's flattening of a
- * refusal's detail beside its code and message cannot hide them.
+ * refusal's detail beside its code and message cannot hide them. A preview and its commit are four calls, and a run's
+ * question is asked of the person as titled choices.
  */
 @SuppressWarnings("java:S5960") // assertions are test-only
 class McpTaskH2Test extends AbstractH2TestTruncate {
@@ -55,12 +56,19 @@ class McpTaskH2Test extends AbstractH2TestTruncate {
 	private static final String DESCRIBE_TASK = "describeTask";
 	private static final String RUN_TASK = "runTask";
 	private static final String END_TASK = "endTask";
+	private static final String PREVIEW_CLAIM = "PreviewClaim";
+	private static final String ASK_APPROVAL = "AskApproval";
+	private static final String ANSWER = "answer";
+	/** The client capabilities of a client that can ask its person through a form. */
+	private static final Map<String, Object> FORM_ELICITATION = Map.of("elicitation", Map.of("form", Map.of()));
 
 	private User superUser;
 	private boolean addedAgentRole;
 	private String serverUrl;
 	private boolean accessControl;
 	private ProvidedRepository repository;
+	/** The tasks the stub repository answers, by name. */
+	private final Map<String, TaskMetaData> tasks = new HashMap<>();
 	private McpClient writer;
 	private McpClient reader;
 	/** Each tool's output schema, as the write token's {@code tools/list} answered it. */
@@ -79,7 +87,6 @@ class McpTaskH2Test extends AbstractH2TestTruncate {
 		UtilImpl.SERVER_URL = McpClient.SERVER_URL;
 		accessControl = UtilImpl.ACCESS_CONTROL;
 		UtilImpl.ACCESS_CONTROL = false;
-		Map<String, TaskMetaData> tasks = new HashMap<>();
 		tasks.put(MAKE_CLAIM, TaskFixtures.file(MAKE_CLAIM));
 		repository = TaskFixtures.stubTasks(tasks);
 
@@ -171,6 +178,76 @@ class McpTaskH2Test extends AbstractH2TestTruncate {
 					() -> assertTrue(error.get("run") instanceof String, error.toString()),
 					() -> assertEquals("noMatch", cause.get("code"), error.toString()),
 					() -> assertTrue(cause.get("message") instanceof String, error.toString()));
+	}
+
+	/**
+	 * A preview and its commit over MCP is four calls: {@code searchTasks} finds Preview Claim, {@code describeTask}
+	 * describes it, {@code runTask} answers its preview (the claim's tax split and the grid's row pending, nothing
+	 * saved) and {@code endTask} with {@code commit} runs the rest; each answer holds to its tool's output schema.
+	 */
+	@Test
+	void aPreviewAndItsCommitAreFourCalls() throws Exception {
+		tasks.put(PREVIEW_CLAIM, TaskFixtures.file(PREVIEW_CLAIM));
+
+		Map<String, Object> found = ok(writer, SEARCH_TASKS, Map.of("text", "preview"));
+		Map<String, Object> described = ok(writer, DESCRIBE_TASK, Map.of(TASK, KITCHEN_SINK + '.' + PREVIEW_CLAIM));
+		Map<String, Object> previewed = ok(writer, RUN_TASK, Map.of(TASK, KITCHEN_SINK + '.' + PREVIEW_CLAIM,
+																		"inputs", Map.of("kind", "Travel", "category", "Fares", "amount", "22.00", "gridName", "Over MCP")));
+		Map<String, Object> committed = ok(writer, END_TASK, Map.of("run", previewed.get("run"), "commit", Boolean.TRUE));
+
+		Map<?, ?> outputs = (Map<?, ?>) committed.get("outputs");
+		String pending = String.valueOf(previewed.get("pending"));
+		assertAll(() -> assertEquals(List.of(KITCHEN_SINK + '.' + PREVIEW_CLAIM), list(found, "tasks").stream().map(task -> task.get(TASK)).toList()),
+					() -> assertEquals("preview", described.get("confirm"), described.toString()),
+					() -> assertEquals("previewed", previewed.get("status")),
+					() -> assertTrue(pending.contains("to=2.00"), pending),
+					() -> assertTrue(pending.contains("added=[{binding=rows"), pending),
+					() -> assertEquals("done", committed.get("status")),
+					() -> assertEquals(previewed.get("run"), committed.get("run")),
+					() -> assertEquals(0, new BigDecimal("2.00").compareTo(new BigDecimal(String.valueOf(outputs.get("tax")))), committed.toString()),
+					() -> assertEquals(2, list(committed, "saved").size(), committed.toString()));
+	}
+
+	/**
+	 * A run's question is asked of a person whose client declares form elicitation as titled choices, {@code oneOf} of
+	 * {@code const} (the code) and {@code title} (the label), with the run's question id as the {@code requestState};
+	 * the retry of {@code runTask} with the person's choice resumes the run. A client without elicitation is refused
+	 * {@code questionPending} with the question's labelled options and the run, and answers with {@code answer}
+	 * without {@code c}.
+	 */
+	@Test
+	void aRunsQuestionIsAskedOfThePersonWithTitledChoices() throws Exception {
+		tasks.put(ASK_APPROVAL, TaskFixtures.file(ASK_APPROVAL));
+		McpClient person = new McpClient(superUser).token(issue(user("formAgent", AGENT_USER, DEV), AgentTokens.WRITE_SCOPE)).capabilities(FORM_ELICITATION);
+		Map<String, Object> arguments = Map.of(TASK, KITCHEN_SINK + '.' + ASK_APPROVAL,
+												"inputs", Map.of("kind", "Travel", "category", "Fares", "amount", "22.00"));
+
+		Map<String, Object> asked = result(person.post(person.call(RUN_TASK, arguments)));
+		@SuppressWarnings("unchecked")
+		Map<String, Object> answered = (Map<String, Object>) result(person.post(person.retry(RUN_TASK, arguments, asked.get("requestState"),
+																									Map.of(ANSWER, Map.of("action", "accept", "content", Map.of(ANSWER, "approve"))))))
+																	.get("structuredContent");
+		Map<String, Object> refused = result(writer.post(writer.call(RUN_TASK, arguments)));
+		@SuppressWarnings("unchecked")
+		Map<String, Object> error = (Map<String, Object>) Objects.requireNonNull(JSON.unmarshall(text(refused), Map.class)).get("error");
+		Map<?, ?> pendingQuestion = (Map<?, ?>) error.get("pendingQuestion");
+		Map<String, Object> agentAnswered = ok(writer, ANSWER, Map.of("id", pendingQuestion.get("id"), "code", "leave"));
+
+		Map<?, ?> params = (Map<?, ?>) ((Map<?, ?>) ((Map<?, ?>) asked.get("inputRequests")).get(ANSWER)).get("params");
+		Map<?, ?> field = (Map<?, ?>) ((Map<?, ?>) ((Map<?, ?>) params.get("requestedSchema")).get("properties")).get(ANSWER);
+		assertAll(() -> assertEquals("input_required", asked.get("resultType"), asked.toString()),
+					() -> assertEquals("Approve the claim?", params.get("message")),
+					() -> assertEquals(Map.of("type", "string", "title", "Approval",
+												"oneOf", List.of(Map.of("const", "approve", "title", "Approve it"), Map.of("const", "leave", "title", "Leave it unapproved"))),
+										field),
+					() -> assertEquals("done", Objects.requireNonNull(answered, "a result").get("status"), String.valueOf(answered)),
+					() -> assertEquals(Map.of("choice", "approve"), answered.get("outputs")),
+					() -> assertEquals(Boolean.TRUE, refused.get("isError")),
+					() -> assertEquals("questionPending", error.get("code"), error.toString()),
+					() -> assertTrue(error.get("run") instanceof String, error.toString()),
+					() -> assertEquals(List.of(Map.of("code", "approve", "label", "Approve it"), Map.of("code", "leave", "label", "Leave it unapproved")),
+										pendingQuestion.get("options")),
+					() -> assertEquals(Map.of("choice", "leave"), agentAnswered.get("outputs")));
 	}
 
 	/**
