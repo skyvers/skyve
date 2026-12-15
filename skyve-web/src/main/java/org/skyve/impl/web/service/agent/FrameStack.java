@@ -295,8 +295,8 @@ final class FrameStack {
 	 */
 	@Nonnull Set<Bean> graph() {
 		Reached reached = new Reached(Set.of());
-		Bean record = webContext.getCurrentBean();
-		reached.visit(document(record), record, customer);
+		Bean current = webContext.getCurrentBean();
+		reached.visit(document(current), current, customer);
 		for (Frame frame : webContext.getFrames()) {
 			Bean listed = frame.bean();
 			if (listed != null) {

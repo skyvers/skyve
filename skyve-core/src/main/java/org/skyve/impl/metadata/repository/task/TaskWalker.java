@@ -100,6 +100,8 @@ final class TaskWalker implements TaskStatementVisitor {
 	private static final String DELETE = "Delete";
 	/** The name of a delete's hold where the record is not known ({@code onFailure} before a {@code new} or {@code open}). */
 	static final String UNKNOWN_RECORD = "the record open when the steps failed";
+	/** The message of a stored task's value that holds a bizId (P18). */
+	private static final String STORED_BIZ_ID = "A stored task may not hold a bizId, or anything shaped like one";
 	/** A problem path's suffix for a statement's {@code binding} attribute. */
 	private static final String AT_BINDING = "@binding";
 	/** A problem path's suffix for a statement's {@code variable} attribute. */
@@ -762,13 +764,18 @@ final class TaskWalker implements TaskStatementVisitor {
 		}
 		Set<String> codes = new HashSet<>();
 		for (int i = 0, l = options.size(); i < l; i++) {
-			String code = options.get(i).getCode();
-			String optionAt = at + ".option[" + i + "]@code";
-			if ((code != null) && (! codes.add(code))) {
-				problem(optionAt, TaskProblem.ASK, "The option code " + code + " is given twice: an answer names its option by its code");
-			}
-			if ((code != null) && isStored() && UUID.matcher(code).find()) {
-				storedBizId(optionAt, "A stored task may not hold a bizId, or anything shaped like one");
+			TaskAskOption option = options.get(i);
+			String optionPath = at + ".option[" + i + ']';
+			String code = required(optionPath, "code", option::getCode);
+			required(optionPath, "label", option::getLabel);
+			if (code != null) {
+				String optionAt = optionPath + "@code";
+				if (! codes.add(code)) {
+					problem(optionAt, TaskProblem.ASK, "The option code " + code + " is given twice: an answer names its option by its code");
+				}
+				if (isStored() && UUID.matcher(code).find()) {
+					storedBizId(optionAt, STORED_BIZ_ID);
+				}
 			}
 		}
 		String variable = required(at, VARIABLE, statement::getVariable);
@@ -1296,7 +1303,7 @@ final class TaskWalker implements TaskStatementVisitor {
 		Class<?> valueType = String.class;
 		if (plain) {
 			if (isStored() && UUID.matcher(value).find()) {
-				storedBizId(at, "A stored task may not hold a bizId, or anything shaped like one");
+				storedBizId(at, STORED_BIZ_ID);
 			}
 		}
 		else {
@@ -2102,7 +2109,7 @@ final class TaskWalker implements TaskStatementVisitor {
 	 */
 	private @Nullable Class<?> typeOrReport(@Nonnull String at, @Nonnull String expression, @Nullable Document document) {
 		if (isStored() && UUID.matcher(expression).find()) {
-			storedBizId(at, "A stored task may not hold a bizId, or anything shaped like one");
+			storedBizId(at, STORED_BIZ_ID);
 		}
 		try {
 			return TaskExpressionEvaluator.typeOf(expression, state.variables, customer, document);

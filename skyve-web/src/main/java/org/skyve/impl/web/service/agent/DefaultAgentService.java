@@ -445,7 +445,13 @@ public class DefaultAgentService implements AgentService {
 		}
 		AgentConfirmation confirmation = result.confirmation();
 		AgentQuestion question = result.question();
-		String id = (confirmation != null) ? confirmation.id() : ((question != null) ? question.id() : null);
+		String id = null;
+		if (confirmation != null) {
+			id = confirmation.id();
+		}
+		else if (question != null) {
+			id = question.id();
+		}
 		if (id != null) {
 			TaskRuns.bind(principal.key(), id, tool, digest(arguments));
 		}

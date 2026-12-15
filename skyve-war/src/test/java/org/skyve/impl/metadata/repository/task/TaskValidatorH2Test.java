@@ -38,6 +38,7 @@ import org.skyve.impl.metadata.repository.behaviour.statement.StatementMetaData;
 import org.skyve.impl.metadata.repository.task.TaskHold.Kind;
 import org.skyve.impl.metadata.task.TaskActionStatement;
 import org.skyve.impl.metadata.task.TaskAddStatement;
+import org.skyve.impl.metadata.task.TaskAskOption;
 import org.skyve.impl.metadata.task.TaskAskStatement;
 import org.skyve.impl.metadata.task.TaskCallResult;
 import org.skyve.impl.metadata.task.TaskCallStatement;
@@ -1396,14 +1397,16 @@ class TaskValidatorH2Test extends AbstractH2Test {
 	}
 
 	/**
-	 * An {@code ask} needs an option (which only code can leave out, the schema needing one), and each option's code
-	 * once, as an answer names its option by its code; a stored task's option code may not hold a bizId, as its other
+	 * An {@code ask} needs an option (which only code can leave out, the schema needing one), each option a code and a
+	 * label (also left out only in code), and each option's code once, as an answer names its option by its code; a stored task's option code may not hold a bizId, as its other
 	 * attributes may not, where a task file's may.
 	 */
 	@Test
 	void anAsksOptionsAreOnePerCodeAndAStoredOnesHoldNoBizId() {
 		TaskMetaData none = steps("reads", "<ask variable=\"choice\" message=\"Which one?\"><option code=\"a\" label=\"The first\" /></ask>");
 		((TaskAskStatement) Objects.requireNonNull(none.getSteps()).getStatements().get(0)).getOptions().clear();
+		TaskMetaData unnamed = steps("reads", "<ask variable=\"choice\" message=\"Which one?\"><option code=\"a\" label=\"The first\" /></ask>");
+		((TaskAskStatement) Objects.requireNonNull(unnamed.getSteps()).getStatements().get(0)).getOptions().add(new TaskAskOption());
 		TaskMetaData twice = steps("reads", "<ask variable=\"choice\" message=\"Which one?\">" +
 												"<option code=\"a\" label=\"The first\" /><option code=\"a\" label=\"The first again\" />" +
 											"</ask>");
@@ -1412,6 +1415,7 @@ class TaskValidatorH2Test extends AbstractH2Test {
 											"</ask>");
 
 		assertAll(() -> assertEquals(List.of("steps[0].ask [ask]"), heads(validate(none))),
+					() -> assertEquals(List.of("steps[0].ask.option[1]@code [required]", "steps[0].ask.option[1]@label [required]"), heads(validate(unnamed))),
 					() -> assertEquals(List.of("steps[0].ask.option[1]@code [ask]"), heads(validate(twice))),
 					() -> assertEquals(List.of("steps[0].ask.option[0]@code [storedBizId]"), heads(TaskValidator.validate(c, kitchenSink, bizId, TaskStore.system))),
 					() -> assertEquals(List.of(), heads(validate(bizId))));

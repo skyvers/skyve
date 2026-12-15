@@ -472,28 +472,10 @@ final class TaskCaller {
 			// the question is used up, and nothing ran: the step fails as the person declined it
 			throw new CallRefusedException(DECLINED, "The person declined the question of the " + tool + ", so nothing ran", null);
 		}
-		int settles = 0;
-		String code = answer.code();
-		while ((code != null) && (settles < MAX_SETTLES)) {
-			AgentConfirmation confirmation = answer.confirmation();
-			if (AgentRefusal.HUMAN_CONFIRMATION_REQUIRED.equals(code) && (confirmation != null)) {
-				Scope confirmed = scope;
-				if ((! step) || (confirmed == null) || (! confirmed.covers(confirmation.operations()))) {
-					break;
-				}
-				confirmed.use(confirmation.operations());
-				answer = again(tool, wire, new Reply(confirmation.id(), tool, false, null, wire));
-			}
-			else if (AgentRefusal.CONFIRMATION_REQUIRED.equals(code) && step && shown(answer) && (! Boolean.TRUE.equals(wire.get(AgentToolNames.CONFIRMED_KEY)))) {
-				wire.put(AgentToolNames.CONFIRMED_KEY, Boolean.TRUE);
-				answer = again(tool, wire, null);
-			}
-			else {
-				break;
-			}
-			settles++;
-			code = answer.code();
+		if (step) {
+			answer = settle(tool, wire, answer);
 		}
+		String code = answer.code();
 		if (code != null) {
 			if (step && ((answer.confirmation() != null) || (answer.question() != null))) {
 				throw new CallWaitsException(answer, tool, wire);
@@ -512,6 +494,53 @@ final class TaskCaller {
 			throw reach(tooManyConversations());
 		}
 		return result;
+	}
+
+	/**
+	 * Settles a statement's refusals that the person's confirmation of the run already covers, at most
+	 * {@value #MAX_SETTLES} times: a hold within what they were shown is confirmed for them, and a confirmation text
+	 * they were shown is confirmed.
+	 *
+	 * @param tool the tool; never {@code null}
+	 * @param wire the call's arguments, as sent; never {@code null}
+	 * @param first the call's answer; never {@code null}
+	 * @return the last answer: a result, or a refusal the run does not settle itself; never {@code null}
+	 */
+	private @Nonnull AgentAnswer settle(@Nonnull String tool, @Nonnull Map<String, Object> wire, @Nonnull AgentAnswer first) {
+		AgentAnswer result = first;
+		AgentAnswer settled = settleOnce(tool, wire, result);
+		for (int settles = 1; (settled != null) && (settles < MAX_SETTLES); settles++) {
+			result = settled;
+			settled = settleOnce(tool, wire, result);
+		}
+		return (settled == null) ? result : settled;
+	}
+
+	/**
+	 * Settles one refusal as {@link #settle} says.
+	 *
+	 * @param tool the tool; never {@code null}
+	 * @param wire the call's arguments, as sent, gaining {@code confirmed} for a text the person was shown; never
+	 * 			{@code null}
+	 * @param answer the answer to settle; never {@code null}
+	 * @return the answer of the call made again, or {@code null} if the answer is not one the run settles itself
+	 */
+	private @Nullable AgentAnswer settleOnce(@Nonnull String tool, @Nonnull Map<String, Object> wire, @Nonnull AgentAnswer answer) {
+		String code = answer.code();
+		AgentConfirmation confirmation = answer.confirmation();
+		Scope confirmed = scope;
+		if (AgentRefusal.HUMAN_CONFIRMATION_REQUIRED.equals(code) && (confirmation != null)) {
+			if ((confirmed == null) || (! confirmed.covers(confirmation.operations()))) {
+				return null;
+			}
+			confirmed.use(confirmation.operations());
+			return again(tool, wire, new Reply(confirmation.id(), tool, false, null, wire));
+		}
+		if (AgentRefusal.CONFIRMATION_REQUIRED.equals(code) && shown(answer) && (! Boolean.TRUE.equals(wire.get(AgentToolNames.CONFIRMED_KEY)))) {
+			wire.put(AgentToolNames.CONFIRMED_KEY, Boolean.TRUE);
+			return again(tool, wire, null);
+		}
+		return null;
 	}
 
 	/**

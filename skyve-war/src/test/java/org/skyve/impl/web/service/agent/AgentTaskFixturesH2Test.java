@@ -198,7 +198,7 @@ class AgentTaskFixturesH2Test extends AbstractSkyveTest {
 					() -> assertEquals(TaskCaller.DECLINED, cause(failed).get(AgentToolNames.CODE_KEY), failed.toString()),
 					() -> assertEquals("steps[7]", failed.get(DefaultTaskRunner.STEP_KEY), failed.toString()),
 					() -> assertTrue(String.valueOf(declined.message()).contains("onFailure"), declined.message()),
-					() -> assertFalse(Boolean.TRUE.equals(left.getApproved()), "the saved claim stays unapproved"));
+					() -> assertNotEquals(Boolean.TRUE, left.getApproved(), "the saved claim stays unapproved"));
 	}
 
 	/**

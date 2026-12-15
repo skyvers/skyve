@@ -27,8 +27,8 @@ final class TaskRun {
 	private final @Nonnull String principalKey;
 	/** The task, as it was found when the run started: a resumed run never reads the catalogue again for it. */
 	private final @Nonnull TaskEntry entry;
-	/** The run's {@code taskRun}: its id, then its task's key. */
-	private final @Nonnull String taskRun;
+	/** The run's {@code taskRun}, as the audit records it: its id, then its task's key. */
+	private final @Nonnull String auditTaskRun;
 	/** The run's caller. */
 	private final @Nonnull TaskCaller caller;
 	/** The run's interpreter. */
@@ -63,16 +63,14 @@ final class TaskRun {
 	 * Creates a run, busy, as its request starts it.
 	 *
 	 * @param id the run's id; never {@code null}
-	 * @param principalKey the caller's principal key; never {@code null}
 	 * @param entry the task; never {@code null}
 	 * @param taskRun the run's {@code taskRun}; never {@code null}
-	 * @param caller the run's caller; never {@code null}
+	 * @param caller the run's caller, whose principal's key is the run's; never {@code null}
 	 * @param interpreter the run's interpreter; never {@code null}
 	 * @param frame the task level the run was asked for; never {@code null}
 	 * @param scan the task's scan for a run confirmed {@code human}, else {@code null}
 	 */
 	TaskRun(@Nonnull String id,
-			@Nonnull String principalKey,
 			@Nonnull TaskEntry entry,
 			@Nonnull String taskRun,
 			@Nonnull TaskCaller caller,
@@ -80,9 +78,9 @@ final class TaskRun {
 			@Nonnull Frame frame,
 			@Nullable TaskScan scan) {
 		this.id = id;
-		this.principalKey = principalKey;
+		this.principalKey = caller.getPrincipal().key();
 		this.entry = entry;
-		this.taskRun = taskRun;
+		this.auditTaskRun = taskRun;
 		this.caller = caller;
 		this.interpreter = interpreter;
 		this.frame = frame;
@@ -122,7 +120,7 @@ final class TaskRun {
 	 * @return the value; never {@code null}
 	 */
 	@Nonnull String getTaskRun() {
-		return taskRun;
+		return auditTaskRun;
 	}
 
 	/**

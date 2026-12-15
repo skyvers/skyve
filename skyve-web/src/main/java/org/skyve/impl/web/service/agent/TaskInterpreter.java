@@ -267,25 +267,33 @@ final class TaskInterpreter implements TaskStatementVisitor {
 	}
 
 	/**
-	 * An iteration of a {@code forEach}: its body goes on, then the items after it.
+	 * A {@code forEach} as it runs: what it runs its body for, and how.
 	 *
 	 * @param host the host the {@code forEach} runs against; never {@code null}
 	 * @param over what it iterates over, for a refusal; never {@code null}
 	 * @param items every item it iterates over; never {@code null}
-	 * @param iteration the index of the item whose body the run stopped in
-	 * @param var the name each item is given, or {@code null}
+	 * @param itemName the name each item is given, or {@code null}
 	 * @param max the most items it may take
 	 * @param body its body; never {@code null}
 	 * @param bodyPath its body's path; never {@code null}
 	 */
-	record InLoop(@Nonnull Host host,
-					@Nonnull String over,
-					@Nonnull List<Object> items,
-					int iteration,
-					@Nullable String var,
-					int max,
-					@Nonnull List<TaskStatement> body,
-					@Nonnull String bodyPath) implements Resume {
+	record Loop(@Nonnull Host host,
+				@Nonnull String over,
+				@Nonnull List<Object> items,
+				@Nullable String itemName,
+				int max,
+				@Nonnull List<TaskStatement> body,
+				@Nonnull String bodyPath) {
+		// a loop
+	}
+
+	/**
+	 * An iteration of a {@code forEach}: its body goes on, then the items after it.
+	 *
+	 * @param loop the {@code forEach}; never {@code null}
+	 * @param iteration the index of the item whose body the run stopped in
+	 */
+	record InLoop(@Nonnull Loop loop, int iteration) implements Resume {
 		// a place
 	}
 
@@ -873,9 +881,9 @@ final class TaskInterpreter implements TaskStatementVisitor {
 	/**
 	 * Runs one statement as a step against a host, counted against the run's statements and time first (unless it is
 	 * the one a run stopped at, run again): its engine calls, a refusal of which fails the step. A run confirmed
-	 * {@code preview} or {@code human} stops before its first committing statement, or at the first hold before it
-	 * (and, confirmed {@code human}, at the first confirmation text before it), so that the person or the agent sees
-	 * the run before anything it does is committed or held for them.
+	 * {@code preview} or {@code human} stops before its first committing statement, or at the first hold before it,
+	 * so that the person or the agent sees the run before anything it does is committed or held for them; a view's
+	 * confirmation text is asked only by a committing statement, so none is met before it.
 	 *
 	 * @param against the host; never {@code null}
 	 * @param step the statement; never {@code null}
@@ -885,12 +893,7 @@ final class TaskInterpreter implements TaskStatementVisitor {
 	 * @throws RunWaitsException if the run waits at or inside the statement
 	 */
 	private void runOne(@Nonnull Host against, @Nonnull TaskStatement step, @Nonnull String stepPath, @Nullable Deque<Resume> resume) {
-		if (rerun) {
-			rerun = false;
-		}
-		else if (resume == null) {
-			caller.statement();
-		}
+		countStatement(resume);
 		String outerPath = path;
 		String outerStatement = statement;
 		Host outerHost = host;
@@ -901,26 +904,18 @@ final class TaskInterpreter implements TaskStatementVisitor {
 			if (resume != null) {
 				resumeNext(resume);
 			}
+			else if ((boundary != null) && commits(step)) {
+				throw suspend(Wait.of(WaitKind.BOUNDARY, stepPath, statement, null));
+			}
 			else {
-				if ((boundary != null) && commits(step)) {
-					throw suspend(Wait.of(WaitKind.BOUNDARY, stepPath, statement, null));
-				}
 				step.accept(this);
 			}
 		}
 		catch (CallWaitsException e) {
-			boolean held = e.getAnswer().confirmation() != null;
-			if (held && (boundary != null)) {
-				throw suspend(Wait.of(WaitKind.BOUNDARY, stepPath, statement, null));
-			}
-			throw suspend(Wait.of(held ? WaitKind.HELD : WaitKind.ASKED, stepPath, statement, e));
+			throw callWaits(e, stepPath);
 		}
 		catch (CallRefusedException e) {
-			String code = e.getCode();
-			if ((boundary == TaskConfirm.human) && AgentRefusal.CONFIRMATION_REQUIRED.equals(code)) {
-				throw suspend(Wait.of(WaitKind.BOUNDARY, stepPath, statement, null));
-			}
-			throw new StepFailedException(code, e.getMessage(), e.getDetail(), stepPath, statement);
+			throw new StepFailedException(e.getCode(), e.getMessage(), e.getDetail(), stepPath, statement);
 		}
 		catch (ExpressionFailedException e) {
 			if (e.getStep() != null) {
@@ -933,6 +928,38 @@ final class TaskInterpreter implements TaskStatementVisitor {
 			statement = outerStatement;
 			host = outerHost;
 		}
+	}
+
+	/**
+	 * Counts a statement against the run's statements and time before it runs, unless it is the one a run stopped at,
+	 * run again, or one the run goes on inside.
+	 *
+	 * @param resume the places left inside the statement, or {@code null} to run it
+	 * @throws LimitReachedException if the run has executed its most statements or taken its most time
+	 */
+	private void countStatement(@Nullable Deque<Resume> resume) {
+		if (rerun) {
+			rerun = false;
+		}
+		else if (resume == null) {
+			caller.statement();
+		}
+	}
+
+	/**
+	 * Returns the exception that stops the run for a call that waits: at the run's boundary for a hold met before its
+	 * first committing statement, else held or asked ({@link #suspend}).
+	 *
+	 * @param e the call's wait; never {@code null}
+	 * @param stepPath the step's path; never {@code null}
+	 * @return the exception to throw; never {@code null}
+	 */
+	private @Nonnull RuntimeException callWaits(@Nonnull CallWaitsException e, @Nonnull String stepPath) {
+		boolean held = e.getAnswer().confirmation() != null;
+		if (held && (boundary != null)) {
+			return suspend(Wait.of(WaitKind.BOUNDARY, stepPath, statement, null));
+		}
+		return suspend(Wait.of(held ? WaitKind.HELD : WaitKind.ASKED, stepPath, statement, e));
 	}
 
 	/**
@@ -1621,44 +1648,33 @@ final class TaskInterpreter implements TaskStatementVisitor {
 											max,
 											"The forEach at " + path + " over " + over + " has " + count + " items, more than its max of " + max);
 		}
-		loop(current, over, items, 0, step.getVar(), max, step.getStatements(), path + ".body");
+		loop(new Loop(current, over, items, step.getVar(), max, step.getStatements(), path + ".body"), 0);
 	}
 
 	/**
 	 * Runs a {@code forEach}'s body for its items from one of them, through {@link StatementHost#runForEach}; a body
 	 * that waits adds its iteration ({@link InLoop}) to the wait's cursor.
 	 *
-	 * @param current the host the {@code forEach} runs against; never {@code null}
-	 * @param over what it iterates over, for a refusal; never {@code null}
-	 * @param items every item; never {@code null}
+	 * @param at the {@code forEach}; never {@code null}
 	 * @param from the index of the first item to run the body for
-	 * @param var the name each item is given, or {@code null}
-	 * @param max the most items it may take
-	 * @param body the body; never {@code null}
-	 * @param bodyPath the body's path; never {@code null}
 	 */
-	private void loop(@Nonnull Host current,
-						@Nonnull String over,
-						@Nonnull List<Object> items,
-						int from,
-						@Nullable String var,
-						int max,
-						@Nonnull List<TaskStatement> body,
-						@Nonnull String bodyPath) {
+	private void loop(@Nonnull Loop at, int from) {
 		// each item's body runs against a host of its own: a new host is the next iteration
 		int[] iteration = {from - 1};
 		StatementHost[] item = {null};
+		List<Object> items = at.items();
+		List<TaskStatement> body = at.body();
 		try {
-			StatementHost.runForEach(current, over, items.subList(from, items.size()), var, max, body, (against, listed) -> {
+			StatementHost.runForEach(at.host(), at.over(), items.subList(from, items.size()), at.itemName(), at.max(), body, (against, listed) -> {
 				if (against != item[0]) {
 					item[0] = against;
 					iteration[0]++;
 				}
-				runListed(against, listed, body, bodyPath);
+				runListed(against, listed, body, at.bodyPath());
 			});
 		}
 		catch (RunWaitsException e) {
-			e.getCursor().addFirst(new InLoop(current, over, items, iteration[0], var, max, body, bodyPath));
+			e.getCursor().addFirst(new InLoop(at, iteration[0]));
 			throw e;
 		}
 	}
@@ -1677,7 +1693,7 @@ final class TaskInterpreter implements TaskStatementVisitor {
 			e.getCursor().addFirst(at);
 			throw e;
 		}
-		loop(at.host(), at.over(), at.items(), at.iteration() + 1, at.var(), at.max(), at.body(), at.bodyPath());
+		loop(at.loop(), at.iteration() + 1);
 	}
 
 	/**

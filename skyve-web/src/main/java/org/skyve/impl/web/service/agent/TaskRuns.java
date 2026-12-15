@@ -237,7 +237,7 @@ final class TaskRuns {
 			TaskRun found = null;
 			if (runs != null) {
 				for (TaskRun run : runs) {
-					if (equal(run.getId(), runId)) {
+					if (sameId(run.getId(), runId)) {
 						found = run;
 					}
 				}
@@ -298,7 +298,7 @@ final class TaskRuns {
 		if (runs != null) {
 			for (TaskRun run : runs) {
 				String waitId = run.waitId;
-				if ((waitId != null) && equal(waitId, id)) {
+				if ((waitId != null) && sameId(waitId, id)) {
 					result = run;
 				}
 			}
@@ -313,7 +313,7 @@ final class TaskRuns {
 	 * @param given the id given; never {@code null}
 	 * @return {@code true} if they are equal
 	 */
-	private static boolean equal(@Nonnull String id, @Nonnull String given) {
+	private static boolean sameId(@Nonnull String id, @Nonnull String given) {
 		return MessageDigest.isEqual(id.getBytes(StandardCharsets.UTF_8), given.getBytes(StandardCharsets.UTF_8));
 	}
 

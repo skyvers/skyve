@@ -511,17 +511,29 @@ final class ConversationEngine {
 			ViewGuard guard = guard(document, view(document, bean), bean);
 			result.put(bean, new Shown(guard, null));
 			for (Grid grid : guard.getGrids()) {
-				String binding = grid.getBinding();
-				if (grid.isVisible() && (! isList(grid)) && (binding != null) && (BindUtil.get(bean, binding) instanceof List<?> rows)) {
-					for (Object row : rows) {
-						if (row instanceof Bean rowBean) {
-							result.putIfAbsent(rowBean, new Shown(null, grid));
-						}
-					}
-				}
+				shownRows(result, bean, grid);
 			}
 		}
 		return result;
+	}
+
+	/**
+	 * Adds the rows a data grid of a frame's view shows, when it is visible: each is shown as a row of the grid,
+	 * unless it is shown already.
+	 *
+	 * @param result the beans shown, by identity; must not be {@code null}, and added to
+	 * @param bean the frame's bean; must not be {@code null}
+	 * @param grid the grid; must not be {@code null}
+	 */
+	private static void shownRows(@Nonnull Map<Bean, Shown> result, @Nonnull Bean bean, @Nonnull Grid grid) {
+		String binding = grid.getBinding();
+		if (grid.isVisible() && (! isList(grid)) && (binding != null) && (BindUtil.get(bean, binding) instanceof List<?> rows)) {
+			for (Object row : rows) {
+				if (row instanceof Bean rowBean) {
+					result.putIfAbsent(rowBean, new Shown(null, grid));
+				}
+			}
+		}
 	}
 
 	/**
@@ -534,43 +546,13 @@ final class ConversationEngine {
 	 */
 	private int change(@Nonnull Bean bean, @Nullable Shown where, @Nonnull Map<String, Object> result) {
 		Document document = document(bean);
-		int hidden = 0;
 		List<Map<String, Object>> values = new ArrayList<>();
-		if (bean.isChanged()) {
-			for (Map.Entry<String, Serializable> original : bean.originalValues().entrySet()) {
-				String name = original.getKey();
-				TargetMetaData target = binding(document, name);
-				Attribute attribute = (target == null) ? null : target.getAttribute();
-				if ((attribute instanceof Collection) || (attribute instanceof Inverse)) {
-					// a collection's change is its rows
-					continue;
-				}
-				AttributeType type = (attribute == null) ? null : attribute.getAttributeType();
-				if ((where != null) && (type != null) && AgentValues.isSupported(type) && (! isSecret(target)) && where.shows(name)) {
-					Map<String, Object> value = new LinkedHashMap<>(4);
-					value.put(AgentToolNames.BINDING_KEY, name);
-					value.put(AgentToolNames.FROM_KEY, changeValue(type, original.getValue()));
-					value.put(AgentToolNames.TO_KEY, changeValue(type, BindUtil.get(bean, name)));
-					values.add(value);
-				}
-				else {
-					hidden++;
-				}
-			}
-		}
+		int hidden = bean.isChanged() ? valueChanges(bean, document, where, values) : 0;
 		List<Map<String, Object>> added = new ArrayList<>();
 		List<Map<String, Object>> removed = new ArrayList<>();
 		for (Attribute attribute : document.getAllAttributes(customer)) {
 			if ((attribute instanceof Collection) || (attribute instanceof Inverse)) {
-				String name = attribute.getName();
-				Object rows = BindUtil.get(bean, name);
-				Set<String> before = loadedRows(bean, rows);
-				if (before != null) {
-					Set<String> now = rowIds(rows);
-					boolean listed = (where != null) && where.showsRows(name);
-					hidden += rowChanges(name, now, before, listed, added);
-					hidden += rowChanges(name, before, now, listed, removed);
-				}
+				hidden += collectionChanges(bean, attribute.getName(), where, added, removed);
 			}
 		}
 		boolean created = ! bean.isPersisted();
@@ -588,6 +570,65 @@ final class ConversationEngine {
 		result.put(AgentToolNames.ADDED_KEY, added);
 		result.put(AgentToolNames.REMOVED_KEY, removed);
 		return hidden;
+	}
+
+	/**
+	 * Lists the changed values of a changed bean, as {@link #change} says, or counts those not shown.
+	 *
+	 * @param bean the bean; must not be {@code null}
+	 * @param document its document; must not be {@code null}
+	 * @param where where it is shown, or {@code null} if nothing shows it
+	 * @param values the list to add each shown value to; must not be {@code null}
+	 * @return how many changed values are not listed
+	 */
+	private int valueChanges(@Nonnull Bean bean, @Nonnull Document document, @Nullable Shown where, @Nonnull List<Map<String, Object>> values) {
+		int hidden = 0;
+		for (Map.Entry<String, Serializable> original : bean.originalValues().entrySet()) {
+			String name = original.getKey();
+			TargetMetaData target = binding(document, name);
+			Attribute attribute = (target == null) ? null : target.getAttribute();
+			// a collection's change is its rows
+			if ((! (attribute instanceof Collection)) && (! (attribute instanceof Inverse))) {
+				AttributeType type = (attribute == null) ? null : attribute.getAttributeType();
+				if ((where != null) && (type != null) && AgentValues.isSupported(type) && (! isSecret(target)) && where.shows(name)) {
+					Map<String, Object> value = new LinkedHashMap<>(4);
+					value.put(AgentToolNames.BINDING_KEY, name);
+					value.put(AgentToolNames.FROM_KEY, changeValue(type, original.getValue()));
+					value.put(AgentToolNames.TO_KEY, changeValue(type, BindUtil.get(bean, name)));
+					values.add(value);
+				}
+				else {
+					hidden++;
+				}
+			}
+		}
+		return hidden;
+	}
+
+	/**
+	 * Lists the rows a collection of a bean gained and lost since it was loaded, as {@link #change} says, or counts
+	 * them when the collection is not shown.
+	 *
+	 * @param bean the bean; must not be {@code null}
+	 * @param name the collection's name; must not be {@code null}
+	 * @param where where the bean is shown, or {@code null} if nothing shows it
+	 * @param added the list to add each row gained to; must not be {@code null}
+	 * @param removed the list to add each row lost to; must not be {@code null}
+	 * @return how many rows were counted rather than listed
+	 */
+	private static int collectionChanges(@Nonnull Bean bean,
+											@Nonnull String name,
+											@Nullable Shown where,
+											@Nonnull List<Map<String, Object>> added,
+											@Nonnull List<Map<String, Object>> removed) {
+		Object rows = BindUtil.get(bean, name);
+		Set<String> before = loadedRows(bean, rows);
+		if (before == null) {
+			return 0;
+		}
+		Set<String> now = rowIds(rows);
+		boolean listed = (where != null) && where.showsRows(name);
+		return rowChanges(name, now, before, listed, added) + rowChanges(name, before, now, listed, removed);
 	}
 
 	/**

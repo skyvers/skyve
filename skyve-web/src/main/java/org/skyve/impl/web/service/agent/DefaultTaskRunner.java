@@ -190,7 +190,7 @@ public final class DefaultTaskRunner implements TaskRunner {
 		TaskConfirm confirm = entry.task().getConfirm();
 		interpreter.confirmed(confirm);
 		Frame frame = new Frame(entry, 0, "", variables, Set.of());
-		TaskRun state = new TaskRun(run, principal.key(), entry, taskRun, caller, interpreter, frame, (confirm == TaskConfirm.human) ? checked.scan() : null);
+		TaskRun state = new TaskRun(run, entry, taskRun, caller, interpreter, frame, (confirm == TaskConfirm.human) ? checked.scan() : null);
 		try {
 			TaskRuns.start(state, started);
 		}
@@ -449,13 +449,36 @@ public final class DefaultTaskRunner implements TaskRunner {
 				message.append("\n- ").append(text);
 			}
 		}
-		Map<String, Integer> counts = actionCounts(state.getFrame());
 		Map<String, Integer> shown = new LinkedHashMap<>();
 		Map<String, Integer> operations = new LinkedHashMap<>();
-		boolean deletes = false;
-		for (TaskHold hold : scan.holds()) {
+		if (actions(message, scan.holds(), actionCounts(state.getFrame()), shown, operations)) {
+			message.append("\nEach delete is asked of you as the run meets it.");
+		}
+		state.shown = new TaskCaller.Scope(shown, new HashSet<>(texts));
+		state.digest = AgentConversations.digest(state.getPrincipalKey(), caller.openWebIds().keySet());
+		return new AgentConfirmation(id, message.toString(), "Run " + title, operations);
+	}
+
+	/**
+	 * Appends to a run's confirmation each {@code human} action it may reach, with how many times where the inputs fix
+	 * it, and keeps them in what the person is shown and, with a count, in the confirmation's operations.
+	 *
+	 * @param message the confirmation's message; never {@code null}
+	 * @param holds the task's holds, from its scan; never {@code null}
+	 * @param counts the task's action counts by action name ({@link #actionCounts}); never {@code null}
+	 * @param shown the actions shown, by key, each with its count or {@code null}; never {@code null}, and added to
+	 * @param operations the actions with a count, by key; never {@code null}, and added to
+	 * @return {@code true} if the task may delete, as a delete is a hold of its own
+	 */
+	private static boolean actions(@Nonnull StringBuilder message,
+									@Nonnull List<TaskHold> holds,
+									@Nonnull Map<String, Integer> counts,
+									@Nonnull Map<String, Integer> shown,
+									@Nonnull Map<String, Integer> operations) {
+		boolean result = false;
+		for (TaskHold hold : holds) {
 			if (hold.kind() == TaskHold.Kind.delete) {
-				deletes = true;
+				result = true;
 			}
 			else {
 				String name = hold.name();
@@ -465,18 +488,26 @@ public final class DefaultTaskRunner implements TaskRunner {
 					message.append("\nIt may run these actions that need your confirmation:");
 				}
 				shown.put(name, fixed);
-				message.append("\n- ").append(name).append(": ").append((fixed == null) ? "as many times as the run reaches it" : ((fixed.intValue() == 1) ? "once" : (fixed + " times")));
+				message.append("\n- ").append(name).append(": ").append(times(fixed));
 				if (fixed != null) {
 					operations.put(name, fixed);
 				}
 			}
 		}
-		if (deletes) {
-			message.append("\nEach delete is asked of you as the run meets it.");
+		return result;
+	}
+
+	/**
+	 * Says how many times an action runs.
+	 *
+	 * @param fixed the number the inputs fix, or {@code null} for none
+	 * @return the words; never {@code null}
+	 */
+	private static @Nonnull String times(@Nullable Integer fixed) {
+		if (fixed == null) {
+			return "as many times as the run reaches it";
 		}
-		state.shown = new TaskCaller.Scope(shown, new HashSet<>(texts));
-		state.digest = AgentConversations.digest(state.getPrincipalKey(), caller.openWebIds().keySet());
-		return new AgentConfirmation(id, message.toString(), "Run " + title, operations);
+		return (fixed.intValue() == 1) ? "once" : (fixed + " times");
 	}
 
 	/**
@@ -490,16 +521,7 @@ public final class DefaultTaskRunner implements TaskRunner {
 		List<String> lines = new ArrayList<>();
 		long hidden = 0;
 		for (Map<String, Object> conversation : pending) {
-			if (conversation.get(AgentToolNames.HIDDEN_CHANGES_KEY) instanceof Number number) {
-				hidden += number.longValue();
-			}
-			if (conversation.get(AgentToolNames.CHANGES_KEY) instanceof List<?> changes) {
-				for (Object change : changes) {
-					if (change instanceof Map<?, ?> bean) {
-						changeLines(lines, bean);
-					}
-				}
-			}
+			hidden += conversationLines(lines, conversation);
 		}
 		if (lines.isEmpty() && (hidden == 0)) {
 			message.append("\nNo changes are pending yet.");
@@ -519,38 +541,57 @@ public final class DefaultTaskRunner implements TaskRunner {
 	}
 
 	/**
+	 * Adds the lines of one conversation's changes.
+	 *
+	 * @param lines the lines; never {@code null}
+	 * @param conversation the conversation's pending changes, as {@link TaskCaller#pending()} lists them; never
+	 * 			{@code null}
+	 * @return how many of its changes no view shows
+	 */
+	private static long conversationLines(@Nonnull List<String> lines, @Nonnull Map<String, Object> conversation) {
+		if (conversation.get(AgentToolNames.CHANGES_KEY) instanceof List<?> changes) {
+			for (Object change : changes) {
+				if (change instanceof Map<?, ?> bean) {
+					changeLines(lines, bean);
+				}
+			}
+		}
+		return (conversation.get(AgentToolNames.HIDDEN_CHANGES_KEY) instanceof Number number) ? number.longValue() : 0;
+	}
+
+	/**
 	 * Adds the lines of one changed record: each value, and each row gained or lost.
 	 *
 	 * @param lines the lines; never {@code null}
 	 * @param bean the record's change, as {@value AgentToolNames#OBSERVE} lists it; never {@code null}
 	 */
 	private static void changeLines(@Nonnull List<String> lines, @Nonnull Map<?, ?> bean) {
-		String record = bean.get(AgentToolNames.DOCUMENT_KEY) + (Boolean.TRUE.equals(bean.get(AgentToolNames.CREATED_KEY)) ? " (new)" : "");
+		String recordName = bean.get(AgentToolNames.DOCUMENT_KEY) + (Boolean.TRUE.equals(bean.get(AgentToolNames.CREATED_KEY)) ? " (new)" : "");
 		if (bean.get(AgentToolNames.VALUES_KEY) instanceof List<?> values) {
 			for (Object value : values) {
 				if (value instanceof Map<?, ?> change) {
-					lines.add(record + ": " + change.get(AgentToolNames.BINDING_KEY) + " " + change.get(AgentToolNames.FROM_KEY) +
+					lines.add(recordName + ": " + change.get(AgentToolNames.BINDING_KEY) + " " + change.get(AgentToolNames.FROM_KEY) +
 								" -> " + change.get(AgentToolNames.TO_KEY));
 				}
 			}
 		}
-		rowLines(lines, record, bean.get(AgentToolNames.ADDED_KEY), "gains a row in ");
-		rowLines(lines, record, bean.get(AgentToolNames.REMOVED_KEY), "loses a row in ");
+		rowLines(lines, recordName, bean.get(AgentToolNames.ADDED_KEY), "gains a row in ");
+		rowLines(lines, recordName, bean.get(AgentToolNames.REMOVED_KEY), "loses a row in ");
 	}
 
 	/**
 	 * Adds the lines of the rows a record gained or lost.
 	 *
 	 * @param lines the lines; never {@code null}
-	 * @param record the record's name in a line; never {@code null}
+	 * @param recordName the record's name in a line; never {@code null}
 	 * @param rows the rows, each its binding and bizId, or {@code null}
 	 * @param verb what happened to each, ending in a space; never {@code null}
 	 */
-	private static void rowLines(@Nonnull List<String> lines, @Nonnull String record, @Nullable Object rows, @Nonnull String verb) {
+	private static void rowLines(@Nonnull List<String> lines, @Nonnull String recordName, @Nullable Object rows, @Nonnull String verb) {
 		if (rows instanceof List<?> list) {
 			for (Object row : list) {
 				if (row instanceof Map<?, ?> entry) {
-					lines.add(record + ' ' + verb + entry.get(AgentToolNames.BINDING_KEY));
+					lines.add(recordName + ' ' + verb + entry.get(AgentToolNames.BINDING_KEY));
 				}
 			}
 		}
@@ -595,10 +636,7 @@ public final class DefaultTaskRunner implements TaskRunner {
 								int times) {
 		for (TaskStatement statement : statements) {
 			if (statement instanceof TaskActionStatement action) {
-				String name = action.getName();
-				Integer count = counts.get(name);
-				int sum = ((times < 0) || ((count != null) && (count.intValue() < 0))) ? -1 : (((count == null) ? 0 : count.intValue()) + times);
-				counts.put(name, Integer.valueOf(sum));
+				addCount(counts, action.getName(), times);
 			}
 			else if (statement instanceof TaskIfStatement branch) {
 				count(counts, branch.getThen().getStatements(), inputs, times);
@@ -608,11 +646,40 @@ public final class DefaultTaskRunner implements TaskRunner {
 				}
 			}
 			else if (statement instanceof TaskForEachStatement loop) {
-				String input = loop.getInput();
-				int items = ((input != null) && (inputs.get(input) instanceof List<?> list)) ? list.size() : -1;
-				count(counts, loop.getStatements(), inputs, ((times < 0) || (items < 0)) ? -1 : (times * items));
+				count(counts, loop.getStatements(), inputs, loopTimes(loop, inputs, times));
 			}
 		}
+	}
+
+	/**
+	 * Adds the times an action runs to its count.
+	 *
+	 * @param counts the counts so far, by action name; never {@code null}
+	 * @param name the action's name; never {@code null}
+	 * @param times how many times it runs here, or {@code -1} for no fixed number, which its count then becomes
+	 */
+	private static void addCount(@Nonnull Map<String, Integer> counts, @Nonnull String name, int times) {
+		Integer count = counts.get(name);
+		int sum = -1;
+		if ((times >= 0) && ((count == null) || (count.intValue() >= 0))) {
+			sum = ((count == null) ? 0 : count.intValue()) + times;
+		}
+		counts.put(name, Integer.valueOf(sum));
+	}
+
+	/**
+	 * Returns how many times a {@code forEach}'s body runs: the items of the input it iterates over, times how many
+	 * times the loop runs.
+	 *
+	 * @param loop the loop; never {@code null}
+	 * @param inputs the task's inputs; never {@code null}
+	 * @param times how many times the loop runs, or {@code -1} for no fixed number
+	 * @return the times, or {@code -1} for no fixed number (a loop over a binding, or one that runs no fixed number)
+	 */
+	private static int loopTimes(@Nonnull TaskForEachStatement loop, @Nonnull Map<String, Object> inputs, int times) {
+		String input = loop.getInput();
+		int items = ((input != null) && (inputs.get(input) instanceof List<?> list)) ? list.size() : -1;
+		return ((times < 0) || (items < 0)) ? -1 : (times * items);
 	}
 
 	/**
