@@ -29,6 +29,7 @@ import org.skyve.impl.util.UtilImpl;
 import modules.kitchensink.domain.AgentFixture;
 import modules.kitchensink.domain.AgentFixtureCategory;
 import modules.kitchensink.domain.AgentGridFixture;
+import modules.kitchensink.domain.ConditionsFixture;
 import modules.test.AbstractSkyveTest;
 
 /**
@@ -39,6 +40,7 @@ import modules.test.AbstractSkyveTest;
 @SuppressWarnings("java:S5960") // assertions are test-only
 class AgentObserveChangesH2Test extends AbstractSkyveTest {
 	private static final String ROWS = "rows";
+	private static final String CONDITIONS_GRID = "dataGrid1";
 
 	private AgentConversationClient client;
 	private boolean originalAccessControl;
@@ -157,6 +159,31 @@ class AgentObserveChangesH2Test extends AbstractSkyveTest {
 
 		assertAll(() -> assertFalse(listed.contains("binding=notes"), listed),
 					() -> assertTrue(((Integer) observed.get(AgentToolNames.HIDDEN_CHANGES_KEY)).intValue() >= 1, observed.toString()));
+	}
+
+	/**
+	 * A row added to a collection no view shows as a grid (Data Grid 1, hidden by turning Show off after the row was
+	 * added) is counted under {@code hiddenChanges} and never listed: the agent sees no added row of it, nor the row's
+	 * own change, while with the grid shown both are listed.
+	 */
+	@Test
+	void aRowOfACollectionNoViewShowsIsCountedNotListed() {
+		String conversation = client.setOk(client.conversation(ConditionsFixture.DOCUMENT_NAME), ConditionsFixture.showPropertyName, Boolean.TRUE);
+		Map<String, Object> added = ok(client.call(AgentToolNames.ADD, args(conversation, AgentToolNames.BINDING_KEY, CONDITIONS_GRID)));
+		String row = bizId(added);
+		conversation = c(ok(client.call(AgentToolNames.ZOOM_OUT, args(c(added)))));
+
+		Map<String, Object> shown = observeChanges(conversation);
+		conversation = client.setOk(conversation, ConditionsFixture.showPropertyName, Boolean.FALSE);
+		Map<String, Object> hidden = observeChanges(conversation);
+		String listed = String.valueOf(changes(hidden));
+		client.call(AgentToolNames.CANCEL, args(conversation));
+
+		assertAll(() -> assertTrue(String.valueOf(changes(shown)).contains("binding=" + CONDITIONS_GRID + ", bizId=" + row), "listed while shown: " + shown),
+					() -> assertFalse(listed.contains(row), "the row is not listed, as an added row or a change of its own: " + listed),
+					() -> assertFalse(listed.contains(CONDITIONS_GRID), listed),
+					() -> assertTrue(((Integer) hidden.get(AgentToolNames.HIDDEN_CHANGES_KEY)).intValue() > ((Integer) shown.get(AgentToolNames.HIDDEN_CHANGES_KEY)).intValue(),
+										"counted: " + shown.get(AgentToolNames.HIDDEN_CHANGES_KEY) + " then " + hidden.get(AgentToolNames.HIDDEN_CHANGES_KEY)));
 	}
 
 	/**

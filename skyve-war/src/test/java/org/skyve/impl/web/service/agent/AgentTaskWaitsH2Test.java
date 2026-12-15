@@ -483,8 +483,9 @@ class AgentTaskWaitsH2Test extends AbstractSkyveTest {
 	}
 
 	/**
-	 * Nothing waits inside an {@code onFailure}: an {@code ask} there fails it {@code unsupported}, and a {@code find}
-	 * there that finds two candidates fails it {@code ambiguous} with them, each reported as the cleanup's failure.
+	 * Nothing waits inside an {@code onFailure}: an {@code ask} there is refused before the run starts
+	 * ({@code taskInvalid}, problem {@code ask}), and a {@code find} there that finds two candidates fails it
+	 * {@code ambiguous} with them, reported as the cleanup's failure.
 	 */
 	@Test
 	void aWaitInsideOnFailureFailsIt() {
@@ -502,12 +503,11 @@ class AgentTaskWaitsH2Test extends AbstractSkyveTest {
 				</onFailure>
 				"""));
 
-		Map<String, Object> asks = assertRefused(run("AsksInCleanup"), DefaultTaskRunner.TASK_FAILED);
+		Map<String, Object> asks = assertRefused(run("AsksInCleanup"), DefaultTaskRunner.TASK_INVALID);
 		Map<String, Object> finds = assertRefused(run("FindsInCleanup"), DefaultTaskRunner.TASK_FAILED);
-		Map<String, Object> askCleanup = map(asks, DefaultTaskRunner.CLEANUP_KEY);
 		Map<String, Object> findCleanup = map(finds, DefaultTaskRunner.CLEANUP_KEY);
 
-		assertAll(() -> assertEquals(AgentRefusal.UNSUPPORTED, map(askCleanup, DefaultTaskRunner.CAUSE_KEY).get(AgentToolNames.CODE_KEY), asks.toString()),
+		assertAll(() -> assertTrue(String.valueOf(asks.get(DefaultTaskRunner.PROBLEMS_KEY)).contains("An onFailure cannot ask"), asks.toString()),
 					() -> assertEquals(DefaultTaskRunner.AMBIGUOUS, map(findCleanup, DefaultTaskRunner.CAUSE_KEY).get(AgentToolNames.CODE_KEY), finds.toString()),
 					() -> assertEquals(0, AgentConversations.count(key())));
 	}
@@ -787,6 +787,250 @@ class AgentTaskWaitsH2Test extends AbstractSkyveTest {
 					() -> assertEquals(1, claims("keptByTheCleanup").size(), "the delete never ran"));
 	}
 
+	/**
+	 * {@code endTask} with {@code commit: false} ends any run of the key that waits, not only a preview: with two runs
+	 * waiting (one for the person's confirmation, one for an answer, after a save) a third is refused
+	 * {@code taskLimit}, whose message names endTask; {@code commit: true} on the run waiting for the person is a
+	 * {@code badRequest} and it still waits; {@code commit: false} discards it, its wait withdrawn (the person's late
+	 * confirmation is {@code confirmationExpired}), and the third run starts. The run that saved before it asked is
+	 * discarded with its save listed, which stays.
+	 */
+	@Test
+	void endTaskWithoutCommitEndsAWaitingRunAndFreesItsPlace() {
+		category(FARES, AgentFixtureCategory.Kind.travel, true, true);
+		tasks.put("Confirmed", task("Confirmed", "creates", "human", SAVES.formatted("waitsForAPerson")));
+		tasks.put("SavesThenAsks", task("SavesThenAsks", "creates", null, """
+				<description>Saves a claim, then asks.</description>
+				<steps>
+					<new document="AgentFixture" />
+					<set binding="kind" expression="Travel" />
+					<find binding="category" search="Fares" variable="categoryId" />
+					<set binding="category" expression="{el:categoryId}" />
+					<set binding="amount" expression="22.00" />
+					<set binding="reference" expression="savedThenDiscarded" />
+					<save />
+				""" + ASK + """
+				</steps>
+				"""));
+		Map<String, Object> arguments = arguments("Confirmed");
+
+		AgentAnswer human = client.call(AgentToolNames.RUN_TASK, arguments);
+		AgentConfirmation confirmation = Objects.requireNonNull(human.confirmation(), () -> human.code() + ": " + human.message() + ' ' + human.detail());
+		Object humanRun = Objects.requireNonNull(human.detail()).get(AgentToolNames.RUN_KEY);
+		AgentAnswer asking = run("SavesThenAsks");
+		AgentQuestion asked = question(asking);
+		Object askingRun = Objects.requireNonNull(asking.detail()).get(AgentToolNames.RUN_KEY);
+		AgentAnswer third = run(ASKS);
+		AgentAnswer committed = endTask(humanRun, true);
+		boolean stillWaits = EXT.getTaskRunner().isRunWait(key(), confirmation.id());
+		Map<String, Object> discarded = ended(endTask(humanRun, false));
+		AgentAnswer late = client.confirm(confirmation.id(), AgentToolNames.RUN_TASK, arguments);
+		AgentAnswer started = run(ASKS);
+		Map<String, Object> askDiscarded = ended(endTask(askingRun, false));
+		AgentAnswer lateAnswer = answer(asked.id(), "a");
+
+		assertAll(() -> assertTrue(Objects.requireNonNull(third.message()).contains("endTask"), third.message()),
+					() -> assertEquals(TaskRuns.RUNS_LIMIT, assertRefused(third, DefaultTaskRunner.TASK_LIMIT).get(AgentToolNames.LIMIT_KEY)),
+					() -> assertRefused(committed, AgentRefusal.BAD_REQUEST),
+					() -> assertTrue(stillWaits, "a commit of a run that is not at a preview leaves it waiting"),
+					() -> assertEquals(List.of(), discarded.get(AgentToolNames.SAVED_KEY)),
+					() -> assertRefused(late, AgentRefusal.CONFIRMATION_EXPIRED),
+					() -> assertNotNull(started.question(), () -> "the third run starts: " + started.code() + ' ' + started.message()),
+					() -> assertEquals(1, list(askDiscarded, AgentToolNames.SAVED_KEY).size(), askDiscarded.toString()),
+					() -> assertRefused(lateAnswer, AgentRefusal.CONFIRMATION_EXPIRED),
+					() -> assertTrue(claims("waitsForAPerson").isEmpty()),
+					() -> assertEquals(1, claims("savedThenDiscarded").size(), "what it saved before it waited stays saved"));
+	}
+
+	/**
+	 * A fault while the runner checks a reply (a person's confirmation or answer whose arguments cannot be digested,
+	 * a NaN) is thrown, and the run is forgotten with its conversations rather than left busy: the right reply then
+	 * answers {@code confirmationExpired}, not {@code busy}, and nothing is saved.
+	 */
+	@Test
+	void aFaultWhileAReplyIsCheckedForgetsTheRunRatherThanLeavingItBusy() {
+		tasks.put("Confirmed", task("Confirmed", "creates", "human", SAVES.formatted("faulted")));
+		Map<String, Object> arguments = arguments("Confirmed");
+		Map<String, Object> unreadable = new LinkedHashMap<>(arguments);
+		unreadable.put("nan", Double.valueOf(Double.NaN));
+		Map<String, Object> asks = arguments(ASKS);
+		Map<String, Object> unreadableAsks = new LinkedHashMap<>(asks);
+		unreadableAsks.put("nan", Double.valueOf(Double.NaN));
+
+		String confirmation = Objects.requireNonNull(client.call(AgentToolNames.RUN_TASK, arguments).confirmation()).id();
+		assertThrows(NumberFormatException.class, () -> client.confirm(confirmation, AgentToolNames.RUN_TASK, unreadable));
+		AgentAnswer confirmed = client.confirm(confirmation, AgentToolNames.RUN_TASK, arguments);
+		String question = question(client.call(AgentToolNames.RUN_TASK, asks)).id();
+		assertThrows(NumberFormatException.class, () -> client.personAnswers(question, "a", AgentToolNames.RUN_TASK, unreadableAsks));
+		AgentAnswer answered = client.personAnswers(question, "a", AgentToolNames.RUN_TASK, asks);
+
+		assertAll(() -> assertRefused(confirmed, AgentRefusal.CONFIRMATION_EXPIRED),
+					() -> assertRefused(answered, AgentRefusal.CONFIRMATION_EXPIRED),
+					() -> assertEquals(0, TaskRuns.runConversations(key()), "both runs are forgotten"),
+					() -> assertEquals(0, AgentConversations.count(key()), "with their conversations"),
+					() -> assertTrue(claims("faulted").isEmpty()));
+	}
+
+	/**
+	 * Reading the run's conversation while the person is asked (the agent observes it, with and without its changes,
+	 * gets a value and finds a lookup's candidates, and describes its document) leaves the confirmation's digest as it
+	 * was: the person's confirmation is taken and the claim saved.
+	 */
+	@Test
+	void readingTheRunsConversationWhileThePersonIsAskedKeepsTheConfirmation() {
+		category(FARES, AgentFixtureCategory.Kind.travel, true, true);
+		tasks.put("Confirmed", task("Confirmed", "creates", "human", SAVES.formatted("readWhileAsked")));
+		Map<String, Object> arguments = arguments("Confirmed");
+
+		AgentAnswer asked = client.call(AgentToolNames.RUN_TASK, arguments);
+		Map<String, Object> detail = assertRefused(asked, AgentAnswer.HUMAN_CONFIRMATION_REQUIRED);
+		String conversation = (String) detail.get(AgentToolNames.CONVERSATION_KEY);
+		ok(client.observe(conversation));
+		ok(client.call(AgentToolNames.OBSERVE, args(conversation, AgentToolNames.CHANGES_KEY, Boolean.TRUE)));
+		ok(client.get(conversation, AgentFixture.referencePropertyName));
+		ok(client.call(AgentToolNames.FIND, args(conversation, AgentToolNames.BINDING_KEY, AgentFixture.categoryPropertyName)));
+		ok(client.call(AgentToolNames.DESCRIBE_DOCUMENT, Map.of(AgentToolNames.MODULE_KEY, KITCHEN_SINK, AgentToolNames.DOCUMENT_KEY, AgentFixture.DOCUMENT_NAME)));
+		AgentAnswer confirmed = client.confirm(Objects.requireNonNull(asked.confirmation()).id(), AgentToolNames.RUN_TASK, arguments);
+
+		assertAll(() -> done(confirmed),
+					() -> assertEquals(1, claims("readWhileAsked").size()));
+	}
+
+	/**
+	 * A wait an {@code answer} issued (the run, confirmed {@code human}, goes on from the agent's answer to its first
+	 * committing statement, a delete) is bound to that answer call: the person's confirmations retrying it, of the run
+	 * and then of the delete, resume the run and the claim is deleted; once such a wait has expired, the person's
+	 * reply is {@code confirmationExpired}, not a bad request, and the claim stays.
+	 */
+	@Test
+	void aPersonsReplyToAWaitAnAnswerIssuedIsBoundAndExpiresLikeAnyOther() {
+		String kept = AgentFixtures.claim(category(FARES, AgentFixtureCategory.Kind.travel, true, true)).getBizId();
+		String deleted = AgentFixtures.claim(category(FARES, AgentFixtureCategory.Kind.travel, true, true)).getBizId();
+		tasks.put("AsksThenDeletes", task("AsksThenDeletes", "deletes", "human", """
+				<description>Asks, then deletes a claim.</description>
+				<inputs><input name="claim" type="text" /></inputs>
+				<steps>
+					<open document="AgentFixture" bizId="{el:claim}" />
+				""" + ASK + """
+					<delete confirmed="true" />
+				</steps>
+				"""));
+
+		Map<String, Object> answering = answerArguments(question(client.call(AgentToolNames.RUN_TASK, arguments("AsksThenDeletes", Map.of("claim", deleted)))).id(), "a");
+		AgentConfirmation run = heldConfirmation(client.call(AgentToolNames.ANSWER, answering));
+		AgentConfirmation delete = heldConfirmation(client.confirm(run.id(), AgentToolNames.ANSWER, answering));
+		AgentAnswer confirmed = client.confirm(delete.id(), AgentToolNames.ANSWER, answering);
+		Map<String, Object> expiring = answerArguments(question(client.call(AgentToolNames.RUN_TASK, arguments("AsksThenDeletes", Map.of("claim", kept)))).id(), "a");
+		AgentConfirmation expires = heldConfirmation(client.call(AgentToolNames.ANSWER, expiring));
+		TaskRuns.forget(System.currentTimeMillis() + TaskRuns.WAIT_MILLIS);
+		AgentAnswer late = client.confirm(expires.id(), AgentToolNames.ANSWER, expiring);
+		Persistence persistence = CORE.getPersistence();
+		persistence.evictAllCached();
+
+		assertAll(() -> done(confirmed),
+					() -> assertNull(persistence.retrieve(AgentFixture.MODULE_NAME, AgentFixture.DOCUMENT_NAME, deleted), "deleted"),
+					() -> assertRefused(late, AgentRefusal.CONFIRMATION_EXPIRED),
+					() -> assertNotNull(persistence.retrieve(AgentFixture.MODULE_NAME, AgentFixture.DOCUMENT_NAME, kept), "kept"));
+	}
+
+	/**
+	 * The agent's {@code answer} names its question by id; a person's answer that retries an {@code answer} call (to
+	 * the second question, which the agent's answer to the first issued) is a person's: bound to that call, so a retry
+	 * of another answer call is {@code confirmationExpired} and the question still waits, and the right retry is taken.
+	 */
+	@Test
+	void aPersonsRetryOfAnAnswerCallIsBoundToThatCall() {
+		tasks.put("AsksTwice", task("AsksTwice", "reads", null, """
+				<description>Asks twice.</description>
+				<outputs><output name="first" type="text" /><output name="second" type="text" /></outputs>
+				<steps>
+					<new document="AgentFixture" />
+					<ask variable="first" message="Which first?"><option code="a" label="A" /><option code="b" label="B" /></ask>
+					<ask variable="second" message="Which second?"><option code="c" label="C" /><option code="d" label="D" /></ask>
+				</steps>
+				"""));
+
+		AgentQuestion first = question(run("AsksTwice"));
+		Map<String, Object> answered = answerArguments(first.id(), "a");
+		AgentQuestion second = question(client.call(AgentToolNames.ANSWER, answered));
+		AgentAnswer anotherCall = client.personAnswers(second.id(), "c", AgentToolNames.ANSWER, answerArguments(first.id(), "b"));
+		boolean stillWaits = EXT.getTaskRunner().isRunWait(key(), second.id());
+		AgentAnswer retried = client.personAnswers(second.id(), "d", AgentToolNames.ANSWER, answered);
+
+		assertAll(() -> assertRefused(anotherCall, AgentRefusal.CONFIRMATION_EXPIRED),
+					() -> assertTrue(stillWaits, "the question still waits"),
+					() -> assertEquals(Map.of("first", "a", "second", "d"), outputs(done(retried))));
+	}
+
+	/**
+	 * The places a run's calls hold among the key's run conversations count against another run of the key, so that
+	 * two runs cannot pass the cap together: with a run waiting on six conversations and four places held for its
+	 * calls, another run's {@code new} is refused {@code maxRunConversations}; once the places are given back, it runs.
+	 */
+	@Test
+	void placesHeldForOneRunsCallsCountAgainstAnother() {
+		StringBuilder six = new StringBuilder();
+		for (int i = 0; i < 6; i++) {
+			six.append("<new document=\"AgentFixture\" />");
+		}
+		tasks.put("Six", task("Six", "reads", null, "<description>Opens six claims and asks.</description><steps>" + six + ASK + "</steps>"));
+		tasks.put("OpensOne", task("OpensOne", "reads", null, "<description>Opens a claim.</description><steps><new document=\"AgentFixture\" /></steps>"));
+
+		AgentAnswer waiting = run("Six");
+		question(waiting);
+		String sixRun = (String) Objects.requireNonNull(waiting.detail()).get(AgentToolNames.RUN_KEY);
+		TaskRun taken = Objects.requireNonNull(TaskRuns.takeRun(key(), sixRun, System.currentTimeMillis()));
+		TaskRuns.release(taken);
+		TaskCaller holder = taken.getCaller();
+		int places = TaskRuns.MAX_RUN_CONVERSATIONS - 6;
+		AgentAnswer refused;
+		try {
+			for (int i = 0; i < places; i++) {
+				TaskRuns.reserve(key(), holder);
+			}
+			refused = run("OpensOne");
+		}
+		finally {
+			for (int i = 0; i < places; i++) {
+				holder.opened();
+			}
+		}
+		AgentAnswer opened = run("OpensOne");
+
+		assertAll(() -> assertEquals(TaskRuns.RUN_CONVERSATIONS, assertRefused(refused, DefaultTaskRunner.TASK_LIMIT).get(AgentToolNames.LIMIT_KEY)),
+					() -> done(opened));
+	}
+
+	/**
+	 * The run's confirmation counts a Java action (Human Action, run twice) and a metadata action (Meta Human, once)
+	 * under the operation keys their holds carry, so both are confirmed in-process within their counts: the person is
+	 * asked once and Human Count is 3.
+	 */
+	@Test
+	void aJavaActionAndAMetadataActionAreBothCoveredByTheRunsConfirmation() {
+		tasks.put("CountsBoth", task("CountsBoth", "external", "human", """
+				<description>Runs Human Action twice and Meta Human once.</description>
+				<steps>
+					<new document="AgentGridFixture" />
+					<set binding="name" expression="CountsBoth" />
+					<action name="HumanAction" />
+					<action name="HumanAction" />
+					<action name="MetaHuman" />
+					<ok />
+				</steps>
+				"""));
+		Map<String, Object> arguments = arguments("CountsBoth");
+
+		AgentAnswer asked = client.call(AgentToolNames.RUN_TASK, arguments);
+		AgentConfirmation confirmation = Objects.requireNonNull(asked.confirmation(), () -> asked.code() + ": " + asked.message() + ' ' + asked.detail());
+		Map<String, Object> done = done(client.confirm(confirmation.id(), AgentToolNames.RUN_TASK, arguments));
+		String bizId = (String) list(done, AgentToolNames.SAVED_KEY).get(0).get(Bean.DOCUMENT_ID);
+
+		assertAll(() -> assertEquals(Map.of("kitchensink.AgentGridFixture.HumanAction", Integer.valueOf(2), "kitchensink.AgentGridFixture.MetaHuman", Integer.valueOf(1)),
+										confirmation.operations()),
+					() -> assertEquals(Integer.valueOf(3), gridFixture(bizId).getHumanCount()));
+	}
+
 	/** Returns the client's principal key. */
 	private String key() {
 		return client.principal().key();
@@ -812,12 +1056,32 @@ class AgentTaskWaitsH2Test extends AbstractSkyveTest {
 
 	/** Answers a run's question as the agent, through {@code answer} without {@code c}. */
 	private AgentAnswer answer(String questionId, String code) {
-		return client.call(AgentToolNames.ANSWER, Map.of(AgentToolNames.ID_KEY, questionId, AgentToolNames.CODE_KEY, code));
+		return client.call(AgentToolNames.ANSWER, answerArguments(questionId, code));
 	}
 
 	/** Ends a previewed run. */
 	private AgentAnswer endTask(Object run, boolean commit) {
 		return client.call(AgentToolNames.END_TASK, Map.of(AgentToolNames.RUN_KEY, run, AgentToolNames.COMMIT_KEY, Boolean.valueOf(commit)));
+	}
+
+	/** Builds the arguments of the agent's {@code answer} to a run's question. */
+	private static Map<String, Object> answerArguments(String questionId, String code) {
+		return Map.of(AgentToolNames.ID_KEY, questionId, AgentToolNames.CODE_KEY, code);
+	}
+
+	/** Asserts a call is held for the person's confirmation, and returns the confirmation. */
+	private static AgentConfirmation heldConfirmation(AgentAnswer answer) {
+		assertEquals(AgentAnswer.HUMAN_CONFIRMATION_REQUIRED, answer.code(), () -> answer.code() + ": " + answer.message() + ' ' + answer.detail());
+		return Objects.requireNonNull(answer.confirmation());
+	}
+
+	/** Asserts a run is discarded, checks it against {@code endTask}'s output schema, and returns it. */
+	private static Map<String, Object> ended(AgentAnswer answer) {
+		assertNull(answer.code(), () -> answer.code() + ": " + answer.message() + ' ' + answer.detail());
+		Map<String, Object> result = Objects.requireNonNull(answer.result());
+		AgentSchemas.assertValid(result, Objects.requireNonNull(AgentTools.tool(AgentToolNames.END_TASK)).outputSchema(), AgentToolNames.END_TASK);
+		assertEquals(AgentToolNames.DISCARDED_STATUS, result.get(AgentToolNames.STATUS_KEY));
+		return result;
 	}
 
 	/** Opens new claims as the agent, returning their conversations. */

@@ -331,11 +331,12 @@ public class DefaultAgentService implements AgentService {
 			if (runWait != null) {
 				result = resumeRun(principal, tool, arguments, reply, runWait);
 			}
-			else if ((reply != null) && ((scope != AgentScope.write) || isTaskTool(tool))) {
-				// a reply to a task run's wait that the runner no longer keeps, or to a call that never waits
+			else if ((reply != null) && ((scope != AgentScope.write) || isTaskTool(tool) || isRunAnswer(tool, arguments))) {
+				// a reply to a task run's wait that the runner no longer keeps (issued by runTask, endTask or an answer
+				// without c), or to a call that never waits
 				throw expired(reply.question());
 			}
-			else if ((reply == null) && AgentToolNames.ANSWER.equals(tool) && (! arguments.containsKey(AgentToolNames.CONVERSATION_KEY))) {
+			else if ((reply == null) && isRunAnswer(tool, arguments)) {
 				// an answer without c is for a task run's question, which the runner no longer keeps
 				throw expired(true);
 			}
@@ -381,8 +382,7 @@ public class DefaultAgentService implements AgentService {
 		if (reply != null) {
 			id = reply.id();
 		}
-		else if (AgentToolNames.ANSWER.equals(tool) && (! arguments.containsKey(AgentToolNames.CONVERSATION_KEY)) &&
-					(arguments.get(AgentToolNames.ID_KEY) instanceof String answered)) {
+		else if (isRunAnswer(tool, arguments) && (arguments.get(AgentToolNames.ID_KEY) instanceof String answered)) {
 			id = answered;
 		}
 		return ((id != null) && EXT.getTaskRunner().isRunWait(principal.key(), id)) ? id : null;
@@ -414,6 +414,18 @@ public class DefaultAgentService implements AgentService {
 		return reply.question() ?
 				runner.answer(principal, id, reply.code(), tool, arguments) :
 				runner.confirm(principal, id, tool, arguments);
+	}
+
+	/**
+	 * Indicates whether a call is the {@value AgentToolNames#ANSWER} of a task run's question: one that names no
+	 * conversation ({@code c}).
+	 *
+	 * @param tool the tool; never {@code null}
+	 * @param arguments the call's arguments; never {@code null}
+	 * @return {@code true} if it is
+	 */
+	private static boolean isRunAnswer(@Nonnull String tool, @Nonnull Map<String, Object> arguments) {
+		return AgentToolNames.ANSWER.equals(tool) && (! arguments.containsKey(AgentToolNames.CONVERSATION_KEY));
 	}
 
 	/**

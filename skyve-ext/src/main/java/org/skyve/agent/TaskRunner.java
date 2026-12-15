@@ -42,14 +42,17 @@ public interface TaskRunner {
 							@Nonnull Map<String, Object> inputs);
 
 	/**
-	 * Ends a previewed run: commits it by running the rest of its statements from where it stopped, with whatever the
-	 * caller changed in its conversations in between, or discards it by cancelling its conversations.
+	 * Ends a run: commits a previewed one by running the rest of its statements from where it stopped, with whatever
+	 * the caller changed in its conversations in between; or discards any run of the caller's that waits (at its
+	 * preview, or for an answer or a person's confirmation, whose wait is withdrawn) by cancelling its conversations,
+	 * the records it saved before staying saved.
 	 *
 	 * @param principal the caller, whose run it must be; never {@code null}
-	 * @param run the run's id, as the preview answered it; never {@code null}
+	 * @param run the run's id, as the run's answers give it; never {@code null}
 	 * @param commit {@code true} to run the rest, {@code false} to discard
-	 * @return as {@link #run}, or {@code taskEnded} for a run that is unknown, not the caller's, not previewed, expired,
-	 * 			or one of whose conversations has ended; never {@code null}
+	 * @return as {@link #run}, {@code status: "discarded"} with the records saved, {@code badRequest} for a commit of a
+	 * 			run that is not at its preview (it still waits), or {@code taskEnded} for a run that is unknown, not the
+	 * 			caller's, expired, or one of whose conversations has ended; never {@code null}
 	 */
 	@Nonnull AgentAnswer end(@Nonnull AgentPrincipal principal, @Nonnull String run, boolean commit);
 

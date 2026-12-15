@@ -256,7 +256,8 @@ class AgentTaskFixturesH2Test extends AbstractSkyveTest {
 					() -> assertEquals(0, new BigDecimal("2.00").compareTo(new BigDecimal(String.valueOf(outputs(committed).get("tax")))), committed.toString()),
 					() -> assertEquals(new Decimal2("20.00"), claim.getAmountExTax()),
 					() -> assertEquals(List.of("Previewed"), rows, "the row added"),
-					() -> assertEquals(Map.of(AgentToolNames.RUN_KEY, secondRun, AgentToolNames.STATUS_KEY, AgentToolNames.DISCARDED_STATUS), discarded),
+					() -> assertEquals(Map.of(AgentToolNames.RUN_KEY, secondRun, AgentToolNames.STATUS_KEY, AgentToolNames.DISCARDED_STATUS, AgentToolNames.SAVED_KEY, List.of()),
+										discarded, "a preview saved nothing before it stopped"),
 					() -> assertEquals(1, count(AgentGridFixture.MODULE_NAME, AgentGridFixture.DOCUMENT_NAME), "the discarded run saved nothing"),
 					() -> assertRefused(gone, DefaultTaskRunner.TASK_ENDED));
 	}

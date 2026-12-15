@@ -29,6 +29,8 @@ import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.web.WebErrorUtil;
 import org.skyve.impl.web.service.agent.AgentContent;
 import org.skyve.impl.web.service.agent.AgentRefusal;
+import org.skyve.impl.web.service.agent.AgentToolNames;
+import org.skyve.impl.web.service.agent.DefaultTaskRunner;
 import org.skyve.impl.web.service.agent.ExpressionGuide;
 import org.skyve.impl.web.service.agent.FixedWindowCounter;
 import org.skyve.util.JSON;
@@ -693,7 +695,7 @@ public class McpServlet extends HttpServlet {
 	 * person (see {@link #formElicitation(Map)}), else refused with its code and message and never its id. A retry
 	 * carrying a {@code requestState} is the person's answer: an {@code accept} whose form says {@code true} runs the
 	 * held call through {@link AgentService#confirm}; any other answer is refused {@value #HUMAN_DECLINED}, naming the tool, without
-	 * calling the service; a retry with no answer to the form is called again, so that the person is asked again, as
+	 * calling the service (and, for a task run's wait, naming the run, which still waits: {@link #declined}); a retry with no answer to the form is called again, so that the person is asked again, as
 	 * MCP's multi round-trip pattern says. An answer with no {@code requestState} answers nothing the server asked, so
 	 * the call is made afresh, but malformed {@code inputResponses} are refused with or without one.
 	 *
@@ -701,7 +703,8 @@ public class McpServlet extends HttpServlet {
 	 * answered {@code input_required} the same way, with a form of the question's choices ({@link #questionRequired});
 	 * the retry carrying the person's choice runs the call again through {@link AgentService#answer}, and a decline or
 	 * cancel uses the question up through it, with no code, and is refused {@value #HUMAN_DECLINED}, leaving the
-	 * conversation as it was before the call. A client that cannot be asked gets the refusal, with the question, and
+	 * conversation as it was before the call; a task run's question declined fails the run, whose answer (its failure,
+	 * with what it saved) is the call's. A client that cannot be asked gets the refusal, with the question, and
 	 * answers it with the {@code answer} tool.
 	 *
 	 * @param params the request's params; must not be {@code null}
@@ -738,8 +741,10 @@ public class McpServlet extends HttpServlet {
 		if ((requestState != null) && (questionAnswer != null)) {
 			begin(principal);
 			String chosen = questionAnswer.code();
+			// a task run's question declined fails the run, which may have saved, so the agent hears the run's answer
+			boolean conversation = (DefaultTaskRunner.runOf(principal.key(), requestState) == null);
 			answer = service.answer(principal, requestState, chosen, name, argumentMap);
-			if (chosen == null) {
+			if ((chosen == null) && conversation) {
 				// the question is used up and nothing ran, whatever the service answered
 				LOGGER.info("MCP tools/call {}: the person did not answer its question", name);
 				answer = new AgentAnswer(null, HUMAN_DECLINED, "The person did not answer the question of the " + name + ", so nothing was changed");
@@ -747,7 +752,7 @@ public class McpServlet extends HttpServlet {
 		}
 		else if ((requestState != null) && (personsAnswer == PersonsAnswer.DECLINED)) {
 			LOGGER.info("MCP tools/call {}: the person did not confirm it", name);
-			answer = new AgentAnswer(null, HUMAN_DECLINED, "The person did not confirm the " + name + ", so nothing was changed");
+			answer = declined(principal, name, requestState);
 		}
 		else {
 			begin(principal);
@@ -788,6 +793,32 @@ public class McpServlet extends HttpServlet {
 		result.put("structuredContent", structured);
 		result.put(IS_ERROR, Boolean.FALSE);
 		return result;
+	}
+
+	/**
+	 * Answers a person's decline of a confirmation, which is not passed on (FOR-MIKE-3b 2 (a)): for a held call,
+	 * nothing was changed; for a task run's wait, the run did not go on and still waits, named so that the agent can
+	 * end it with {@value AgentToolNames#END_TASK}.
+	 *
+	 * @param principal the authenticated agent; must not be {@code null}
+	 * @param name the tool the person did not confirm; must not be {@code null}
+	 * @param requestState the confirmation's id; must not be {@code null}
+	 * @return the refusal; never {@code null}
+	 */
+	private static @Nonnull AgentAnswer declined(@Nonnull AgentPrincipal principal, @Nonnull String name, @Nonnull String requestState) {
+		String run = DefaultTaskRunner.runOf(principal.key(), requestState);
+		if (run == null) {
+			return new AgentAnswer(null, HUMAN_DECLINED, "The person did not confirm the " + name + ", so nothing was changed");
+		}
+		Map<String, Object> detail = new LinkedHashMap<>(2);
+		detail.put(AgentToolNames.RUN_KEY, run);
+		return new AgentAnswer(null,
+								HUMAN_DECLINED,
+								"The person did not confirm the " + name + ", so the task run did not go on: it waits until it expires, " +
+									"or end it now with endTask (its run, and commit false)",
+								detail,
+								null,
+								null);
 	}
 
 	/**

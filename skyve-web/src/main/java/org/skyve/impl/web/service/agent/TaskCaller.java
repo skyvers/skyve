@@ -205,9 +205,10 @@ final class TaskCaller {
 		 */
 		void use(@Nonnull Map<String, Integer> operations) {
 			for (Map.Entry<String, Integer> operation : operations.entrySet()) {
-				Integer runs = left.get(operation.getKey());
+				String key = operation.getKey();
+				Integer runs = left.get(key);
 				if (runs != null) {
-					left.put(operation.getKey(), Integer.valueOf(runs.intValue() - operation.getValue().intValue()));
+					left.put(key, Integer.valueOf(runs.intValue() - operation.getValue().intValue()));
 				}
 			}
 		}
@@ -237,6 +238,8 @@ final class TaskCaller {
 	private long resumed;
 	/** How many conversations the run has open, read by the run store across runs. */
 	private final AtomicInteger openCount = new AtomicInteger();
+	/** How many places among the key's run conversations the run's calls hold ({@link TaskRuns#reserve}). */
+	private final AtomicInteger reserved = new AtomicInteger();
 	/** The confirmation or answer the next call of its tool carries, or {@code null} for none. */
 	private @Nullable Reply reply = null;
 	/** What the person confirmed for the run, or {@code null} before they confirmed it (or for a run never confirmed). */
@@ -342,6 +345,29 @@ final class TaskCaller {
 	 */
 	int openCount() {
 		return openCount.get();
+	}
+
+	/**
+	 * Returns how many places among the key's run conversations the run's calls hold; read from any thread.
+	 *
+	 * @return the count
+	 */
+	int reserved() {
+		return reserved.get();
+	}
+
+	/**
+	 * Holds a place among the key's run conversations; called by the run store under its lock ({@link TaskRuns#reserve}).
+	 */
+	void reserve() {
+		reserved.incrementAndGet();
+	}
+
+	/**
+	 * Gives back the place a call held, once the conversation it opened, if any, is counted among the open ones.
+	 */
+	void opened() {
+		reserved.decrementAndGet();
 	}
 
 	/**
@@ -460,7 +486,43 @@ final class TaskCaller {
 		Map<String, Object> wire = (carried == null) ? json(arguments) : new LinkedHashMap<>(carried.wire());
 		// an OK answers no observation of what it saved: the record's is the one before it, observed first if need be
 		Map<String, Object> before = AgentToolNames.OK.equals(tool) ? before(wire) : null;
-		count(tool);
+		checkReached();
+		boolean reserving = mayOpen(tool);
+		if (reserving) {
+			// holds a place among the key's run conversations until follow counts what the call opened
+			try {
+				TaskRuns.reserve(principal.key(), this);
+			}
+			catch (LimitReachedException e) {
+				throw reach(e);
+			}
+		}
+		try {
+			count(tool);
+			return result(tool, wire, carried, before, step);
+		}
+		finally {
+			if (reserving) {
+				opened();
+			}
+		}
+	}
+
+	/**
+	 * Makes a counted engine call and reads its answer, as {@link #perform} says.
+	 *
+	 * @param tool the tool; never {@code null}
+	 * @param wire the call's arguments, as sent; never {@code null}
+	 * @param carried the reply the call carries, or {@code null} for none
+	 * @param before for an {@value AgentToolNames#OK}, the observation of what it saves, else {@code null}
+	 * @param step {@code true} for a statement's call, which can wait; {@code false} for a Java task's
+	 * @return the tool's result; never {@code null}
+	 */
+	private @Nonnull Map<String, Object> result(@Nonnull String tool,
+												@Nonnull Map<String, Object> wire,
+												@Nullable Reply carried,
+												@Nullable Map<String, Object> before,
+												boolean step) {
 		AgentAnswer answer = invoke(tool, wire, carried);
 		if ((carried != null) && carried.question() && (carried.code() == null)) {
 			// the question is used up, and nothing ran: the step fails as the person declined it
@@ -539,10 +601,11 @@ final class TaskCaller {
 		AgentConfirmation confirmation = answer.confirmation();
 		Scope confirmed = scope;
 		if (AgentRefusal.HUMAN_CONFIRMATION_REQUIRED.equals(code) && (confirmation != null)) {
-			if ((confirmed == null) || (! confirmed.covers(confirmation.operations()))) {
+			Map<String, Integer> operations = confirmation.operations();
+			if ((confirmed == null) || (! confirmed.covers(operations))) {
 				return null;
 			}
-			confirmed.use(confirmation.operations());
+			confirmed.use(operations);
 			return again(tool, wire, new Reply(confirmation.id(), tool, false, null, wire));
 		}
 		if (AgentRefusal.CONFIRMATION_REQUIRED.equals(code) && shown(answer) && (! Boolean.TRUE.equals(wire.get(AgentToolNames.CONFIRMED_KEY)))) {
@@ -587,8 +650,9 @@ final class TaskCaller {
 	private void count(@Nonnull String tool) {
 		checkReached();
 		checkTime();
-		if (steps >= budget.maxSteps()) {
-			throw reach(new LimitReachedException(MAX_STEPS, budget.maxSteps(), "The run made more than " + budget.maxSteps() + " engine calls"));
+		int maxSteps = budget.maxSteps();
+		if (steps >= maxSteps) {
+			throw reach(new LimitReachedException(MAX_STEPS, maxSteps, "The run made more than " + maxSteps + " engine calls"));
 		}
 		if (AgentToolNames.OPEN.equals(tool) && (open.size() >= budget.maxOpenConversations())) {
 			throw reach(tooManyConversations());
@@ -601,18 +665,13 @@ final class TaskCaller {
 														"The agent has " + AgentConversations.MAX_PER_PRINCIPAL +
 															" conversations open, the most it keeps: another would make it forget its oldest"));
 			}
-			if (TaskRuns.runConversations(principalKey) >= TaskRuns.MAX_RUN_CONVERSATIONS) {
-				throw reach(new LimitReachedException(TaskRuns.RUN_CONVERSATIONS,
-														TaskRuns.MAX_RUN_CONVERSATIONS,
-														"The agent's task runs have " + TaskRuns.MAX_RUN_CONVERSATIONS +
-															" conversations open, the most they keep between them"));
-			}
 		}
-		int retryAfterSeconds = STEP_COUNTER.count(userKey, budget.stepsPerMinute(), System.currentTimeMillis());
+		int stepsPerMinute = budget.stepsPerMinute();
+		int retryAfterSeconds = STEP_COUNTER.count(userKey, stepsPerMinute, System.currentTimeMillis());
 		if (retryAfterSeconds > 0) {
 			throw reach(new LimitReachedException(STEPS_PER_MINUTE,
-													budget.stepsPerMinute(),
-													"The user's task runs made more than " + budget.stepsPerMinute() +
+													stepsPerMinute,
+													"The user's task runs made more than " + stepsPerMinute +
 														" engine calls a minute; try again in " + retryAfterSeconds + " seconds"));
 		}
 		steps++;
@@ -716,9 +775,10 @@ final class TaskCaller {
 			if (with == null) {
 				return service.call(principal, tool, wire);
 			}
+			String id = with.id();
 			return with.question() ?
-					service.answer(principal, with.id(), with.code(), tool, wire) :
-					service.confirm(principal, with.id(), tool, wire);
+					service.answer(principal, id, with.code(), tool, wire) :
+					service.confirm(principal, id, tool, wire);
 		}
 		catch (RuntimeException e) {
 			LOGGER.warn("Agent task run {} call {} failed", OWASP.sanitiseLog(principal.taskRun()), tool, e);
@@ -755,7 +815,6 @@ final class TaskCaller {
 		if (resultWebId instanceof String webId) {
 			String key = AgentConversations.key(webId);
 			open.put(key, webId);
-			openCount.set(open.size());
 			observations.remove(key);
 			if (result.containsKey(AgentToolNames.FIELDS_KEY)) {
 				observations.put(key, result);
@@ -763,10 +822,10 @@ final class TaskCaller {
 		}
 		else if (ends(tool) && (wire.get(AgentToolNames.CONVERSATION_KEY) instanceof String webId)) {
 			open.remove(AgentConversations.key(webId));
-			openCount.set(open.size());
 			// the record below may show what the ended conversation changed
 			observations.clear();
 		}
+		openCount.set(open.size());
 	}
 
 	/**

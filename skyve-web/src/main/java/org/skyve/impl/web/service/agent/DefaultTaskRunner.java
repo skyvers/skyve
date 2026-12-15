@@ -239,8 +239,7 @@ public final class DefaultTaskRunner implements TaskRunner {
 			done.put(AgentToolNames.RUN_KEY, run);
 			done.put(AgentToolNames.STATUS_KEY, AgentToolNames.DONE_STATUS);
 			done.put(AgentToolNames.OUTPUTS_KEY, outputs(customer, entry, frame.getVariables()));
-			done.put(AgentToolNames.SAVED_KEY, caller.getSaved());
-			result = new AgentAnswer(done, null, null);
+			result = new AgentAnswer(ran(done, state), null, null);
 			outcome = AgentToolNames.DONE_STATUS;
 		}
 		catch (RunWaitsException e) {
@@ -249,11 +248,8 @@ public final class DefaultTaskRunner implements TaskRunner {
 			outcome = e.getWait().kind().name();
 		}
 		catch (StepFailedException | ExpressionFailedException | LimitReachedException e) {
-			Map<String, Object> detail = describe(e);
-			detail.put(AgentToolNames.RUN_KEY, run);
-			detail.put(AgentToolNames.SAVED_KEY, caller.getSaved());
 			outcome = code(e);
-			result = new AgentAnswer(null, outcome, message(e), detail, null, null);
+			result = new AgentAnswer(null, outcome, message(e), ran(describe(e), state), null, null);
 		}
 		catch (CleanupFailedException e) {
 			RuntimeException failure = e.getFailure();
@@ -264,10 +260,8 @@ public final class DefaultTaskRunner implements TaskRunner {
 			cleanupDetail.put(AgentToolNames.MESSAGE_KEY, message(cleanup));
 			cleanupDetail.putAll(describe(cleanup));
 			detail.put(CLEANUP_KEY, cleanupDetail);
-			detail.put(AgentToolNames.RUN_KEY, run);
-			detail.put(AgentToolNames.SAVED_KEY, caller.getSaved());
 			outcome = TASK_FAILED;
-			result = new AgentAnswer(null, TASK_FAILED, message(failure) + "; then its onFailure failed too", detail, null, null);
+			result = new AgentAnswer(null, TASK_FAILED, message(failure) + "; then its onFailure failed too", ran(detail, state), null, null);
 		}
 		catch (RuntimeException e) {
 			// a fault of the runner, not of the task: the agent hears the run and what it saved, the log the rest
@@ -277,10 +271,8 @@ public final class DefaultTaskRunner implements TaskRunner {
 			cause.put(AgentToolNames.MESSAGE_KEY, "The run failed unexpectedly; the server's log has run " + run);
 			Map<String, Object> detail = new LinkedHashMap<>(4);
 			detail.put(CAUSE_KEY, cause);
-			detail.put(AgentToolNames.RUN_KEY, run);
-			detail.put(AgentToolNames.SAVED_KEY, caller.getSaved());
 			outcome = TASK_FAILED;
-			result = new AgentAnswer(null, TASK_FAILED, "The task failed unexpectedly", detail, null, null);
+			result = new AgentAnswer(null, TASK_FAILED, "The task failed unexpectedly", ran(detail, state), null, null);
 		}
 		finally {
 			if (! waits) {
@@ -297,6 +289,19 @@ public final class DefaultTaskRunner implements TaskRunner {
 			}
 		}
 		return result;
+	}
+
+	/**
+	 * Adds to a run's answer or failure the records it saved, in order, and, unless it has it, the run's id.
+	 *
+	 * @param answer the answer's result or the failure's detail; never {@code null}, and added to
+	 * @param state the run; never {@code null}
+	 * @return the answer; never {@code null}
+	 */
+	private static @Nonnull Map<String, Object> ran(@Nonnull Map<String, Object> answer, @Nonnull TaskRun state) {
+		answer.putIfAbsent(AgentToolNames.RUN_KEY, state.getId());
+		answer.put(AgentToolNames.SAVED_KEY, state.getCaller().getSaved());
+		return answer;
 	}
 
 	/**
@@ -328,64 +333,147 @@ public final class DefaultTaskRunner implements TaskRunner {
 	 * @return the answer; never {@code null}
 	 */
 	private static @Nonnull AgentAnswer suspend(@Nonnull TaskRun state, @Nonnull RunWaitsException waits) {
-		TaskCaller caller = state.getCaller();
 		Wait wait = waits.getWait();
 		Deque<Resume> cursor = waits.getCursor();
-		String run = state.getId();
-		Map<String, Object> detail = new LinkedHashMap<>(8);
-		detail.put(AgentToolNames.RUN_KEY, run);
-		detail.put(STEP_KEY, wait.step());
-		detail.put(STATEMENT_KEY, wait.statement());
+		String step = wait.step();
+		String statement = wait.statement();
 		WaitKind kind = wait.kind();
 		if ((kind == WaitKind.ASK) || (kind == WaitKind.ASKED)) {
-			String id = UUID.randomUUID().toString();
-			AgentQuestion question;
-			if (kind == WaitKind.ASK) {
-				question = new AgentQuestion(id, Objects.requireNonNull(wait.title()), Objects.requireNonNull(wait.message()), wait.options(), List.of());
-			}
-			else {
-				AgentQuestion inner = Objects.requireNonNull(Objects.requireNonNull(wait.call()).getAnswer().question(), "The question of a call that asked");
-				question = new AgentQuestion(id, inner.title(), inner.message(), inner.options(), inner.aborts());
-			}
-			detail.put(AgentRefusal.PENDING_QUESTION_KEY, DefaultAgentService.observed(question));
-			detail.put(AgentRefusal.ASKED_KEY, Boolean.TRUE);
-			wait(state, wait, cursor, id, question, TaskRuns.WAIT_MILLIS);
-			return new AgentAnswer(null,
-									AgentAnswer.QUESTION_PENDING,
-									"The task run asks a question and waits for its answer: ask your user, then call answer with the question's id and their choice (no c)",
-									detail,
-									null,
-									question);
+			return asks(state, wait, kind, cursor, where(state, step, statement));
 		}
 		if (kind == WaitKind.HELD) {
-			String id = UUID.randomUUID().toString();
-			AgentConfirmation inner = Objects.requireNonNull(Objects.requireNonNull(wait.call()).getAnswer().confirmation(), "The confirmation of a held call");
-			wait(state, wait, cursor, id, null, TaskRuns.WAIT_MILLIS);
-			return new AgentAnswer(null,
-									AgentAnswer.HUMAN_CONFIRMATION_REQUIRED,
-									"The task run waits for your user to confirm: " + inner.message(),
-									detail,
-									new AgentConfirmation(id, inner.message(), inner.title(), inner.operations()),
-									null);
+			return holds(state, wait, cursor, where(state, step, statement));
 		}
-		if (state.getScan() == null) {
-			// confirmed preview: the run's pending changes, and where it stopped, for the agent to commit or discard
-			Map<String, Object> previewed = new LinkedHashMap<>(8);
-			previewed.put(AgentToolNames.RUN_KEY, run);
-			previewed.put(AgentToolNames.STATUS_KEY, AgentToolNames.PREVIEWED_STATUS);
-			previewed.put(AgentToolNames.PENDING_KEY, caller.pending());
-			Map<String, Object> stoppedBefore = new LinkedHashMap<>(4);
-			stoppedBefore.put(STEP_KEY, wait.step());
-			stoppedBefore.put(STATEMENT_KEY, wait.statement());
-			previewed.put(AgentToolNames.STOPPED_BEFORE_KEY, stoppedBefore);
-			String c = state.getInterpreter().currentWebId();
-			if (c != null) {
-				previewed.put(AgentToolNames.CONVERSATION_KEY, c);
-			}
-			wait(state, wait, cursor, null, null, TaskRuns.PREVIEW_MILLIS);
-			return new AgentAnswer(previewed, null, null);
+		if (state.getEntry().task().getConfirm() == TaskConfirm.preview) {
+			return previews(state, wait, cursor, step, statement);
 		}
-		// confirmed human: the run's own confirmation, with the conversation it stopped on for the agent to observe
+		return confirms(state, wait, cursor, where(state, step, statement));
+	}
+
+	/**
+	 * Returns the detail of a run's wait: the run, and the step and statement it waits at.
+	 *
+	 * @param state the run; never {@code null}
+	 * @param step the step's path; never {@code null}
+	 * @param statement the step's statement; never {@code null}
+	 * @return a new map; never {@code null}
+	 */
+	private static @Nonnull Map<String, Object> where(@Nonnull TaskRun state, @Nonnull String step, @Nonnull String statement) {
+		Map<String, Object> result = new LinkedHashMap<>(8);
+		result.put(AgentToolNames.RUN_KEY, state.getId());
+		result.put(STEP_KEY, step);
+		result.put(STATEMENT_KEY, statement);
+		return result;
+	}
+
+	/**
+	 * Answers a run's question, its own or one application code asked inside it, under a new id, as {@link #suspend}
+	 * says.
+	 *
+	 * @param state the run; never {@code null}
+	 * @param wait the wait; never {@code null}
+	 * @param kind the wait's kind: {@link WaitKind#ASK} or {@link WaitKind#ASKED}; never {@code null}
+	 * @param cursor where the run stands; never {@code null}
+	 * @param detail the wait's detail ({@link #where}); never {@code null}, and added to
+	 * @return the answer; never {@code null}
+	 */
+	private static @Nonnull AgentAnswer asks(@Nonnull TaskRun state,
+												@Nonnull Wait wait,
+												@Nonnull WaitKind kind,
+												@Nonnull Deque<Resume> cursor,
+												@Nonnull Map<String, Object> detail) {
+		String id = UUID.randomUUID().toString();
+		AgentQuestion question;
+		if (kind == WaitKind.ASK) {
+			question = new AgentQuestion(id, Objects.requireNonNull(wait.title()), Objects.requireNonNull(wait.message()), wait.options(), List.of());
+		}
+		else {
+			AgentQuestion inner = Objects.requireNonNull(Objects.requireNonNull(wait.call()).getAnswer().question(), "The question of a call that asked");
+			question = new AgentQuestion(id, inner.title(), inner.message(), inner.options(), inner.aborts());
+		}
+		detail.put(AgentRefusal.PENDING_QUESTION_KEY, DefaultAgentService.observed(question));
+		detail.put(AgentRefusal.ASKED_KEY, Boolean.TRUE);
+		wait(state, wait, cursor, id, question, TaskRuns.WAIT_MILLIS);
+		return new AgentAnswer(null,
+								AgentAnswer.QUESTION_PENDING,
+								"The task run asks a question and waits for its answer: ask your user, then call answer with the question's id and their choice (no c)",
+								detail,
+								null,
+								question);
+	}
+
+	/**
+	 * Answers a hold inside a run, the engine's confirmation under a new id, its operations kept, as {@link #suspend}
+	 * says.
+	 *
+	 * @param state the run; never {@code null}
+	 * @param wait the wait; never {@code null}
+	 * @param cursor where the run stands; never {@code null}
+	 * @param detail the wait's detail ({@link #where}); never {@code null}
+	 * @return the answer; never {@code null}
+	 */
+	private static @Nonnull AgentAnswer holds(@Nonnull TaskRun state,
+												@Nonnull Wait wait,
+												@Nonnull Deque<Resume> cursor,
+												@Nonnull Map<String, Object> detail) {
+		String id = UUID.randomUUID().toString();
+		AgentConfirmation inner = Objects.requireNonNull(Objects.requireNonNull(wait.call()).getAnswer().confirmation(), "The confirmation of a held call");
+		String message = inner.message();
+		wait(state, wait, cursor, id, null, TaskRuns.WAIT_MILLIS);
+		return new AgentAnswer(null,
+								AgentAnswer.HUMAN_CONFIRMATION_REQUIRED,
+								"The task run waits for your user to confirm: " + message,
+								detail,
+								new AgentConfirmation(id, message, inner.title(), inner.operations()),
+								null);
+	}
+
+	/**
+	 * Answers the preview of a run confirmed {@code preview}: its pending changes, where it stopped and the
+	 * conversation it stopped on, for the agent to commit or discard, as {@link #suspend} says.
+	 *
+	 * @param state the run; never {@code null}
+	 * @param wait the wait; never {@code null}
+	 * @param cursor where the run stands; never {@code null}
+	 * @param step the step it stopped before; never {@code null}
+	 * @param statement that step's statement; never {@code null}
+	 * @return the answer; never {@code null}
+	 */
+	private static @Nonnull AgentAnswer previews(@Nonnull TaskRun state,
+													@Nonnull Wait wait,
+													@Nonnull Deque<Resume> cursor,
+													@Nonnull String step,
+													@Nonnull String statement) {
+		Map<String, Object> previewed = new LinkedHashMap<>(8);
+		previewed.put(AgentToolNames.RUN_KEY, state.getId());
+		previewed.put(AgentToolNames.STATUS_KEY, AgentToolNames.PREVIEWED_STATUS);
+		previewed.put(AgentToolNames.PENDING_KEY, state.getCaller().pending());
+		Map<String, Object> stoppedBefore = new LinkedHashMap<>(4);
+		stoppedBefore.put(STEP_KEY, step);
+		stoppedBefore.put(STATEMENT_KEY, statement);
+		previewed.put(AgentToolNames.STOPPED_BEFORE_KEY, stoppedBefore);
+		String c = state.getInterpreter().currentWebId();
+		if (c != null) {
+			previewed.put(AgentToolNames.CONVERSATION_KEY, c);
+		}
+		wait(state, wait, cursor, null, null, TaskRuns.PREVIEW_MILLIS);
+		return new AgentAnswer(previewed, null, null);
+	}
+
+	/**
+	 * Answers the confirmation of a run confirmed {@code human} ({@link #confirmation}), with the conversation it
+	 * stopped on for the agent to observe, as {@link #suspend} says.
+	 *
+	 * @param state the run; never {@code null}
+	 * @param wait the wait; never {@code null}
+	 * @param cursor where the run stands; never {@code null}
+	 * @param detail the wait's detail ({@link #where}); never {@code null}, and added to
+	 * @return the answer; never {@code null}
+	 */
+	private static @Nonnull AgentAnswer confirms(@Nonnull TaskRun state,
+													@Nonnull Wait wait,
+													@Nonnull Deque<Resume> cursor,
+													@Nonnull Map<String, Object> detail) {
 		String current = state.getInterpreter().currentWebId();
 		if (current != null) {
 			detail.put(AgentToolNames.CONVERSATION_KEY, current);
@@ -660,11 +748,8 @@ public final class DefaultTaskRunner implements TaskRunner {
 	 */
 	private static void addCount(@Nonnull Map<String, Integer> counts, @Nonnull String name, int times) {
 		Integer count = counts.get(name);
-		int sum = -1;
-		if ((times >= 0) && ((count == null) || (count.intValue() >= 0))) {
-			sum = ((count == null) ? 0 : count.intValue()) + times;
-		}
-		counts.put(name, Integer.valueOf(sum));
+		int sofar = (count == null) ? 0 : count.intValue();
+		counts.put(name, Integer.valueOf(((times >= 0) && (sofar >= 0)) ? (sofar + times) : -1));
 	}
 
 	/**
@@ -685,9 +770,13 @@ public final class DefaultTaskRunner implements TaskRunner {
 	/**
 	 * {@inheritDoc}
 	 *
-	 * @implNote The run is taken from the run store, busy: unknown, expired or not waiting at its preview answers
-	 * 			{@value #TASK_ENDED}, as does a run one of whose conversations has ended (it is then ended, its other
-	 * 			conversations cancelled). Committing resumes it as the caller, with the run's {@code taskRun}.
+	 * @implNote The run is taken from the run store, busy: unknown or expired answers {@value #TASK_ENDED}. Discarding
+	 * 			ends any run of the caller's that is not busy: at its preview, or waiting for an answer or a person's
+	 * 			confirmation, whose wait is withdrawn (a later reply to it answers
+	 * 			{@value AgentRefusal#CONFIRMATION_EXPIRED}); it answers {@value AgentToolNames#DISCARDED_STATUS} with the
+	 * 			records the run saved before it waited, which stay saved. Committing needs a run at its preview, else
+	 * 			{@value AgentRefusal#BAD_REQUEST}, the run still waiting; one of whose conversations has ended is ended,
+	 * 			answering {@value #TASK_ENDED}; else it is resumed as the caller, with the run's {@code taskRun}.
 	 */
 	@Override
 	public @Nonnull AgentAnswer end(@Nonnull AgentPrincipal principal, @Nonnull String run, boolean commit) {
@@ -696,6 +785,26 @@ public final class DefaultTaskRunner implements TaskRunner {
 		if (state == null) {
 			return ended();
 		}
+		return resume(state, now, null, () -> ending(state, principal, commit, now));
+	}
+
+	/**
+	 * Checks a run taken for {@link #end}, and ends it or binds it to the request that commits it.
+	 *
+	 * @param state the run, busy; never {@code null}
+	 * @param principal the caller; never {@code null}
+	 * @param commit {@code true} to commit
+	 * @param now when the request started, in epoch milliseconds
+	 * @return the answer of a run discarded, refused or ended, or {@code null} for one to commit
+	 */
+	private static @Nullable AgentAnswer ending(@Nonnull TaskRun state, @Nonnull AgentPrincipal principal, boolean commit, long now) {
+		Wait wait = Objects.requireNonNull(state.wait, "A waiting run's wait");
+		if (commit && ((wait.kind() != WaitKind.BOUNDARY) || (state.getEntry().task().getConfirm() != TaskConfirm.preview))) {
+			TaskRuns.release(state);
+			return new AgentAnswer(null,
+									AgentRefusal.BAD_REQUEST,
+									"The task run is not at a preview: it waits for an answer or for your user's confirmation, so only commit false ends it");
+		}
 		state.getCaller().resume(principal.withTaskRun(state.getTaskRun()), now);
 		TaskRuns.resumed(state);
 		if (! commit) {
@@ -703,13 +812,13 @@ public final class DefaultTaskRunner implements TaskRunner {
 			Map<String, Object> discarded = new LinkedHashMap<>(4);
 			discarded.put(AgentToolNames.RUN_KEY, state.getId());
 			discarded.put(AgentToolNames.STATUS_KEY, AgentToolNames.DISCARDED_STATUS);
-			return new AgentAnswer(discarded, null, null);
+			return new AgentAnswer(ran(discarded, state), null, null);
 		}
 		if (! isWhole(state)) {
 			end(state);
 			return ended();
 		}
-		return proceed(state, now, null);
+		return null;
 	}
 
 	/**
@@ -732,6 +841,24 @@ public final class DefaultTaskRunner implements TaskRunner {
 		if (state == null) {
 			return expired(false);
 		}
+		return resume(state, now, null, () -> confirming(state, principal, tool, arguments, now));
+	}
+
+	/**
+	 * Checks a run taken for {@link #confirm}, and binds it to the request that resumes it.
+	 *
+	 * @param state the run, busy; never {@code null}
+	 * @param principal the caller; never {@code null}
+	 * @param tool the reply's tool; never {@code null}
+	 * @param arguments the reply's arguments; never {@code null}
+	 * @param now when the request started, in epoch milliseconds
+	 * @return the answer of a reply refused or a run ended, or {@code null} for a run to resume
+	 */
+	private static @Nullable AgentAnswer confirming(@Nonnull TaskRun state,
+													@Nonnull AgentPrincipal principal,
+													@Nonnull String tool,
+													@Nonnull Map<String, Object> arguments,
+													long now) {
 		WaitKind kind = Objects.requireNonNull(state.wait, "A waiting run's wait").kind();
 		if (((kind != WaitKind.HELD) && (kind != WaitKind.BOUNDARY)) || (! isBound(state, tool, arguments))) {
 			TaskRuns.release(state);
@@ -759,18 +886,19 @@ public final class DefaultTaskRunner implements TaskRunner {
 			}
 			caller.confirmed(Objects.requireNonNull(state.shown, "What the person was shown"));
 		}
-		return proceed(state, now, null);
+		return null;
 	}
 
 	/**
 	 * {@inheritDoc}
 	 *
-	 * @implNote The run is taken from the run store, busy. An id that is not a question's, or a person's answer
-	 * 			retrying another call than the one whose answer issued the question (bound as {@link #confirm} says; the
-	 * 			agent's {@value AgentToolNames#ANSWER} needs only the id), answers
-	 * 			{@value AgentRefusal#CONFIRMATION_EXPIRED}; a code that is not one of the question's options (for a
-	 * 			person, one that goes on) answers {@value AgentRefusal#BAD_REQUEST}; both leave the run waiting. A run
-	 * 			one of whose conversations has ended is ended, answering {@value #TASK_ENDED}.
+	 * @implNote The run is taken from the run store, busy. The agent's {@value AgentToolNames#ANSWER} names the wait
+	 * 			itself by its {@code id}, and needs nothing more; any other reply is a person's, which must retry the call
+	 * 			whose answer issued the question (bound as {@link #confirm} says), even a retry of an earlier
+	 * 			{@value AgentToolNames#ANSWER}, else it answers {@value AgentRefusal#CONFIRMATION_EXPIRED}, as does an id
+	 * 			that is not a question's. A code that is not one of the question's options (for a person, one that goes
+	 * 			on) answers {@value AgentRefusal#BAD_REQUEST}; both leave the run waiting. A run one of whose
+	 * 			conversations has ended is ended, answering {@value #TASK_ENDED}.
 	 */
 	@Override
 	public @Nonnull AgentAnswer answer(@Nonnull AgentPrincipal principal,
@@ -783,8 +911,31 @@ public final class DefaultTaskRunner implements TaskRunner {
 		if (state == null) {
 			return expired(true);
 		}
+		return resume(state, now, code, () -> answering(state, principal, id, code, tool, arguments, now));
+	}
+
+	/**
+	 * Checks a run taken for {@link #answer}, and binds it to the request that resumes it.
+	 *
+	 * @param state the run, busy; never {@code null}
+	 * @param principal the caller; never {@code null}
+	 * @param id the question's id; never {@code null}
+	 * @param code the chosen code, or {@code null} for a decline
+	 * @param tool the reply's tool; never {@code null}
+	 * @param arguments the reply's arguments; never {@code null}
+	 * @param now when the request started, in epoch milliseconds
+	 * @return the answer of a reply refused or a run ended, or {@code null} for a run to resume
+	 */
+	private static @Nullable AgentAnswer answering(@Nonnull TaskRun state,
+													@Nonnull AgentPrincipal principal,
+													@Nonnull String id,
+													@Nullable String code,
+													@Nonnull String tool,
+													@Nonnull Map<String, Object> arguments,
+													long now) {
 		AgentQuestion question = state.question;
-		boolean agent = AgentToolNames.ANSWER.equals(tool);
+		// the agent's answer names this wait; a person's retry of an earlier answer names that one's
+		boolean agent = AgentToolNames.ANSWER.equals(tool) && id.equals(arguments.get(AgentToolNames.ID_KEY));
 		if ((question == null) || ((! agent) && (! isBound(state, tool, arguments)))) {
 			TaskRuns.release(state);
 			return expired(true);
@@ -802,7 +953,62 @@ public final class DefaultTaskRunner implements TaskRunner {
 			end(state);
 			return ended();
 		}
-		return proceed(state, now, code);
+		return null;
+	}
+
+	/**
+	 * Resumes a run taken from the run store once a request's checks pass, else answers what they answered. A fault in
+	 * the checks (a cache or a digest that fails) forgets the run and its conversations ({@link TaskRuns#abandon})
+	 * before it is rethrown, so that a run is never left busy, which nothing could then end or expire.
+	 *
+	 * @param state the run, busy; never {@code null}
+	 * @param now when the request started, in epoch milliseconds
+	 * @param code the chosen code of an answer, or {@code null}
+	 * @param checks the request's checks, which give the run back, end it or bind it to the request; never
+	 * 			{@code null}
+	 * @return the answer; never {@code null}
+	 */
+	private static @Nonnull AgentAnswer resume(@Nonnull TaskRun state, long now, @Nullable String code, @Nonnull Checks checks) {
+		AgentAnswer refused;
+		try {
+			refused = checks.check();
+		}
+		catch (RuntimeException e) {
+			try {
+				TaskRuns.abandon(state);
+			}
+			catch (RuntimeException f) {
+				e.addSuppressed(f);
+			}
+			throw e;
+		}
+		return (refused == null) ? proceed(state, now, code) : refused;
+	}
+
+	/**
+	 * The checks of a request that resumes or ends a run it took ({@link #resume}).
+	 */
+	@FunctionalInterface
+	private interface Checks {
+		/**
+		 * Checks the request: gives the run back, ends it, or binds it to the request.
+		 *
+		 * @return the request's answer, or {@code null} for a run to resume
+		 */
+		@Nullable AgentAnswer check();
+	}
+
+	/**
+	 * Returns the run whose question or confirmation an id names, if this node's run store keeps it for a principal
+	 * key, so that a transport can name the run in what it answers for a person who declined the wait. It never uses
+	 * the wait up.
+	 *
+	 * @param principalKey the caller's principal key; never {@code null}
+	 * @param id the wait's id; never {@code null}
+	 * @return the run's id, or {@code null} when the store keeps no such wait for the key
+	 */
+	public static @Nullable String runOf(@Nonnull String principalKey, @Nonnull String id) {
+		return TaskRuns.runOf(principalKey, id, System.currentTimeMillis());
 	}
 
 	/**
@@ -846,15 +1052,15 @@ public final class DefaultTaskRunner implements TaskRunner {
 	}
 
 	/**
-	 * Builds the refusal of a run that is gone: unknown, not the caller's, not waiting at a preview, expired, or ended
-	 * as one of its conversations ended.
+	 * Builds the refusal of a run that is gone: unknown, not the caller's, expired, or ended as one of its
+	 * conversations ended.
 	 *
 	 * @return the refusal; never {@code null}
 	 */
 	private static @Nonnull AgentAnswer ended() {
 		return new AgentAnswer(null,
 								TASK_ENDED,
-								"The task run has ended: it expired, a conversation of it ended, or it is not waiting to be ended; run the task again");
+								"The task run has ended: it expired, a conversation of it ended, or it is not one of yours; run the task again");
 	}
 
 	/**

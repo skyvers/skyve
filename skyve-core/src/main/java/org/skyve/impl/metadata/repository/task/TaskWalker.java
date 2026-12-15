@@ -100,6 +100,8 @@ final class TaskWalker implements TaskStatementVisitor {
 	private static final String DELETE = "Delete";
 	/** The name of a delete's hold where the record is not known ({@code onFailure} before a {@code new} or {@code open}). */
 	static final String UNKNOWN_RECORD = "the record open when the steps failed";
+	/** The message of an {@code ask} an {@code onFailure} reaches. */
+	private static final String ON_FAILURE_ASKS = "An onFailure cannot ask: nothing waits inside one";
 	/** The message of a stored task's value that holds a bizId (P18). */
 	private static final String STORED_BIZ_ID = "A stored task may not hold a bizId, or anything shaped like one";
 	/** A problem path's suffix for a statement's {@code binding} attribute. */
@@ -240,6 +242,10 @@ final class TaskWalker implements TaskStatementVisitor {
 	private final @Nonnull Set<TaskHold> holds = new LinkedHashSet<>();
 	/** Whether everything the steps reach was scanned: {@code false} once a {@code call} reaches a Java task. */
 	private boolean scanned = true;
+	/** Whether the walk is in the task's {@code onFailure}, where nothing waits. */
+	private boolean cleanup = false;
+	/** Whether the task's steps, or a task they call, ask ({@code ask}), which an {@code onFailure} may not reach. */
+	private boolean asks = false;
 	/** Whether the steps make a record ({@code new}, {@code add}), which a save where the place is not known may create. */
 	private boolean createsRecords = false;
 	/** Where the walk is. */
@@ -292,7 +298,13 @@ final class TaskWalker implements TaskStatementVisitor {
 			for (String name : FAILURE_VARIABLES) {
 				state.variables.put(name, String.class);
 			}
-			walk("onFailure", onFailure.getStatements());
+			cleanup = true;
+			try {
+				walk("onFailure", onFailure.getStatements());
+			}
+			finally {
+				cleanup = false;
+			}
 		}
 	}
 
@@ -749,11 +761,18 @@ final class TaskWalker implements TaskStatementVisitor {
 	/**
 	 * Waits for a choice among labelled options, into a variable holding the chosen code: at least one option, each
 	 * code given once (an answer names its option by the code); the message is typed as an expression, as a
-	 * {@code fail}'s is; a stored task's code shaped like a bizId is reported (P18).
+	 * {@code fail}'s is; a stored task's code shaped like a bizId is reported (P18). Never in an {@code onFailure},
+	 * where nothing waits.
 	 */
 	@Override
 	public void visit(@Nonnull TaskAskStatement statement) {
 		String at = at("ask");
+		if (cleanup) {
+			problem(at, TaskProblem.ASK, ON_FAILURE_ASKS);
+		}
+		else {
+			asks = true;
+		}
 		String text = required(at, "message", statement::getMessage);
 		if (text != null) {
 			typeOrReport(at + "@message", text, currentDocument());
@@ -1123,6 +1142,9 @@ final class TaskWalker implements TaskStatementVisitor {
 				scanned = scanned && calleeScan.scanned();
 				calleeCycles.addAll(walker.cycles);
 				calleeTooDeep.addAll(walker.tooDeep);
+				if (walker.asks) {
+					calleeAsks(at, key);
+				}
 			}
 		}
 		cycles.addAll(calleeCycles);
@@ -1134,6 +1156,22 @@ final class TaskWalker implements TaskStatementVisitor {
 			for (List<String> deep : calleeTooDeep) {
 				problem(at + AT_TASK, TaskProblem.CALL_DEPTH, "The calls nest deeper than " + TaskValidator.MAX_CALL_DEPTH + ": " + String.join(" -> ", deep));
 			}
+		}
+	}
+
+	/**
+	 * Notes that a called task asks: an {@code ask} of this task's steps would, or one in its {@code onFailure} is
+	 * reported at the call.
+	 *
+	 * @param at the call's path; never {@code null}
+	 * @param key the callee's key; never {@code null}
+	 */
+	private void calleeAsks(@Nonnull String at, @Nonnull String key) {
+		if (cleanup) {
+			problem(at + AT_TASK, TaskProblem.ASK, key + " asks. " + ON_FAILURE_ASKS);
+		}
+		else {
+			asks = true;
 		}
 	}
 

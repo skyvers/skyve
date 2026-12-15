@@ -132,7 +132,8 @@ final class AgentTools {
 										"then call endTask with commit true to run the rest, or false to discard it. " +
 										"A wait ends after " + TaskRuns.WAIT_MINUTES + " minutes and a preview after " +
 										TaskRuns.PREVIEW_MINUTES + ", or sooner if one of the run's records is closed " +
-										"(taskEnded); a token has at most " + TaskRuns.MAX_RUNS + " task runs at once.";
+										"(taskEnded); a token has at most " + TaskRuns.MAX_RUNS + " task runs at once, " +
+										"and endTask with commit false ends one that waits.";
 
 	/**
 	 * The tools, in the order they are listed: the read tools, the conversation tools, then
@@ -535,11 +536,13 @@ final class AgentTools {
 	 */
 	private static @Nonnull AgentTool endTask() {
 		return write(AgentToolNames.END_TASK,
-						"End a previewed task",
-						"Ends a task run that runTask previewed: commit true runs the rest of it from the step it " +
+						"End a task run",
+						"Ends a task run: commit true runs the rest of a run that runTask previewed from the step it " +
 							"stopped before, with any edits you made to its records since, and answers as runTask " +
-							"does; commit false discards it, saving nothing, and answers status discarded. A run that " +
-							"has expired, or one of whose records was closed, is refused taskEnded.",
+							"does (a run that is not at a preview is a badRequest); commit false discards a run that " +
+							"waits, previewed or waiting for an answer or your user's confirmation, saving nothing " +
+							"more, and answers status discarded with the records it saved before it waited. A run " +
+							"that has expired, or one of whose records was closed, is refused taskEnded.",
 						object(map(AgentToolNames.RUN_KEY, string(), AgentToolNames.COMMIT_KEY, bool()), AgentToolNames.RUN_KEY, AgentToolNames.COMMIT_KEY),
 						ran(List.of(AgentToolNames.DONE_STATUS, AgentToolNames.PREVIEWED_STATUS, AgentToolNames.DISCARDED_STATUS)));
 	}

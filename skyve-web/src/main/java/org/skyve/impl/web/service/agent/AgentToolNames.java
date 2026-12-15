@@ -61,7 +61,7 @@ public final class AgentToolNames {
 	public static final String DESCRIBE_TASK = "describeTask";
 	/** The tool that runs an agent task, as the user, through the views. */
 	public static final String RUN_TASK = "runTask";
-	/** The tool that ends a previewed task run: commits it by running the rest, or discards it. */
+	/** The tool that ends a task run: commits a previewed one by running the rest, or discards one that waits. */
 	public static final String END_TASK = "endTask";
 
 	// the names of arguments and of the fields of results, which the tools share

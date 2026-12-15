@@ -1554,28 +1554,39 @@ flowchart LR
   loop's items and iteration, each `call`) and a resumed run goes on from the statement after the wait, or reruns the
   statement whose call waited, never an earlier statement, with its frames, variables, conversations, budget (whose
   `maxSeconds` counts working time only), `saved` list and `taskRun`. The store is node-local, per principal key: at
-  most 2 runs (`maxRuns`) and 10 conversations held by runs between them (`maxRunConversations`); a run is refused
+  most 2 runs (`maxRuns`) and 10 conversations held by runs between them (`maxRunConversations`, checked with a place
+  held under the store's lock for each call that may open one, so two runs of a key cannot pass it together); a run is refused
   before it starts when its key keeps 15 conversations (`maxConversationsAtStart`), all `taskLimit`. A wait is kept 5
   minutes, a preview 30 minutes from when it was answered; then the run is forgotten and its conversations removed.
   A run that one request is working on is `busy` to any other; a run that is unknown, expired, or lost one of its
-  conversations is `taskEnded`. A run that ends any way cancels every conversation it still holds. Nothing waits
-  inside `onFailure`: an `ask` or a hold there fails it, and a `find` there with candidates fails `ambiguous`.
+  conversations is `taskEnded`. `endTask {run, commit: false}` ends any run of the key that is not busy, at its preview
+  or waiting for an answer or a person (its wait withdrawn, so a late reply is `confirmationExpired`), so a run waiting
+  for a person who cannot be asked does not hold its place until it expires. A fault while a request checks a run it
+  took ends the run, so a run is never left busy. A run that ends any way cancels every conversation it still holds.
+  Nothing waits inside `onFailure`: an `ask` there, or a `call` there of a task whose steps ask, is refused at
+  validation (`ask`); a hold there fails it, and a `find` there with candidates fails `ambiguous`.
 - **Replies** (`DefaultAgentService.gate`) — a confirmation or an answer whose id the runner keeps
   (`TaskRunner.isRunWait`) goes to the runner (`confirm`, `answer`); every other stays the conversation's, so the MCP
   retry paths are unchanged. The agent answers a run's question with `answer` and no `c`; a person's answer comes
-  through form elicitation, a decline failing the `ask` so that its `onFailure` runs. A person's reply must retry the
-  call whose answer issued the wait (its tool and a digest of its arguments, recorded by the gate), else
-  `confirmationExpired` and the run waits on. Each request that resumes a run carries the run's `taskRun`, so its
+  through form elicitation, a decline failing the `ask` so that its `onFailure` runs (over MCP the agent then hears the
+  run's failure, with what it saved). The agent's `answer` names the wait by its `id`; any other reply is a person's,
+  even one retrying an earlier `answer`, and must retry the call whose answer issued the wait (its tool and a digest of
+  its arguments, recorded by the gate), else `confirmationExpired` and the run waits on; a person's reply to a wait
+  that is gone is `confirmationExpired` too, whichever call issued it. Each request that resumes a run carries the run's `taskRun`, so its
   audit rows name the run.
 - **Preview and `endTask`** (`confirm="preview"`) — the run stops before its first committing statement (`save`,
   `ok`, `delete`, `action`, or the first such statement inside a `call`) and answers `{run, status: "previewed",
   pending, stoppedBefore: {step, statement}, c}`, `pending` being each open conversation's changes as `observe` with
   `changes: true` lists them. The caller may edit those conversations with the ordinary tools; `endTask {run, commit:
   true}` runs the rest from where it stopped and answers as `runTask`, and `commit: false` cancels the conversations
-  and saves nothing. Over MCP a preview and its commit are four calls: `searchTasks`, `describeTask`, `runTask`,
-  `endTask`.
-- **The run's confirmation** (`confirm="human"`) — the run stops before its first committing statement (or at a hold
-  or a view confirmation text met before it) and asks the person once: the pending changes so far, the view
+  and saves nothing more (`commit: true` on a run that is not at its preview is a `badRequest`). Over MCP a preview and
+  its commit are four calls: `searchTasks`, `describeTask`, `runTask`, `endTask`. A preview can end early if the
+  caller opens many conversations while it waits: the key's oldest conversations, which are the run's, are the first
+  the cache forgets, and the run is then `taskEnded`. A preview is not a guarantee that nothing was committed: a
+  field's server handler, which a `set` runs, can persist, as it can when a person types.
+- **The run's confirmation** (`confirm="human"`) — the run stops before its first committing statement (or at the
+  first hold met before it; a view confirmation text is asked only by a committing statement, so never before it) and
+  asks the person once: the pending changes so far, the view
   confirmation texts the run will meet, and each `human`-policy action it may reach (from the validator's scan, so one
   reached only through a handler too), with its count where the inputs fix it (an `action` inside `forEach` over an
   input), else "as many times as the run reaches it"; the confirmation's `operations` hold the fixed counts. The
@@ -1583,7 +1594,9 @@ flowchart LR
   expires it and ends the run. Once confirmed, the run passes `confirmed` only for a confirmation text the person was
   shown and confirms a `human` hold in-process only when its operations are within what was shown; any other hold is
   asked again, and each delete is asked of the person as it is met, titled with its record. A client without
-  elicitation is refused `humanConfirmationRequired`, and nothing is committed.
+  elicitation is refused `humanConfirmationRequired` with the run named, and nothing is committed; the run waits until
+  it expires or `endTask {run, commit: false}` ends it. Over MCP a person's decline is not passed on, as for a
+  conversation's hold: the agent hears `humanDeclined` naming the run, which waits on likewise.
 - **`observe` with `changes`** (`ConversationEngine.observeChanges`) — every changed bean of the conversation's graph:
   `{module, document, bizId, created, values: [{binding, from, to}], added: [{binding, bizId}], removed: [{binding,
   bizId}]}`, values as the wire writes them, rows diffed against the collection's stored snapshot, filtered by the view

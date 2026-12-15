@@ -428,8 +428,16 @@ public final class McpAgentEndpoint implements AgentEndpoint, AutoCloseable {
 		pending.put(MESSAGE, questionMessage);
 		pending.put("buttons", question.buttons());
 		List<AgentQuestion.Option> options = question.options();
-		if (options.stream().anyMatch(option -> ! option.code().equals(option.label()))) {
-			pending.put("options", options.stream().map(option -> Map.of("code", option.code(), "label", option.label())).toList());
+		List<Map<String, String>> labelled = new ArrayList<>(options.size());
+		boolean relabelled = false;
+		for (AgentQuestion.Option option : options) {
+			String code = option.code();
+			String label = option.label();
+			relabelled = relabelled || (! code.equals(label));
+			labelled.add(Map.of("code", code, "label", label));
+		}
+		if (relabelled) {
+			pending.put("options", labelled);
 		}
 		List<String> aborts = question.aborts();
 		if (! aborts.isEmpty()) {

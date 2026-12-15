@@ -1422,6 +1422,34 @@ class TaskValidatorH2Test extends AbstractH2Test {
 	}
 
 	/**
+	 * Nothing waits inside an {@code onFailure}, so an {@code ask} it reaches is refused at validation: directly, in an
+	 * {@code if}, in a {@code forEach}, and through a {@code call} of a task whose steps ask (reported at the call). The
+	 * same {@code ask} and {@code call} in the steps are valid.
+	 */
+	@Test
+	void anOnFailureMayNotAskNorCallATaskThatAsks() {
+		String ask = "<ask variable=\"choice\" message=\"Which one?\"><option code=\"a\" label=\"The first\" /></ask>";
+		String names = "<inputs><input name=\"names\" document=\"AgentGridFixture\" attribute=\"lines\" max=\"2\">" +
+							"<input name=\"name\" document=\"AgentGridFixtureLine\" attribute=\"name\" />" +
+						"</input></inputs>";
+		callees.put("kitchensink.Asker", task("Asker", "effect=\"reads\"", "", ask));
+		TaskMetaData direct = task("Direct", "effect=\"reads\"", "", "<fail message=\"x\" />", null, "<onFailure>" + ask + "</onFailure>");
+		TaskMetaData inIf = task("InIf", "effect=\"reads\"", "", "<fail message=\"x\" />", null,
+									"<onFailure><if condition=\"{el:true}\"><then>" + ask + "</then></if></onFailure>");
+		TaskMetaData inLoop = task("InLoop", "effect=\"reads\"", names, "<fail message=\"x\" />", null,
+									"<onFailure><forEach input=\"names\" var=\"each\">" + ask + "</forEach></onFailure>");
+		TaskMetaData viaCall = task("ViaCall", "effect=\"reads\"", "", "<fail message=\"x\" />", null, "<onFailure><call task=\"Asker\" /></onFailure>");
+		TaskMetaData inSteps = task("InSteps", "effect=\"reads\"", "", ask + "<call task=\"Asker\" />", null, "<onFailure><fail message=\"y\" /></onFailure>");
+
+		assertAll(() -> assertEquals(List.of("onFailure[0].ask [ask]"), heads(validate(direct))),
+					() -> assertEquals(List.of("onFailure[0].if.then[0].ask [ask]"), heads(validate(inIf))),
+					() -> assertEquals(1, heads(validate(inLoop)).size(), () -> heads(validate(inLoop)).toString()),
+					() -> assertTrue(heads(validate(inLoop)).get(0).endsWith(".ask [ask]"), () -> heads(validate(inLoop)).toString()),
+					() -> assertEquals(List.of("onFailure[0].call@task [ask]"), heads(validate(viaCall))),
+					() -> assertEquals(List.of(), heads(validate(inSteps))));
+	}
+
+	/**
 	 * A stored task's plain {@code where} value may not hold a bizId, or anything shaped like one, as its other
 	 * attributes may not; a task file's may.
 	 */

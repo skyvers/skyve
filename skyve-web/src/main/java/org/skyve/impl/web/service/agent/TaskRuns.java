@@ -31,10 +31,13 @@ import jakarta.annotation.Nullable;
  * a conversation. Expiry is decided by the time each method is given.
  *
  * <p>Caps across a key's runs (P8, review M6): at most {@value #MAX_RUNS} runs at once, and
- * {@value #MAX_RUN_CONVERSATIONS} conversations open between them ({@link TaskCaller} checks the latter before each
- * call that may open one); a run does not start while the key keeps {@value #MAX_CONVERSATIONS_AT_START} or more of
- * its {@value AgentConversations#MAX_PER_PRINCIPAL} conversations, so that a waiting run's conversations are not the
- * first the agent's own make the cache forget. Each refusal is a {@link LimitReachedException}.
+ * {@value #MAX_RUN_CONVERSATIONS} conversations open between them ({@link TaskCaller} holds a place among them
+ * ({@link #reserve}) for each call that may open one, until the call's conversation is counted, so that two runs of a
+ * key cannot pass the cap together); a run does not start while the key keeps {@value #MAX_CONVERSATIONS_AT_START} or
+ * more of its {@value AgentConversations#MAX_PER_PRINCIPAL} conversations, so that a waiting run's conversations are
+ * not the first the agent's own make the cache forget. Each refusal is a {@link LimitReachedException}. A run that is
+ * not busy can always be ended ({@link #takeRun}), so that a run waiting for a person who cannot be asked does not
+ * keep a place until it expires.
  *
  * <p>Node-local: in a cluster, {@code /mcp} needs affinity by its {@code Authorization} header, as conversations do. A
  * restart forgets every run.
@@ -88,7 +91,8 @@ final class TaskRuns {
 			if (runs.size() >= MAX_RUNS) {
 				throw new LimitReachedException(RUNS_LIMIT,
 												MAX_RUNS,
-												"The agent has " + MAX_RUNS + " task runs already, the most it may have at once: end one first");
+												"The agent has " + MAX_RUNS + " task runs already, the most it may have at once: " +
+													"wait for one to end, or end one that waits with endTask (its run, and commit false)");
 			}
 			if (AgentConversations.count(principalKey) >= MAX_CONVERSATIONS_AT_START) {
 				throw new LimitReachedException(CONVERSATIONS_AT_START,
@@ -222,12 +226,13 @@ final class TaskRuns {
 	}
 
 	/**
-	 * Takes a previewed run by its id, for the request that ends it, forgetting expired runs first.
+	 * Takes a run by its id, for the request that ends it, forgetting expired runs first: one at its preview, or one
+	 * waiting for an answer or a confirmation, whose wait the request then withdraws ({@link #resumed}).
 	 *
 	 * @param principalKey the requesting principal's key; never {@code null}
 	 * @param runId the run's id; never {@code null}
 	 * @param now the time, in epoch milliseconds
-	 * @return the run, now busy, or {@code null} if the key has no such run waiting at its preview, or it expired
+	 * @return the run, now busy, or {@code null} if the key has no such run, or it expired
 	 * @throws AgentRefusal {@value AgentRefusal#BUSY} if another request is working on it
 	 */
 	static @Nullable TaskRun takeRun(@Nonnull String principalKey, @Nonnull String runId, long now) {
@@ -242,13 +247,50 @@ final class TaskRuns {
 					}
 				}
 			}
-			// unknown, or waiting for an answer or a person rather than at its preview
-			return ((found == null) || (found.waitId != null)) ? null : take(found);
+			return take(found);
 		}
 	}
 
 	/**
-	 * Returns how many conversations a principal key's runs keep open between them, the running ones' included.
+	 * Returns the id of a principal key's run whose question or confirmation has an id, unexpired, so that a transport
+	 * can name the run in what it answers for a person who declined it. It never uses the wait up.
+	 *
+	 * @param principalKey the requesting principal's key; never {@code null}
+	 * @param id the wait's id; never {@code null}
+	 * @param now the time, in epoch milliseconds
+	 * @return the run's id, or {@code null} if the key has no such wait
+	 */
+	static @Nullable String runOf(@Nonnull String principalKey, @Nonnull String id, long now) {
+		synchronized (RUNS) {
+			TaskRun run = waiting(principalKey, id);
+			return ((run != null) && (now < run.expires)) ? run.getId() : null;
+		}
+	}
+
+	/**
+	 * Holds a place among a principal key's run conversations for a call of a run that may open one, until the call's
+	 * conversation is counted among the run's open ones and {@link TaskCaller#opened} gives the place back: checked and
+	 * held under the store's lock, so that two runs of a key cannot both take the last place.
+	 *
+	 * @param principalKey the run's principal key; never {@code null}
+	 * @param caller the run's caller, which holds the place; never {@code null}
+	 * @throws LimitReachedException {@value #RUN_CONVERSATIONS} if the key's runs have {@value #MAX_RUN_CONVERSATIONS}
+	 * 			conversations open or held between them
+	 */
+	static void reserve(@Nonnull String principalKey, @Nonnull TaskCaller caller) {
+		synchronized (RUNS) {
+			if (runConversations(principalKey) >= MAX_RUN_CONVERSATIONS) {
+				throw new LimitReachedException(RUN_CONVERSATIONS,
+												MAX_RUN_CONVERSATIONS,
+												"The agent's task runs have " + MAX_RUN_CONVERSATIONS + " conversations open, the most they keep between them");
+			}
+			caller.reserve();
+		}
+	}
+
+	/**
+	 * Returns how many conversations a principal key's runs keep open between them, the running ones' included, and
+	 * the places their calls hold ({@link #reserve}).
 	 *
 	 * @param principalKey the principal's key; never {@code null}
 	 * @return the count
@@ -259,7 +301,8 @@ final class TaskRuns {
 			int result = 0;
 			if (runs != null) {
 				for (TaskRun run : runs) {
-					result += run.getCaller().openCount();
+					TaskCaller caller = run.getCaller();
+					result += caller.openCount() + caller.reserved();
 				}
 			}
 			return result;
@@ -345,10 +388,31 @@ final class TaskRuns {
 			}
 		}
 		for (TaskRun run : expired) {
-			String principalKey = run.getPrincipalKey();
-			for (String key : run.getCaller().openWebIds().keySet()) {
-				AgentConversations.remove(principalKey, key);
-			}
+			removeConversations(run);
+		}
+	}
+
+	/**
+	 * Forgets a run whose request faulted before the run went on, with the conversations it keeps open, removed from
+	 * the agent conversation cache as an expired run's are, without a call of the engine, which the fault may have
+	 * left unusable for the request.
+	 *
+	 * @param run the run, busy; never {@code null}
+	 */
+	static void abandon(@Nonnull TaskRun run) {
+		remove(run);
+		removeConversations(run);
+	}
+
+	/**
+	 * Removes the conversations a forgotten run keeps open from the agent conversation cache.
+	 *
+	 * @param run the run; never {@code null}
+	 */
+	private static void removeConversations(@Nonnull TaskRun run) {
+		String principalKey = run.getPrincipalKey();
+		for (String key : run.getCaller().openWebIds().keySet()) {
+			AgentConversations.remove(principalKey, key);
 		}
 	}
 }

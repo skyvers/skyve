@@ -294,6 +294,48 @@ class McpTaskH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
+	 * A person's decline is not passed on to the runner (FOR-MIKE-3b 2 (a)), but what the agent hears is true: a
+	 * declined run confirmation is {@code humanDeclined} naming the run, which still waits and which {@code endTask}
+	 * with {@code commit: false} then discards; a declined run question fails the run, and the agent hears the run's
+	 * failure, with what it saved, not {@code humanDeclined}.
+	 */
+	@Test
+	void aPersonsDeclineOfARunsWaitTellsTheAgentWhatBecameOfTheRun() throws Exception {
+		tasks.put(HUMAN_GRID_ACTIONS, TaskFixtures.file(HUMAN_GRID_ACTIONS));
+		tasks.put(ASK_APPROVAL, TaskFixtures.file(ASK_APPROVAL));
+		McpClient person = new McpClient(superUser).token(issue(user("formDecline", AGENT_USER, DEV), AgentTokens.WRITE_SCOPE)).capabilities(FORM_ELICITATION);
+		Map<String, Object> human = Map.of(TASK, KITCHEN_SINK + '.' + HUMAN_GRID_ACTIONS,
+											"inputs", Map.of("gridName", "Declined over MCP", "names", List.of(Map.of("name", "A"))));
+		Map<String, Object> asks = Map.of(TASK, KITCHEN_SINK + '.' + ASK_APPROVAL,
+											"inputs", Map.of("kind", "Travel", "category", "Fares", "amount", "22.00"));
+
+		Map<String, Object> askedToConfirm = result(person.post(person.call(RUN_TASK, human)));
+		Map<String, Object> declined = refusal(result(person.post(person.retry(RUN_TASK, human, askedToConfirm.get("requestState"),
+																					Map.of("confirm", Map.of("action", "decline"))))));
+		Map<String, Object> discarded = ok(person, END_TASK, Map.of("run", Objects.requireNonNull(declined.get("run"), declined::toString), "commit", Boolean.FALSE));
+		Map<String, Object> askedToChoose = result(person.post(person.call(RUN_TASK, asks)));
+		Map<String, Object> failed = refusal(result(person.post(person.retry(RUN_TASK, asks, askedToChoose.get("requestState"),
+																				Map.of(ANSWER, Map.of("action", "decline"))))));
+
+		assertAll(() -> assertEquals(McpServlet.HUMAN_DECLINED, declined.get("code"), declined.toString()),
+					() -> assertTrue(String.valueOf(declined.get("message")).contains("endTask"), declined.toString()),
+					() -> assertEquals("discarded", discarded.get("status"), discarded.toString()),
+					() -> assertEquals(List.of(), grids("Declined over MCP")),
+					() -> assertEquals("taskFailed", failed.get("code"), failed.toString()),
+					() -> assertTrue(failed.get("run") instanceof String, failed.toString()),
+					() -> assertTrue(failed.containsKey("saved"), failed.toString()));
+	}
+
+	/**
+	 * Returns a tool error's JSON: its code, message and detail.
+	 */
+	@SuppressWarnings("unchecked")
+	private static Map<String, Object> refusal(Map<String, Object> result) throws Exception {
+		assertEquals(Boolean.TRUE, result.get("isError"), result.toString());
+		return (Map<String, Object>) Objects.requireNonNull(JSON.unmarshall(text(result), Map.class)).get("error");
+	}
+
+	/**
 	 * Returns the names of the agent grid fixtures saved with a name.
 	 */
 	private static List<String> grids(String name) {

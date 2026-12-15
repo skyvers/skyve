@@ -823,18 +823,20 @@ final class TaskInterpreter implements TaskStatementVisitor {
 		if (cleanups == 0) {
 			return new RunWaitsException(wait);
 		}
+		String step = wait.step();
+		String waitStatement = wait.statement();
 		CallWaitsException call = wait.call();
 		if (call != null) {
 			CallRefusedException refused = call.refused();
-			return new StepFailedException(refused.getCode(), String.valueOf(refused.getMessage()), refused.getDetail(), wait.step(), wait.statement());
+			return new StepFailedException(refused.getCode(), String.valueOf(refused.getMessage()), refused.getDetail(), step, waitStatement);
 		}
 		return new StepFailedException(AgentRefusal.UNSUPPORTED,
 										(wait.kind() == WaitKind.ASK) ?
 											"An onFailure cannot ask" :
 											"An onFailure cannot commit before the run is confirmed",
 										null,
-										wait.step(),
-										wait.statement());
+										step,
+										waitStatement);
 	}
 
 	/**

@@ -75,7 +75,7 @@ public record TaskProblem(@Nonnull String path, @Nonnull String code, @Nonnull S
 	public static final String TYPE = "type";
 	/** A {@code find} that is neither a lookup nor a list, or that names a query or column that does not exist. */
 	public static final String FIND = "find";
-	/** An {@code ask} with no option, or with an option code given twice. */
+	/** An {@code ask} with no option, with an option code given twice, or that an {@code onFailure} reaches. */
 	public static final String ASK = "ask";
 	/** A {@code forEach} whose source is not exactly one collection. */
 	public static final String FOR_EACH = "forEach";
