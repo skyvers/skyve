@@ -1602,6 +1602,48 @@ name their rule, decision 163; truer division-by-zero wording; the stored-templa
 Decimal2 sentence) is merged and gated; its code ends at df33b6acaf. **Next: 3b**, from
 `~/skyve-sail-work/agent-3/KICKOFF-3b.md`.
 
+### Phase 3b results
+
+Sub-phase 3b ("Waits, preview and saved tasks") was built on branch `agent-3` on 15 and 16 December 2026, to
+[plan_agent_mcp_3.md](plan_agent_mcp_3.md), whose "3b AI validation results" give the evidence. Every item of its 3b
+acceptance checklist is met, one with its wording corrected to what is built (a user without create is refused at the
+save with no row written; a hidden field is refused `invisible`). The programme item on a site's exported definitions
+failing the build on a removed binding is ticked for tasks; the one on a task saved from a session running for another
+user with that user's permissions is shown for a saved and shared task, its saving from a session being 3c's.
+
+What exists now:
+- **Waits.** A run can stop for an `ask` (labelled options; the agent answers through `answer` with the run's id, or a
+  person through an MCP form with titled choices), for a `find` with several candidates, for a person's confirmation
+  of the whole run (`confirm="human"`: the pending changes, confirm texts and `human` actions it may meet, scoped by
+  operation and count, each delete asked with its record, bound to the run's conversations), and for a preview
+  (`confirm="preview"`) that `endTask {commit}` saves with the caller's edits or discards. Inner waits carry the
+  runner's ids only. A key holds at most 2 runs and 10 run conversations.
+- **`observe {changes: true}`** and `changes`/`hiddenChanges` on the conversation tools' answers; `endTask` (27 tools for
+  a `write` token).
+- **Saved tasks**: `admin.StoredDefinition` (an abstract mapped base) and `admin.Task` (`ADM_Task`), validated through
+  the EL gate's task mode at save, at startup (a job that marks rows invalid and notifies once per change), at run and
+  in the build (`validateStoredDefinitions` over an export); private, shared with users, groups, roles or the customer
+  (P16, `Share` held for a person when an agent does it, and the person told whom it shares with); `system` overrides
+  by an `AgentAdministrator` (`Override`, held likewise), which an invalid one never falls back from; an agent may not
+  change a shared task's definition, re-enable it, or withdraw an override by a plain save.
+- **A view action's `agentConfirm`**: the question a person reads when an agent's held action is confirmed, filled only
+  from bindings an agent may see.
+
+Gate: the final code (7cd7bf6da9) passed the whole suite (27,899 tests on the code before its last refactor), 0 new
+ECJ problems, no Sonar issue on changed lines beyond one INFO note, 2,445 of 2,462 changed lines covered with the rest
+justified; every refusal red on the final tree (S5 66, S6 72); the admin SAIL suite green in both clients; and
+real-client runs with writes covering every wait, the caps, a retry, and a task saved, shared, overridden and
+withdrawn. The Opus correctness review with probes found four bugs after the stream reviews; three re-checks closed
+them and what their fixes opened.
+
+Not verified: the startup check marking a row invalid after a real redeployment (H2 only), an eleventh run
+conversation from a real client (H2 only), a customer's own `module.xsd`, and `ADM_Task`'s DDL on PostgreSQL, SQL
+Server and MySQL.
+
+FOR-MIKE-3b 1 to 10 were carried on with their recommendations and await Mike's word
+(`~/skyve-sail-work/agent-3/FOR-MIKE-3b.md`). **Next: 3c**, from `~/skyve-sail-work/agent-3/KICKOFF-3c.md`, when Mike
+says.
+
 ### Later phases
 
 Each gets its own plan. Notes for them:
@@ -1668,11 +1710,15 @@ Programme (each phase's plan refines these):
   run after a desktop-only step). Layer 2 compares the saved audit rows of four members on a deployed server (converters
   dates, the kitchen-sink scenario, admin 02 in PrimeFaces and SmartClient); it cannot see associations or content bytes.*
 - [ ] A runtime-defined process with no roles granted cannot run an automatic action or change a record.
-- [ ] A site's exported runtime definitions are validated in the build, and a removed binding fails it.
+- [x] A site's exported runtime definitions are validated in the build, and a removed binding fails it.
+  *Scope (3b): stored tasks, through `validateStoredDefinitions` over an `admin.Task` export or a backup; processes and
+  ontology definitions when they exist.*
 - [ ] An invalid process that contains an approval holds the saves that would start it, with a clear message.
 - [ ] An open flow that hits a stale definition is parked with the reason, and the user's save succeeds.
 - [ ] An agent completes an activity assigned to it, and the audit shows the agent.
 - [ ] A task that one user saved from a session runs for another user with that user's permissions and no more.
+  *3b showed a saved and shared task running for another user with that user's permissions and no more, each part
+  red; saving from a session (`draftTask`) is 3c's, which ticks this item.*
 - [ ] A person runs a task through the generic UI, giving every input up front, with the same result as an agent.
 - [ ] With the feature not configured, an application behaves exactly as before.
 

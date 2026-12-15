@@ -1096,37 +1096,50 @@ As phase 2, with the lighter-gates rules:
 
 3b:
 
-- [ ] A stored task's save evaluates its expressions only inside the restricted context and never with the full-EL
+- [x] A stored task's save evaluates its expressions only inside the restricted context and never with the full-EL
       `ExpressionEvaluator.validate` (moved from 3a, which has no stored save).
-- [ ] An `ask` is answered by the agent through `answer` (the run's id, no `c`) and by a person through elicitation,
+- [x] An `ask` is answered by the agent through `answer` (the run's id, no `c`) and by a person through elicitation,
       who sees the options' labels; the run resumes at the next statement, and no earlier step runs twice (a save before
       the `ask` is saved once). An inner call's id never reaches the caller.
-- [ ] A `find` with several candidates asks with their descriptions; with none it fails `noMatch`.
-- [ ] A task with `confirm="human"` stops before its first committing statement, shows the pending changes, the confirm
+      *The person sees the labels as titled choices (`oneOf` with `const` and `title`, offered on protocol 2026-07-28);
+      a person's decline fails the run with what it saved (FOR-MIKE-3b 2, 9).*
+- [x] A `find` with several candidates asks with their descriptions; with none it fails `noMatch`.
+- [x] A task with `confirm="human"` stops before its first committing statement, shows the pending changes, the confirm
       texts and the `human` actions it may meet (one reached only through a `set`'s handler included), and on "yes"
       runs them without asking again; a hold outside that list, or past its count, is asked again; each delete is asked
       with its record; an edit to one of the run's conversations while the question waits answers
       `confirmationExpired`; a client without elicitation is refused `humanConfirmationRequired` and nothing is
       committed.
-- [ ] A task with `confirm="preview"` answers its pending changes (including the tax split computed by the server, and
+      *As built (S5 D42): the person is shown every `human` action the run can reach, those reached through a handler
+      or a callee without a count, so a hold outside the list cannot occur in a validated run; the scope check that
+      would ask it again is tested and red, and a hold past its count is asked again in a run, red.*
+- [x] A task with `confirm="preview"` answers its pending changes (including the tax split computed by the server, and
       a grid row added) and the conversation; `endTask` with `commit` saves what was previewed plus the caller's own
       edits made in between; without `commit` nothing is saved; after expiry, or once a conversation of the run is
       evicted, `taskEnded`. Over MCP this is four calls (`searchTasks`, `describeTask`, `runTask`, `endTask`).
-- [ ] A third run, or an eleventh run conversation, under one key is refused `taskLimit`.
-- [ ] A saved task cannot have a Java implementation, a literal bizId, `confirmed="true"`, or `surface`; each is
+      *`endTask` without `commit` also ends a run waiting on a person or an answer (FOR-MIKE-3b 1). Claude Code
+      headless made the preview's claim in five calls (it read `describeSystem` first).*
+- [x] A third run, or an eleventh run conversation, under one key is refused `taskLimit`.
+- [x] A saved task cannot have a Java implementation, a literal bizId, `confirmed="true"`, or `surface`; each is
       refused at save with the problem. A saved task that deletes, with `confirm="human"`, runs and the person confirms
       the delete.
-- [ ] Sharing a task and writing a `system` override are held for a person when an agent does them.
-- [ ] A saved task with the same name as a system task does not mask it; an `AgentAdministrator`'s `system` override
+- [x] Sharing a task and writing a `system` override are held for a person when an agent does them.
+- [x] A saved task with the same name as a system task does not mask it; an `AgentAdministrator`'s `system` override
       does, for that customer only; an invalid override refuses the task and never runs the file.
-- [ ] **A task that user A saved and shared runs for user B with B's permissions and no more** (the programme item):
+- [x] **A task that user A saved and shared runs for user B with B's permissions and no more** (the programme item):
       B without create on the document is refused at `new` with no row written; a field B cannot see is refused
       `notOnView`; A losing a role changes nothing for B. Each shown red.
-- [ ] Sharing follows P16: an owner cannot share with a role or the customer without `AgentAdministrator`; a user
+      *As built (FOR-MIKE-3b 3): B is refused at the save (`security`) with no row written, the engine opening an
+      unsaved record for anyone who can open the document; the field a condition hides is refused `invisible`. Each
+      sub-point has its own failing test under its red.*
+- [x] Sharing follows P16: an owner cannot share with a role or the customer without `AgentAdministrator`; a user
       outside the share does not see the task.
-- [ ] A deployment that removes a field a saved task sets marks the row invalid at startup, tells the owner and the
+      *And (FOR-MIKE-3b 5, 7, 8): an administrator's agent sees saved tasks by the same predicate as anyone; an agent
+      may not change a shared task's definition, re-enable it, or withdraw an override by a plain save; the share is
+      what grants a shared task.*
+- [x] A deployment that removes a field a saved task sets marks the row invalid at startup, tells the owner and the
       administrators once, and every run answers `taskInvalid` with the problem.
-- [ ] `validateStoredDefinitions` fails a build on an exported task that names a removed binding, and passes a valid
+- [x] `validateStoredDefinitions` fails a build on an exported task that names a removed binding, and passes a valid
       export (the programme item "A site's exported runtime definitions are validated in the build, and a removed
       binding fails it", for tasks).
 
@@ -1304,6 +1317,86 @@ Decisions made at the phase gate (the orchestrator's, from Mike's earlier ones; 
   work.
 - D-F: the agent log line names the task run.
 - D-G: a binary fraction part way through an expression is refused by the scale check (FOR-MIKE-3a 7).
+
+## 3b AI validation results
+
+Sub-phase 3b ("Waits, preview and saved tasks") was built on branch `agent-3` on 15 and 16 December 2026, from the 3b
+base fef7011053, through a seam commit (09b82c70a4: labelled options, a confirmation's operations, the runner's `end`,
+`confirm` and `answer`, a task's owner, the stored catalogue's interface) and two streams: S5 the runs (run store,
+`ask`, waits under the runner's ids, the person's confirmation of a run, preview and `endTask`, `observe` with
+`changes`, the caps) and S6 the store (`admin.StoredDefinition` and `admin.Task`, sharing, overrides, the database half
+of the catalogue, the startup check, export and the `validateStoredDefinitions` goal). The final code is 7cd7bf6da9;
+the closing commit adds only these documents. The evidence is in `~/skyve-sail-work/agent-3/gates/final-3b/`
+(outside the repository); the item-by-item table is `checklist-evidence.md`.
+
+- **Reviews.** Each stream had one combined review (7 should-fixes each, all fixed). The phase gate's Opus correctness
+  review, with probes, found four bugs the stream reviews missed: a client's retry of an elicitation that answered
+  nothing ran the task again; an owner's agent could rewrite a task already shared with others; `Override` left the
+  user owning the override, who could then delete it; Java actions' policies were checked only at run time, not at a
+  save or at startup. Its first re-check found what the fixes opened (an agent moving a shared task to another module;
+  an administrator's agent withdrawing an override by a plain save) and its second and third passed. The rubric, PR
+  and code-slop reviews' items (a test seam, repeated getters, a stale Javadoc) were fixed or, for the Maven goal's
+  repository seam, kept with its reason (S6 D45).
+- **Full suite** on ab24b7c227 (the final code but for a refactor of one method and one test): 27,899 tests, no
+  failure. An earlier gate run under load lost two `DocumentNumberConcurrencyH2Test` cases to a pool running out, as
+  before. **ECJ** 0 new problems against the base; **Sonar** on 7cd7bf6da9 no issue on changed lines beyond one INFO
+  note asking for `java.time` in `QuartzJobScheduler`.
+- **Coverage**: 2,444 of 2,462 changed executable lines on ab24b7c227, and the one line the last round added a test
+  for; the 17 left are defensive branches (SHA-256 always present, a byte-array stream, the startup check's per-row
+  catch, a warning the test logging does not enable, paths a validated task cannot reach) named in the streams'
+  decisions (S5 D39, D41; S6 D48).
+- **Reds on the final tree** (each refusal's check patched out and its test seen to fail): S5's 66 of 66 and S6's 72 of 72 on
+  ab24b7c227 (S6's 12 reds on the one file the last round changed also on 7cd7bf6da9), none failing to apply. Ten S5
+  patches were re-aimed to code that had moved. One red, S5 R15, stayed green for its own test, which a validation rule
+  added later keeps from reaching the guarded branch; the same patch fails two other tests, which are now its pin.
+- **Browser SAIL** on a deployed server (21f8b94360): the admin suite 29 of 29 (PrimeFaces 13, SmartClient 12, set-ups
+  4); the new Tasks list and edit view work in both, a valid task saves and a broken binding is refused on the view.
+- **Real clients** (WildFly 41, H2, access control on, writes; 21f8b94360, then the changes after it on ab24b7c227):
+  27 tools (3a's 26 plus `endTask`); MCP Inspector `--strict` 0 errors and 56 warnings (all "type is an array", most on
+  the new `changes`). The TypeScript SDK 2.x answered an `ask` as the person (the claim saved before it saved once) and
+  as the agent through `answer`; gave and refused a run's confirmation (`humanDeclined` naming the run, then `endTask`
+  without `commit`); was refused `humanConfirmationRequired` without elicitation; committed a preview with its own edit
+  in between and discarded another; met `taskLimit` at a third run; and retried an elicitation without an answer to get
+  the same wait again. A task saved by user A through the agent, shared with B (the person confirming a question that
+  names B), ran for B with B's permissions; A's agent re-saving, moving or re-enabling it was refused; an
+  administrator's override masked the file task until the administrator withdrew it in the browser. sdk 1.x listed,
+  searched, ran and answered. Claude Code headless made the preview's claim in five calls and committed it. Every
+  token was revoked and answered 401, and a scan found none in any evidence.
+
+Facts settled by running:
+
+5. **Titled choices.** The TypeScript SDK 2.x and `mcpdo` (the Inspector package's shell client, `--era modern
+   --elicit form`) receive and answer the `oneOf` of `const` and `title`. Claude Code `-p` declares elicitation and
+   declines every form, so a task that asks fails there (FOR-MIKE-3b 9); the Inspector CLI declares no elicitation, so
+   the question goes to the agent; its web UI's form code knows the titled shape (read, not run). Tool names
+   `<module>_<Name>` and the auto-approval of `readOnlyHint` tools are 3c's.
+6. **Preview against handlers.** A committed preview, with the caller's edit in between, writes the same audit rows in
+   kind as the same steps by hand (`taskRun` set on the run's rows, null on the hand-made ones), on a deployed server.
+7. **An XML memo through a backup.** Newlines and quotes in `ADM_Task.xml` survive `BackupJob` and `RestoreJob`; a
+   backup taken before `ADM_Task` restores with the table left empty. No change to either job was needed.
+8. **Two nodes.** The startup check's conditional update lets one node mark a row and notify once (tested with two
+   checks over one database).
+9. **The mapped base in admin.** `admin.StoredDefinition` is abstract, `ADM_Task` has its columns once and no
+   `ADM_StoredDefinition` table appears; the views, query, list, export, backup and restore, the validator's and schema
+   mapper's attribute lookups and the unique constraint all work; a customer's own `admin.xml` without `Task` gets file
+   tasks and a warning (FOR-MIKE-3b 4). A customer's own copy of `module.xsd` was not tried.
+
+The orchestrator carried on with the recommendation of each FOR-MIKE-3b item, for Mike to confirm or overrule
+(`~/skyve-sail-work/agent-3/FOR-MIKE-3b.md`): 1 `endTask` without `commit` ends a run waiting on a person; 2 a person's
+decline is not passed on, but every refusal text is true; 3 checklist item 10's wording corrected to what is built;
+4 a customer `admin.xml` without `Task` gets file tasks and a warning; 5 an administrator's agent sees saved tasks by
+the share predicate; 6 a saved task may not call a saved task; 7 an agent's plain save of a shared task's definition is
+refused, naming `Share` (the engine holds no plain save); 8 the share grants a shared task to a user without the
+`Task` privilege; 9 a decline from a client with no person is a decline; 10 a held action's question for the person
+can name what it does (`agentConfirm`, filled only from described bindings), so `Share` names whom it shares with.
+
+Not verified: the startup check marking a row invalid after a real redeployment (tested on H2; on the deployed server
+it ran over an empty table), an eleventh run conversation from a real client (tested on H2), a customer's own copy of
+`module.xsd`, the Inspector web UI rendering a form, and `ADM_Task`'s DDL on PostgreSQL, SQL Server and MySQL.
+
+Follow-ups noted, not built: the share-with list is uncapped (S6 D1); the parse cache does not see a write past Skyve
+that keeps `bizVersion` (S6 D25); an owner who cannot use the cockpit is not told their stored task became invalid
+(S6 D34); refused saves are logged at ERROR by `AbstractHibernatePersistence` (older than 3b).
 
 ## User validation suggestions
 
