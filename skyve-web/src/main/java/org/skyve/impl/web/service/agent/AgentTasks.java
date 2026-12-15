@@ -8,6 +8,7 @@ import java.util.Map;
 import org.skyve.agent.TaskCatalogue;
 import org.skyve.agent.TaskEntry;
 import org.skyve.agent.UnreadableTask;
+import org.skyve.impl.agent.StoredTasks;
 import org.skyve.impl.metadata.repository.task.TaskConfirm;
 import org.skyve.impl.metadata.repository.task.TaskEffect;
 import org.skyve.impl.metadata.repository.task.TaskHold;
@@ -30,8 +31,10 @@ import jakarta.annotation.Nullable;
  * <p>Threading: thread-safe; it keeps no state beyond the catalogue, which keeps none.
  */
 final class AgentTasks {
-	/** The catalogue the tools and the runner read: the file tasks. */
-	static final TaskCatalogue CATALOGUE = new FileTaskCatalogue();
+	/** The whole catalogue: the file tasks, the customer's overrides of them and the saved tasks. */
+	private static final WholeTaskCatalogue WHOLE = new WholeTaskCatalogue();
+	/** The catalogue the tools and the runner read: the whole catalogue. */
+	static final TaskCatalogue CATALOGUE = WHOLE;
 
 	/** The path of a problem of the task as a whole, as the validator writes it. */
 	private static final String TASK = "task";
@@ -96,6 +99,7 @@ final class AgentTasks {
 			task.put(AgentToolNames.TITLE_KEY, entry.title());
 			task.put(AgentToolNames.SUMMARY_KEY, entry.summary());
 			task.put(AgentToolNames.STORE_KEY, entry.store().name());
+			putOwner(entry, task);
 			task.put(AgentToolNames.EFFECT_KEY, entry.effect().name());
 			task.put(AgentToolNames.CONFIRM_KEY, entry.confirm().name());
 			if (entry.task() instanceof UnreadableTask) {
@@ -110,6 +114,20 @@ final class AgentTasks {
 		result.put(AgentToolNames.TOTAL_TASKS_KEY, Integer.valueOf(total));
 		result.put(AgentToolNames.MORE_KEY, Boolean.valueOf(to < total));
 		return result;
+	}
+
+	/**
+	 * Puts a saved task's owner's user name in a task's result, for display beside its key; a file task and an override
+	 * have none.
+	 *
+	 * @param entry the task; never {@code null}
+	 * @param result the result to put it in; never {@code null}
+	 */
+	private static void putOwner(@Nonnull TaskEntry entry, @Nonnull Map<String, Object> result) {
+		String owner = entry.owner();
+		if (owner != null) {
+			result.put(AgentToolNames.OWNER_KEY, owner);
+		}
 	}
 
 	/**
@@ -161,6 +179,7 @@ final class AgentTasks {
 		result.put(AgentToolNames.DESCRIPTION_KEY, task.getDescription());
 		result.put(AgentToolNames.EXAMPLES_KEY, List.copyOf(task.getExamples()));
 		result.put(AgentToolNames.STORE_KEY, entry.store().name());
+		putOwner(entry, result);
 		result.put(AgentToolNames.EFFECT_KEY, entry.effect().name());
 		result.put(AgentToolNames.CONFIRM_KEY, entry.confirm().name());
 		result.put(AgentToolNames.INPUTS_KEY, AttributeSchemas.inputs(user, moduleName, task.getInputs(), invalid));
@@ -216,8 +235,14 @@ final class AgentTasks {
 		if (task instanceof UnreadableTask) {
 			return new Checked(List.of(new TaskProblem(TASK, TaskProblem.LOAD, UnreadableTask.LOAD_PROBLEM)), null);
 		}
+		// the catalogue lists no task of a module the customer does not have (a stored task's module a deployment removed)
 		Module module = customer.getModule(entry.module());
-		List<TaskProblem> problems = TaskValidator.validate(customer, module, task, entry.store());
+		List<TaskProblem> problems = new ArrayList<>(TaskValidator.validate(customer, module, task, entry.store()));
+		String name = entry.name();
+		if (! name.equals(task.getName())) {
+			// a stored row whose name is not its XML's, which only a write past its Bizlet (a restore) can make
+			problems.add(0, new TaskProblem(TASK + "@name", StoredTasks.NAME_PROBLEM, "The task's name is " + task.getName() + ", not " + name));
+		}
 		if (! problems.isEmpty()) {
 			return new Checked(problems, null);
 		}
@@ -295,7 +320,7 @@ final class AgentTasks {
 	 * @return a new list; never {@code null}
 	 */
 	static @Nonnull List<Map<String, Object>> systemTasks(@Nonnull User user) {
-		List<TaskEntry> entries = CATALOGUE.search(user, null, null, null);
+		List<TaskEntry> entries = WHOLE.search(user, null, null, null, AgentToolNames.MAX_SYSTEM_TASKS);
 		int size = Math.min(entries.size(), AgentToolNames.MAX_SYSTEM_TASKS);
 		List<Map<String, Object>> result = new ArrayList<>(size);
 		for (TaskEntry entry : entries.subList(0, size)) {

@@ -1493,21 +1493,25 @@ flowchart LR
 #### Tasks
 
 A task is a named, described job an agent runs in one call instead of driving views step by step: a module's
-`tasks/<Name>.xml` file of steps (or a Java class), with typed inputs and outputs. A run takes the same engine calls,
-through the same gate and guard, as the agent would take itself, as the same principal, so a task can do nothing its
-caller could not.
+`tasks/<Name>.xml` file of steps (or a Java class), with typed inputs and outputs, or the same XML stored as data in
+`admin.Task` (a stored task, below). A run takes the same engine calls, through the same gate and guard, as the agent
+would take itself, as the same principal, so a task can do nothing its caller could not.
 
 ```mermaid
 flowchart LR
-    Tools["searchTasks, describeTask (read)<br/>runTask (write)"] --> Catalogue["TaskCatalogue<br/>(FileTaskCatalogue)"]
+    Tools["searchTasks, describeTask (read)<br/>runTask (write)"] --> Catalogue["TaskCatalogue<br/>(WholeTaskCatalogue)"]
+    Catalogue --> Files["FileTaskCatalogue<br/>(task files)"]
+    Catalogue --> Stored["DatabaseTaskCatalogue<br/>(admin.Task rows)"]
     Tools --> Runner["TaskRunner<br/>(EXT.getTaskRunner)"]
     Runner --> Interpreter["TaskInterpreter<br/>(statements) / JavaTasks"]
     Interpreter --> Caller["TaskCaller<br/>(budget, conversations)"]
     Caller -->|"AgentService.call<br/>(as the principal)"| Service["DefaultAgentService<br/>gate + ConversationEngine"]
 ```
 
-- **`TaskCatalogue`** (skyve-ext `org.skyve.agent`; `FileTaskCatalogue` in skyve-web) — the tasks a user may run,
-  keyed `module.Name`, read from the repository (`getTaskNames`, `getTask`). A task is listed only if the user holds
+- **`TaskCatalogue`** (skyve-ext `org.skyve.agent`; `AgentTasks.CATALOGUE` is skyve-web's `WholeTaskCatalogue`,
+  over `FileTaskCatalogue` and skyve-ext's `DatabaseTaskCatalogue`) — the tasks a user may run, keyed `module.Name`
+  (task files, read from the repository with `getTaskNames` and `getTask`, each replaced by its customer's override)
+  or `saved:<module>.<Name>@<owner bizId>` (saved tasks), every store through the same visibility. A task is listed only if the user holds
   one of its roles (when it names any; a role is the task module's or `module.role`) and can open the document of its
   first `new` or `open` (`AgentDiscovery.canOpen`, the conversation's own check). `search` matches text in the title
   and description, ignoring case, and filters by module and by effect ("at most", in the order `reads`, `creates`,
@@ -1562,6 +1566,48 @@ flowchart LR
   `TaskContext` whose `call` is one engine call as the caller; it may not call `runTask`, `answer` or the catalogue
   tools.
 
+##### Stored tasks
+
+A stored task is a task's XML kept as a row of `admin.Task`, so that a user can keep a task without a deployment, or
+an agent administrator can change a task file for one customer.
+
+- **The documents** — `admin.StoredDefinition` is an abstract, mapped base (no table of its own) of what any stored
+  definition has: `namespace` (`saved` or `system`), `module`, `name`, `xml`, `version` (one more for each change of
+  the XML), `description` (from the XML), `enabled`, `sharing` and `sharedWith`, the validation state (`state`,
+  `errors`, `validatedTime`, `errorsDigest`, written by SQL) and an override's `overridesDigest` and
+  `fileChangedTime`; the owner is `bizUserId`. `admin.Task` (`ADM_Task`) extends it with the derived `effect`, unique
+  for a user on namespace, module and name. The shared code is a plain helper over the generated base class
+  (`StoredDefinitions`), as Skyve finds Bizlets, actions and views by a document's own name. The store
+  (`StoredDefinitionStore`, skyve-ext) reads by document name, so another kind of stored definition reuses it.
+- **Namespaces** — a `saved` row is its owner's (`AgentUser` keeps its own, user scope). A `system` row overrides the
+  task file of its module and name for its customer only, one per customer: only the `Override` action of
+  `admin.AgentAdministrator` (customer scope) writes one, from the file's text, with the SHA-256 of that text in
+  `overridesDigest`. A saved task never masks a task file: its key is its own. An override, valid or not, replaces
+  the file for its key; an invalid one refuses the task (`taskInvalid`) and the file never runs in its place.
+- **Sharing (P16)** — a plain save never changes `namespace`, `sharing` or `sharedWith`; the `Share` action does. It
+  sets one target: a user of the owner's data group or a group the owner belongs to, or, for an agent administrator,
+  a role or the whole customer. The catalogue shows a row to its owner, to the user, group members or role holders it
+  is shared with, to everyone of the customer for `customer`, and every row to an agent administrator, in customer
+  scope, never the document's scope alone. A shared task runs as the user who runs it, with their permissions; the
+  owner's roles do not count. `Share` and `Override` have the agent policy `human`, so an agent's call is held for a
+  person.
+- **Validation, at four points** — (1) the save (`TaskBizlet`): the XML is parsed and validated with
+  `TaskValidator` and the rules of its namespace's store (`saved` or `system`, P18: no Java implementation, no
+  literal bizId, no `confirmed="true"`, no `surface`, and every expression through the expression gate, never full
+  EL), its name must be the XML's and one segment; (2) the build: the `Export` action exports the stored tasks as task
+  files (`<customer>/system/modules/<module>/tasks/<Name>.xml`, `<customer>/saved/<owner>/modules/...`) and the
+  Maven goal `validateStoredDefinitions` validates such an export, or a backup zip's tables, against the project's
+  metadata (`StoredDefinitionFiles`, finding the tables of the base's derived documents from metadata); (3) startup:
+  `StoredDefinitionCheckJob`, scheduled once beside the cockpit job on an instance that schedules jobs, for the
+  customers with agent roles, validates every row and writes its state by a conditional SQL update (only when the
+  errors' digest changed), marks an override whose file changed, and tells the owners, the agent administrators
+  (cockpit notifications) and the security log (emailed) only of the rows it changed, so a restart or a second node
+  tells no one twice; (4) every run and `describeTask`: `AgentTasks.check` re-validates the row against the current
+  metadata, so the startup mark is for people, and a row a later deployment fixes runs again. A row whose XML cannot
+  be read is listed as an `UnreadableTask`, refused `taskInvalid`, never skipped.
+- **A customer whose admin module does not list `Task`** (its own copy of `admin.xml`) has no stored tasks: the
+  catalogue lists its task files only, and the startup check logs it at WARN.
+
 #### Expressions
 
 Expressions that people and agents type (an agent task's, and the `{el:...}` and `{rtel:...}` parts of text users
@@ -1582,6 +1628,7 @@ from the gate), and `ExpressionScanJob` lists the stored rows the gate refuses. 
 | Mojo | Purpose |
 |------|---------|
 | `DomainGenerator` | Validates all metadata, generates domain classes, enums, and HBM mappings |
+| `ValidateStoredDefinitionsMojo` | `validateStoredDefinitions`: validates an export of stored agent tasks, or a backup's, against the project's metadata |
 | `CompileJasperReportMojo` | Compiles `.jrxml` templates to `.jasper` |
 | `SystemDocumentationMojo` | Generates system documentation with PlantUML directives |
 | Scaffold mojos | Project generation and module scaffolding |

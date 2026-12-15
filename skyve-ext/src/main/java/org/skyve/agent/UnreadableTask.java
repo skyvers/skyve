@@ -19,7 +19,7 @@ import jakarta.annotation.Nonnull;
  */
 public final class UnreadableTask extends TaskMetaData {
 	/** What an agent is told of the task's problem. */
-	public static final String LOAD_PROBLEM = "The task's file cannot be read; the server's log says why";
+	public static final String LOAD_PROBLEM = "The task's definition cannot be read; the server's log says why";
 
 	/** For serialisation, as its task is serialisable. */
 	private static final long serialVersionUID = 2795301853614447112L;
@@ -31,7 +31,7 @@ public final class UnreadableTask extends TaskMetaData {
 	 */
 	public UnreadableTask(@Nonnull String name) {
 		setName(name);
-		setDescription("The task's file cannot be read.");
+		setDescription("The task's definition cannot be read.");
 		setEffect(TaskEffect.external);
 		setConfirm(TaskConfirm.human);
 	}

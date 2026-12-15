@@ -7,6 +7,7 @@ import java.util.Locale;
 import org.skyve.agent.TaskCatalogue;
 import org.skyve.agent.TaskEntry;
 import org.skyve.agent.UnreadableTask;
+import org.skyve.impl.agent.DatabaseTaskCatalogue;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.repository.task.TaskEffect;
 import org.skyve.impl.metadata.repository.task.TaskInput;
@@ -55,9 +56,6 @@ import jakarta.annotation.Nullable;
  * <p>Threading: thread-safe; it keeps no state and reads the repository on each call.
  */
 final class FileTaskCatalogue implements TaskCatalogue {
-	/** The most characters of a task's summary, before {@code ...}. */
-	static final int MAX_SUMMARY = 200;
-
 	/** The logger. */
 	private static final Logger LOGGER = SkyveLoggerFactory.getLogger(FileTaskCatalogue.class);
 
@@ -73,44 +71,15 @@ final class FileTaskCatalogue implements TaskCatalogue {
 											@Nullable String module,
 											@Nullable TaskEffect effect) {
 		Customer customer = user.getCustomer();
-		ProvidedRepository repository = ProvidedRepositoryFactory.getNullSafe();
 		String lowerText = (text == null) ? null : text.toLowerCase(Locale.ROOT);
 		List<TaskEntry> result = new ArrayList<>();
-		for (Module candidate : customer.getModules()) {
-			if ((module == null) || module.equals(candidate.getName())) {
-				addListed(repository, user, candidate, lowerText, effect, result);
+		for (TaskEntry entry : entries(user, module)) {
+			if (isListed(user, customer.getModule(entry.module()), entry.task(), effect) &&
+					((lowerText == null) || matches(entry, lowerText))) {
+				result.add(entry);
 			}
 		}
 		return result;
-	}
-
-	/**
-	 * Adds a module's tasks that a search lists, in the repository's order.
-	 *
-	 * @param repository the repository; never {@code null}
-	 * @param user the user; never {@code null}
-	 * @param module the module; never {@code null}
-	 * @param lowerText the text, in lower case, or {@code null} for any
-	 * @param effect the most effect asked for, or {@code null} for any
-	 * @param result the list to add to; never {@code null}
-	 */
-	private static void addListed(@Nonnull ProvidedRepository repository,
-									@Nonnull User user,
-									@Nonnull Module module,
-									@Nullable String lowerText,
-									@Nullable TaskEffect effect,
-									@Nonnull List<TaskEntry> result) {
-		Customer customer = user.getCustomer();
-		String moduleName = module.getName();
-		for (String name : repository.getTaskNames(customer, module)) {
-			TaskMetaData task = task(repository, customer, module, name);
-			if ((task != null) && isListed(user, module, task, effect)) {
-				TaskEntry entry = entry(moduleName, task);
-				if ((lowerText == null) || matches(entry, lowerText)) {
-					result.add(entry);
-				}
-			}
-		}
 	}
 
 	/**
@@ -122,7 +91,7 @@ final class FileTaskCatalogue implements TaskCatalogue {
 	 * @param effect the most effect asked for, or {@code null} for any
 	 * @return {@code true} if it does
 	 */
-	private static boolean isListed(@Nonnull User user, @Nonnull Module module, @Nonnull TaskMetaData task, @Nullable TaskEffect effect) {
+	static boolean isListed(@Nonnull User user, @Nonnull Module module, @Nonnull TaskMetaData task, @Nullable TaskEffect effect) {
 		return ((effect == null) || (task.getEffect().compareTo(effect) <= 0)) && isVisible(user, module, task);
 	}
 
@@ -133,9 +102,38 @@ final class FileTaskCatalogue implements TaskCatalogue {
 	 * @param lowerText the text, in lower case; never {@code null}
 	 * @return {@code true} if it does
 	 */
-	private static boolean matches(@Nonnull TaskEntry entry, @Nonnull String lowerText) {
+	static boolean matches(@Nonnull TaskEntry entry, @Nonnull String lowerText) {
 		return entry.title().toLowerCase(Locale.ROOT).contains(lowerText) ||
 				entry.task().getDescription().toLowerCase(Locale.ROOT).contains(lowerText);
+	}
+
+	/**
+	 * Lists the file tasks of the user's customer's modules (of one module, when given), in the repository's order,
+	 * whether or not the user may see them: the whole catalogue replaces each by the customer's override, if any,
+	 * before it applies the visibility.
+	 *
+	 * <p>Complexity: O(t) time in the tasks of the modules, each read from the repository's cache.
+	 *
+	 * @param user the user; never {@code null}
+	 * @param module the module, or {@code null} for every module
+	 * @return the entries; never {@code null}
+	 */
+	static @Nonnull List<TaskEntry> entries(@Nonnull User user, @Nullable String module) {
+		Customer customer = user.getCustomer();
+		ProvidedRepository repository = ProvidedRepositoryFactory.getNullSafe();
+		List<TaskEntry> result = new ArrayList<>();
+		for (Module candidate : customer.getModules()) {
+			String moduleName = candidate.getName();
+			if ((module == null) || module.equals(moduleName)) {
+				for (String name : repository.getTaskNames(customer, candidate)) {
+					TaskMetaData task = task(repository, customer, candidate, name);
+					if (task != null) {
+						result.add(entry(moduleName, task));
+					}
+				}
+			}
+		}
+		return result;
 	}
 
 	/**
@@ -197,26 +195,12 @@ final class FileTaskCatalogue implements TaskCatalogue {
 								moduleName,
 								name,
 								Binder.toTitleCase(name),
-								summary(task.getDescription()),
+								DatabaseTaskCatalogue.summary(task.getDescription()),
 								TaskStore.file,
 								task.getEffect(),
 								task.getConfirm(),
 								task,
 								null);
-	}
-
-	/**
-	 * Returns the summary of a description: its first sentence (up to the first full stop followed by white space, or
-	 * all of it), its white space collapsed, and at most {@value #MAX_SUMMARY} characters.
-	 *
-	 * @param description the task's description; never {@code null}
-	 * @return the summary; never {@code null}
-	 */
-	static @Nonnull String summary(@Nonnull String description) {
-		String text = description.strip().replaceAll("\\s+", " ");
-		int end = text.indexOf(". ");
-		String result = (end < 0) ? text : text.substring(0, end + 1);
-		return (result.length() > MAX_SUMMARY) ? result.substring(0, MAX_SUMMARY) + "..." : result;
 	}
 
 	/**

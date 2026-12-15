@@ -32,6 +32,7 @@ import org.skyve.domain.messages.DomainException;
 import org.skyve.domain.messages.Message;
 import org.skyve.domain.messages.ValidationException;
 import org.skyve.impl.archive.job.ArchiveJob;
+import org.skyve.impl.agent.StoredDefinitionCheckJob;
 import org.skyve.impl.cockpit.CockpitJob;
 import org.skyve.impl.backup.RestoreJob;
 import org.skyve.impl.bind.BindUtil;
@@ -233,6 +234,8 @@ public class QuartzJobScheduler implements JobScheduler {
 
 		scheduleCockpitJob();
 
+		scheduleStoredDefinitionCheckJob();
+
 		// Do expired state eviction as schedule in the CRON expression in the application properties file
 		// starting in 5 minutes time to ensure the system has settled down
 		if (UtilImpl.STATE_EVICT_CRON != null) {
@@ -337,6 +340,42 @@ public class QuartzJobScheduler implements JobScheduler {
 		}
 		catch (SchedulerException e) {
 			LOGGER.error("Cockpit Job was not scheduled because - {}", e.getLocalizedMessage());
+		}
+	}
+
+	/**
+	 * Schedules the startup check of stored agent tasks to run once, now, if this Skyve instance schedules jobs and any
+	 * customer has agent roles, giving it those customers' names: a customer with none is neither scheduled nor read.
+	 */
+	private static void scheduleStoredDefinitionCheckJob() {
+		if (! UtilImpl.JOB_SCHEDULER) {
+			LOGGER.info("Stored Definition Check Job was not scheduled because this instance does not schedule jobs (jobScheduler is false).");
+			return;
+		}
+		List<String> customerNames = StoredDefinitionCheckJob.getAgentCustomerNames();
+		if (customerNames.isEmpty()) {
+			LOGGER.info("Stored Definition Check Job was not scheduled because no customer has agent roles.");
+			return;
+		}
+
+		JobDataMap data = new JobDataMap();
+		data.put(StoredDefinitionCheckJob.CUSTOMER_NAMES, List.copyOf(customerNames));
+		JobDetail detail = JobBuilder.newJob(StoredDefinitionCheckJob.class)
+										.withIdentity("Stored Definition Check", INTERNAL_JOB_GROUP_NAME)
+										.usingJobData(data)
+										.storeDurably(false)
+										.build();
+		Trigger trigger = TriggerBuilder.newTrigger()
+										.forJob(detail)
+										.withIdentity("Stored Definition Check trigger", INTERNAL_JOB_GROUP_NAME)
+										.startNow()
+										.build();
+		try {
+			JOB_SCHEDULER.scheduleJob(detail, trigger);
+			LOGGER.info("Stored Definition Check Job scheduled for customers {}", customerNames);
+		}
+		catch (SchedulerException e) {
+			LOGGER.error("Stored Definition Check Job was not scheduled because - {}", e.getLocalizedMessage());
 		}
 	}
 

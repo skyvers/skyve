@@ -911,6 +911,53 @@
 		<filter name="adminSnapshotUserIdFilter" condition="bizUserId=:userIdParam"/>
 	</class>
 
+	<class name="modules.admin.domain.Task" table="ADM_Task" entity-name="adminTask">
+		<id name="bizId" length="36" />
+		<version name="bizVersion" unsaved-value="null" />
+		<property name="bizLock" type="OptimisticLock" length="271" not-null="true" />
+		<property name="bizKey" length="1024" not-null="true" />
+		<property name="bizCustomer" length="50" not-null="true" />
+		<property name="bizFlagComment" length="1024" />
+		<property name="bizDataGroupId" length="36" />
+		<property name="bizUserId" length="36" not-null="true" />
+		<property name="namespace" length="6">
+			<type name="Enum">
+				<param name="enumClass">modules.admin.domain.StoredDefinition$Namespace</param>
+			</type>
+		</property>
+		<property name="module" length="128" />
+		<property name="name" length="100" />
+		<property name="xml" type="text" />
+		<property name="version" />
+		<property name="description" length="500" />
+		<property name="enabled" />
+		<property name="sharing" length="8">
+			<type name="Enum">
+				<param name="enumClass">modules.admin.domain.StoredDefinition$Sharing</param>
+			</type>
+		</property>
+		<property name="sharedWith" length="100" />
+		<property name="state" length="7">
+			<type name="Enum">
+				<param name="enumClass">modules.admin.domain.StoredDefinition$State</param>
+			</type>
+		</property>
+		<property name="errors" type="text" />
+		<property name="validatedTime" type="Timestamp" />
+		<property name="errorsDigest" length="64" />
+		<property name="overridesDigest" length="64" />
+		<property name="fileChangedTime" type="Timestamp" />
+		<property name="effect" length="8">
+			<type name="Enum">
+				<param name="enumClass">modules.admin.domain.Task$Effect</param>
+			</type>
+		</property>
+		<filter name="adminTaskNoneFilter" condition="1=0"/>
+		<filter name="adminTaskCustomerFilter" condition="bizCustomer=:customerParam"/>
+		<filter name="adminTaskDataGroupIdFilter" condition="bizDataGroupId=:dataGroupIdParam"/>
+		<filter name="adminTaskUserIdFilter" condition="bizUserId=:userIdParam"/>
+	</class>
+
 	<class name="modules.admin.domain.Subscription" table="ADM_Subscription" entity-name="adminSubscription">
 		<id name="bizId" length="36" />
 		<version name="bizVersion" unsaved-value="null" />
@@ -1455,6 +1502,16 @@
 		<filter-param name="dataGroupIdParam" type="string"/>
 	</filter-def>
 	<filter-def name="adminSnapshotUserIdFilter">
+		<filter-param name="userIdParam" type="string"/>
+	</filter-def>
+	<filter-def name="adminTaskNoneFilter" />
+	<filter-def name="adminTaskCustomerFilter">
+		<filter-param name="customerParam" type="string"/>
+	</filter-def>
+	<filter-def name="adminTaskDataGroupIdFilter">
+		<filter-param name="dataGroupIdParam" type="string"/>
+	</filter-def>
+	<filter-def name="adminTaskUserIdFilter">
 		<filter-param name="userIdParam" type="string"/>
 	</filter-def>
 	<filter-def name="adminSubscriptionNoneFilter" />

@@ -327,6 +327,14 @@ Work through this list. Each item links to the detail.
 47. **An agent task's decimals are Skyve decimals, and its operators on them are refused.** A task file that
     computes with `+`, `*` or `lt` on a decimal does not validate: write `bean.amount.add(tax)`,
     `bean.amount.lessThan(0)`. See [Expressions in agent tasks](#expressions-in-agent-tasks).
+48. **A new table, `ADM_Task`, a new role, `admin.AgentAdministrator`, and a startup check of stored agent tasks.**
+    With `ddlSync` on the table is made at startup; otherwise create it before you start, with the DDL in
+    [Stored tasks](#stored-tasks), or the admin menu's "Agent Tasks" fails and agents see task files only. There is no
+    `ADM_StoredDefinition` table: `admin.StoredDefinition` is a mapped base. A project that keeps its own copy of the
+    admin module (`admin.xml`) has no stored tasks until it takes the new documents, role, menu group and `qTasks`
+    query; a customer whose admin module does not list `Task` is logged at WARN by the startup check. An application
+    with an `admin.AgentAdministrator` role, or a document named `StoredDefinition` or `Task` in admin, renames its
+    own. A backup taken before the upgrade restores with `ADM_Task` empty. See [Stored tasks](#stored-tasks).
 
 `skyve:assemble` does items 5 and 6 and most of 11, but it does not merge: it deletes and
 replaces the Skyve files in your project, among them everything under `WEB-INF/pages` (your own
@@ -3005,3 +3013,93 @@ task's call reaches ends the run even if the task catches it, whatever it throws
 it a page at a time to its end (or one row past the loop's `max`). A run counts
 once against `requestsPerMinute`. Skyve's H2 test bases install the task runner; another test that runs tasks
 through `EXT.getTaskRunner()` needs `TaskRunnerStaticSingleton.set(new DefaultTaskRunner())`.
+
+#### Stored tasks
+
+A task can now be kept as data, in admin's new "Agent Tasks" list (`admin.Task`), as well as in a module's
+`tasks/` folder. A stored task's definition is the same XML as a task file's.
+
+- **Saved tasks.** A user with `admin.AgentUser` keeps their own tasks (namespace `saved`). Each is listed to agents
+  under its own key, `saved:<module>.<Name>@<owner bizId>`, after the task files, so it never takes a task file's
+  place, and with its owner's name. It is private until its owner shares it with the `Share` action: with a user of
+  their data group or a group they belong to. An agent administrator also shares with a role or the whole customer. A
+  plain save never changes the sharing or the namespace. A shared task runs as the user who runs it, with their
+  permissions; its owner's roles do not count.
+- **Overrides.** A user with the new `admin.AgentAdministrator` role sees every stored task of the customer, and
+  with the `Override` action replaces a module's task file for their customer only (namespace `system`, one per
+  module and name). The override starts as the file's text, and its key is the file's. When the file changes after
+  the override was made, the startup check marks the override (`fileChangedTime`, the "File Changed" column);
+  `Override` on the override again clears the mark and records the file's current text as the one it was made from,
+  keeping the override's definition (or taking the file's, when the definition was cleared first). An override
+  that no longer validates refuses the task (`taskInvalid`); the file never runs in its place.
+- **Agents ask a person.** `Share` and `Override` have the agent policy `human`: an agent's call waits for its user's
+  confirmation.
+- **The rules of a stored task.** Its save validates it as a task file is validated, and more: no Java
+  implementation, no literal `bizId`, no `confirmed="true"` (use `confirm="human"`), no `surface`, a name of a letter
+  then letters, digits and underscores that is the XML's own, and every expression through the expression gate (see
+  [Expressions in agent tasks](#expressions-in-agent-tasks)). A save never evaluates the task's expressions. Each
+  problem is a message on the definition, as `<path> (<code>): <message>`.
+- **Every run checks it again**, against the metadata as it is now, so a task that a deployment broke is refused
+  `taskInvalid` with the problems, and one a later deployment fixed runs again. `describeTask` shows them under
+  `invalid`.
+- **The startup check.** On an instance that schedules jobs (`environment.jobScheduler`), once at startup, for each
+  customer with `<agentRoles>`, Skyve validates every stored task against the metadata and writes its state, errors
+  and validated time (the list's "State" column, and the task's "Errors"). It tells the owner of each task it finds newly invalid and
+  every agent administrator (cockpit notifications, for users who can use the cockpit) and writes one security log
+  entry, emailed as other security log entries are. It tells only of what changed, so a restart or a second server
+  tells no one again. A customer without `<agentRoles>` is not read.
+- **The build.** "Export" on an agent task (agent administrators) downloads `<customer>-tasks.zip`, every stored
+  task of the customer as task files: `<customer>/system/modules/<module>/tasks/<Name>.xml` and
+  `<customer>/saved/<owner bizId>/modules/<module>/tasks/<Name>.xml`. The new goal validates such an export, its
+  folder unzipped, or a backup zip, against the project's metadata, and fails the build naming each file and
+  problem:
+
+  ```
+  mvn skyve:validateStoredDefinitions -DstoredDefinitions=../bizhub-tasks.zip -Dcustomer=bizhub
+  ```
+
+  Run it after changing metadata that stored tasks use (a removed field fails it). A backup taken with a data
+  sensitivity above `none` keeps the definitions (they are not sensitive); one exported from another customer is
+  refused.
+- **Backups** carry `ADM_Task` with the rest of the data, and its definitions survive the backup's CSV exactly (new
+  lines, quotes, commas and other scripts). A backup taken before the upgrade has no `ADM_Task`; its restore leaves
+  the table empty, as for any table newer than a backup.
+
+**The table.** `admin.Task` is a new document with the table `ADM_Task` (its base, `admin.StoredDefinition`, has
+none). Generate the domain after assembling. With `ddlSync` on it is made at startup. Otherwise create it before you
+start, as the generated `admin_orm.hbm.xml` describes it. In PostgreSQL (other databases use their own types for the
+same lengths):
+
+```sql
+create table ADM_Task (
+	bizId varchar(36) not null primary key,
+	bizVersion integer not null,
+	bizLock varchar(271) not null,
+	bizKey varchar(1024) not null,
+	bizCustomer varchar(50) not null,
+	bizFlagComment varchar(1024),
+	bizDataGroupId varchar(36),
+	bizUserId varchar(36) not null,
+	namespace varchar(6),
+	module varchar(128),
+	name varchar(100),
+	xml text,
+	version integer,
+	description varchar(500),
+	enabled boolean,
+	sharing varchar(8),
+	sharedWith varchar(100),
+	state varchar(7),
+	errors text,
+	validatedTime timestamp,
+	errorsDigest varchar(64),
+	overridesDigest varchar(64),
+	fileChangedTime timestamp,
+	effect varchar(8)
+);
+```
+
+**The role.** `admin.AgentAdministrator` is new: give it to the people who look after a customer's agent tasks. It
+works for agents only when the customer's `<agentRoles>` lists one of the user's roles, as `admin.AgentUser` does.
+`admin.AgentUser` now also keeps its own stored tasks and shares them. Admin's menu has a new "Agent" group with
+"Agent Tasks", for both roles.

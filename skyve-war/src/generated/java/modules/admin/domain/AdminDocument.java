@@ -114,6 +114,8 @@ public enum AdminDocument implements ModuleDocument {
 	SNAPSHOTS("Snapshots"),
 	/** The "Startup" document. */
 	STARTUP("Startup"),
+	/** The "StoredDefinition" document. */
+	STORED_DEFINITION("StoredDefinition"),
 	/** The "Subscription" document. */
 	SUBSCRIPTION("Subscription"),
 	/** The "SystemDashboard" document. */
@@ -122,6 +124,8 @@ public enum AdminDocument implements ModuleDocument {
 	TAG("Tag"),
 	/** The "Tagged" document. */
 	TAGGED("Tagged"),
+	/** The "Task" document. */
+	TASK("Task"),
 	/** The "User" document. */
 	USER("User"),
 	/** The "UserAccount" document. */

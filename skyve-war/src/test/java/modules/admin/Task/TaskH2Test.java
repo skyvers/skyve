@@ -1,0 +1,860 @@
+package modules.admin.Task;
+
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.lang.reflect.Field;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.skyve.CORE;
+import org.skyve.domain.Bean;
+import org.skyve.domain.PersistentBean;
+import org.skyve.domain.messages.Message;
+import org.skyve.domain.messages.UniqueConstraintViolationException;
+import org.skyve.domain.messages.ValidationException;
+import org.skyve.domain.types.Timestamp;
+import org.skyve.impl.agent.StoredDefinitionStore;
+import org.skyve.impl.agent.StoredTasks;
+import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
+import org.skyve.impl.persistence.AbstractPersistence;
+import org.skyve.impl.util.XMLMetaData;
+import org.skyve.metadata.controller.AgentPolicy;
+import org.skyve.metadata.controller.Download;
+import org.skyve.metadata.customer.Customer;
+import org.skyve.metadata.model.document.Bizlet.DomainValue;
+import org.skyve.metadata.module.Module;
+import org.skyve.metadata.module.query.MetaDataQueryDefinition;
+import org.skyve.metadata.user.User;
+import org.skyve.persistence.Persistence;
+import org.skyve.util.Binder;
+import org.skyve.util.DataBuilder;
+import org.skyve.util.ExpressionEvaluator;
+import org.skyve.util.test.SkyveFixture.FixtureType;
+import org.skyve.web.WebContext;
+
+import jakarta.annotation.Nonnull;
+import jakarta.annotation.Nullable;
+import modules.admin.StoredDefinition.StoredDefinitions;
+import modules.admin.Task.actions.Export;
+import modules.admin.Task.actions.Share;
+import modules.admin.Group.GroupExtension;
+import modules.admin.User.UserExtension;
+import modules.admin.domain.AdminDocument;
+import modules.admin.domain.DataGroup;
+import modules.admin.domain.Group;
+import modules.admin.domain.GroupRole;
+import modules.admin.domain.StoredDefinition;
+import modules.admin.domain.StoredDefinition.Namespace;
+import modules.admin.domain.StoredDefinition.Sharing;
+import modules.admin.domain.StoredDefinition.State;
+import modules.admin.domain.Task;
+import modules.admin.domain.Task.Effect;
+import modules.admin.domain.UserRole;
+import util.AbstractH2TestTruncate;
+
+/**
+ * Tests the save of a stored agent task ({@link TaskBizlet}, decision 12's first validation point) and its actions
+ * against users committed to H2: what a save derives; P18's rules, a name that is not the XML's and XML that cannot be
+ * read, each refused with its problem; a save that never evaluates with the full expression language (checklist item
+ * 1); a plain save that never changes the namespace or sharing; sharing as P16 allows ({@link Share}); the override of
+ * a file task by an agent administrator only, one per module and name in the customer ({@link modules.admin.Task.actions.Override}); and the
+ * export ({@link Export}).
+ */
+@SuppressWarnings({"java:S5960", "static-method"}) // assertions are test-only; tests are instance methods
+class TaskH2Test extends AbstractH2TestTruncate {
+	private static final String AGENT_USER = "admin.AgentUser";
+	private static final String AGENT_ADMINISTRATOR = "admin.AgentAdministrator";
+	private static final String DEV = "kitchensink.dev";
+	private static final String KITCHEN_SINK = "kitchensink";
+	private static final String NAME = "StoredClaim";
+	private static final String A_BIZ_ID = "4f1c2e1a-0b6d-4c1e-9a3f-2d5e6f7a8b9c";
+
+	private User superUser;
+
+	@BeforeEach
+	void rememberSuperUser() {
+		superUser = CORE.getPersistence().getUser();
+	}
+
+	@AfterEach
+	void actAsSuperUserAgain() {
+		AbstractPersistence.get().setUser(superUser);
+	}
+
+	/**
+	 * A valid task saves private in the saved namespace with its version 1, its XML's description (spaces collapsed)
+	 * and declared effect, and the state of a task that validated; a change of its XML adds one to its version, any
+	 * other change does not.
+	 */
+	@Test
+	void aValidTaskSavesWithWhatItDerives() {
+		User alice = signIn(commit(user("alice", AGENT_USER, DEV)));
+		Task saved = save(task(NAME, "creates", "Makes a\n\t\tclaim.", STEPS));
+
+		Task again = saved;
+		again.setEnabled(Boolean.FALSE);
+		again = save(again);
+		Integer unchangedVersion = again.getVersion();
+		again.setXml(xml(NAME, "creates", "Makes a better claim.", STEPS));
+		again = save(again);
+		Task changed = again;
+
+		assertAll(() -> assertEquals(Namespace.saved, saved.getNamespace()),
+					() -> assertEquals(Sharing.none, saved.getSharing()),
+					() -> assertNull(saved.getSharedWith()),
+					() -> assertEquals(alice.getId(), saved.getBizUserId()),
+					() -> assertEquals("Makes a claim.", saved.getDescription()),
+					() -> assertEquals(Effect.creates, saved.getEffect()),
+					() -> assertEquals(State.valid, saved.getState()),
+					() -> assertNull(saved.getErrors()),
+					() -> assertEquals(StoredTasks.digest(""), saved.getErrorsDigest()),
+					() -> assertNotNull(saved.getValidatedTime()),
+					() -> assertEquals("Kitchen Sink.StoredClaim", saved.getBizKey()),
+					() -> assertEquals(Integer.valueOf(1), unchangedVersion, "a change of enabled only"),
+					() -> assertEquals(Integer.valueOf(2), changed.getVersion()),
+					() -> assertEquals("Makes a better claim.", changed.getDescription()));
+	}
+
+	/**
+	 * A saved task with a Java implementation, a literal bizId, {@code confirmed="true"} or {@code surface} is
+	 * refused at save with the problem (P18, checklist item 7), as is one whose name is not its XML's, a name that is
+	 * not one segment, a module the customer does not have, XML that cannot be read, and an expression the EL gate
+	 * refuses, whose message keeps the gate's {@code [rule] message}.
+	 */
+	@Test
+	void eachRuleOfAStoredTaskIsRefusedAtSaveWithItsProblem() {
+		signIn(commit(user("alice", AGENT_USER, DEV)));
+
+		assertAll(() -> assertEquals(List.of("java (storedJava): A stored task may not have a Java implementation"),
+										refusals(task("JavaTask", "reads", "Java.", null, "<java className=\"modules.kitchensink.NoSuchTask\" />"))),
+					() -> assertEquals(List.of("steps[0].open@bizId (storedBizId): A stored task may not name a record by a literal bizId"),
+										refusals(task(NAME, "reads", "Opens one.", "<open document=\"AgentFixture\" bizId=\"" + A_BIZ_ID + "\" />"))),
+					() -> assertEquals(List.of("steps[2].save@confirmed (storedConfirmed): A stored task may not confirm a view's confirmation text itself: give the task confirm=\"human\" instead"),
+										refusals(task(NAME, "creates", "Confirms.", STEPS.replace("<save />", "<save confirmed=\"true\" />")))),
+					() -> assertEquals(List.of("task@surface (storedSurface): A stored task is never surfaced as a tool of its own"),
+										refusals(task(NAME, "creates", "Surfaces.", STEPS, null, " surface=\"tool\""))),
+					() -> assertEquals(List.of("task@name (name): The task's name is Other, not StoredClaim"),
+										refusals(row(NAME, xml("Other", "creates", "Named.", STEPS)))),
+					() -> assertEquals(List.of("task@name (name): A stored task's name is a letter then letters, digits and underscores, not Stored.Claim",
+												"task@name (name): The task's name is StoredClaim, not Stored.Claim"),
+										refusals(row("Stored.Claim", xml(NAME, "creates", "Dotted.", STEPS)))),
+					() -> assertEquals(List.of("task (load): The XML is not valid against task.xsd: line 1, column 6: XML document structures must start and end within the same entity."),
+										refusals(row(NAME, "<task")), "not well formed, and without the XML the parser echoes"),
+					() -> assertTrue(refusals(row(NAME, "<task xmlns=\"" + XMLMetaData.TASK_NAMESPACE + "\" name=\"StoredClaim\" />")).get(0)
+															.startsWith("task (load): The XML is not valid against task.xsd: "),
+										"the parser's message without the XML it echoes"),
+					() -> assertEquals(List.of("task (module): Customer bizhub has no module nowhere"),
+										refusals(module(task(NAME, "creates", "Nowhere.", STEPS), "nowhere"))),
+					() -> assertTrue(refusals(task(NAME, "creates", "Asks the class.", STEPS.replace("expression=\"R-1\"", "expression=\"{el:reference.getClass()}\"")))
+										.get(0).startsWith("steps[1].set@expression (expressionRefused): {el:reference.getClass()} is refused: Expression reference.getClass() is refused in a task expression: [unknownName] "),
+										"the gate's [rule] message"));
+		assertEquals(0, count());
+	}
+
+	/**
+	 * A saved task's save types its expressions in the EL gate's task mode and never with the full expression
+	 * language (checklist item 1): the {@code el} evaluator is never reached, though the task's expressions are
+	 * valid full-EL expressions.
+	 */
+	@Test
+	void aSaveNeverEvaluatesTheTasksExpressionsWithTheFullExpressionLanguage() throws Exception {
+		signIn(commit(user("alice", AGENT_USER, DEV)));
+		Task bean = task(NAME, "creates", "Uses expressions.",
+							"<new document=\"AgentFixture\" /><set binding=\"reference\" expression=\"{el:'R-' += 1}\" />" +
+								"<if condition=\"{el:1 lt 2}\"><then><save /></then></if>");
+		List<String> calls = new ArrayList<>();
+		Map<String, ExpressionEvaluator> evaluators = evaluators();
+		ExpressionEvaluator el = evaluators.get("el");
+		evaluators.put("el", new RecordingEvaluator(el, calls));
+		try {
+			save(bean);
+		}
+		finally {
+			evaluators.put("el", el);
+		}
+		assertEquals(List.of(), calls);
+		assertEquals(1, count());
+	}
+
+	/**
+	 * A plain save never shares a task or writes a {@code system} row: a new task shared with anyone, a change of a
+	 * task's sharing or target, and a task in, or moved to, the {@code system} namespace are refused, with nothing
+	 * saved.
+	 */
+	@Test
+	void aPlainSaveNeverChangesTheSharingOrTheNamespace() {
+		signIn(commit(user("alice", AGENT_USER, DEV)));
+		Task shared = task(NAME, "creates", "Shared.", STEPS);
+		shared.setSharing(Sharing.customer);
+		Task targeted = task(NAME, "creates", "Targeted.", STEPS);
+		targeted.setSharedWith(A_BIZ_ID);
+		Task system = task(NAME, "creates", "System.", STEPS);
+		system.setNamespace(Namespace.system);
+		Task saved = save(task(NAME, "creates", "Saved.", STEPS));
+		saved.setSharing(Sharing.customer);
+		Task resaved = saved;
+
+		assertAll(() -> assertEquals(List.of("sharing: Use the Share action to change whom this is shared with."), messages(shared)),
+					() -> assertEquals(List.of("sharing: Use the Share action to change whom this is shared with."), messages(targeted)),
+					() -> assertEquals(List.of("namespace: Use the Override action to make or change an override."), messages(system)),
+					() -> assertEquals(List.of("sharing: Use the Share action to change whom this is shared with."), messages(resaved)));
+		resaved.setSharing(Sharing.none);
+		resaved.setNamespace(Namespace.system);
+		assertEquals(List.of("namespace: Use the Override action to make or change an override."), messages(resaved));
+		assertEquals(Sharing.none, sharingOf(resaved.getBizId()));
+	}
+
+	/**
+	 * Sharing follows P16 (checklist item 11): an owner shares with one active user of their data group (any user
+	 * when they have none) but themselves, or one group they belong to, or back to private; only an agent
+	 * administrator shares with a role or the whole customer; a target that is not offered, a target with private or
+	 * whole-customer sharing, a {@code system} row, and a share by someone who neither owns the task nor administers
+	 * agent tasks, are refused. {@code Share} is held for a person when an agent runs it.
+	 */
+	@Test
+	void sharingFollowsP16() throws Exception {
+		GroupExtension team = commit(group("Team"));
+		UserExtension bob = commit(user("bobby", AGENT_USER, DEV));
+		UserExtension inactive = user("carol", AGENT_USER, DEV);
+		inactive.setInactive(Boolean.TRUE);
+		commit(inactive);
+		UserExtension aliceUser = user("alice", AGENT_USER, DEV);
+		aliceUser.addGroupsElement(team);
+		User alice = signIn(commit(aliceUser));
+		Task task = save(task(NAME, "creates", "Shared.", STEPS));
+
+		task.setSharing(Sharing.user);
+		List<DomainValue> users = new TaskBizlet().getDynamicDomainValues(StoredDefinition.sharedWithPropertyName, task);
+		task.setSharedWith(bob.getBizId());
+		Task withBob = share(task);
+		Sharing bobSharing = withBob.getSharing();
+		withBob.setSharing(Sharing.group);
+		List<DomainValue> groups = new TaskBizlet().getDynamicDomainValues(StoredDefinition.sharedWithPropertyName, withBob);
+		withBob.setSharedWith(team.getBizId());
+		Task withTeam = share(withBob);
+		String teamShared = withTeam.getSharedWith();
+		List<String> noRoles = codes(new TaskBizlet().getDynamicDomainValues(StoredDefinition.sharedWithPropertyName, withRoleSharing(withTeam)));
+
+		withTeam.setSharing(Sharing.role);
+		withTeam.setSharedWith(DEV);
+		List<String> role = shareRefusals(withTeam);
+		withTeam.setSharing(Sharing.customer);
+		withTeam.setSharedWith(null);
+		List<String> customer = shareRefusals(withTeam);
+		withTeam.setSharing(Sharing.user);
+		withTeam.setSharedWith(inactive.getBizId());
+		List<String> notOffered = shareRefusals(withTeam);
+		withTeam.setSharing(Sharing.none);
+		withTeam.setSharedWith(bob.getBizId());
+		List<String> privateWithTarget = shareRefusals(withTeam);
+		withTeam.setSharedWith(null);
+		Task privateAgain = share(withTeam);
+
+		User bobUser = signIn(bob);
+		List<String> notOwner = shareRefusals(privateAgain, bobUser);
+		Task system = Task.newInstance();
+		system.setNamespace(Namespace.system);
+		List<String> ofSystem = shareRefusals(system, bobUser);
+
+		List<String> userCodes = codes(users);
+		assertAll(() -> assertTrue(userCodes.contains(bob.getBizId()), userCodes::toString),
+					() -> assertFalse(userCodes.contains(alice.getId()), "not the owner"),
+					() -> assertFalse(userCodes.contains(inactive.getBizId()), "not an inactive user"),
+					() -> assertEquals(List.of(team.getBizId()), codes(groups)),
+					() -> assertEquals(Sharing.user, bobSharing),
+					() -> assertEquals(team.getBizId(), teamShared),
+					() -> assertEquals(List.of(), noRoles, "no roles but for an administrator"),
+					() -> assertEquals(List.of("sharing: Only an agent administrator can share with a role or the whole customer."), role),
+					() -> assertEquals(List.of("sharing: Only an agent administrator can share with a role or the whole customer."), customer),
+					() -> assertEquals(List.of("sharedWith: Choose whom to share with from the list."), notOffered),
+					() -> assertEquals(List.of("sharedWith: Private sharing and sharing with the whole customer name no one."), privateWithTarget),
+					() -> assertEquals(Sharing.none, privateAgain.getSharing()),
+					() -> assertEquals(List.of(": Only the owner or an agent administrator can share this."), notOwner),
+					() -> assertEquals(List.of("sharing: An override is used by everyone and cannot be shared."), ofSystem),
+					() -> assertEquals(alice.getId(), privateAgain.getBizUserId()),
+					() -> assertEquals(AgentPolicy.human, new Share().getAgentPolicy()));
+	}
+
+	/**
+	 * An owner in a data group shares only with the active users of their data group (P16).
+	 */
+	@Test
+	void anOwnerInADataGroupSharesOnlyWithItsUsers() throws Exception {
+		DataGroup ours = commit(dataGroup("Ours"));
+		DataGroup theirs = commit(dataGroup("Theirs"));
+		UserExtension bob = user("bobby", AGENT_USER, DEV);
+		bob.setDataGroup(ours);
+		commit(bob);
+		UserExtension carol = user("carol", AGENT_USER, DEV);
+		carol.setDataGroup(theirs);
+		commit(carol);
+		UserExtension dave = commit(user("dave", AGENT_USER, DEV));
+		UserExtension aliceUser = user("alice", AGENT_USER, DEV);
+		aliceUser.setDataGroup(ours);
+		signIn(commit(aliceUser));
+		Task task = save(task(NAME, "creates", "Shared.", STEPS));
+		task.setSharing(Sharing.user);
+
+		List<String> userCodes = codes(new TaskBizlet().getDynamicDomainValues(StoredDefinition.sharedWithPropertyName, task));
+
+		assertAll(() -> assertEquals(List.of(bob.getBizId()), userCodes),
+					() -> assertFalse(userCodes.contains(carol.getBizId()), "not another data group's user"),
+					() -> assertFalse(userCodes.contains(dave.getBizId()), "not a user of no data group"));
+	}
+
+	/**
+	 * An agent administrator shares any task of the customer with a role, which the role's targets list, or with the
+	 * whole customer.
+	 */
+	@Test
+	void anAgentAdministratorSharesWithARoleOrTheWholeCustomer() throws Exception {
+		User alice = signIn(commit(user("alice", AGENT_USER, DEV)));
+		Task task = save(task(NAME, "creates", "Shared widely.", STEPS));
+		signIn(commit(user("admin", AGENT_ADMINISTRATOR, DEV)));
+
+		task.setSharing(Sharing.role);
+		List<String> roles = codes(new TaskBizlet().getDynamicDomainValues(StoredDefinition.sharedWithPropertyName, task));
+		task.setSharedWith(DEV);
+		Task withRole = share(task);
+		String roleShared = withRole.getSharedWith();
+		withRole.setSharing(Sharing.customer);
+		withRole.setSharedWith(null);
+		Task withCustomer = share(withRole);
+
+		assertAll(() -> assertTrue(roles.containsAll(List.of(DEV, AGENT_ADMINISTRATOR)), roles::toString),
+					() -> assertEquals(DEV, roleShared),
+					() -> assertEquals(Sharing.customer, withCustomer.getSharing()),
+					() -> assertEquals(alice.getId(), withCustomer.getBizUserId(), "the owner stays"));
+	}
+
+	/**
+	 * Only an agent administrator overrides, and only a file task: the override starts as the file's definition, is
+	 * the {@code system} row of its module and name, private, with the digest of the file it overrides; a second
+	 * {@code system} row of the module and name in the customer is refused whoever owns it; a plain save of a
+	 * {@code system} row is refused; a {@code system} row saved by a user who does not administer agent tasks is
+	 * refused. {@code Override} is held for a person when an agent runs it.
+	 */
+	@Test
+	void anAgentAdministratorOverridesAFileTaskOncePerCustomer() throws Exception {
+		signIn(commit(user("alice", AGENT_USER, DEV)));
+		Task byUser = fileOverride();
+		List<String> notAdministrator = overrideRefusals(byUser);
+		Task plain = task(NAME, "creates", "Not a file.", STEPS);
+		List<String> unsaved = messagesOf(() -> StoredDefinitions.saveByAction(withNamespace(plain, Namespace.system)));
+
+		User admin = signIn(commit(user("admin", AGENT_ADMINISTRATOR, DEV)));
+		Customer customer = admin.getCustomer();
+		String file = StoredTasks.fileText(customer, customer.getModule(KITCHEN_SINK), "NewAgentFixture");
+		assertNotNull(file);
+		Task overridden = override().execute(fileOverride(), null).getBean();
+		List<String> second = overrideRefusals(fileOverride());
+		List<String> noFile = overrideRefusals(task(NAME, "creates", "Not a file.", STEPS));
+		Task which = Task.newInstance();
+		List<String> noName = overrideRefusals(which);
+		overridden.setEnabled(Boolean.FALSE);
+		List<String> plainSave = messages(overridden);
+
+		assertAll(() -> assertEquals(List.of(": Only an agent administrator can override a task file."), notAdministrator),
+					() -> assertEquals(List.of("namespace: Only an agent administrator can override a task file."), unsaved),
+					() -> assertEquals(Namespace.system, overridden.getNamespace()),
+					() -> assertEquals(file, overridden.getXml()),
+					() -> assertEquals(StoredTasks.digest(file), overridden.getOverridesDigest()),
+					() -> assertNull(overridden.getFileChangedTime()),
+					() -> assertEquals(Sharing.none, overridden.getSharing()),
+					() -> assertEquals(admin.getId(), overridden.getBizUserId()),
+					() -> assertEquals(List.of("name: The customer already overrides kitchensink.NewAgentFixture."), second),
+					() -> assertEquals(List.of("name: There is no task file kitchensink.StoredClaim to override."), noFile),
+					() -> assertEquals(List.of("module,name: Choose the module and name of the task file to override."), noName),
+					() -> assertEquals(List.of("namespace: Use the Override action to make or change an override."), plainSave),
+					() -> assertEquals(AgentPolicy.human, override().getAgentPolicy()));
+	}
+
+	/**
+	 * Overriding again re-bases the override on the file as it is now, and clears its file-changed time.
+	 */
+	@Test
+	void overridingAgainRebasesTheOverride() throws Exception {
+		signIn(commit(user("admin", AGENT_ADMINISTRATOR, DEV)));
+		Task overridden = override().execute(fileOverride(), null).getBean();
+		String fileDigest = overridden.getOverridesDigest();
+		overridden.setOverridesDigest(StoredTasks.digest("older"));
+		overridden.setFileChangedTime(new Timestamp());
+		Task rebased = override().execute(overridden, null).getBean();
+
+		assertAll(() -> assertEquals(fileDigest, rebased.getOverridesDigest()),
+					() -> assertNull(rebased.getFileChangedTime()),
+					() -> assertEquals(Integer.valueOf(1), rebased.getVersion(), "the XML did not change"));
+	}
+
+	/**
+	 * The export gives every stored task of the customer, of both namespaces, as the task files the goal reads; only
+	 * an agent administrator exports.
+	 */
+	@Test
+	void theExportGivesEveryStoredTaskAsTaskFiles() throws Exception {
+		UserExtension alice = commit(user("alice", AGENT_USER, DEV));
+		signIn(alice);
+		Task saved = save(task(NAME, "creates", "Exported.", STEPS));
+		Export export = new Export();
+		List<String> refused = messagesOf(() -> export.prepare(saved, mock(WebContext.class)));
+		signIn(commit(user("admin", AGENT_ADMINISTRATOR, DEV)));
+		Task overridden = override().execute(fileOverride(), null).getBean();
+
+		export.prepare(saved, mock(WebContext.class));
+		Download download = export.download(saved, mock(WebContext.class));
+		Map<String, String> files = unzip(download);
+
+		assertAll(() -> assertEquals(List.of(": Only an agent administrator can export the stored tasks."), refused),
+					() -> assertEquals("bizhub-tasks.zip", download.getFileName()),
+					() -> assertEquals(Map.of("bizhub/saved/" + alice.getBizId() + "/modules/kitchensink/tasks/StoredClaim.xml", saved.getXml(),
+												"bizhub/system/modules/kitchensink/tasks/NewAgentFixture.xml", overridden.getXml()),
+										files));
+	}
+
+	/**
+	 * A task's module is one of the customer's modules.
+	 */
+	@Test
+	void theModulesAreTheCustomers() throws Exception {
+		List<String> modules = codes(new TaskBizlet().getVariantDomainValues(StoredDefinition.modulePropertyName));
+		List<String> expected = new ArrayList<>();
+		for (Module module : CORE.getCustomer().getModules()) {
+			expected.add(module.getName());
+		}
+		assertEquals(expected, modules);
+		assertTrue(modules.contains(KITCHEN_SINK));
+	}
+
+	/**
+	 * The unique constraint on fields {@code Task} inherits holds: a user has one task of a namespace, module and name;
+	 * another user may have one of the same name (fact 9).
+	 */
+	@Test
+	void aUserHasOneTaskOfANamespaceModuleAndName() {
+		UserExtension bob = commit(user("bobby", AGENT_USER, DEV));
+		signIn(commit(user("alice", AGENT_USER, DEV)));
+		save(task(NAME, "creates", "First.", STEPS));
+
+		Task second = task(NAME, "creates", "Second.", STEPS);
+		Persistence p = CORE.getPersistence();
+		String refusal = assertThrows(UniqueConstraintViolationException.class, () -> p.save(second)).getMessage();
+		p.rollback();
+		p.begin();
+		signIn(bob);
+		Task bobs = save(task(NAME, "creates", "Bob's.", STEPS));
+
+		assertAll(() -> assertEquals("You already have the task kitchensink.StoredClaim in this namespace.", refusal),
+					() -> assertNotNull(bobs.getBizId()),
+					() -> assertEquals(2, count()));
+	}
+
+	/**
+	 * The mapped base has no table of its own: {@code ADM_Task} has the base's columns, each once, beside its own, and
+	 * there is no {@code ADM_StoredDefinition} (fact 9, as {@code ddlSync} made them on a database with none of it).
+	 */
+	@Test
+	void theMappedBaseHasNoTableOfItsOwn() {
+		Persistence p = CORE.getPersistence();
+		Number baseTables = p.newSQL("select count(*) from INFORMATION_SCHEMA.TABLES where upper(TABLE_NAME) = 'ADM_STOREDDEFINITION'")
+								.scalarResult(Number.class);
+		List<String> columns = p.newSQL("select upper(COLUMN_NAME) from INFORMATION_SCHEMA.COLUMNS where upper(TABLE_NAME) = 'ADM_TASK'")
+								.scalarResults(String.class);
+		List<String> inherited = List.of("NAMESPACE", "MODULE", "NAME", "XML", "VERSION", "DESCRIPTION", "ENABLED", "SHARING", "SHAREDWITH",
+											"STATE", "ERRORS", "VALIDATEDTIME", "ERRORSDIGEST", "OVERRIDESDIGEST", "FILECHANGEDTIME");
+
+		assertNotNull(baseTables);
+
+		assertAll(() -> assertEquals(0, baseTables.intValue()),
+					() -> assertEquals(columns.size(), new java.util.HashSet<>(columns).size(), columns::toString),
+					() -> assertTrue(columns.containsAll(inherited), columns::toString),
+					() -> assertTrue(columns.contains("EFFECT"), columns::toString));
+	}
+
+	/**
+	 * The default query lists a user's tasks with the columns {@code Task} inherits from the mapped base (fact 9).
+	 */
+	@Test
+	void theListShowsTheInheritedColumns() {
+		User alice = signIn(commit(user("alice", AGENT_USER, DEV)));
+		save(task(NAME, "creates", "Listed.", STEPS));
+		Module admin = alice.getCustomer().getModule(Task.MODULE_NAME);
+		MetaDataQueryDefinition query = admin.getMetaDataQuery("qTasks");
+		assertNotNull(query);
+
+		List<Bean> rows = query.constructDocumentQuery(null, null).projectedResults();
+
+		assertAll(() -> assertEquals(query, admin.getDocumentDefaultQuery(alice.getCustomer(), Task.DOCUMENT_NAME)),
+					() -> assertEquals(1, rows.size()),
+					() -> assertEquals(KITCHEN_SINK, Binder.get(rows.get(0), "module")),
+					() -> assertEquals(NAME, Binder.get(rows.get(0), "name")),
+					() -> assertEquals(Namespace.saved, Binder.get(rows.get(0), "namespace")),
+					() -> assertEquals(State.valid, Binder.get(rows.get(0), "state")),
+					() -> assertEquals(Integer.valueOf(1), Binder.get(rows.get(0), "version")));
+	}
+
+	/**
+	 * What the parser said is given without the XML it echoes: a schema problem as the parser gave it, XML it could
+	 * not read by the deepest cause's message, or "not well formed" with none; several problems are one a line.
+	 */
+	@Test
+	void aParseProblemNeverEchoesTheXml() {
+		String xml = "<task secret=\"x\"";
+		org.skyve.metadata.MetaDataException schema = new org.skyve.metadata.MetaDataException("Could not unmarshal task xml " + xml + ": line 1, column 2: bad");
+		org.skyve.metadata.MetaDataException deep = new org.skyve.metadata.MetaDataException("Could not unmarshal task xml " + xml,
+																						new IllegalStateException("outer", new IllegalArgumentException("inner")));
+		org.skyve.metadata.MetaDataException bare = new org.skyve.metadata.MetaDataException("Could not unmarshal task xml " + xml);
+		List<org.skyve.impl.metadata.repository.task.TaskProblem> two = List.of(new org.skyve.impl.metadata.repository.task.TaskProblem("task", "load", "one"),
+																					new org.skyve.impl.metadata.repository.task.TaskProblem("task@name", "name", "two"));
+
+		assertAll(() -> assertEquals("The XML is not valid against task.xsd: line 1, column 2: bad", StoredTasks.parseProblem(schema, xml)),
+					() -> assertEquals("The XML cannot be read: inner", StoredTasks.parseProblem(deep, xml)),
+					() -> assertEquals("The XML cannot be read: it is not well formed", StoredTasks.parseProblem(bare, xml)),
+					() -> assertEquals("task (load): one\ntask@name (name): two", StoredTasks.errorLines(two)));
+	}
+
+	/**
+	 * The Bizlet leaves a row missing its module, name or XML to the document's required checks, and its other
+	 * attributes' domains to the base Bizlet.
+	 */
+	@Test
+	void theBizletLeavesWhatItDoesNotOwnToTheDocument() throws Exception {
+		signIn(commit(user("alice", AGENT_USER, DEV)));
+		Task noXml = task(NAME, "creates", "None.", STEPS);
+		noXml.setXml(null);
+		ValidationException e = new ValidationException();
+		TaskBizlet bizlet = new TaskBizlet();
+
+		bizlet.validate(noXml, e);
+
+		assertAll(() -> assertTrue(e.getMessages().isEmpty(), e.getMessages()::toString),
+					() -> assertNull(bizlet.getVariantDomainValues(StoredDefinition.namePropertyName)),
+					() -> assertNull(bizlet.getDynamicDomainValues(StoredDefinition.namePropertyName, noXml)));
+	}
+
+	/**
+	 * The store refuses a document without a table of its own, such as the mapped base, and two enabled overrides of
+	 * one module and name, which only a write past the Bizlet can make.
+	 */
+	@Test
+	void theStoreRefusesWhatOnlyAWritePastTheBizletCanMake() {
+		signIn(commit(user("alice", AGENT_USER, DEV)));
+		Task first = save(task(NAME, "creates", "First.", STEPS));
+		signIn(commit(user("bobby", AGENT_USER, DEV)));
+		Task second = save(task(NAME, "creates", "Second.", STEPS));
+		Persistence p = CORE.getPersistence();
+		p.newSQL("update ADM_Task set namespace = 'system' where bizId in (:first, :second)")
+			.putParameter("first", first.getBizId(), false)
+			.putParameter("second", second.getBizId(), false)
+			.execute();
+		p.commit(false);
+		p.begin();
+
+		assertAll(() -> assertEquals("admin.StoredDefinition has no table",
+										assertThrows(IllegalStateException.class, () -> StoredDefinitionStore.table(StoredTasks.STORED_DEFINITION_DOCUMENT_NAME)).getMessage()),
+					() -> assertEquals("2 enabled system rows of admin.Task are kitchensink.StoredClaim",
+										assertThrows(IllegalStateException.class, () -> StoredDefinitionStore.system(StoredTasks.TASK_DOCUMENT_NAME, KITCHEN_SINK, NAME)).getMessage()));
+	}
+
+	// fixtures
+
+	/** Steps that make, name and save a claim. */
+	private static final String STEPS = "<new document=\"AgentFixture\" /><set binding=\"reference\" expression=\"R-1\" /><save />";
+
+	/**
+	 * A new task of the kitchen sink, unsaved, as the signed-in user's.
+	 */
+	private static Task task(String name, String effect, String description, String steps) {
+		return task(name, effect, description, steps, null, "");
+	}
+
+	/**
+	 * A new task of the kitchen sink, of steps or a Java implementation, unsaved, as the signed-in user's.
+	 */
+	private static Task task(String name, String effect, String description, @Nullable String steps, @Nullable String java) {
+		return task(name, effect, description, steps, java, "");
+	}
+
+	/**
+	 * A new task of the kitchen sink, unsaved, with more attributes on its root.
+	 */
+	private static Task task(String name, String effect, String description, @Nullable String steps, @Nullable String java, String attributes) {
+		String body = "<description>" + description + "</description><roles><role name=\"dev\" /></roles>" +
+						((steps == null) ? "" : "<steps>" + steps + "</steps>") + ((java == null) ? "" : java);
+		return row(name, "<task xmlns=\"" + XMLMetaData.TASK_NAMESPACE + "\" name=\"" + name + "\" effect=\"" + effect + '"' + attributes + '>' + body + "</task>");
+	}
+
+	/**
+	 * The XML of a task of steps.
+	 */
+	private static String xml(String name, String effect, String description, String steps) {
+		return task(name, effect, description, steps).getXml();
+	}
+
+	/**
+	 * A new task row of the kitchen sink with a name and XML.
+	 */
+	private static Task row(String name, String xml) {
+		Task result = Task.newInstance();
+		result.setModule(KITCHEN_SINK);
+		result.setName(name);
+		result.setXml(xml);
+		return result;
+	}
+
+	/**
+	 * A new task row naming the kitchen sink's NewAgentFixture file task, with no definition.
+	 */
+	private static Task fileOverride() {
+		Task result = Task.newInstance();
+		result.setModule(KITCHEN_SINK);
+		result.setName("NewAgentFixture");
+		return result;
+	}
+
+	/** Sets a task's module. */
+	private static Task module(Task task, String module) {
+		task.setModule(module);
+		return task;
+	}
+
+	/** Sets a task's sharing to a role, keeping its target. */
+	private static Task withRoleSharing(Task task) {
+		task.setSharing(Sharing.role);
+		return task;
+	}
+
+	/** Sets a task's namespace. */
+	private static Task withNamespace(Task task, Namespace namespace) {
+		task.setNamespace(namespace);
+		return task;
+	}
+
+	/** Saves and commits a task. */
+	private static Task save(Task task) {
+		return commit(task);
+	}
+
+	/** Shares a task and commits. */
+	private static Task share(Task task) throws Exception {
+		Task result = new Share().execute(task, null).getBean();
+		Persistence p = CORE.getPersistence();
+		p.commit(false);
+		p.begin();
+		return result;
+	}
+
+	/** Returns what a save of a task is refused with, the problems on the XML only. */
+	private static List<String> refusals(Task task) {
+		List<String> result = new ArrayList<>();
+		for (String message : messages(task)) {
+			assertTrue(message.startsWith("xml: "), message);
+			result.add(message.substring(5));
+		}
+		return result;
+	}
+
+	/** Makes the Override action, whose name hides {@code java.lang.Override} in its package. */
+	private static modules.admin.Task.actions.Override override() {
+		return new modules.admin.Task.actions.Override();
+	}
+
+	/** Returns what a save of a task is refused with, each "binding: text". */
+	private static List<String> messages(Task task) {
+		return messagesOf(() -> CORE.getPersistence().save(task));
+	}
+
+	/** Returns what a share is refused with. */
+	private static List<String> shareRefusals(Task task) {
+		return shareRefusals(task, CORE.getUser());
+	}
+
+	/** Returns what a share by a user is refused with. */
+	private static List<String> shareRefusals(Task task, User user) {
+		return messagesOf(() -> StoredDefinitions.checkShare(task, user));
+	}
+
+	/** Returns what an override is refused with. */
+	private static List<String> overrideRefusals(Task task) {
+		return messagesOf(() -> override().execute(task, null));
+	}
+
+	/** Something that may be refused. */
+	private interface Refusable {
+		void run() throws Exception;
+	}
+
+	/** Returns what something is refused with, each "binding: text", and rolls back. */
+	private static List<String> messagesOf(Refusable refusable) {
+		ValidationException e = assertThrows(ValidationException.class, refusable::run);
+		CORE.getPersistence().rollback();
+		CORE.getPersistence().begin();
+		List<String> result = new ArrayList<>();
+		for (Message message : e.getMessages()) {
+			result.add(String.join(",", message.getBindings()) + ": " + message.getText());
+		}
+		return result;
+	}
+
+	/** Returns the codes of domain values. */
+	private static List<String> codes(List<DomainValue> values) {
+		List<String> result = new ArrayList<>(values.size());
+		for (DomainValue value : values) {
+			result.add(value.getCode());
+		}
+		return result;
+	}
+
+	/** Returns a task's sharing as stored. */
+	private static Sharing sharingOf(String bizId) {
+		Persistence p = CORE.getPersistence();
+		p.evictAllCached();
+		Task result = p.retrieve(Task.MODULE_NAME, Task.DOCUMENT_NAME, bizId);
+		assertNotNull(result);
+		return result.getSharing();
+	}
+
+	/** Returns the number of task rows. */
+	private static int count() {
+		Number result = CORE.getPersistence().newSQL("select count(*) from ADM_Task").scalarResult(Number.class);
+		assertNotNull(result);
+		return result.intValue();
+	}
+
+	/** Returns the files of a zip download by path. */
+	private static Map<String, String> unzip(Download download) throws IOException {
+		Map<String, String> result = new TreeMap<>();
+		try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(download.getBytes()))) {
+			for (ZipEntry entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
+				result.put(entry.getName(), new String(zip.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+			}
+		}
+		return result;
+	}
+
+	/** Returns the expression evaluators by prefix, which a test may replace and must put back. */
+	@SuppressWarnings("unchecked")
+	private static Map<String, ExpressionEvaluator> evaluators() throws ReflectiveOperationException {
+		Field field = ExpressionEvaluator.class.getDeclaredField("EVALUATORS");
+		field.setAccessible(true);
+		return (Map<String, ExpressionEvaluator>) field.get(null);
+	}
+
+	/**
+	 * An evaluator that records every call before passing it to the evaluator it replaces.
+	 */
+	private static final class RecordingEvaluator extends ExpressionEvaluator {
+		private final ExpressionEvaluator delegate;
+		private final List<String> calls;
+
+		private RecordingEvaluator(ExpressionEvaluator delegate, List<String> calls) {
+			this.delegate = delegate;
+			this.calls = calls;
+		}
+
+		@Override
+		public @Nonnull String formatWithoutPrefixOrSuffix(@Nonnull String expression, @Nullable Bean bean) {
+			calls.add("format " + expression);
+			return delegate.formatWithoutPrefixOrSuffix(expression, bean);
+		}
+
+		@Override
+		public @Nullable Object evaluateWithoutPrefixOrSuffix(@Nonnull String expression, @Nullable Bean bean) {
+			calls.add("evaluate " + expression);
+			return delegate.evaluateWithoutPrefixOrSuffix(expression, bean);
+		}
+
+		@Override
+		public @Nullable String validateWithoutPrefixOrSuffix(@Nonnull String expression,
+																@Nullable Class<?> returnType,
+																@Nullable Customer customer,
+																@Nullable Module module,
+																@Nullable org.skyve.metadata.model.document.Document document) {
+			calls.add("validate " + expression);
+			return delegate.validateWithoutPrefixOrSuffix(expression, returnType, customer, module, document);
+		}
+
+		@Override
+		public @Nonnull List<String> completeWithoutPrefixOrSuffix(@Nullable String fragment,
+																	@Nonnull Customer customer,
+																	@Nonnull Module module,
+																	@Nonnull org.skyve.metadata.model.document.Document document) {
+			calls.add("complete " + fragment);
+			return delegate.completeWithoutPrefixOrSuffix(fragment, customer, module, document);
+		}
+
+		@Override
+		public void prefixBindingWithoutPrefixOrSuffix(@Nonnull StringBuilder expression, @Nonnull String binding) {
+			calls.add("prefix " + expression);
+			delegate.prefixBindingWithoutPrefixOrSuffix(expression, binding);
+		}
+	}
+
+	// users
+
+	/** Builds a security user with roles, unsaved. */
+	private static UserExtension user(String userName, String... roleNames) {
+		UserExtension result = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.USER);
+		result.setUserName(userName);
+		result.setInactive(Boolean.FALSE);
+		result.setDataGroup(null);
+		result.getGroups().clear();
+		result.getRoles().clear();
+		for (String roleName : roleNames) {
+			UserRole role = UserRole.newInstance();
+			role.setRoleName(roleName);
+			result.addRolesElement(role);
+		}
+		return result;
+	}
+
+	/** Builds a data group, unsaved. */
+	private static DataGroup dataGroup(String name) {
+		DataGroup result = DataGroup.newInstance();
+		result.setName(name);
+		return result;
+	}
+
+	/** Builds a group with no roles, unsaved. */
+	private static GroupExtension group(String name) {
+		GroupExtension result = Group.newInstance();
+		result.setName(name);
+		GroupRole role = GroupRole.newInstance();
+		role.setRoleName(DEV);
+		result.addRolesElement(role);
+		return result;
+	}
+
+	/** Makes a committed user the thread's persistence user, resolved as a sign in does. */
+	private static User signIn(UserExtension user) {
+		User result = ProvidedRepositoryFactory.getNullSafe().retrieveUser(CUSTOMER + '/' + user.getUserName());
+		assertNotNull(result);
+		AbstractPersistence.get().setUser(result);
+		return result;
+	}
+
+	/** Saves and commits a bean, and begins again. */
+	private static <T extends PersistentBean> T commit(T bean) {
+		Persistence p = CORE.getPersistence();
+		T result = p.save(bean);
+		p.commit(false);
+		p.evictAllCached();
+		p.begin();
+		return result;
+	}
+}

@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<document name="StoredDefinition"
+			xmlns="http://www.skyve.org/xml/document"
+			xsi:schemaLocation="http://www.skyve.org/xml/document ../../../schemas/document.xsd"
+			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<documentation>
+		<![CDATA[
+			What every definition kept in the database shares: an agent task now (admin.Task), and Flows' processes and
+			behaviours later, each a document of its own that extends this one, with its own table, unique key, Bizlet,
+			actions, views and grants (P15). This document is abstract and mapped: it has no table and no rows, and nothing
+			queries it; its attributes are columns of each extending document's table.
+
+			A row holds the definition's XML, the same text a file of its kind holds, under a namespace: saved (a user's
+			own, shared as sharing says) or system (an administrator's override of the file definition of the same module
+			and name, for the row's customer). Its status columns (state, errors, validatedTime, errorsDigest) and
+			fileChangedTime are written by SQL by the startup check, not by a save, so they are not audited.
+		]]>
+	</documentation>
+	<abstract>true</abstract>
+	<persistent strategy="mapped" />
+	<singularAlias>admin.storedDefinition.singularAlias</singularAlias>
+	<pluralAlias>admin.storedDefinition.pluralAlias</pluralAlias>
+	<audited>true</audited>
+	<bizKey expression="{module}.{name}" />
+	<attributes>
+		<enum name="namespace" required="true">
+			<documentation>saved: a user's own definition, which never masks a file definition. system: an administrator's override of the file definition of the same module and name, for the row's customer; written only by the Override action.</documentation>
+			<displayName>admin.storedDefinition.namespace.displayName</displayName>
+			<defaultValue>saved</defaultValue>
+			<values>
+				<value code="saved" name="saved" description="admin.storedDefinition.namespace.saved.description" />
+				<value code="system" name="system" description="admin.storedDefinition.namespace.system.description" />
+			</values>
+		</enum>
+		<text name="module" required="true">
+			<documentation>The module the definition is in.</documentation>
+			<displayName>admin.storedDefinition.module.displayName</displayName>
+			<domain>variant</domain>
+			<length>128</length>
+		</text>
+		<text name="name" required="true">
+			<documentation>The definition's name, which must equal the name its XML gives.</documentation>
+			<displayName>admin.storedDefinition.name.displayName</displayName>
+			<length>100</length>
+		</text>
+		<memo name="xml" required="true" sensitivity="none">
+			<documentation>The definition: the same XML a file of its kind holds. Never redacted by a backup, so that a backup can be validated in the build.</documentation>
+			<displayName>admin.storedDefinition.xml.displayName</displayName>
+			<index>none</index>
+		</memo>
+		<integer name="version" required="true">
+			<documentation>Starts at 1 and goes up by one each time the XML changes; the audit keeps every version.</documentation>
+			<displayName>admin.storedDefinition.version.displayName</displayName>
+			<defaultValue>1</defaultValue>
+		</integer>
+		<text name="description">
+			<documentation>The XML's description, derived on each save, for lists and the catalogue.</documentation>
+			<displayName>admin.storedDefinition.description.displayName</displayName>
+			<length>500</length>
+		</text>
+		<boolean name="enabled" required="true">
+			<documentation>Whether the definition is in use: a disabled saved task is not listed or run, and a disabled override leaves the file definition in place.</documentation>
+			<displayName>admin.storedDefinition.enabled.displayName</displayName>
+			<defaultValue>true</defaultValue>
+		</boolean>
+		<enum name="sharing" required="true">
+			<documentation>Who else may use a saved definition: no one, one user, one group, one role or the whole customer (P16). Changed only by the Share action.</documentation>
+			<displayName>admin.storedDefinition.sharing.displayName</displayName>
+			<defaultValue>none</defaultValue>
+			<values>
+				<value code="private" name="none" description="admin.storedDefinition.sharing.private.description" />
+				<value code="user" name="user" description="admin.storedDefinition.sharing.user.description" />
+				<value code="group" name="group" description="admin.storedDefinition.sharing.group.description" />
+				<value code="role" name="role" description="admin.storedDefinition.sharing.role.description" />
+				<value code="customer" name="customer" description="admin.storedDefinition.sharing.customer.description" />
+			</values>
+		</enum>
+		<text name="sharedWith">
+			<documentation>The one user (their bizId), group (its bizId) or role (module.role) a definition is shared with; empty when it is private or shared with the whole customer.</documentation>
+			<displayName>admin.storedDefinition.sharedWith.displayName</displayName>
+			<domain>dynamic</domain>
+			<length>100</length>
+		</text>
+		<enum name="state" required="true" audited="false">
+			<documentation>Whether the definition validated against the customer's metadata when it was last checked: at its save, or by the startup check.</documentation>
+			<displayName>admin.storedDefinition.state.displayName</displayName>
+			<defaultValue>valid</defaultValue>
+			<values>
+				<value code="valid" name="valid" description="admin.storedDefinition.state.valid.description" />
+				<value code="invalid" name="invalid" description="admin.storedDefinition.state.invalid.description" />
+			</values>
+		</enum>
+		<memo name="errors" audited="false">
+			<documentation>The problems the startup check found, one a line; empty when the definition is valid.</documentation>
+			<displayName>admin.storedDefinition.errors.displayName</displayName>
+			<index>none</index>
+		</memo>
+		<timestamp name="validatedTime" audited="false">
+			<documentation>When the definition was last validated.</documentation>
+			<displayName>admin.storedDefinition.validatedTime.displayName</displayName>
+		</timestamp>
+		<text name="errorsDigest" audited="false">
+			<documentation>The SHA-256 of the errors, so that the startup check tells people of a changed problem once.</documentation>
+			<displayName>admin.storedDefinition.errorsDigest.displayName</displayName>
+			<length>64</length>
+		</text>
+		<text name="overridesDigest">
+			<documentation>For a system row: the SHA-256 of the file definition it was made from, so that a change to the file is seen.</documentation>
+			<displayName>admin.storedDefinition.overridesDigest.displayName</displayName>
+			<length>64</length>
+		</text>
+		<timestamp name="fileChangedTime" audited="false">
+			<documentation>For a system row: when the startup check found the file definition changed since the override was made; empty until then, and emptied by the Override action.</documentation>
+			<displayName>admin.storedDefinition.fileChangedTime.displayName</displayName>
+		</timestamp>
+	</attributes>
+</document>

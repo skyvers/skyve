@@ -1,0 +1,578 @@
+package org.skyve.impl.agent;
+
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.when;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.quartz.JobDataMap;
+import org.quartz.JobExecutionContext;
+import org.quartz.JobExecutionException;
+import org.skyve.CORE;
+import org.skyve.domain.PersistentBean;
+import org.skyve.domain.types.Timestamp;
+import org.skyve.impl.agent.StoredDefinitionCheckJob.Findings;
+import org.skyve.impl.metadata.customer.CustomerImpl;
+import org.skyve.impl.metadata.repository.customer.CustomerModuleRoleMetaData;
+import org.skyve.impl.metadata.repository.customer.CustomerRoleMetaData;
+import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
+import org.skyve.impl.persistence.AbstractPersistence;
+import org.skyve.impl.util.XMLMetaData;
+import org.skyve.metadata.customer.CustomerRole;
+import org.skyve.metadata.module.Module;
+import org.skyve.metadata.module.Module.DocumentRef;
+import org.skyve.metadata.user.User;
+import org.skyve.persistence.Persistence;
+import org.skyve.util.DataBuilder;
+import org.skyve.util.test.SkyveFixture.FixtureType;
+
+import modules.admin.User.UserExtension;
+import modules.admin.domain.AdminDocument;
+import modules.admin.domain.Task;
+import modules.admin.domain.UserRole;
+import util.AbstractH2TestTruncate;
+
+/**
+ * Tests the startup check of stored agent tasks ({@link StoredDefinitionCheckJob}, decision 12's third validation
+ * point) against rows committed to H2: a row broken by a change of metadata is marked invalid with its problems and
+ * its owner, the agent administrators and the security log are told once (checklist item 12), and a second check, as a
+ * restart or a second node makes, tells no one again (fact 8); a row put right is marked valid again; an override
+ * whose file task changed is marked stale once; a customer whose admin module does not list {@code admin.Task} is left
+ * alone; and the job checks the customers with agent roles and fails naming a customer whose check failed.
+ */
+@SuppressWarnings({"java:S5960", "static-method"}) // assertions are test-only; tests are instance methods
+class StoredDefinitionCheckJobH2Test extends AbstractH2TestTruncate {
+	private static final String AGENT_USER = "admin.AgentUser";
+	private static final String AGENT_ADMINISTRATOR = "admin.AgentAdministrator";
+	private static final String DEV = "kitchensink.dev";
+	private static final String KITCHEN_SINK = "kitchensink";
+	private static final String NAME = "StoredClaim";
+	/** Steps that make, name and save a claim. */
+	private static final String STEPS = "<new document=\"AgentFixture\" /><set binding=\"reference\" expression=\"R-1\" /><save />";
+	/** The steps after the field they set was removed from the document. */
+	private static final String BROKEN_STEPS = STEPS.replace("\"reference\"", "\"removedField\"");
+
+	private User superUser;
+	private Set<String> cockpitRoles;
+	private Set<String> agentRoles;
+	private boolean addedCockpitRole;
+	private boolean addedAgentRole;
+
+	/**
+	 * Remembers the harness's super user and lists {@code admin.AgentUser} as the customer's cockpit and agent role.
+	 */
+	@BeforeEach
+	void listTheAgentUserRole() {
+		superUser = CORE.getPersistence().getUser();
+		CustomerImpl customer = (CustomerImpl) superUser.getCustomer();
+		cockpitRoles = customer.getCockpitRoles();
+		agentRoles = customer.getAgentRoles();
+		addedCockpitRole = cockpitRoles.add(AGENT_USER);
+		addedAgentRole = agentRoles.add(AGENT_USER);
+	}
+
+	/**
+	 * Takes the roles away again and makes the super user the persistence user again.
+	 */
+	@AfterEach
+	void unlistTheAgentUserRole() {
+		if (addedCockpitRole) {
+			cockpitRoles.remove(AGENT_USER);
+		}
+		if (addedAgentRole) {
+			agentRoles.remove(AGENT_USER);
+		}
+		AbstractPersistence.get().setUser(superUser);
+	}
+
+	/**
+	 * A saved task whose step sets a field its document no longer has is marked invalid with the problem; its owner
+	 * and the agent administrator each get one notification and the security log one entry; a second check finds
+	 * nothing new and tells no one (fact 8).
+	 */
+	@Test
+	void aRowBrokenByAMetadataChangeIsMarkedInvalidAndToldOnce() {
+		UserExtension alice = commit(user("alice", AGENT_USER, DEV));
+		UserExtension admin = commit(user("admin", AGENT_USER, AGENT_ADMINISTRATOR, DEV));
+		signIn(alice);
+		Task task = commit(task(STEPS));
+		String bizId = task.getBizId();
+		breakXml(bizId);
+
+		Findings first = check();
+		Task marked = reread(bizId);
+		String errors = marked.getErrors();
+		int firstLogs = securityLogs();
+		int aliceFirst = notifications(alice);
+		int adminFirst = notifications(admin);
+		Findings second = check();
+
+		assertNotNull(errors);
+
+		assertAll(() -> assertArrayEquals(new int[] {1, 1, 1}, new int[] {first.rows(), first.invalid(), first.newlyInvalid().size()}, "rows, invalid, newly invalid"),
+					() -> assertEquals(alice.getBizId(), first.newlyInvalid().get(0).ownerId()),
+					() -> assertTrue(first.newlyInvalid().get(0).line().startsWith("saved kitchensink.StoredClaim: steps[1].set@binding (binding): "),
+										first.newlyInvalid().get(0).line()),
+					() -> assertEquals(List.of(), first.newlyStale()),
+					() -> assertEquals(modules.admin.domain.StoredDefinition.State.invalid, marked.getState()),
+					() -> assertTrue(errors.startsWith("steps[1].set@binding (binding): "), errors),
+					() -> assertEquals(StoredTasks.digest(errors), marked.getErrorsDigest()),
+					() -> assertNotNull(marked.getValidatedTime()),
+					() -> assertArrayEquals(new int[] {1, 1, 1}, new int[] {firstLogs, aliceFirst, adminFirst}, "the security log, the owner and the administrator, once each"),
+					() -> assertEquals(1, second.invalid(), "still invalid"),
+					() -> assertEquals(List.of(), second.newlyInvalid(), "fact 8: found already"),
+					() -> assertArrayEquals(new int[] {1, 1, 1}, new int[] {securityLogs(), notifications(alice), notifications(admin)}, "fact 8: logged and told once"));
+	}
+
+	/**
+	 * An owner who cannot use the cockpit gets no notification; the agent administrator still does.
+	 */
+	@Test
+	void onlyThoseWhoCanUseTheCockpitAreNotified() {
+		cockpitRoles.remove(AGENT_USER);
+		boolean added = cockpitRoles.add(AGENT_ADMINISTRATOR);
+		try {
+			UserExtension alice = commit(user("alice", AGENT_USER, DEV));
+			UserExtension admin = commit(user("admin", AGENT_USER, AGENT_ADMINISTRATOR, DEV));
+			signIn(alice);
+			String bizId = commit(task(STEPS)).getBizId();
+			breakXml(bizId);
+
+			Findings findings = check();
+
+			assertAll(() -> assertEquals(1, findings.newlyInvalid().size()),
+						() -> assertEquals(0, notifications(alice)),
+						() -> assertEquals(1, notifications(admin)),
+						() -> assertEquals(1, securityLogs()));
+		}
+		finally {
+			if (added) {
+				cockpitRoles.remove(AGENT_ADMINISTRATOR);
+			}
+		}
+	}
+
+	/**
+	 * A row put right is marked valid again, without telling anyone; broken again in another way, it is found and told
+	 * again.
+	 */
+	@Test
+	void aRowPutRightIsMarkedValidAgain() {
+		UserExtension alice = commit(user("alice", AGENT_USER, DEV));
+		signIn(alice);
+		String bizId = commit(task(STEPS)).getBizId();
+		breakXml(bizId);
+		check();
+		setXml(bizId, task(STEPS).getXml());
+
+		Findings fixed = check();
+		Task valid = reread(bizId);
+		int logsWhenFixed = securityLogs();
+		setXml(bizId, task(STEPS.replace("AgentFixture", "NoSuchDocument")).getXml());
+		Findings brokenAgain = check();
+
+		assertAll(() -> assertEquals(0, fixed.invalid()),
+					() -> assertEquals(List.of(), fixed.newlyInvalid()),
+					() -> assertEquals(modules.admin.domain.StoredDefinition.State.valid, valid.getState()),
+					() -> assertNull(valid.getErrors()),
+					() -> assertEquals(StoredTasks.digest(""), valid.getErrorsDigest()),
+					() -> assertEquals(1, logsWhenFixed, "nothing told of a row put right"),
+					() -> assertEquals(1, brokenAgain.newlyInvalid().size()),
+					() -> assertEquals(2, securityLogs()),
+					() -> assertEquals(2, notifications(alice)));
+	}
+
+	/**
+	 * An override whose file task changed since it was made is marked stale once, and the administrator told once; its
+	 * owner, being the administrator, is not told twice.
+	 */
+	@Test
+	void anOverrideWhoseFileChangedIsMarkedStaleOnce() throws Exception {
+		UserExtension admin = commit(user("admin", AGENT_USER, AGENT_ADMINISTRATOR, DEV));
+		signIn(admin);
+		Task overridden = new modules.admin.Task.actions.Override().execute(fileOverride(), null).getBean();
+		Persistence p = CORE.getPersistence();
+		p.commit(false);
+		p.begin();
+		String bizId = overridden.getBizId();
+
+		Findings unchanged = check();
+		CORE.getPersistence().newSQL("update ADM_Task set overridesDigest = 'an earlier file' where bizId = :bizId")
+								.putParameter("bizId", bizId, false)
+								.execute();
+		commitAndBegin();
+		Findings changed = check();
+		Task stale = reread(bizId);
+		Findings again = check();
+
+		assertAll(() -> assertEquals(1, unchanged.rows()),
+					() -> assertEquals(List.of(), unchanged.newlyStale()),
+					() -> assertEquals(List.of(), unchanged.newlyInvalid()),
+					() -> assertEquals(1, changed.newlyStale().size()),
+					() -> assertEquals("system kitchensink.NewAgentFixture: the task file changed since the override was made from it",
+										changed.newlyStale().get(0).line()),
+					() -> assertNotNull(stale.getFileChangedTime()),
+					() -> assertEquals(List.of(), again.newlyStale()),
+					() -> assertEquals(1, securityLogs()),
+					() -> assertEquals(1, notifications(admin)));
+	}
+
+	/**
+	 * A customer whose admin module does not list {@code admin.Task} has no stored tasks to check, and its rows are
+	 * left as they are.
+	 */
+	@Test
+	void aCustomerWithoutTheTaskDocumentIsLeftAlone() {
+		UserExtension alice = commit(user("alice", AGENT_USER, DEV));
+		signIn(alice);
+		String bizId = commit(task(STEPS)).getBizId();
+		breakXml(bizId);
+		Module admin = superUser.getCustomer().getModule("admin");
+		DocumentRef ref = admin.getDocumentRefs().remove(StoredTasks.TASK_DOCUMENT_NAME);
+		Findings findings;
+		try {
+			findings = check();
+		}
+		finally {
+			admin.getDocumentRefs().put(StoredTasks.TASK_DOCUMENT_NAME, ref);
+		}
+		Task row = reread(bizId);
+
+		assertAll(() -> assertNotNull(ref),
+					() -> assertEquals(new Findings(0, 0, List.of(), List.of()), findings),
+					() -> assertEquals(modules.admin.domain.StoredDefinition.State.valid, row.getState()),
+					() -> assertEquals(0, securityLogs()));
+	}
+
+	/**
+	 * With no customers in its data, the job checks each customer with agent roles; a customer whose check fails is
+	 * named in the job's failure, after the others are checked.
+	 */
+	@Test
+	void theJobChecksEachAgentCustomerAndNamesAFailure() throws JobExecutionException {
+		UserExtension alice = commit(user("alice", AGENT_USER, DEV));
+		signIn(alice);
+		String bizId = commit(task(STEPS)).getBizId();
+		breakXml(bizId);
+		List<String> agentCustomers = StoredDefinitionCheckJob.getAgentCustomerNames();
+
+		StoredDefinitionCheckJob job = new StoredDefinitionCheckJob();
+		assertAll(() -> assertTrue(agentCustomers.contains(CUSTOMER), agentCustomers.toString()));
+		runAs(() -> job.execute(null));
+		Task marked = reread(bizId);
+		JobDataMap data = new JobDataMap();
+		data.put(StoredDefinitionCheckJob.CUSTOMER_NAMES, List.of("nowhere", CUSTOMER));
+		JobExecutionContext context = mock(JobExecutionContext.class);
+		when(context.getMergedJobDataMap()).thenReturn(data);
+		JobExecutionException failure = assertThrows(JobExecutionException.class, () -> runAs(() -> job.execute(context)));
+
+		assertAll(() -> assertEquals(modules.admin.domain.StoredDefinition.State.invalid, marked.getState()),
+					() -> assertTrue(failure.getMessage().startsWith("The stored agent task check failed for 1 customer(s):\nnowhere: "),
+										failure.getMessage()),
+					() -> assertNotNull(failure.getCause()),
+					() -> assertEquals(1, securityLogs(), "bizhub checked after nowhere, and found nothing new"));
+	}
+
+	/**
+	 * An owner who is gone, or inactive, is not told; the agent administrator still is.
+	 */
+	@Test
+	void anOwnerWhoIsGoneOrInactiveIsNotTold() {
+		UserExtension alice = commit(user("alice", AGENT_USER, DEV));
+		UserExtension carol = commit(user("carol", AGENT_USER, DEV));
+		UserExtension admin = commit(user("admin", AGENT_USER, AGENT_ADMINISTRATOR, DEV));
+		signIn(alice);
+		String gone = commit(task(STEPS)).getBizId();
+		signIn(carol);
+		String inactive = commit(task(STEPS)).getBizId();
+		breakXml(gone);
+		breakXml(inactive);
+		CORE.getPersistence().newSQL("update ADM_Task set bizUserId = 'nobody' where bizId = :bizId").putParameter("bizId", gone, false).execute();
+		CORE.getPersistence().newSQL("update ADM_SecurityUser set inactive = true where bizId = :bizId").putParameter("bizId", carol.getBizId(), false).execute();
+		commitAndBegin();
+
+		Findings findings = check();
+
+		assertAll(() -> assertEquals(2, findings.newlyInvalid().size()),
+					() -> assertEquals(0, notifications(carol), "inactive"),
+					() -> assertEquals(1, notifications(admin)),
+					() -> assertEquals(1, securityLogs()));
+	}
+
+	/**
+	 * An owner whose roles cannot be read is not told, and the others still are.
+	 */
+	@Test
+	void anOwnerWhoseRolesCannotBeReadIsNotTold() {
+		UserExtension alice = commit(user("alice", AGENT_USER, DEV));
+		UserExtension admin = commit(user("admin", AGENT_USER, AGENT_ADMINISTRATOR, DEV));
+		signIn(alice);
+		breakXml(commit(task(STEPS)).getBizId());
+		commitAndBegin();
+		org.skyve.metadata.repository.ProvidedRepository repository = ProvidedRepositoryFactory.get();
+		org.skyve.metadata.repository.ProvidedRepository failing = spy(repository);
+		doThrow(new org.skyve.metadata.MetaDataException("cannot read"))
+				.when(failing).populatePermissions(org.mockito.ArgumentMatchers.argThat(u -> (u != null) && "alice".equals(u.getName())));
+		Findings findings;
+		ProvidedRepositoryFactory.set(failing);
+		try {
+			findings = check();
+		}
+		finally {
+			ProvidedRepositoryFactory.set(repository);
+		}
+
+		assertAll(() -> assertEquals(1, findings.newlyInvalid().size()),
+					() -> assertEquals(0, notifications(alice)),
+					() -> assertEquals(1, notifications(admin)),
+					() -> assertEquals(1, securityLogs()));
+	}
+
+	/**
+	 * An override of a module the customer no longer has, or whose task file cannot be read, is marked stale (and the
+	 * first invalid), as its file is not the one it was made from.
+	 */
+	@Test
+	void anOverrideWhoseModuleIsGoneOrWhoseFileCannotBeReadIsStale() throws Exception {
+		UserExtension admin = commit(user("admin", AGENT_USER, AGENT_ADMINISTRATOR, DEV));
+		signIn(admin);
+		String gone = new modules.admin.Task.actions.Override().execute(fileOverride(), null).getBean().getBizId();
+		commitAndBegin();
+		CORE.getPersistence().newSQL("update ADM_Task set module = 'nowhere' where bizId = :bizId").putParameter("bizId", gone, false).execute();
+		commitAndBegin();
+		Findings moduleGone = check();
+
+		CORE.getPersistence().newSQL("delete from ADM_Task").execute();
+		commitAndBegin();
+		signIn(admin);
+		String unreadable = new modules.admin.Task.actions.Override().execute(fileOverride(), null).getBean().getBizId();
+		commitAndBegin();
+		org.skyve.metadata.repository.ProvidedRepository repository = ProvidedRepositoryFactory.get();
+		org.skyve.metadata.repository.ProvidedRepository failing = spy(repository);
+		doThrow(new org.skyve.metadata.MetaDataException("cannot read"))
+				.when(failing).getTask(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq("NewAgentFixture"));
+		Findings fileUnreadable;
+		ProvidedRepositoryFactory.set(failing);
+		try {
+			fileUnreadable = check();
+		}
+		finally {
+			ProvidedRepositoryFactory.set(repository);
+		}
+		Task stale = reread(unreadable);
+
+		assertAll(() -> assertEquals(1, moduleGone.newlyInvalid().size()),
+					() -> assertTrue(moduleGone.newlyInvalid().get(0).line().startsWith("system nowhere.NewAgentFixture: task (module): "), moduleGone.toString()),
+					() -> assertEquals(1, moduleGone.newlyStale().size()),
+					() -> assertEquals(1, fileUnreadable.newlyStale().size(), fileUnreadable.toString()),
+					() -> assertNotNull(stale.getFileChangedTime()));
+	}
+
+	/**
+	 * Every customer whose check fails is named; the first failure is the cause, the others suppressed by it.
+	 */
+	@Test
+	void theJobNamesEveryCustomerThatFailed() {
+		JobDataMap data = new JobDataMap();
+		data.put(StoredDefinitionCheckJob.CUSTOMER_NAMES, List.of("nowhere", "nowhere2"));
+		JobExecutionContext context = mock(JobExecutionContext.class);
+		when(context.getMergedJobDataMap()).thenReturn(data);
+		StoredDefinitionCheckJob job = new StoredDefinitionCheckJob();
+
+		JobExecutionException failure = assertThrows(JobExecutionException.class, () -> runAs(() -> job.execute(context)));
+
+		assertAll(() -> assertTrue(failure.getMessage().startsWith("The stored agent task check failed for 2 customer(s):\nnowhere: "), failure.getMessage()),
+					() -> assertTrue(failure.getMessage().contains("\nnowhere2: "), failure.getMessage()),
+					() -> assertEquals(1, failure.getCause().getSuppressed().length));
+	}
+
+	/** A notice lists at most twenty lines, and counts the rest. */
+	@Test
+	void aNoticeListsAtMostTwentyLines() {
+		List<String> lines = new ArrayList<>();
+		for (int i = 1; i <= 22; i++) {
+			lines.add("line " + i);
+		}
+
+		String text = StoredDefinitionCheckJob.text(lines);
+
+		assertAll(() -> assertEquals(String.join("\n", lines.subList(0, 20)) + "\n... and 2 more", text),
+					() -> assertEquals("line 1\nline 2", StoredDefinitionCheckJob.text(List.of("line 1", "line 2"))));
+	}
+
+	/**
+	 * An agent administrator is a user with {@code admin.AgentAdministrator}, or with a customer role that includes it,
+	 * which {@code admin.UserRole} stores by its name alone.
+	 */
+	@Test
+	void aCustomerRoleThatIncludesAgentAdministratorMakesAnAdministrator() {
+		CustomerImpl customer = mock(CustomerImpl.class);
+		CustomerRoleMetaData overseer = customerRole("Overseer", "admin", "AgentAdministrator");
+		CustomerRoleMetaData clerk = customerRole("Clerk", "admin", "AgentUser");
+		CustomerRoleMetaData other = customerRole("Other", "kitchensink", "AgentAdministrator");
+		when(customer.getRoles()).thenReturn(List.<CustomerRole>of(overseer, clerk, other));
+
+		assertEquals(Set.of("admin.AgentAdministrator", "Overseer"), StoredDefinitionCheckJob.administratorRoleNames(customer));
+	}
+
+	/** A customer role of one module role. */
+	private static CustomerRoleMetaData customerRole(String name, String moduleName, String roleName) {
+		CustomerRoleMetaData result = new CustomerRoleMetaData();
+		result.setName(name);
+		CustomerModuleRoleMetaData role = new CustomerModuleRoleMetaData();
+		role.setModuleName(moduleName);
+		role.setName(roleName);
+		result.getRoles().add(role);
+		return result;
+	}
+
+	// the check
+
+	/** Something the job does that may fail. */
+	private interface JobRun {
+		void run() throws JobExecutionException;
+	}
+
+	/** Runs the job as its scheduler does, then makes the super user the persistence user again and begins. */
+	private void runAs(JobRun run) throws JobExecutionException {
+		try {
+			run.run();
+		}
+		finally {
+			again();
+		}
+	}
+
+	/** Checks the harness customer now, then makes the super user the persistence user again and begins. */
+	private Findings check() {
+		try {
+			return StoredDefinitionCheckJob.check(CUSTOMER, new Timestamp());
+		}
+		finally {
+			again();
+		}
+	}
+
+	/** Makes the super user the thread's persistence user and begins, after a check closed the persistence. */
+	private void again() {
+		AbstractPersistence p = AbstractPersistence.get();
+		p.setUser(superUser);
+		p.begin();
+	}
+
+	// rows
+
+	/** A new task of the kitchen sink, unsaved, as the signed-in user's. */
+	private static Task task(String steps) {
+		Task result = Task.newInstance();
+		result.setModule(KITCHEN_SINK);
+		result.setName(NAME);
+		result.setXml("<task xmlns=\"" + XMLMetaData.TASK_NAMESPACE + "\" name=\"" + NAME + "\" effect=\"creates\">" +
+						"<description>Makes a claim.</description><roles><role name=\"dev\" /></roles><steps>" + steps + "</steps></task>");
+		return result;
+	}
+
+	/** A new task row naming the kitchen sink's NewAgentFixture file task, with no definition. */
+	private static Task fileOverride() {
+		Task result = Task.newInstance();
+		result.setModule(KITCHEN_SINK);
+		result.setName("NewAgentFixture");
+		return result;
+	}
+
+	/** Changes a row's XML as a change of metadata would find it: its step sets a field that is gone. */
+	private static void breakXml(String bizId) {
+		setXml(bizId, task(BROKEN_STEPS).getXml());
+	}
+
+	/** Changes a row's XML by SQL, so that no save validates it, and commits. */
+	private static void setXml(String bizId, String xml) {
+		CORE.getPersistence().newSQL("update ADM_Task set xml = :xml where bizId = :bizId")
+								.putParameter("xml", xml, true)
+								.putParameter("bizId", bizId, false)
+								.execute();
+		commitAndBegin();
+	}
+
+	/** Reads a row as stored. */
+	private static Task reread(String bizId) {
+		Persistence p = CORE.getPersistence();
+		p.evictAllCached();
+		Task result = p.retrieve(Task.MODULE_NAME, Task.DOCUMENT_NAME, bizId);
+		assertNotNull(result);
+		return result;
+	}
+
+	/** Returns the number of security log entries of the check. */
+	private static int securityLogs() {
+		Number result = CORE.getPersistence().newSQL("select count(*) from ADM_SecurityLog where eventType = :eventType")
+												.putParameter("eventType", StoredDefinitionCheckJob.SECURITY_EVENT, false)
+												.scalarResult(Number.class);
+		assertNotNull(result);
+		return result.intValue();
+	}
+
+	/** Returns the number of cockpit notifications a user has. */
+	private static int notifications(UserExtension user) {
+		Number result = CORE.getPersistence().newSQL("select count(*) from ADM_Notification where bizUserId = :userId")
+												.putParameter("userId", user.getBizId(), false)
+												.scalarResult(Number.class);
+		assertNotNull(result);
+		return result.intValue();
+	}
+
+	// users
+
+	/** Builds a security user with roles, unsaved. */
+	private static UserExtension user(String userName, String... roleNames) {
+		UserExtension result = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.USER);
+		result.setUserName(userName);
+		result.setInactive(Boolean.FALSE);
+		result.setDataGroup(null);
+		result.getGroups().clear();
+		result.getRoles().clear();
+		for (String roleName : roleNames) {
+			UserRole role = UserRole.newInstance();
+			role.setRoleName(roleName);
+			result.addRolesElement(role);
+		}
+		return result;
+	}
+
+	/** Makes a committed user the thread's persistence user, resolved as a sign in does. */
+	private static User signIn(UserExtension user) {
+		User result = ProvidedRepositoryFactory.getNullSafe().retrieveUser(CUSTOMER + '/' + user.getUserName());
+		assertNotNull(result);
+		AbstractPersistence.get().setUser(result);
+		return result;
+	}
+
+	/** Saves and commits a bean, and begins again. */
+	private static <T extends PersistentBean> T commit(T bean) {
+		T result = CORE.getPersistence().save(bean);
+		commitAndBegin();
+		return result;
+	}
+
+	/** Commits and begins again. */
+	private static void commitAndBegin() {
+		Persistence p = CORE.getPersistence();
+		p.commit(false);
+		p.evictAllCached();
+		p.begin();
+	}
+}
