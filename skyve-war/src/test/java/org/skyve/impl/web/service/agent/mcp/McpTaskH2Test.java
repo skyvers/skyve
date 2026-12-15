@@ -32,10 +32,13 @@ import org.skyve.impl.web.service.agent.AgentSchemas;
 import org.skyve.impl.web.service.agent.TaskFixtures;
 import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.metadata.user.User;
+import org.skyve.persistence.DocumentQuery;
 import org.skyve.util.JSON;
+import org.springframework.mock.web.MockHttpServletResponse;
 
 import modules.admin.User.UserExtension;
 import modules.kitchensink.domain.AgentFixtureCategory;
+import modules.kitchensink.domain.AgentGridFixture;
 import util.AbstractH2TestTruncate;
 
 /**
@@ -58,6 +61,7 @@ class McpTaskH2Test extends AbstractH2TestTruncate {
 	private static final String END_TASK = "endTask";
 	private static final String PREVIEW_CLAIM = "PreviewClaim";
 	private static final String ASK_APPROVAL = "AskApproval";
+	private static final String HUMAN_GRID_ACTIONS = "HumanGridActions";
 	private static final String ANSWER = "answer";
 	/** The client capabilities of a client that can ask its person through a form. */
 	private static final Map<String, Object> FORM_ELICITATION = Map.of("elicitation", Map.of("form", Map.of()));
@@ -248,6 +252,54 @@ class McpTaskH2Test extends AbstractH2TestTruncate {
 					() -> assertEquals(List.of(Map.of("code", "approve", "label", "Approve it"), Map.of("code", "leave", "label", "Leave it unapproved")),
 										pendingQuestion.get("options")),
 					() -> assertEquals(Map.of("choice", "leave"), agentAnswered.get("outputs")));
+	}
+
+	/**
+	 * A run confirmed {@code human} is asked of a person whose client declares form elicitation once, as a yes or no
+	 * form listing its human actions, and the retry of {@code runTask} with the person's yes runs it to the end. A
+	 * client without elicitation is refused {@code humanConfirmationRequired} with where the run stopped but no
+	 * confirmation id and no {@code requestState} for the agent to use, and nothing is saved.
+	 */
+	@Test
+	void aHumanRunIsConfirmedThroughTheFormAndRefusedWithoutOne() throws Exception {
+		tasks.put(HUMAN_GRID_ACTIONS, TaskFixtures.file(HUMAN_GRID_ACTIONS));
+		McpClient person = new McpClient(superUser).token(issue(user("formHuman", AGENT_USER, DEV), AgentTokens.WRITE_SCOPE)).capabilities(FORM_ELICITATION);
+		Map<String, Object> refusedArguments = Map.of(TASK, KITCHEN_SINK + '.' + HUMAN_GRID_ACTIONS,
+														"inputs", Map.of("gridName", "Refused over MCP", "names", List.of(Map.of("name", "A"))));
+		Map<String, Object> arguments = Map.of(TASK, KITCHEN_SINK + '.' + HUMAN_GRID_ACTIONS,
+												"inputs", Map.of("gridName", "Confirmed over MCP", "names", List.of(Map.of("name", "A"))));
+
+		MockHttpServletResponse refusedResponse = writer.post(writer.call(RUN_TASK, refusedArguments));
+		Map<String, Object> refused = result(refusedResponse);
+		@SuppressWarnings("unchecked")
+		Map<String, Object> error = (Map<String, Object>) Objects.requireNonNull(JSON.unmarshall(text(refused), Map.class)).get("error");
+		List<String> refusedGrids = grids("Refused over MCP");
+		Map<String, Object> asked = result(person.post(person.call(RUN_TASK, arguments)));
+		@SuppressWarnings("unchecked")
+		Map<String, Object> confirmed = (Map<String, Object>) result(person.post(person.retry(RUN_TASK, arguments, asked.get("requestState"),
+																								Map.of("confirm", Map.of("action", "accept", "content", Map.of("confirm", Boolean.TRUE))))))
+																	.get("structuredContent");
+
+		Map<?, ?> params = (Map<?, ?>) ((Map<?, ?>) ((Map<?, ?>) asked.get("inputRequests")).get("confirm")).get("params");
+		assertAll(() -> assertEquals(Boolean.TRUE, refused.get("isError")),
+					() -> assertEquals("humanConfirmationRequired", error.get("code"), error.toString()),
+					() -> assertEquals(List.of("code", "message", "run", "step", "statement", "c"), List.copyOf(error.keySet()), error.toString()),
+					() -> assertEquals("save", error.get("statement"), error.toString()),
+					() -> assertFalse(McpClient.text(refusedResponse).contains("requestState")),
+					() -> assertEquals(List.of(), refusedGrids, "nothing is saved"),
+					() -> assertEquals("input_required", asked.get("resultType"), asked.toString()),
+					() -> assertTrue(String.valueOf(params.get("message")).contains("kitchensink.AgentGridFixture.MetaHuman: once"), String.valueOf(params.get("message"))),
+					() -> assertEquals("done", Objects.requireNonNull(confirmed, "a result").get("status"), String.valueOf(confirmed)),
+					() -> assertEquals(List.of("Confirmed over MCP"), grids("Confirmed over MCP")));
+	}
+
+	/**
+	 * Returns the names of the agent grid fixtures saved with a name.
+	 */
+	private static List<String> grids(String name) {
+		DocumentQuery query = CORE.getPersistence().newDocumentQuery(AgentGridFixture.MODULE_NAME, AgentGridFixture.DOCUMENT_NAME);
+		query.getFilter().addEquals(AgentGridFixture.namePropertyName, name);
+		return query.<AgentGridFixture>beanResults().stream().map(AgentGridFixture::getName).toList();
 	}
 
 	/**

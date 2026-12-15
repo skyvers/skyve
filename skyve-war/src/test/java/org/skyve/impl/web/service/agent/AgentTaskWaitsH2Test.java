@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.AGENT_USER;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.args;
@@ -516,6 +517,29 @@ class AgentTaskWaitsH2Test extends AbstractSkyveTest {
 		assertAll(() -> assertRefused(answer("unknown", "a"), AgentRefusal.CONFIRMATION_EXPIRED),
 					() -> assertRefused(endTask("unknown", true), DefaultTaskRunner.TASK_ENDED),
 					() -> assertRefused(client.call(AgentToolNames.END_TASK, Map.of(AgentToolNames.RUN_KEY, "unknown")), AgentRefusal.BAD_REQUEST));
+	}
+
+	/**
+	 * A run's seconds count its working time, not its waits: a run of 60 seconds that started ten minutes ago, worked
+	 * one second and then waited, still has time once resumed; one that worked 61 seconds before its wait has not; and
+	 * one that never stopped to wait has not either.
+	 */
+	@Test
+	void aWaitIsNotCountedInTheRunsSeconds() {
+		long now = System.currentTimeMillis();
+		long started = now - 600_000L;
+		TaskCaller.Budget budget = new TaskCaller.Budget(10, 10, 60, 2, 2, 10, 100);
+		TaskCaller worked = new TaskCaller(client.principal(), budget, started);
+		worked.pause(started + 1_000L);
+		worked.resume(client.principal(), now);
+		TaskCaller overran = new TaskCaller(client.principal(), budget, started);
+		overran.pause(started + 61_000L);
+		overran.resume(client.principal(), now);
+		TaskCaller unpaused = new TaskCaller(client.principal(), budget, started);
+
+		assertAll(worked::checkTime,
+					() -> assertThrows(TaskFailures.LimitReachedException.class, overran::checkTime),
+					() -> assertThrows(TaskFailures.LimitReachedException.class, unpaused::checkTime));
 	}
 
 	/** Returns the client's principal key. */

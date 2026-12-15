@@ -248,26 +248,37 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 	/**
 	 * A task confirmed {@code preview} or {@code human} runs up to its first committing statement and stops there: the
 	 * preview answers {@code previewed} with the pending change and where it stopped, the human run asks the person
-	 * once, with the run's confirmation; nothing is saved by either.
+	 * once, with the run's confirmation; nothing is saved by either. A preview stops before a {@code save} as it does
+	 * before an {@code ok}.
 	 */
 	@Test
 	void aTaskConfirmedPreviewOrHumanStopsBeforeItsFirstCommit() {
 		String steps = "<description>Saves a claim.</description><steps><new document=\"AgentFixture\" /><set binding=\"reference\" expression=\"previewed\" /><ok /></steps>";
 		tasks.put("Previewed", task("Previewed", "creates", "preview", steps));
 		tasks.put("Confirmed", task("Confirmed", "creates", "human", steps));
+		tasks.put("PreviewedSave", task("PreviewedSave", "creates", "preview",
+											"<description>Saves a claim.</description><steps><new document=\"AgentFixture\" />" +
+												"<set binding=\"reference\" expression=\"previewedSave\" /><save /><ok /></steps>"));
 
 		AgentAnswer previewed = run("Previewed", Map.of());
 		AgentAnswer confirmed = run("Confirmed", Map.of());
 		Map<String, Object> preview = Objects.requireNonNull(previewed.result(), () -> previewed.code() + ": " + previewed.message());
 		Map<String, Object> stoppedBefore = map(preview, AgentToolNames.STOPPED_BEFORE_KEY);
 		Map<String, Object> waits = assertRefused(confirmed, AgentAnswer.HUMAN_CONFIRMATION_REQUIRED);
+		AgentAnswer discarded = client.call(AgentToolNames.END_TASK, Map.of(AgentToolNames.RUN_KEY, preview.get(AgentToolNames.RUN_KEY), AgentToolNames.COMMIT_KEY, Boolean.FALSE));
+		AgentAnswer previewedSave = run("PreviewedSave", Map.of());
+		Map<String, Object> saveStoppedBefore = map(Objects.requireNonNull(previewedSave.result(), () -> previewedSave.code() + ": " + previewedSave.message()),
+													AgentToolNames.STOPPED_BEFORE_KEY);
 
 		assertAll(() -> assertEquals(AgentToolNames.PREVIEWED_STATUS, preview.get(AgentToolNames.STATUS_KEY)),
 					() -> assertEquals(Map.of(STEP, "steps[2]", DefaultTaskRunner.STATEMENT_KEY, "ok"), stoppedBefore),
 					() -> assertTrue(String.valueOf(preview.get(AgentToolNames.PENDING_KEY)).contains("to=previewed"), preview.toString()),
 					() -> assertNotNull(confirmed.confirmation(), "the run's confirmation"),
 					() -> assertEquals("steps[2]", waits.get(STEP), waits.toString()),
-					() -> assertTrue(claims("previewed").isEmpty(), "nothing saved"));
+					() -> assertTrue(claims("previewed").isEmpty(), "nothing saved"),
+					() -> assertNotNull(discarded.result(), discarded::message),
+					() -> assertEquals(Map.of(STEP, "steps[2]", DefaultTaskRunner.STATEMENT_KEY, "save"), saveStoppedBefore),
+					() -> assertTrue(claims("previewedSave").isEmpty(), "nothing saved before the save"));
 	}
 
 	/**

@@ -465,7 +465,7 @@ public final class DefaultTaskRunner implements TaskRunner {
 					message.append("\nIt may run these actions that need your confirmation:");
 				}
 				shown.put(name, fixed);
-				message.append("\n- ").append(name).append(": ").append((fixed == null) ? "as many times as the run reaches it" : (fixed + " times"));
+				message.append("\n- ").append(name).append(": ").append((fixed == null) ? "as many times as the run reaches it" : ((fixed.intValue() == 1) ? "once" : (fixed + " times")));
 				if (fixed != null) {
 					operations.put(name, fixed);
 				}
