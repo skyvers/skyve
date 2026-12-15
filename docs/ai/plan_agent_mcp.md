@@ -517,6 +517,33 @@ The EL gate run's questions (`~/skyve-sail-work/el-gate/FOR-MIKE.md`), answered 
      property, nested collection inputs included, so a form or a model reads a field and its Skyve facts together;
      `describeTask` and the architecture document tell a client compiling the schemas with Ajv's strict mode to
      register the keyword or compile them non-strict.
+165. **`endTask {run, commit: false}` ends any waiting run of its key** (FOR-MIKE-3b 1 (b), 16 December), whether it
+     waits at a preview, for an answer or for a person; `commit: true` needs a preview.
+166. **A person's decline is not passed on as such** (FOR-MIKE-3b 2 (a)): the agent gets `humanDeclined` naming the run,
+     or for a declined `ask` the run's own failure with what it saved; every refusal text is true.
+167. **A user without create is refused at the save, with no row written** (FOR-MIKE-3b 3 (a)); a field a condition
+     hides is refused `invisible`. The 3b checklist's wording says so.
+168. **A customer's own `admin.xml` without `Task` gets file tasks and a warning** (FOR-MIKE-3b 4 (a)), with a release
+     note telling such customers to add `StoredDefinition` and `Task`.
+169. **An administrator's agent sees saved tasks by the share rule, as anyone's does** (FOR-MIKE-3b 5 (a)); every row
+     of the customer stays in the Tasks list, the export and the startup notices.
+170. **A saved task may not call a saved task** (FOR-MIKE-3b 6 (a)); it may call a task file.
+171. **An agent's plain save may not change a shared task's definition, re-enable it, or withdraw an override**
+     (FOR-MIKE-3b 7 (a), built as a refusal naming `Share` since the engine holds no plain save); a person's own save
+     goes through.
+172. **The share is the grant** (FOR-MIKE-3b 8 (a)): a user reached by a share uses the task, with their own
+     permissions, whatever else they hold.
+173. **A declined form is a person's decline** (FOR-MIKE-3b 9 (a)), from any client; a headless client should not
+     declare elicitation (Claude Code `-p` does, so tasks that ask fail there).
+174. **A held action's question for the person can name what it does** (FOR-MIKE-3b 10 (a)): a view action's
+     `agentConfirm`, filled only from bindings an agent may see, so `Share` names whom it shares with; `Share` has a
+     fixed browser confirm and an agent sends `confirmed: true` for it.
+175. **The `validateStoredDefinitions` goal keeps its `newRepository` test hook** (16 December), as
+     `SystemDocumentationMojo` and `GenerateDomainMojo` do.
+176. **3b's four follow-ups are built before 3c's seam** (16 December): cap the share-with choices; tell an owner who
+     cannot use the cockpit that their stored task became invalid; key the stored-task parse cache so a write past
+     Skyve that keeps `bizVersion` is seen; log expected validation refusals in `AbstractHibernatePersistence` below
+     ERROR.
 
 ### Open decisions
 
@@ -1640,9 +1667,9 @@ Not verified: the startup check marking a row invalid after a real redeployment 
 conversation from a real client (H2 only), a customer's own `module.xsd`, and `ADM_Task`'s DDL on PostgreSQL, SQL
 Server and MySQL.
 
-FOR-MIKE-3b 1 to 10 were carried on with their recommendations and await Mike's word
-(`~/skyve-sail-work/agent-3/FOR-MIKE-3b.md`). **Next: 3c**, from `~/skyve-sail-work/agent-3/KICKOFF-3c.md`, when Mike
-says.
+FOR-MIKE-3b 1 to 10 are decisions 165 to 174 (Mike kept each as built, 16 December); the goal's test hook is 175 and
+the four follow-ups, to build before 3c's seam, are 176. **Next: 3c**, from `~/skyve-sail-work/agent-3/KICKOFF-3c.md`,
+when Mike says.
 
 ### Later phases
 
