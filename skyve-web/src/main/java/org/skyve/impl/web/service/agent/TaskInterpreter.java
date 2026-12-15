@@ -1548,8 +1548,8 @@ final class TaskInterpreter implements TaskStatementVisitor {
 	/**
 	 * Returns the options of an ambiguous {@code find}'s question: each candidate's bizId as the code and its
 	 * description as the label (its bizId when it has none). Candidates that share a description are told apart by
-	 * their place among those that share it, such as {@code Fares (2)}, so that the person is never shown two choices
-	 * alike.
+	 * their place among those that share it, such as {@code Fares (2)}, skipping a number whose label is already taken
+	 * (another candidate's own description, say), so that the person is never shown two choices alike.
 	 *
 	 * @param candidates the candidates ({@link #candidates}); never {@code null}
 	 * @return the options, in the candidates' order; never {@code null}
@@ -1564,11 +1564,22 @@ final class TaskInterpreter implements TaskStatementVisitor {
 			codes.add(code);
 			labels.add((description == null) ? code : description.toString());
 		}
+		// every label shown, so that a suffix never repeats a description or another suffix
+		Set<String> taken = new HashSet<>(labels);
+		Map<String, Integer> places = new HashMap<>();
 		List<AgentQuestion.Option> result = new ArrayList<>(size);
 		for (int i = 0; i < size; i++) {
 			String label = labels.get(i);
 			if (Collections.frequency(labels, label) > 1) {
-				label = label + " (" + Collections.frequency(labels.subList(0, i + 1), label) + ')';
+				int place = places.getOrDefault(label, Integer.valueOf(0)).intValue();
+				String suffixed;
+				do {
+					place++;
+					suffixed = label + " (" + place + ')';
+				}
+				while (! taken.add(suffixed));
+				places.put(label, Integer.valueOf(place));
+				label = suffixed;
 			}
 			result.add(new AgentQuestion.Option(codes.get(i), label));
 		}

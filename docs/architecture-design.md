@@ -1553,8 +1553,9 @@ flowchart LR
 - **Waits and the run store** (`TaskRuns`, `TaskRun`) — a file task's run can wait: at an `ask` (`<ask variable
   title message>` with `<option code label/>` children; a title and a label at most 100 characters, a message at most
   500, checked at validation) or a `find` that found 2 to 20 candidates (each candidate's bizId as the code, its
-  description as the label, candidates that share a description told apart as `Fares (1)`, `Fares (2)`; none is
-  `noMatch`, more than 20 `tooMany`), answered
+  description as the label, candidates that share a description told apart as `Fares (1)`, `Fares (2)`, a number
+  skipped when its label is already taken, so no two labels are alike; none is `noMatch`, more than 20 `tooMany`),
+  answered
   `questionPending` with an `AgentQuestion`; at a hold or a question of application code inside one of its calls,
   passed on as `humanConfirmationRequired` or `questionPending`; and at its preview or its confirmation (below). Each
   wait gets a new runner id (a UUID); the inner call's id stays in the store, and the person's or agent's reply resumes
