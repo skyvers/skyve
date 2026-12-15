@@ -301,7 +301,9 @@ public final class DefaultTaskRunner implements TaskRunner {
 	 */
 	private static @Nonnull AgentAnswer unexpected(@Nonnull TaskRun state, @Nonnull String key, @Nonnull RuntimeException fault) {
 		String run = state.getId();
-		LOGGER.warn("Agent task run {} of {} failed unexpectedly", run, OWASP.sanitiseLog(key), fault);
+		if (LOGGER.isWarnEnabled()) {
+			LOGGER.warn("Agent task run {} of {} failed unexpectedly", run, OWASP.sanitiseLog(key), fault);
+		}
 		Map<String, Object> cause = new LinkedHashMap<>(4);
 		cause.put(AgentToolNames.CODE_KEY, EXCEPTION_CODE);
 		cause.put(AgentToolNames.MESSAGE_KEY, "The run failed unexpectedly; the server's log has run " + run);

@@ -118,6 +118,8 @@ final class TaskWalker implements TaskStatementVisitor {
 	private static final String AT_ROW = "@row";
 	/** A problem path's suffix for a statement's {@code task} attribute. */
 	private static final String AT_TASK = "@task";
+	/** A problem path's suffix for an {@code ask}'s or a {@code fail}'s {@code message} attribute. */
+	private static final String AT_MESSAGE = "@message";
 	/** The words between a value and its type in a type problem's message. */
 	private static final String IS_A = " is a ";
 	/** The {@code add} statement's element name. */
@@ -776,14 +778,30 @@ final class TaskWalker implements TaskStatementVisitor {
 		}
 		String text = required(at, "message", statement::getMessage);
 		if (text != null) {
-			typeOrReport(at + "@message", text, currentDocument());
-			tooLong(at + "@message", text, TaskValidator.MAX_ASK_MESSAGE);
+			String messageAt = at + AT_MESSAGE;
+			typeOrReport(messageAt, text, currentDocument());
+			tooLong(messageAt, text, TaskValidator.MAX_ASK_MESSAGE);
 		}
 		String title = statement.getTitle();
 		if (title != null) {
 			tooLong(at + "@title", title, TaskValidator.MAX_ASK_LABEL);
 		}
-		List<TaskAskOption> options = statement.getOptions();
+		options(at, statement.getOptions());
+		String variable = required(at, VARIABLE, statement::getVariable);
+		if (variable != null) {
+			assigned.add(variable);
+			define(at + AT_VARIABLE, variable, String.class);
+		}
+	}
+
+	/**
+	 * Checks an {@code ask}'s options: at least one, each with a code and a label, each code given once, each label
+	 * at most {@value TaskValidator#MAX_ASK_LABEL} characters, and a stored task's code not shaped like a bizId (P18).
+	 *
+	 * @param at the ask's path; never {@code null}
+	 * @param options the options; never {@code null}
+	 */
+	private void options(@Nonnull String at, @Nonnull List<TaskAskOption> options) {
 		if (options.isEmpty()) {
 			problem(at, TaskProblem.ASK, "An ask needs at least one option");
 		}
@@ -805,11 +823,6 @@ final class TaskWalker implements TaskStatementVisitor {
 					storedBizId(optionAt, STORED_BIZ_ID);
 				}
 			}
-		}
-		String variable = required(at, VARIABLE, statement::getVariable);
-		if (variable != null) {
-			assigned.add(variable);
-			define(at + AT_VARIABLE, variable, String.class);
 		}
 	}
 
@@ -1056,7 +1069,7 @@ final class TaskWalker implements TaskStatementVisitor {
 		String at = at("fail");
 		String text = required(at, "message", statement::getMessage);
 		if (text != null) {
-			typeOrReport(at + "@message", text, currentDocument());
+			typeOrReport(at + AT_MESSAGE, text, currentDocument());
 		}
 		state.ended = true;
 	}
