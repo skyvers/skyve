@@ -687,7 +687,7 @@ public class DefaultAgentService implements AgentService {
 			before.setPendingConfirmation(pending);
 			AgentConversations.put(before);
 			return new AgentRefusal(Objects.requireNonNull(refusal.getMessage()),
-									new AgentConfirmation(pending.id(), pending.message(), pending.title()));
+									new AgentConfirmation(pending.id(), pending.message(), pending.title(), pending.operations()));
 		}
 		finally {
 			closeCopy(before);
@@ -1092,7 +1092,7 @@ public class DefaultAgentService implements AgentService {
 	 */
 	static @Nonnull AgentQuestion agentQuestion(@Nonnull PendingQuestion pending) {
 		Asked asked = pending.asked();
-		return new AgentQuestion(pending.id(), asked.title(), asked.message(), asked.buttons(), asked.aborts());
+		return AgentQuestion.ofButtons(pending.id(), asked.title(), asked.message(), asked.buttons(), asked.aborts());
 	}
 
 	/**

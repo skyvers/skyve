@@ -214,6 +214,54 @@ public final class DefaultTaskRunner implements TaskRunner {
 	}
 
 	/**
+	 * {@inheritDoc}
+	 *
+	 * @implNote The 3b seam: no run waits yet, so there is no previewed run to end ({@value AgentRefusal#UNSUPPORTED}
+	 * 			until the run store is built).
+	 */
+	@Override
+	public @Nonnull AgentAnswer end(@Nonnull AgentPrincipal principal, @Nonnull String run, boolean commit) {
+		return new AgentAnswer(null, AgentRefusal.UNSUPPORTED, "Ending a previewed task run is not built yet");
+	}
+
+	/**
+	 * {@inheritDoc}
+	 *
+	 * @implNote The 3b seam: no run waits yet ({@value AgentRefusal#UNSUPPORTED} until the run store is built).
+	 */
+	@Override
+	public @Nonnull AgentAnswer confirm(@Nonnull AgentPrincipal principal,
+										@Nonnull String id,
+										@Nonnull String tool,
+										@Nonnull Map<String, Object> arguments) {
+		return new AgentAnswer(null, AgentRefusal.UNSUPPORTED, "Confirming a task run is not built yet");
+	}
+
+	/**
+	 * {@inheritDoc}
+	 *
+	 * @implNote The 3b seam: no run waits yet ({@value AgentRefusal#UNSUPPORTED} until the run store is built).
+	 */
+	@Override
+	public @Nonnull AgentAnswer answer(@Nonnull AgentPrincipal principal,
+										@Nonnull String id,
+										@Nullable String code,
+										@Nonnull String tool,
+										@Nonnull Map<String, Object> arguments) {
+		return new AgentAnswer(null, AgentRefusal.UNSUPPORTED, "Answering a task run's question is not built yet");
+	}
+
+	/**
+	 * {@inheritDoc}
+	 *
+	 * @implNote The 3b seam: no run waits yet, so the runner keeps no id.
+	 */
+	@Override
+	public boolean isRunWait(@Nonnull String principalKey, @Nonnull String id) {
+		return false;
+	}
+
+	/**
 	 * Returns the refusal's message for a task confirmed other than {@code none}, which a run and a {@code call} give.
 	 *
 	 * @param key the task's key; never {@code null}

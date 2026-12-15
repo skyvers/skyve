@@ -295,6 +295,8 @@ public final class AgentToolNames {
 	public static final String EXAMPLES_KEY = "examples";
 	/** The result field {@value}: where a task is kept ({@code file}, {@code saved} or {@code system}). */
 	public static final String STORE_KEY = "store";
+	/** The result field {@value}: the user name of a saved task's owner, shown beside its key and title. */
+	public static final String OWNER_KEY = "owner";
 	/** The argument or result field {@value}: what a task can change ({@code reads} to {@code external}). */
 	public static final String EFFECT_KEY = "effect";
 	/** The result field {@value}: how a run of a task is confirmed ({@code none}, {@code preview} or {@code human}). */

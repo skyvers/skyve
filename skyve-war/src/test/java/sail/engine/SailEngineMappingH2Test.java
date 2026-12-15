@@ -471,7 +471,7 @@ class SailEngineMappingH2Test extends AbstractEngineSail {
 	void aCallStillAskingAfterTheMostQuestionsFailsTheStep() {
 		fake.answer(root(false));
 		for (int i = 0; i < 21; i++) {
-			fake.answers.add(asking(new AgentQuestion("q" + i, "Hold", "Go on?", List.of("OK", "CANCEL"), List.of("CANCEL"))));
+			fake.answers.add(asking(AgentQuestion.ofButtons("q" + i, "Hold", "Go on?", List.of("OK", "CANCEL"), List.of("CANCEL"))));
 		}
 		EngineRun asked = engineString("mapping", automation("<action name=\"Hold\" />"));
 		String reason = asked.steps().get(2).reason();
@@ -483,7 +483,7 @@ class SailEngineMappingH2Test extends AbstractEngineSail {
 	@Test
 	void aQuestionWithoutTheButtonTheStepChoosesFailsTheStep() {
 		fake.answer(root(false));
-		fake.answers.add(asking(new AgentQuestion("q1", "Hold", "Go on?", List.of("NO"), List.of())));
+		fake.answers.add(asking(AgentQuestion.ofButtons("q1", "Hold", "Go on?", List.of("NO"), List.of())));
 		EngineRun asked = engineString("mapping", automation("<action name=\"Hold\" />"));
 		String reason = asked.steps().get(2).reason();
 		assertTrue(Objects.requireNonNull(reason).endsWith("The question has no Yes or OK button: [NO]"), asked.table());

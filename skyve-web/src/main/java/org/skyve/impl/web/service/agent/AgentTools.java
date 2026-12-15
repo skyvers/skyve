@@ -438,7 +438,8 @@ final class AgentTools {
 		Map<String, Object> input = object(map(AgentToolNames.TEXT_KEY, text, AgentToolNames.MODULE_KEY, string(), AgentToolNames.EFFECT_KEY, enumeration(AgentTasks.effectNames()),
 												AgentToolNames.START_KEY, JsonSchemas.integer(0, Integer.MAX_VALUE), AgentToolNames.LIMIT_KEY, JsonSchemas.integer(1, AgentToolNames.MAX_TASKS_LIMIT)));
 		Map<String, Object> task = object(map(AgentToolNames.TASK_KEY, string(), AgentToolNames.TITLE_KEY, string(), AgentToolNames.SUMMARY_KEY, string(),
-												AgentToolNames.STORE_KEY, enumeration(names(TaskStore.values())), AgentToolNames.EFFECT_KEY, enumeration(AgentTasks.effectNames()),
+												AgentToolNames.STORE_KEY, enumeration(names(TaskStore.values())), AgentToolNames.OWNER_KEY, string(),
+												AgentToolNames.EFFECT_KEY, enumeration(AgentTasks.effectNames()),
 												AgentToolNames.CONFIRM_KEY, enumeration(names(TaskConfirm.values())), AgentToolNames.INVALID_KEY, bool()),
 											AgentToolNames.TASK_KEY, AgentToolNames.TITLE_KEY, AgentToolNames.SUMMARY_KEY, AgentToolNames.STORE_KEY, AgentToolNames.EFFECT_KEY, AgentToolNames.CONFIRM_KEY);
 		Map<String, Object> output = object(map(AgentToolNames.TASKS_KEY, array(task), AgentToolNames.START_KEY, JsonSchemas.integer(), AgentToolNames.LIMIT_KEY, JsonSchemas.integer(),
@@ -468,7 +469,7 @@ final class AgentTools {
 												AgentToolNames.PATH_KEY, AgentToolNames.CODE_KEY, AgentToolNames.MESSAGE_KEY);
 		Map<String, Object> output = object(map(AgentToolNames.TASK_KEY, string(), AgentToolNames.TITLE_KEY, string(), AgentToolNames.DESCRIPTION_KEY, string(),
 												AgentToolNames.EXAMPLES_KEY, array(string()), AgentToolNames.STORE_KEY, enumeration(names(TaskStore.values())),
-												AgentToolNames.EFFECT_KEY, enumeration(AgentTasks.effectNames()), AgentToolNames.CONFIRM_KEY, enumeration(names(TaskConfirm.values())),
+												AgentToolNames.OWNER_KEY, string(), AgentToolNames.EFFECT_KEY, enumeration(AgentTasks.effectNames()), AgentToolNames.CONFIRM_KEY, enumeration(names(TaskConfirm.values())),
 												AgentToolNames.INPUTS_KEY, map(TYPE, TYPE_OBJECT), AgentToolNames.OUTPUTS_KEY, map(TYPE, TYPE_OBJECT),
 												AgentToolNames.CONFIRMS_KEY, array(string()), AgentToolNames.HOLDS_KEY, array(hold),
 												AgentToolNames.SCANNED_KEY, map(TYPE, TYPE_BOOLEAN), AgentToolNames.INVALID_KEY, array(problem)),

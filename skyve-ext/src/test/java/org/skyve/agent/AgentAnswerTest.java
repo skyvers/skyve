@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -23,7 +24,7 @@ class AgentAnswerTest {
 	private static final Map<String, Object> RESULT = Map.of("rows", Integer.valueOf(0));
 	private static final Map<String, Object> DETAIL = Map.of("messages", List.of("Bad"));
 	private static final AgentConfirmation CONFIRMATION = new AgentConfirmation("0b6c7e2a-confirmation-id", "Delete this claim?", "Claim: C-1");
-	private static final AgentQuestion QUESTION = new AgentQuestion("5d1f9a3b-question-id", "Claim: C-1", "Send: Send it?", List.of("OK", "CANCEL"), List.of("CANCEL"));
+	private static final AgentQuestion QUESTION = AgentQuestion.ofButtons("5d1f9a3b-question-id", "Claim: C-1", "Send: Send it?", List.of("OK", "CANCEL"), List.of("CANCEL"));
 
 	@Test
 	void aResultAndARefusalAreAccepted() {
@@ -68,12 +69,46 @@ class AgentAnswerTest {
 	@Test
 	void aQuestionOffersTheButtonsThatGoOnAndNeverPrintsItsId() {
 		List<String> buttons = new ArrayList<>(List.of("YES", "NO"));
-		AgentQuestion question = new AgentQuestion("question-id", "Claim: C-1", "Send: Send it?", buttons, List.of());
+		AgentQuestion question = AgentQuestion.ofButtons("question-id", "Claim: C-1", "Send: Send it?", buttons, List.of());
 		buttons.clear();
 		String printed = QUESTION.toString();
 		assertAll(() -> assertEquals(List.of("OK"), QUESTION.goingOn()),
 					() -> assertEquals(List.of("YES", "NO"), question.goingOn()),
 					() -> assertFalse(printed.contains(QUESTION.id()), printed),
 					() -> assertTrue(printed.contains("Send: Send it?"), printed));
+	}
+
+	/**
+	 * A run's question offers its labelled options that do not end the run, labels kept; a question made of buttons
+	 * labels each with its code.
+	 */
+	@Test
+	void aQuestionOffersItsLabelledOptionsThatGoOn() {
+		List<AgentQuestion.Option> options = new ArrayList<>(List.of(new AgentQuestion.Option("taxi", "Taxi fare"),
+																		new AgentQuestion.Option("meal", "Meal"),
+																		new AgentQuestion.Option("stop", "Stop the run")));
+		AgentQuestion question = new AgentQuestion("run-question-id", "Claim", "Which category?", options, List.of("stop"));
+		options.clear();
+		assertAll(() -> assertEquals(List.of(new AgentQuestion.Option("taxi", "Taxi fare"), new AgentQuestion.Option("meal", "Meal")),
+										question.goingOnOptions()),
+					() -> assertEquals(List.of("taxi", "meal", "stop"), question.buttons()),
+					() -> assertEquals(List.of("taxi", "meal"), question.goingOn()),
+					() -> assertEquals(List.of(new AgentQuestion.Option("OK", "OK"), new AgentQuestion.Option("CANCEL", "CANCEL")),
+										QUESTION.options()));
+	}
+
+	/**
+	 * A confirmation keeps a copy of its operations, which it prints but a transport's confirmation lacks.
+	 */
+	@Test
+	void aConfirmationKeepsItsOperations() {
+		Map<String, Integer> operations = new HashMap<>(Map.of("kitchensink.AgentFixture.Approve", Integer.valueOf(2)));
+		AgentConfirmation confirmation = new AgentConfirmation("hold-id", "Run Approve twice?", "Claim: C-1", operations);
+		operations.clear();
+		String printed = confirmation.toString();
+		assertAll(() -> assertEquals(Map.of("kitchensink.AgentFixture.Approve", Integer.valueOf(2)), confirmation.operations()),
+					() -> assertEquals(Map.of(), CONFIRMATION.operations()),
+					() -> assertTrue(printed.contains("kitchensink.AgentFixture.Approve"), printed),
+					() -> assertFalse(printed.contains("hold-id"), printed));
 	}
 }

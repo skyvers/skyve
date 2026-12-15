@@ -7,6 +7,7 @@ import java.util.Map;
 
 import org.skyve.agent.TaskCatalogue;
 import org.skyve.agent.TaskEntry;
+import org.skyve.agent.UnreadableTask;
 import org.skyve.impl.metadata.repository.task.TaskConfirm;
 import org.skyve.impl.metadata.repository.task.TaskEffect;
 import org.skyve.impl.metadata.repository.task.TaskHold;

@@ -454,11 +454,11 @@ public final class McpAgentEndpoint implements AgentEndpoint, AutoCloseable {
 		if (! id.equals(pending.get("id"))) {
 			throw new IllegalStateException("The conversation of " + tool + " waits for another question than the one it asked");
 		}
-		return new AgentQuestion(id,
-									(String) Objects.requireNonNull(pending.get(TITLE), "the question's title"),
-									(String) Objects.requireNonNull(pending.get(MESSAGE), "the question's message"),
-									strings(pending.get("buttons")),
-									strings(pending.get("aborts")));
+		return AgentQuestion.ofButtons(id,
+										(String) Objects.requireNonNull(pending.get(TITLE), "the question's title"),
+										(String) Objects.requireNonNull(pending.get(MESSAGE), "the question's message"),
+										strings(pending.get("buttons")),
+										strings(pending.get("aborts")));
 	}
 
 	/**

@@ -6,6 +6,7 @@ import java.util.Locale;
 
 import org.skyve.agent.TaskCatalogue;
 import org.skyve.agent.TaskEntry;
+import org.skyve.agent.UnreadableTask;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.repository.task.TaskEffect;
 import org.skyve.impl.metadata.repository.task.TaskInput;
@@ -200,7 +201,8 @@ final class FileTaskCatalogue implements TaskCatalogue {
 								TaskStore.file,
 								task.getEffect(),
 								task.getConfirm(),
-								task);
+								task,
+								null);
 	}
 
 	/**
