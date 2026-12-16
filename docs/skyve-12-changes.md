@@ -3184,7 +3184,16 @@ to settle, and the steps it could not draft:
 - for a draft confirmed `preview`, it replays the draft with the session's values, as a preview that saves nothing, and
   compares the result with what the session showed; it does not replay a draft whose steps make a view's handlers run
   a server action (which may save through application code) or that calls a Java task, and its decisions say so. A
-  replay's calls count against the user's steps per minute.
+  replay's calls count against the user's steps per minute. The comparison takes each record the session showed on its
+  own, rows of a grid included: a replayed record matches a shown record of its document with the same values first,
+  else the one that differs from it least. The decision names the values saved differently, the records the replay
+  would save that the session never showed ("more"), and the records the session wrote and kept that the replay would
+  not save ("fewer"). A record whose writes the session discarded (cancelled, its row removed) or left unchanged is not
+  one of the fewer. A row filled through inline grid cells is compared as part of its parent;
+- steps that named no conversation (a `runTask`, a surfaced task's call) are taken in when they come just before the
+  conversation's first call or among its calls, as running a task before opening the record it changes is a real
+  pattern. A `takenBefore` decision names those that came before the first call, by sequence and tool, so the person
+  removes any that were earlier, separate work.
 
 The agent saves a draft through the ordinary conversation tools as a private `admin.Task`, with no new save path: only
 a person shares it (see [Stored tasks](#stored-tasks)). The agent's instructions tell it to show its person the draft's
