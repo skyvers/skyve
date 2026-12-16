@@ -5,6 +5,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 import org.skyve.CORE;
 import org.skyve.domain.Bean;
@@ -23,6 +24,7 @@ import org.skyve.metadata.user.DocumentPermissionScope;
 import org.skyve.util.BeanValidator;
 import org.skyve.util.Binder;
 import org.skyve.util.ExpressionEvaluator;
+import org.skyve.util.Util;
 import org.skyve.web.WebContext;
 
 import modules.admin.Startup.StartupBizlet;
@@ -40,6 +42,14 @@ import modules.admin.domain.User;
 public class ConfigurationBizlet extends SingletonCachedBizlet<ConfigurationExtension> {
 	private static final String TFA_CODE_EXPRESSION = "{tfaCode}";
 	private static final String RESET_PASSWORD_URL_EXPRESSION = "{#resetPasswordUrl}";
+	/**
+	 * Matches a backslash-escaped quote touching the reset link placeholder, either directly before it
+	 * or at the end of the URL that follows it, e.g. <code>href=\"{#resetPasswordUrl}\"</code>.
+	 * This is what a template pasted from an escaped Java or JSON string looks like, and it sends a broken link.
+	 */
+	private static final Pattern ESCAPED_QUOTE_AROUND_RESET_PASSWORD_URL = Pattern.compile(
+			"\\\\[\"']" + Pattern.quote(RESET_PASSWORD_URL_EXPRESSION) +
+			"|" + Pattern.quote(RESET_PASSWORD_URL_EXPRESSION) + "[^\"'\\s<>]*\\\\[\"']");
 
 	/**
 	 * Performs the newInstance operation.
@@ -293,6 +303,10 @@ public class ConfigurationBizlet extends SingletonCachedBizlet<ConfigurationExte
 			if (error != null) {
 				e.getMessages().add(new Message(Configuration.passwordResetEmailBodyPropertyName, error));
 			}
+			error = validatePasswordResetLink(expression);
+			if (error != null) {
+				e.getMessages().add(new Message(Configuration.passwordResetEmailBodyPropertyName, error));
+			}
 		}
 
 		expression = bean.getTwoFactorEmailBody();
@@ -303,5 +317,23 @@ public class ConfigurationBizlet extends SingletonCachedBizlet<ConfigurationExte
 								"The only expression allowed here is " + TFA_CODE_EXPRESSION));
 			}
 		}
+	}
+
+	/**
+	 * Checks that a password reset email body carries a reset link that will work when sent.
+	 * The body must contain {@value #RESET_PASSWORD_URL_EXPRESSION}, and the placeholder must not
+	 * sit next to a backslash-escaped quote, which would send an href like <code>\"https://...\"</code>.
+	 *
+	 * @param body the password reset email body
+	 * @return the error message, or null if the reset link is fine
+	 */
+	static String validatePasswordResetLink(String body) {
+		if (! body.contains(RESET_PASSWORD_URL_EXPRESSION)) {
+			return Util.i18n("admin.configuration.passwordResetEmailBody.missingResetLink", RESET_PASSWORD_URL_EXPRESSION);
+		}
+		if (ESCAPED_QUOTE_AROUND_RESET_PASSWORD_URL.matcher(body).find()) {
+			return Util.i18n("admin.configuration.passwordResetEmailBody.escapedQuote", RESET_PASSWORD_URL_EXPRESSION);
+		}
+		return null;
 	}
 }
