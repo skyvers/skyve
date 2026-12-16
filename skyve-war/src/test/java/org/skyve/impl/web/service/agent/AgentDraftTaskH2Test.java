@@ -1,0 +1,259 @@
+package org.skyve.impl.web.service.agent;
+
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.skyve.impl.web.service.agent.AgentConversationClient.AGENT_USER;
+import static org.skyve.impl.web.service.agent.AgentConversationClient.args;
+import static org.skyve.impl.web.service.agent.AgentConversationClient.assertRefused;
+import static org.skyve.impl.web.service.agent.AgentConversationClient.c;
+import static org.skyve.impl.web.service.agent.AgentConversationClient.ok;
+import static org.skyve.impl.web.service.agent.AgentFixtures.DEV;
+import static org.skyve.impl.web.service.agent.AgentFixtures.agentUser;
+
+import java.math.BigDecimal;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.skyve.agent.AgentAnswer;
+import org.skyve.impl.metadata.repository.task.TaskInput;
+import org.skyve.impl.metadata.repository.task.TaskMetaData;
+import org.skyve.impl.metadata.repository.task.TaskStore;
+import org.skyve.impl.metadata.repository.task.TaskValidator;
+import org.skyve.impl.metadata.task.TaskForEachStatement;
+import org.skyve.impl.metadata.task.TaskStatement;
+import org.skyve.impl.persistence.AbstractPersistence;
+import org.skyve.impl.util.UtilImpl;
+import org.skyve.impl.web.service.agent.draft.DraftCall;
+import org.skyve.impl.web.service.agent.draft.DraftStep;
+
+import modules.kitchensink.domain.AgentFixture;
+import modules.kitchensink.domain.AgentGridFixture;
+import modules.test.AbstractSkyveTest;
+
+/**
+ * {@code draftTask} over sessions other than the claim (checklist item 2 of 3c, and the tool's own rules): a session
+ * that adds three lines of the same shape to an inline grid drafts a {@code forEach} over a collection input; a draft
+ * is of the conversation {@code c} names, or of the latest, with the conversations opened from it; a log with nothing
+ * to draft is refused, saying so, never answered an empty task; and a task run in the session is a {@code call}, its
+ * own calls dropped.
+ */
+@SuppressWarnings("java:S5960") // assertions are test-only
+class AgentDraftTaskH2Test extends AbstractSkyveTest {
+	private boolean originalAccessControl;
+	private boolean addedAgentRole;
+	private AgentConversationClient client;
+
+	/**
+	 * Lets the customer's users use agents, switches access control off and makes an agent.
+	 */
+	@BeforeEach
+	void agentSession() {
+		originalAccessControl = UtilImpl.ACCESS_CONTROL;
+		UtilImpl.ACCESS_CONTROL = false;
+		addedAgentRole = AgentConversationClient.allowAgents(c);
+		client = new AgentConversationClient(u, agentUser(AGENT_USER, DEV));
+	}
+
+	/**
+	 * Forgets every log and run a test left, then restores access control, the customer's agent roles and the test
+	 * user on the persistence.
+	 */
+	@AfterEach
+	void restore() {
+		AgentSessionLog.forget(Long.MAX_VALUE);
+		TaskRuns.forget(Long.MAX_VALUE);
+		UtilImpl.ACCESS_CONTROL = originalAccessControl;
+		AgentConversationClient.disallowAgents(c, addedAgentRole);
+		AbstractPersistence.get().setUser(u);
+	}
+
+	/**
+	 * Checklist item 2: three lines of the same shape added to an inline grid and filled draft a {@code forEach} over a
+	 * collection input bound to the grid's collection, its items' fields the cells set, and the draft validates.
+	 */
+	@Test
+	void threeLinesOfTheSameShapeDraftAForEachOverACollectionInput() {
+		String conversation = client.conversation(AgentGridFixture.DOCUMENT_NAME);
+		conversation = client.setOk(conversation, AgentGridFixture.namePropertyName, "Week");
+		List<String> names = List.of("Mon", "Tue", "Wed");
+		for (int i = 0; i < names.size(); i++) {
+			String name = names.get(i);
+			Map<String, Object> added = ok(client.call(AgentToolNames.ADD, args(conversation, AgentToolNames.BINDING_KEY, AgentGridFixture.linesPropertyName)));
+			conversation = c(added);
+			String row = newLine(added, name);
+			conversation = c(ok(client.call(AgentToolNames.SET, args(conversation, AgentToolNames.GRID_KEY, AgentGridFixture.linesPropertyName, AgentToolNames.ROW_KEY, row,
+																		AgentToolNames.BINDING_KEY, "name", AgentToolNames.VALUE_KEY, name))));
+			conversation = c(ok(client.call(AgentToolNames.SET, args(conversation, AgentToolNames.GRID_KEY, AgentGridFixture.linesPropertyName, AgentToolNames.ROW_KEY, row,
+																		AgentToolNames.BINDING_KEY, "amount", AgentToolNames.VALUE_KEY, new BigDecimal(i + ".50")))));
+		}
+		ok(client.call(AgentToolNames.SAVE, args(conversation)));
+		Map<String, Object> draft = DraftSessions.draft(client, null);
+		TaskMetaData task = DraftSessions.task(draft);
+		String xml = DraftSessions.xml(draft);
+		TaskInput lines = input(task, AgentGridFixture.linesPropertyName, xml);
+		TaskForEachStatement loop = forEach(task, xml);
+
+		assertAll(() -> assertEquals(List.of(AgentGridFixture.DOCUMENT_NAME, AgentGridFixture.linesPropertyName), List.of(lines.getDocument(), lines.getAttribute()), xml),
+					() -> assertEquals(List.of("name", "amount"), lines.getInputs().stream().map(TaskInput::getName).toList(), xml),
+					() -> assertEquals(lines.getName(), loop.getInput(), xml),
+					() -> assertEquals(3, loop.getStatements().size(), "an add and two cells: " + xml),
+					() -> assertTrue(xml.contains("<set grid=\"lines\" row=\"{el:linesRow}\" binding=\"name\" expression=\"{el:line.name}\"/>"), xml),
+					() -> assertEquals(1, DraftSessions.decisions(draft, "forEach").size(), draft::toString),
+					() -> assertEquals(List.of(), TaskValidator.validate(c, c.getModule(AgentConversationClient.KITCHEN_SINK), task, TaskStore.saved)));
+	}
+
+	/** A log with nothing in it is refused {@code notFound}, saying there is no session, never answered an empty task. */
+	@Test
+	void anEmptyLogIsRefusedSayingSo() {
+		Map<String, Object> detail = assertRefused(DraftSessions.draftAnswer(client, null), AgentRefusal.NOT_FOUND);
+		String message = DraftSessions.draftAnswer(client, null).message();
+
+		assertAll(() -> assertEquals(Map.of(), detail),
+					() -> assertTrue(message.startsWith("There is no session to draft from"), message));
+	}
+
+	/**
+	 * A log forgotten once idle is refused as an empty one: what an agent did before then cannot be drafted.
+	 */
+	@Test
+	void aForgottenLogIsRefusedSayingSo() {
+		client.conversation(AgentFixture.DOCUMENT_NAME);
+		AgentSessionLog.forget(System.currentTimeMillis() + AgentSessionLog.idleMillis());
+
+		assertRefused(DraftSessions.draftAnswer(client, null), AgentRefusal.NOT_FOUND);
+	}
+
+	/** A {@code c} that is not one is refused {@code badRequest}; one the log has no call of, {@code notFound}. */
+	@Test
+	void aConversationTheLogHasNoneOfIsRefused() {
+		client.conversation(AgentFixture.DOCUMENT_NAME);
+
+		assertAll(() -> assertRefused(DraftSessions.draftAnswer(client, "short"), AgentRefusal.BAD_REQUEST),
+					() -> assertRefused(DraftSessions.draftAnswer(client, "00000000-0000-0000-0000-000000000000x"), AgentRefusal.NOT_FOUND),
+					() -> assertRefused(client.call(AgentToolNames.DRAFT_TASK, Map.of("other", "x")), AgentRefusal.BAD_REQUEST));
+	}
+
+	/**
+	 * {@code c} drafts its own conversation, not the latest: two claims, the first drafted by its {@code c}, sets its
+	 * own reference.
+	 */
+	@Test
+	void cDraftsItsOwnConversation() {
+		String first = client.conversation(AgentFixture.DOCUMENT_NAME);
+		first = client.setOk(first, AgentFixture.referencePropertyName, "First");
+		String second = client.conversation(AgentFixture.DOCUMENT_NAME);
+		client.setOk(second, AgentFixture.amountPropertyName, new BigDecimal("1.00"));
+
+		String ofFirst = DraftSessions.xml(DraftSessions.draft(client, first));
+		String latest = DraftSessions.xml(DraftSessions.draft(client, null));
+
+		assertAll(() -> assertTrue(ofFirst.contains("binding=\"reference\""), ofFirst),
+					() -> assertTrue(! ofFirst.contains("binding=\"amount\""), ofFirst),
+					() -> assertTrue(latest.contains("binding=\"amount\""), latest),
+					() -> assertTrue(! latest.contains("binding=\"reference\""), latest));
+	}
+
+	/**
+	 * A task run in the session is drafted as a {@code call} with its inputs as inputs, and its own calls are left out.
+	 */
+	@Test
+	void aTaskRunIsACallAndItsOwnCallsAreLeftOut() {
+		Map<String, Object> inputs = Map.of("kind", "Travel", "amount", new BigDecimal("12.50"), "reference", "T-1");
+		result(client.call(AgentToolNames.RUN_TASK, Map.of(AgentToolNames.TASK_KEY, "kitchensink.NewAgentFixture", AgentToolNames.INPUTS_KEY, inputs)));
+		Map<String, Object> draft = DraftSessions.draft(client, null);
+		String xml = DraftSessions.xml(draft);
+		TaskMetaData task = DraftSessions.task(draft);
+
+		assertAll(() -> assertTrue(xml.contains("<call task=\"kitchensink.NewAgentFixture\">"), xml),
+					() -> assertTrue(! xml.contains("<new "), "the run's own calls are left out: " + xml),
+					() -> assertEquals(List.of("kind", "amount", "reference"), task.getInputs().stream().map(TaskInput::getName).sorted(this::byInputs).toList(), xml),
+					() -> assertEquals(1, DraftSessions.decisions(draft, "call").size(), draft::toString));
+	}
+
+	/**
+	 * The span: the latest root and the conversations opened from it, with the calls naming no conversation just before
+	 * it; a given root; and a run's calls never choose it.
+	 */
+	@Test
+	@SuppressWarnings("static-method") // JUnit runs test methods on an instance
+	void theSpanIsARootAndWhatItOpened() {
+		List<DraftStep> steps = List.of(step(1, null, null, AgentToolNames.QUERY),
+										step(2, "A", null, AgentToolNames.OPEN),
+										step(3, null, null, AgentToolNames.QUERY),
+										step(4, "B", null, AgentToolNames.OPEN),
+										step(5, "C", "B", AgentToolNames.SET),
+										run(6, "D"));
+
+		assertAll(() -> assertArrayEquals(new int[] {3, 4, 5}, sequences(AgentDrafts.span(steps, null)), "B, what it opened, and the query before it"),
+					() -> assertArrayEquals(new int[] {1, 2}, sequences(AgentDrafts.span(steps, "A"))),
+					() -> assertArrayEquals(new int[] {5}, sequences(AgentDrafts.span(steps, "C"))),
+					() -> assertArrayEquals(new int[0], sequences(AgentDrafts.span(steps, "E"))),
+					() -> assertArrayEquals(new int[] {1, 3}, sequences(AgentDrafts.span(List.of(steps.get(0), steps.get(2), steps.get(5)), null)), "no conversation: the queries"));
+	}
+
+	// helpers
+
+	/** Asserts a call answered a result, and returns it. */
+	private static Map<String, Object> result(AgentAnswer answer) {
+		String code = answer.code();
+		assertNull(code, () -> code + ": " + answer.message() + ' ' + answer.detail());
+		return Objects.requireNonNull(answer.result());
+	}
+
+	/** Orders input names as NewAgentFixture's inputs are. */
+	private int byInputs(String one, String other) {
+		List<String> order = List.of("kind", "amount", "reference");
+		return Integer.compare(order.indexOf(one), order.indexOf(other));
+	}
+
+	/** Returns the bizId of the line an add made, which has no name yet. */
+	private static String newLine(Map<String, Object> observation, String name) {
+		for (Map<String, Object> grid : AgentFixtures.list(observation, "grids")) {
+			if (AgentGridFixture.linesPropertyName.equals(grid.get(AgentToolNames.BINDING_KEY))) {
+				for (Map<String, Object> row : AgentFixtures.list(grid, AgentToolNames.ROWS_KEY)) {
+					if (! (row.get(AgentToolNames.VALUES_KEY) instanceof Map<?, ?> values) || (values.get("name") == null)) {
+						return (String) row.get("bizId");
+					}
+				}
+			}
+		}
+		throw new AssertionError("no new line for " + name + " in " + observation);
+	}
+
+	/** Returns a task's input of a name, which it must have, failing with its XML. */
+	private static TaskInput input(TaskMetaData task, String name, String xml) {
+		return task.getInputs().stream().filter(i -> name.equals(i.getName())).findFirst().orElseThrow(() -> new AssertionError(name + " in " + xml));
+	}
+
+	/** Returns a task's one top-level forEach, failing with its XML. */
+	private static TaskForEachStatement forEach(TaskMetaData task, String xml) {
+		for (TaskStatement statement : Objects.requireNonNull(task.getSteps(), xml).getStatements()) {
+			if (statement instanceof TaskForEachStatement loop) {
+				return loop;
+			}
+		}
+		throw new AssertionError("no forEach in " + xml);
+	}
+
+	/** Makes an answered call of a conversation, opened from another or none. */
+	private static DraftCall step(int sequence, String conversation, String openedFrom, String tool) {
+		return new DraftCall(sequence, true, conversation, openedFrom, null, null, tool, Map.of(), null, null, false, null, Map.of(), Map.of(), List.of());
+	}
+
+	/** Makes a run's call of a conversation. */
+	private static DraftCall run(int sequence, String conversation) {
+		return new DraftCall(sequence, true, conversation, null, null, null, AgentToolNames.OPEN, Map.of(), null, "run", false, null, Map.of(), Map.of(), List.of());
+	}
+
+	/** Returns the steps' sequences. */
+	private static int[] sequences(List<DraftStep> steps) {
+		return steps.stream().mapToInt(DraftStep::sequence).toArray();
+	}
+}

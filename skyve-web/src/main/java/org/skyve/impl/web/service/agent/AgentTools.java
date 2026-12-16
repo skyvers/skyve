@@ -134,7 +134,12 @@ final class AgentTools {
 										"A wait ends after " + TaskRuns.WAIT_MINUTES + " minutes and a preview after " +
 										TaskRuns.PREVIEW_MINUTES + ", or sooner if one of the run's records is closed " +
 										"(taskEnded); a token has at most " + TaskRuns.MAX_RUNS + " task runs at once, " +
-										"and endTask with commit false ends one that waits.";
+										"and endTask with commit false ends one that waits. When your user wants " +
+										"something you did by hand done again, call draftTask after it, show them " +
+										"its decisions, and refine the XML with them: replace each unresolved element, " +
+										"settle each decision, then save it as an admin Task through the conversation " +
+										"tools (open admin.Task new, set module, name and xml, save). It is yours " +
+										"alone until your user shares it, which they do themselves.";
 
 	/**
 	 * The tools, in the order they are listed: the read tools, the conversation tools, then
@@ -566,8 +571,8 @@ final class AgentTools {
 
 	/**
 	 * Builds the {@value AgentToolNames#DRAFT_TASK} tool. It saves nothing: it reads the principal's own session log, and
-	 * its preview replay check opens throwaway conversations of the principal's, so it is not read-only and not
-	 * idempotent.
+	 * its preview replay check opens throwaway conversations of the principal's (and adds their calls to the log), so it
+	 * is not read-only and not idempotent; it is not destructive, and it reaches nothing outside the application.
 	 *
 	 * @return the tool; never {@code null}
 	 */
@@ -575,14 +580,22 @@ final class AgentTools {
 		Map<String, Object> decision = object(map(AgentToolNames.CODE_KEY, string(), AgentToolNames.MESSAGE_KEY, string(),
 													AgentToolNames.CALLS_KEY, array(JsonSchemas.integer())),
 												AgentToolNames.CODE_KEY, AgentToolNames.MESSAGE_KEY, AgentToolNames.CALLS_KEY);
-		Map<String, Object> unresolved = object(map(DefaultTaskRunner.STEP_KEY, string(), AgentToolNames.REASON_KEY, string()),
-												DefaultTaskRunner.STEP_KEY, AgentToolNames.REASON_KEY);
+		Map<String, Object> unresolved = object(map(DefaultTaskRunner.STEP_KEY, string(), AgentToolNames.REASON_KEY, string(),
+													AgentToolNames.CALLS_KEY, array(JsonSchemas.integer())),
+												DefaultTaskRunner.STEP_KEY, AgentToolNames.REASON_KEY, AgentToolNames.CALLS_KEY);
 		return new AgentTool(AgentToolNames.DRAFT_TASK,
 								"Draft a task from this session",
-								"Drafts a task from what you did in this session: the calls of the conversation c (or your " +
-									"latest) and of those it opened. Answers the task's XML, the decisions left to you " +
-									"and your user, and the steps it could not carry, each written in the XML as an " +
-									"unresolved element that must be replaced before the task can be saved.",
+								"Drafts a task from what you did in this session: the calls of the conversation c (or of " +
+									"your latest) and of those it opened, with the queries and task runs just before " +
+									"and among them. Each value you typed is an input, each record you chose is found " +
+									"by its text, and same-shaped rows you added are a forEach over a collection " +
+									"input; no bizId and no personal value is written into it. Answers the task's XML, " +
+									"the decisions left to you and your user (each with the calls it rests on, by their " +
+									"place in your session), and the steps it could not carry, each written in the XML " +
+									"as an unresolved element that must be replaced before the task can be saved. A " +
+									"draft confirmed preview is replayed in preview with your session's values, " +
+									"saving nothing, and the replay decision says whether it would save what you did. " +
+									"Nothing is kept once your calls have been idle as long as a conversation may be.",
 								freeze(object(map(AgentToolNames.CONVERSATION_KEY, string()))),
 								freeze(object(map(AgentToolNames.XML_KEY, string(), AgentToolNames.DECISIONS_KEY, array(decision),
 													AgentToolNames.UNRESOLVED_KEY, array(unresolved)),

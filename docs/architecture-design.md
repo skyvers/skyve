@@ -1721,6 +1721,54 @@ an agent administrator can change a task file for one customer.
 - **A customer whose admin module does not list `Task`** (its own copy of `admin.xml`) has no stored tasks: the
   catalogue lists its task files only, and the startup check logs it at WARN.
 
+##### Session log and drafts
+
+An agent that did something by hand asks `draftTask` for a task that does it again (P19). It drafts from the session
+log, and the agent and the person refine the draft and save it as a stored task.
+
+- **The session log** — `AgentSessionLog` (skyve-web, package-private) keeps every call through the gate, after it
+  answers (`DefaultAgentService.gate`; keeping one never throws), in node memory per principal key: at most 500 calls a
+  key (the oldest dropped), forgotten as a whole once the key has been idle as long as an agent conversation may be
+  (the conversation cache's time to idle, read each time), never persisted, never logged with a value, and read only
+  by the key that made it. A call is kept as a `DraftCall`: its sequence, conversation (the key, never the bizId part
+  of its web id) and the one it was opened from, the module and document it acted on, its tool and arguments, its
+  refusal, the task run that made it (`principal.taskRun()`), the person's confirmation or answer it carried, and what
+  its answer showed, diffed against the last observation kept for the conversation (every field of a frame it
+  entered, else the fields that changed), the text a lookup showed and the rows it offered or made. A file's bytes are
+  never kept: an `attach`'s base64 becomes its size and SHA-256. A refused call keeps its arguments with every value
+  removed, so a value a tool refused (a `secret` field's) is never kept; the tools never show one. One call keeps at
+  most 64 Ki characters of text (its rows dropped first, else it is kept as a step that says it was too large).
+  Revoking a token does not clear its log: the token cannot read it, and it expires when idle. The log is node-local,
+  as the conversations are.
+- **The builder** — `TaskDraftBuilder` (`org.skyve.impl.web.service.agent.draft`) turns steps into a task draft: the
+  session log's answered calls for `draftTask`, or the unanswered calls the SAIL converter derives from a script. It
+  drops refused calls, reads, overwritten sets, sets of what a field already showed, and a task run's own calls (its
+  `runTask` is a `<call>`); maps each call to statements; and never writes a value: each value typed is an input
+  bound to the attribute it set, a record is found through `find` by the text that chose it, a record opened from a
+  query's rows is a list `find` with `<where>` terms, a value the application showed and the agent copied is a `get`,
+  and the saver's own identity is `{USERID}`, `{CONTACTID}`, `{DATAGROUPID}` or `{USERNAME}`. Consecutive rows of
+  one grid that take the same steps fold into a `forEach` over a collection input bound to the grid's collection. The
+  effect is the validator's scan; the task is confirmed `human` when a person confirmed a call or the agent confirmed
+  a confirmation text (a saved task may not), when it can delete or reach outside, or meets a confirmation text;
+  `preview` when its first commit is a save and only saves follow; else `none`, which is a decision. Whatever the
+  builder cannot know is a decision (`{code, message, calls}`): the name, the inputs (never a `personal` one as a
+  constant), a lookup's text, the columns that find a row, the outputs (the values the application worked out, offered
+  as `<get>` and `<output>` to add), the confirmation, the validator's problems as a saved task. What it cannot carry
+  is an `<unresolved step reason>` at its place, which every store's validator refuses.
+- **`draftTask`** — drafts the conversation `c` names (or the root of the latest one) and the conversations opened from
+  it, with the conversation-less calls just before and among them (never a `draftTask` call itself), and answers
+  `{xml, decisions, unresolved}`. An
+  empty or forgotten log is refused `notFound`, never answered an empty task. A draft confirmed `preview`, with nothing
+  unresolved, that validates as a saved task and takes no file, is replayed in preview with the session's own input
+  values as the agent's own run, which commits nothing; what it would save is compared with what the session last
+  showed of records of the same document, and the `replay` decision names each binding that differs (never a value),
+  or says why it was not replayed.
+- **Saving a draft** — there is no save path of its own: the agent saves the refined XML as an `admin.Task` through the
+  conversation tools (open `admin.Task` new, set `module`, `name` and `xml`, save), under the rules of stored tasks
+  above. The row is its user's own and private: a plain save may not share it or make it a `system` row, `Share` is held
+  for a person, and an agent may not change what a shared row defines. The person reviews the draft through the agent,
+  which the instructions tell to show them the decisions before it saves.
+
 #### Expressions
 
 Expressions that people and agents type (an agent task's, and the `{el:...}` and `{rtel:...}` parts of text users
