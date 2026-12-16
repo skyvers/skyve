@@ -4814,7 +4814,11 @@ for each step it converts equal the executor's where the executor's step passed,
 with each `answerOf(n)` a value the executor's call answered (of a `find`,
 `query` or `rows`, the bizId of one of its rows, and where the converter shows
 the text that chose the row, the first row with that text, as the executor
-picks it), and that a step that carries nothing makes only reads in the run. The differences it allows are
+picks it), and that a step that carries nothing makes only reads in the run.
+The oracle matches the shown text against the answer's raw values, where the
+executor matches a list's display text: they agree on both suites, and a member
+that picks a row by a formatted value (a display date, say) would fail the
+oracle, never pass it wrongly. The differences it allows are
 named, each with its reason, in its `Difference` table, and each must be met: so
 far one, the executor's confirmation or answer as the person who stands in for
 the run, which a task's confirm policy gives. Each step the converter refuses

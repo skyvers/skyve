@@ -3209,12 +3209,23 @@ well as the token's scope; a client may keep it for up to 5 minutes, so it can l
 checked as it is made. A stored task is never surfaced.
 
 **Tool annotations.** Every agent tool now carries MCP annotations (`readOnlyHint`, `destructiveHint`,
-`idempotentHint`, `openWorldHint`) in `tools/list`. They are hints for clients, never enforced: the read tools are
-read-only; `open`, `zoomIn`, `add` and `draftTask` add without destroying; `set`, `select`, `zoomOut`, `save`,
-`cancel`, `delete`, `remove`, `ok` and `attach` may destroy (they run the view's handlers); `action`, `answer`,
-`runTask` and `endTask` are open world. A surfaced task's hints follow the effect its file declares; for a Java task
-Skyve cannot read the steps, so a deployer who declares `effect="reads"` vouches that it only reads (clients such as
-Claude Code may run a read-only tool without asking).
+`idempotentHint`, `openWorldHint`) in `tools/list`. They are hints for clients, never enforced. Eleven tools are
+read-only: the six read tools (`describeSystem`, `describeDocument`, `searchMetadata`, `query`, `searchTasks`,
+`describeTask`) and five conversation tools (`observe`, `get`, `find`, `rows`, `download`), of which `find` and
+`rows` run queries as the user. `open`, `zoomIn`, `add` and `draftTask` add without destroying; `set`, `select`,
+`zoomOut`, `save`, `cancel`, `delete`, `remove`, `ok` and `attach` may destroy (they run the view's handlers);
+`action`, `answer`, `runTask` and `endTask` are open world. No tool is marked idempotent. Clients such as Claude Code
+may run a read-only tool without asking, so a deployer who allows only read-only tools to run unasked still allows
+those five conversation tools.
+
+A surfaced task's hints follow the effect declared by the task that runs, which is the customer's override when
+there is one: `reads` is read-only, `creates` adds, `updates` and `deletes` may destroy, and `external` is open
+world. A task declared `reads` whose steps, or a task they call, make a view's handlers run a server action (by a
+`set`, including an inline grid's cell, a `select`, `remove`, `zoomIn` or `add`, or such a statement in `onFailure`)
+is marked as `updates` would be, since the action may save through application code. For a Java task Skyve cannot
+read the steps, so a deployer who declares `effect="reads"` vouches that it only reads. Each surfaced task adds its
+schemas to every write token's `tools/list` (about 3 KB for a small task), with no cap: surface the tasks agents
+should call directly, not every task.
 
 For implementers of `org.skyve.agent.AgentService`: `AgentTool` has a seventh component, `annotations`
 (`AgentToolAnnotations`, nullable), and its six-argument constructor is gone; `AgentService` has a new default method

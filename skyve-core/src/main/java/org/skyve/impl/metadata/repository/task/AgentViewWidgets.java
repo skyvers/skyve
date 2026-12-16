@@ -62,9 +62,10 @@ import jakarta.annotation.Nullable;
  * event handlers run, by the widget's binding (a list grid's by its query or model name, a data grid column's input
  * widget's by its cell source), the inline data grids, the list grids, and the widgets the engine finds a binding on
  * ({@code ViewGuard}): the input widgets and the bound labels and progress bars outside data widgets, the data grids
- * and repeaters with their bound columns, and the {@code zoomIn} widgets. Whether a condition hides or disables a widget is left to the run: the validator needs only
- * whether a widget is there at all. Read once per view by a view visitor that resolves nothing against generated
- * classes, so that it works in {@code generateDomain} before the domain compiles.
+ * and repeaters with their bound columns, and the {@code zoomIn} widgets. Whether a condition hides or disables a
+ * widget is left to the run: the validator needs only whether a widget is there at all. Read once per view by a view
+ * visitor that resolves nothing against generated classes, so that it works in {@code generateDomain} before the
+ * domain compiles.
  *
  * <p>Threading: not thread-safe; one instance per view, built and then only read by one validation.
  */
