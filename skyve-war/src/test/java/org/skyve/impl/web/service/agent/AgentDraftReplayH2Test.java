@@ -247,6 +247,39 @@ class AgentDraftReplayH2Test extends AbstractSkyveTest {
 					() -> assertEquals(notSaved("1 " + ROW + " fewer than the session wrote"), fewer));
 	}
 
+	/**
+	 * A record the session wrote and then discarded, or wrote with no net change, is no record fewer: a row added,
+	 * filled and removed; a row zoomed into, written and cancelled; a row written and set back, or set to the value it
+	 * showed.
+	 */
+	@Test
+	@SuppressWarnings("static-method") // JUnit runs test methods on an instance
+	void aRecordDiscardedOrLeftUnchangedIsNoneFewer() {
+		Map<String, Object> rowsBinding = map(AgentToolNames.BINDING_KEY, AgentGridFixture.rowsPropertyName);
+		Map<String, Object> entered = map("name", "Old", "amount", new BigDecimal("5"));
+		List<DraftStep> removed = alphaThen(gridCall(7, AgentGridFixture.DOCUMENT_NAME, AgentToolNames.ADD, rowsBinding, map("name", null, "amount", null), "r2"),
+											gridCall(8, ROW, AgentToolNames.SET, map(), map("name", "Beta"), null),
+											gridCall(9, ROW, AgentToolNames.ZOOM_OUT, map(), map(), null),
+											gridCall(10, AgentGridFixture.DOCUMENT_NAME, AgentToolNames.REMOVE,
+														map(AgentToolNames.BINDING_KEY, AgentGridFixture.rowsPropertyName, AgentToolNames.ROW_KEY, "r2"), map(), null));
+		List<DraftStep> cancelled = alphaThen(gridCall(7, AgentGridFixture.DOCUMENT_NAME, AgentToolNames.ZOOM_IN,
+															map(AgentToolNames.BINDING_KEY, AgentGridFixture.rowsPropertyName, AgentToolNames.ROW_KEY, "r9"), entered, null),
+												gridCall(8, ROW, AgentToolNames.SET, map(), map("name", "New"), null),
+												gridCall(9, ROW, AgentToolNames.CANCEL, map(), map(), null));
+		List<DraftStep> unchanged = alphaThen(gridCall(7, AgentGridFixture.DOCUMENT_NAME, AgentToolNames.ZOOM_IN,
+															map(AgentToolNames.BINDING_KEY, AgentGridFixture.rowsPropertyName, AgentToolNames.ROW_KEY, "r9"), entered, null),
+												gridCall(8, ROW, AgentToolNames.SET, map(), map("name", "New"), null),
+												gridCall(9, ROW, AgentToolNames.SET, map(), map("name", "Old"), null),
+												gridCall(10, ROW, AgentToolNames.SET, map(), map(), null),
+												gridCall(11, ROW, AgentToolNames.ZOOM_OUT, map(), map(), null));
+		String same = "A preview replay with the session's values would save the same 2 values as the session showed";
+		List<Map<String, Object>> alpha = pending(pendingRow("Alpha", 1));
+
+		assertAll(() -> assertEquals(same, AgentDrafts.compare(AgentDrafts.saved(removed), alpha).message(), "removed"),
+					() -> assertEquals(same, AgentDrafts.compare(AgentDrafts.saved(cancelled), alpha).message(), "cancelled"),
+					() -> assertEquals(same, AgentDrafts.compare(AgentDrafts.saved(unchanged), alpha).message(), "set back, and set to the value shown"));
+	}
+
 	/** A session with no step that names a module cannot be drafted: it is refused {@code invalid}, saying why. */
 	@Test
 	void aSessionWithNoModuleIsRefusedInvalid() {
@@ -338,6 +371,33 @@ class AgentDraftReplayH2Test extends AbstractSkyveTest {
 		}
 		span.add(grid(sequence, AgentGridFixture.DOCUMENT_NAME, AgentToolNames.SAVE, Map.of()));
 		return AgentDrafts.saved(span);
+	}
+
+	/**
+	 * Returns a grid fixture opened and given a row Alpha 1 (added, zoomed into, filled, zoomed out of), then the
+	 * steps given from sequence 7, then saved. Each call shows what its answer changed, which is kept for the frame the
+	 * next call acts on: an {@code add} or {@code zoomIn} shows the row's values as it is entered.
+	 */
+	private static List<DraftStep> alphaThen(DraftCall... middle) {
+		List<DraftStep> result = new ArrayList<>();
+		result.add(gridCall(1, AgentGridFixture.DOCUMENT_NAME, AgentToolNames.OPEN, map(), map(AgentGridFixture.namePropertyName, "Week"), null));
+		result.add(gridCall(2, AgentGridFixture.DOCUMENT_NAME, AgentToolNames.ADD, map(AgentToolNames.BINDING_KEY, AgentGridFixture.rowsPropertyName),
+								map("name", null, "amount", null), "r1"));
+		result.add(gridCall(3, ROW, AgentToolNames.SET, map(), map("name", "Alpha"), null));
+		result.add(gridCall(4, ROW, AgentToolNames.SET, map(), map("amount", new BigDecimal("1")), null));
+		result.add(gridCall(5, ROW, AgentToolNames.ZOOM_OUT, map(), map(), null));
+		result.add(gridCall(6, AgentGridFixture.DOCUMENT_NAME, AgentToolNames.OBSERVE, map(), map(), null));
+		result.addAll(List.of(middle));
+		result.add(gridCall(7 + middle.length, AgentGridFixture.DOCUMENT_NAME, AgentToolNames.SAVE, map(), map(), null));
+		return result;
+	}
+
+	/** Makes an answered call of the grid fixture's conversation on a frame of a document, showing changes and any row it made. */
+	private static DraftCall gridCall(int sequence, String document, String tool, Map<String, Object> arguments, Map<String, Object> changes, String made) {
+		Map<String, Object> withC = new LinkedHashMap<>(arguments);
+		withC.put(AgentToolNames.CONVERSATION_KEY, GRID);
+		List<Map<String, Object>> rows = (made == null) ? List.of() : List.of(map("bizId", made));
+		return new DraftCall(sequence, true, GRID, null, KITCHEN_SINK, document, tool, withC, null, false, null, changes, Map.of(), rows);
 	}
 
 	/** Returns the replay decision's message for a replay that would not save what the session showed. */

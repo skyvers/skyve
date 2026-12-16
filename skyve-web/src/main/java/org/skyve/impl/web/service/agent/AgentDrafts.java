@@ -15,6 +15,7 @@ import java.util.UUID;
 
 import org.skyve.agent.AgentPrincipal;
 import org.skyve.agent.TaskEntry;
+import org.skyve.domain.Bean;
 import org.skyve.impl.metadata.repository.task.TaskConfirm;
 import org.skyve.impl.metadata.repository.task.TaskInput;
 import org.skyve.impl.metadata.repository.task.TaskInputType;
@@ -518,11 +519,14 @@ final class AgentDrafts {
 	/**
 	 * Returns what the session showed of each record its conversations' frames showed, in the order each was first
 	 * shown: the values each call's answer showed, kept for the record of the frame the conversation's next call acted
-	 * on (which is the answer's frame), the last call's for its own; and whether a {@code set} or {@code attach} acted
-	 * on it. A conversation's frames are a stack of records: a frame of the document of the record on top is that
-	 * record; one of the document of any record under it returns to that record (a {@code zoomOut}); any other enters a
-	 * new record (an {@code add} or {@code zoomIn} that zooms), so that each row added and filled is a record of its
-	 * own, as a replay's rows are. Limit: a document that recurs on a conversation's zoom path (a row of the
+	 * on (which is the answer's frame), the last call's for its own, with the values first shown; and the {@code set}
+	 * and {@code attach} calls that acted on it, forgotten when the session discarded them: a {@code cancel} of its
+	 * frame, or a {@code remove} of the row it stands for (the row an {@code add} made, or a {@code zoomIn} named, as it
+	 * entered the record). An inline grid's cells are set on the parent's frame, so an inline row is no record of its
+	 * own. A conversation's frames are a stack of records: a frame of the document of the record on top is that record;
+	 * one of the document of any record under it returns to that record (a {@code zoomOut}); any other enters a new
+	 * record (an {@code add} or {@code zoomIn} that zooms), so that each row added and filled is a record of its own,
+	 * as a replay's rows are. Limit: a document that recurs on a conversation's zoom path (a row of the
 	 * document of its parent, or of any record the path passed through) is taken for a return to the earlier record,
 	 * so the two records' values are kept as one, and the replay's second record of the pair is compared with none.
 	 *
@@ -533,19 +537,35 @@ final class AgentDrafts {
 		List<ShownRecord> result = new ArrayList<>();
 		Map<String, Deque<ShownRecord>> frames = new HashMap<>();
 		Map<String, DraftCall> previous = new LinkedHashMap<>();
+		// the record each row stands for, by the row's bizId
+		Map<String, ShownRecord> rows = new HashMap<>();
 		for (DraftStep step : span) {
 			if ((step instanceof DraftCall call) && (call.refusal() == null)) {
 				String conversation = call.conversation();
 				if (conversation != null) {
 					Deque<ShownRecord> stack = frames.computeIfAbsent(conversation, k -> new ArrayDeque<>());
+					int known = result.size();
 					ShownRecord shown = frameRecord(stack, call.module() + "." + call.document(), result);
+					DraftCall before = previous.put(conversation, call);
+					if (before != null) {
+						shown(shown, before.changes());
+						String row = (result.size() > known) ? enteredRow(before) : null;
+						if (row != null) {
+							rows.put(row, shown);
+						}
+					}
 					String tool = call.tool();
 					if (AgentToolNames.SET.equals(tool) || AgentToolNames.ATTACH.equals(tool)) {
 						shown.writes().add(Integer.valueOf(call.sequence()));
 					}
-					DraftCall before = previous.put(conversation, call);
-					if (before != null) {
-						shown.values().putAll(before.changes());
+					else if (AgentToolNames.CANCEL.equals(tool)) {
+						shown.writes().clear();
+					}
+					else if (AgentToolNames.REMOVE.equals(tool) && (call.arguments().get(AgentToolNames.ROW_KEY) instanceof String row)) {
+						ShownRecord removed = rows.get(row);
+						if (removed != null) {
+							removed.writes().clear();
+						}
 					}
 				}
 			}
@@ -553,9 +573,65 @@ final class AgentDrafts {
 		for (Map.Entry<String, DraftCall> last : previous.entrySet()) {
 			// the stack's top is the record of the last call's own frame
 			Deque<ShownRecord> stack = Objects.requireNonNull(frames.get(last.getKey()));
-			Objects.requireNonNull(stack.peek()).values().putAll(last.getValue().changes());
+			shown(Objects.requireNonNull(stack.peek()), last.getValue().changes());
 		}
 		return result;
+	}
+
+	/**
+	 * Keeps what an answer showed of a record: its values, and its first values when it showed none before.
+	 *
+	 * @param record the record; never {@code null}
+	 * @param changes the values the answer showed, by binding; never {@code null}
+	 */
+	private static void shown(@Nonnull ShownRecord record, @Nonnull Map<String, Object> changes) {
+		Map<String, Object> values = record.values();
+		if (values.isEmpty()) {
+			record.first().putAll(changes);
+		}
+		values.putAll(changes);
+	}
+
+	/**
+	 * Returns the row a call entered: the one an {@code add} made, or the one a {@code zoomIn} named.
+	 *
+	 * @param call the call whose answer entered a record; never {@code null}
+	 * @return the row's bizId, or {@code null} when neither names one
+	 */
+	private static @Nullable String enteredRow(@Nonnull DraftCall call) {
+		String tool = call.tool();
+		if (AgentToolNames.ADD.equals(tool)) {
+			for (Map<String, Object> row : call.rows()) {
+				if (row.get(Bean.DOCUMENT_ID) instanceof String bizId) {
+					return bizId;
+				}
+			}
+		}
+		else if (AgentToolNames.ZOOM_IN.equals(tool) && (call.arguments().get(AgentToolNames.ROW_KEY) instanceof String bizId)) {
+			return bizId;
+		}
+		return null;
+	}
+
+	/**
+	 * Indicates whether the session's writes to a record survive: a {@code set} or {@code attach} acted on it, not
+	 * discarded, and a value it last showed differs from the one it first showed.
+	 *
+	 * @param record the record; never {@code null}
+	 * @return {@code true} if they do
+	 */
+	private static boolean written(@Nonnull ShownRecord record) {
+		if (record.writes().isEmpty()) {
+			return false;
+		}
+		Map<String, Object> first = record.first();
+		for (Map.Entry<String, Object> value : record.values().entrySet()) {
+			String binding = value.getKey();
+			if ((! first.containsKey(binding)) || (! same(first.get(binding), value.getValue()))) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -578,7 +654,7 @@ final class AgentDrafts {
 			}
 			depth++;
 		}
-		ShownRecord result = new ShownRecord(document, new HashMap<>(), new ArrayList<>());
+		ShownRecord result = new ShownRecord(document, new HashMap<>(), new HashMap<>(), new ArrayList<>());
 		stack.push(result);
 		records.add(result);
 		return result;
@@ -588,10 +664,15 @@ final class AgentDrafts {
 	 * What the session showed of one record.
 	 *
 	 * @param document the record's module and document, as {@code <module>.<document>}; never {@code null}
-	 * @param values the values shown, by binding; never {@code null}
-	 * @param writes the sequences of the {@code set} and {@code attach} calls that acted on it; never {@code null}
+	 * @param values the values shown, by binding, the last of each; never {@code null}
+	 * @param first the values first shown, by binding; never {@code null}
+	 * @param writes the sequences of the {@code set} and {@code attach} calls that acted on it and were not discarded;
+	 * 			never {@code null}
 	 */
-	record ShownRecord(@Nonnull String document, @Nonnull Map<String, Object> values, @Nonnull List<Integer> writes) {
+	record ShownRecord(@Nonnull String document,
+						@Nonnull Map<String, Object> values,
+						@Nonnull Map<String, Object> first,
+						@Nonnull List<Integer> writes) {
 	}
 
 	/**
@@ -609,8 +690,8 @@ final class AgentDrafts {
 	 * replayed record of the same document: first, every replayed record that some record showed all its compared
 	 * values the same takes that record; then each other takes the record left that differs from it least, whose
 	 * different values are reported. A replayed record with none left of a document the session showed records of is
-	 * reported as one more than the session showed; a record the session wrote ({@code set} or {@code attach}) that no
-	 * replayed record took, as one fewer. A replayed record of a document the session showed no value of is not
+	 * reported as one more than the session showed; a record whose writes survive ({@link #written}) that no replayed
+	 * record took, as one fewer. A replayed record of a document the session showed no value of is not
 	 * compared, nor is a record the session showed no value of.
 	 *
 	 * @param saved what the session showed ({@link #saved}); never {@code null}
@@ -675,7 +756,7 @@ final class AgentDrafts {
 		}
 		Map<String, Integer> fewer = new LinkedHashMap<>();
 		for (ShownRecord untaken : left) {
-			if (! untaken.writes().isEmpty()) {
+			if (written(untaken)) {
 				String document = untaken.document();
 				fewer.merge(document.substring(document.indexOf('.') + 1), Integer.valueOf(1), Integer::sum);
 			}
