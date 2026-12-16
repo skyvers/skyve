@@ -1312,7 +1312,7 @@ class TaskValidatorH2Test extends AbstractH2Test {
 					() -> assertEquals(List.of("task@effect [effect]", "task@confirm [confirm]"), heads(validate(java))),
 					() -> assertEquals(TaskEffect.external, javaScan.effect()),
 					() -> assertFalse(javaScan.scanned()),
-					() -> assertEquals(new TaskScan(TaskEffect.external, List.of(), List.of(), false), javaTaskScan),
+					() -> assertEquals(new TaskScan(TaskEffect.external, List.of(), List.of(), false, false), javaTaskScan),
 					() -> assertEquals(List.of(), heads(validate(understated))),
 					() -> assertEquals(TaskEffect.external, TaskValidator.scan(c, kitchenSink, understated, false).effect()));
 	}

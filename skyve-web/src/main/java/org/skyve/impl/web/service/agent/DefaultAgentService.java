@@ -335,13 +335,12 @@ public class DefaultAgentService implements AgentService {
 		AgentAnswer result = null;
 		AgentTool agentTool = null;
 		try {
-			AgentTool found = AgentTools.tool(principal, tool);
-			agentTool = found;
-			if ((found == null) || (! principal.scopes().contains(found.scope()))) {
+			agentTool = AgentTools.tool(principal, tool);
+			AgentScope scope = (agentTool == null) ? null : agentTool.scope();
+			if ((agentTool == null) || (! principal.scopes().contains(scope))) {
 				throw new AgentRefusal(AgentRefusal.NOT_FOUND, "There is no tool " + tool);
 			}
-			AgentScope scope = found.scope();
-			boolean surfaced = SurfacedTasks.isSurfaced(found);
+			boolean surfaced = SurfacedTasks.isSurfaced(agentTool);
 			String runWait = runWait(principal, tool, arguments, reply);
 			if (runWait != null) {
 				result = resumeRun(principal, tool, arguments, reply, runWait);
@@ -367,7 +366,7 @@ public class DefaultAgentService implements AgentService {
 				result = new AgentAnswer(AgentDrafts.draftTask(principal, arguments), null, null);
 			}
 			else if (surfaced) {
-				result = SurfacedTasks.run(principal, found, arguments);
+				result = SurfacedTasks.run(principal, agentTool, arguments);
 			}
 			else {
 				Map<String, Object> answer = (scope == AgentScope.write) ?

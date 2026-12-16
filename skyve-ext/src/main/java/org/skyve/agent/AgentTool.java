@@ -27,5 +27,4 @@ public record AgentTool(@Nonnull String name,
 						@Nonnull Map<String, Object> outputSchema,
 						@Nonnull AgentScope scope,
 						@Nullable AgentToolAnnotations annotations) {
-	// a value
 }

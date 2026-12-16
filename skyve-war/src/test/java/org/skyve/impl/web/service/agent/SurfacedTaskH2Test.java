@@ -37,7 +37,10 @@ import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.repository.customer.InterceptorMetaDataImpl;
 import org.skyve.impl.metadata.repository.task.TaskMetaData;
+import org.skyve.impl.metadata.repository.task.TaskProblem;
+import org.skyve.impl.metadata.repository.task.TaskStore;
 import org.skyve.impl.metadata.repository.task.TaskSurface;
+import org.skyve.impl.metadata.repository.task.TaskValidator;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.util.XMLMetaData;
@@ -121,8 +124,9 @@ class SurfacedTaskH2Test extends AbstractSkyveTest {
 	 */
 	@Test
 	void aSurfacedTaskIsListedToAWritePrincipalWithTypedSchemas() {
-		List<String> names = names(client.principal());
-		AgentTool tool = tool(client.principal(), TOOL);
+		AgentPrincipal principal = client.principal();
+		List<String> names = names(principal);
+		AgentTool tool = tool(principal, TOOL);
 		Map<String, Object> input = tool.inputSchema();
 		Map<String, Object> output = tool.outputSchema();
 		Map<String, Object> inputs = map(input, JsonSchemas.PROPERTIES);
@@ -175,6 +179,93 @@ class SurfacedTaskH2Test extends AbstractSkyveTest {
 					() -> assertTrue((kind.get("enum") instanceof List<?> values) && values.contains(null) && values.contains("Travel"), kind::toString),
 					() -> assertFalse(anything.containsKey(JsonSchemas.TYPE), anything::toString),
 					() -> assertEquals(new AgentToolAnnotations(Boolean.TRUE, null, null, Boolean.FALSE), tool.annotations()));
+	}
+
+	/**
+	 * A task declared {@code reads} whose {@code set} makes the view's handler run a server action (the agent fixture's
+	 * {@code flagged} runs {@code MarkReviewed}, of {@code allow} policy, which the derived effect does not count) is
+	 * valid, yet is annotated as {@code updates} is, destructive and not read-only, as the action could change and save
+	 * what it likes; a client may not run it without asking. So is a {@code reads} task that calls it.
+	 */
+	@Test
+	void aReadsTaskWhoseSetRunsAServerActionIsNotReadOnly() {
+		TaskMetaData flag = TaskFixtures.task("SurfacedFlag", "reads", null,
+												"<description>Flags a new claim.</description>" +
+													"<roles><role name=\"dev\" /></roles>" +
+													"<steps><new document=\"AgentFixture\" /><set binding=\"flagged\" expression=\"{el:true}\" />" +
+													"<cancel /></steps>");
+		flag.setSurface(TaskSurface.tool);
+		tasks.put("SurfacedFlag", flag);
+		TaskMetaData caller = TaskFixtures.task("SurfacedCaller", "reads", null,
+												"<description>Calls the task that flags a new claim.</description>" +
+													"<roles><role name=\"dev\" /></roles>" +
+													"<steps><call task=\"SurfacedFlag\" /></steps>");
+		caller.setSurface(TaskSurface.tool);
+		tasks.put("SurfacedCaller", caller);
+
+		List<TaskProblem> problems = TaskValidator.validate(c, c.getModule(KITCHEN_SINK), flag, TaskStore.file);
+		AgentPrincipal principal = client.principal();
+		AgentTool tool = tool(principal, KITCHEN_SINK + "_SurfacedFlag");
+		AgentTool calling = tool(principal, KITCHEN_SINK + "_SurfacedCaller");
+		AgentToolAnnotations destructive = new AgentToolAnnotations(Boolean.FALSE, Boolean.TRUE, Boolean.FALSE, Boolean.FALSE);
+
+		assertAll(() -> assertEquals(List.of(), problems, "reads is valid: the derived effect does not count the handler's action"),
+					() -> assertEquals(destructive, tool.annotations()),
+					() -> assertEquals(destructive, calling.annotations(), "a callee's handler action counts too"));
+	}
+
+	/**
+	 * A task declared {@code reads} that sets an inline grid's cell whose column widget runs a server action on change
+	 * is annotated as {@code updates} is: the engine sets the cell through its column widget's field, which runs that
+	 * widget's handlers. The agent grid fixture's view is replaced, for this test only, by one whose {@code lines}
+	 * name column runs {@code MetaAllow} on change, so that the fixture's view, which other streams' tests replay
+	 * cells of, is unchanged.
+	 */
+	@Test
+	void aReadsTaskWhoseCellSetRunsAServerActionIsNotReadOnly() {
+		AgentFixtures.substituteView(c, KITCHEN_SINK, AgentGridFixture.DOCUMENT_NAME,
+										"<dataGrid binding=\"lines\" title=\"Lines\" inline=\"true\">" +
+											"<boundColumn binding=\"name\"><input><textField><onChangedHandlers>" +
+											"<server action=\"MetaAllow\" />" +
+											"</onChangedHandlers></textField></input></boundColumn>" +
+										"</dataGrid>" +
+										"<actions><action className=\"MetaAllow\" displayName=\"Meta Allow\" inActionPanel=\"false\" /></actions>");
+		TaskMetaData cell = TaskFixtures.task("SurfacedCell", "reads", null,
+												"<description>Names a new grid's line.</description>" +
+													"<roles><role name=\"dev\" /></roles>" +
+													"<steps><new document=\"AgentGridFixture\" /><add binding=\"lines\" variable=\"line\" />" +
+													"<set grid=\"lines\" row=\"{el:line}\" binding=\"name\" expression=\"cell\" />" +
+													"<cancel /></steps>");
+		cell.setSurface(TaskSurface.tool);
+		tasks.put("SurfacedCell", cell);
+
+		List<TaskProblem> problems = TaskValidator.validate(c, c.getModule(KITCHEN_SINK), cell, TaskStore.file);
+		AgentTool tool = tool(client.principal(), KITCHEN_SINK + "_SurfacedCell");
+
+		assertAll(() -> assertEquals(List.of(), problems, "reads is valid: the derived effect does not count the cell handler's action"),
+					() -> assertEquals(new AgentToolAnnotations(Boolean.FALSE, Boolean.TRUE, Boolean.FALSE, Boolean.FALSE), tool.annotations()));
+	}
+
+	/**
+	 * A task declared {@code reads} whose {@code onFailure} sets a field is annotated as {@code updates} is: there the
+	 * record is not known to the scan (the steps that failed left it open), so the handlers the {@code set} runs may run
+	 * any server action, as the agent fixture's {@code flagged} runs {@code MarkReviewed}.
+	 */
+	@Test
+	void aReadsTaskWhoseOnFailureSetsAFieldIsNotReadOnly() {
+		TaskMetaData failing = TaskFixtures.task("SurfacedFailing", "reads", null,
+													"<description>Flags a new claim when it fails.</description>" +
+														"<roles><role name=\"dev\" /></roles>" +
+														"<steps><new document=\"AgentFixture\" /><fail message=\"stop\" /></steps>" +
+														"<onFailure><set binding=\"flagged\" expression=\"{el:true}\" /><cancel /></onFailure>");
+		failing.setSurface(TaskSurface.tool);
+		tasks.put("SurfacedFailing", failing);
+
+		List<TaskProblem> problems = TaskValidator.validate(c, c.getModule(KITCHEN_SINK), failing, TaskStore.file);
+		AgentTool tool = tool(client.principal(), KITCHEN_SINK + "_SurfacedFailing");
+
+		assertAll(() -> assertEquals(List.of(), problems),
+					() -> assertEquals(new AgentToolAnnotations(Boolean.FALSE, Boolean.TRUE, Boolean.FALSE, Boolean.FALSE), tool.annotations()));
 	}
 
 	/**
@@ -266,9 +357,10 @@ class SurfacedTaskH2Test extends AbstractSkyveTest {
 
 		AgentAnswer extra = client.call(TOOL, confirmed);
 		AgentAnswer lacking = client.call(TOOL, missing);
+		String extraMessage = extra.message();
 
 		assertAll(() -> assertRefused(extra, AgentRefusal.BAD_REQUEST),
-					() -> assertTrue(extra.message().contains(AgentToolNames.CONFIRMED_KEY), extra.message()),
+					() -> assertTrue(extraMessage.contains(AgentToolNames.CONFIRMED_KEY), extraMessage),
 					() -> assertRefused(lacking, AgentRefusal.BAD_REQUEST),
 					() -> assertEquals(0, count(AgentFixture.MODULE_NAME, AgentFixture.DOCUMENT_NAME)));
 	}
@@ -346,12 +438,13 @@ class SurfacedTaskH2Test extends AbstractSkyveTest {
 								.replaceFirst("<description>[^<]*</description>", "<description>Overridden.</description>"));
 
 		AgentTool tool = tool(client.principal(), TOOL);
+		String description = tool.description();
 		Map<String, Object> preview = done(client.call(TOOL, claimArguments(FARES)));
 		int before = count(AgentFixture.MODULE_NAME, AgentFixture.DOCUMENT_NAME);
 		Map<String, Object> committed = done(client.call(AgentToolNames.END_TASK,
 															Map.of(AgentToolNames.RUN_KEY, preview.get(AgentToolNames.RUN_KEY), AgentToolNames.COMMIT_KEY, Boolean.TRUE)));
 
-		assertAll(() -> assertTrue(tool.description().startsWith("Overridden. Runs the task " + KEY), tool.description()),
+		assertAll(() -> assertTrue(description.startsWith("Overridden. Runs the task " + KEY), description),
 					() -> assertEquals(AgentToolNames.PREVIEWED_STATUS, preview.get(AgentToolNames.STATUS_KEY)),
 					() -> AgentSchemas.assertValid(preview, tool.outputSchema(), TOOL),
 					() -> assertEquals(0, before, "the preview saved nothing"),
@@ -390,10 +483,11 @@ class SurfacedTaskH2Test extends AbstractSkyveTest {
 		String bizId = override(overrideXml());
 		xml(bizId, overrideXml().replace("binding=\"amount\"", "binding=\"noSuchBinding\""));
 
-		List<String> brokenNames = names(client.principal());
+		AgentPrincipal principal = client.principal();
+		List<String> brokenNames = names(principal);
 		AgentAnswer broken = client.call(TOOL, claimArguments(FARES));
 		xml(bizId, "<task");
-		List<String> unreadableNames = names(client.principal());
+		List<String> unreadableNames = names(principal);
 		AgentAnswer unreadable = client.call(TOOL, claimArguments(FARES));
 
 		assertAll(() -> assertTrue(brokenNames.contains(TOOL), brokenNames::toString),
@@ -411,12 +505,13 @@ class SurfacedTaskH2Test extends AbstractSkyveTest {
 	@Test
 	void anOverrideTheUserCannotSeeHidesTheTool() throws Exception {
 		category(FARES, AgentFixtureCategory.Kind.travel, true, true);
-		List<String> before = names(client.principal());
+		AgentPrincipal principal = client.principal();
+		List<String> before = names(principal);
 		override("<task xmlns=\"" + XMLMetaData.TASK_NAMESPACE + "\" name=\"" + SURFACED + "\" effect=\"creates\">" +
 					"<description>Opens what the user cannot.</description>" +
 					"<steps><new module=\"admin\" document=\"Contact\" /><cancel /></steps></task>");
 
-		List<String> after = names(client.principal());
+		List<String> after = names(principal);
 		AgentAnswer hidden = client.call(TOOL, Map.of());
 
 		assertAll(() -> assertTrue(before.contains(TOOL), before::toString),

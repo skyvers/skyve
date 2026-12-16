@@ -245,6 +245,8 @@ final class TaskWalker implements TaskStatementVisitor {
 	private final @Nonnull Set<TaskHold> holds = new LinkedHashSet<>();
 	/** Whether everything the steps reach was scanned: {@code false} once a {@code call} reaches a Java task. */
 	private boolean scanned = true;
+	/** Whether a statement reached so far makes a view's handlers run a server action, whatever its policy. */
+	private boolean handlerActions = false;
 	/** Whether the walk is in the task's {@code onFailure}, where nothing waits. */
 	private boolean cleanup = false;
 	/** Whether the task's steps, or a task they call, ask ({@code ask}), which an {@code onFailure} may not reach. */
@@ -336,7 +338,7 @@ final class TaskWalker implements TaskStatementVisitor {
 	 * @return the derived effect, the confirm texts and the holds; never {@code null}
 	 */
 	@Nonnull TaskScan scan() {
-		return new TaskScan(effect, List.copyOf(confirms), List.copyOf(holds), scanned);
+		return new TaskScan(effect, List.copyOf(confirms), List.copyOf(holds), scanned, handlerActions);
 	}
 
 	/**
@@ -403,6 +405,7 @@ final class TaskWalker implements TaskStatementVisitor {
 			expectType(at + AT_ROW, row, document, String.class);
 		}
 		if ((frame == null) || (document == null)) {
+			handlersUnknown();
 			pushUnknown(frame);
 			return;
 		}
@@ -451,12 +454,15 @@ final class TaskWalker implements TaskStatementVisitor {
 	}
 
 	/**
-	 * Zooms out of the row or association zoomed into.
+	 * Zooms out of the row or association zoomed into. The view handlers a {@code zoomOut} runs are counted at the
+	 * {@code zoomIn} or {@code add} that opened the frame; at the unknown place, where that frame is not known, they
+	 * may be any.
 	 */
 	@Override
 	public void visit(@Nonnull TaskZoomOutStatement statement) {
 		String at = at("zoomOut");
 		if (state.unknown) {
+			handlersUnknown();
 			return;
 		}
 		List<Frame> conversation = conversation(at);
@@ -569,6 +575,9 @@ final class TaskWalker implements TaskStatementVisitor {
 			add(at, document, frame, binding);
 		}
 		else {
+			if ((frame == null) || (document == null)) {
+				handlersUnknown();
+			}
 			pushUnknown(frame);
 		}
 		if (variable != null) {
@@ -623,9 +632,17 @@ final class TaskWalker implements TaskStatementVisitor {
 			expectType(at + AT_ROW, row, document, String.class);
 		}
 		if ((frame == null) || (document == null)) {
+			handlersUnknown();
 			return;
 		}
-		handlers(at, document, frame, (grid == null) ? binding : grid, false);
+		if (grid == null) {
+			handlers(at, document, frame, binding, false);
+		}
+		else {
+			// a cell runs its grid's handlers and its column widget's, as the engine sets it through the cell's field
+			handlers(at, document, frame, grid, false);
+			handlers(at, document, frame, AgentViewWidgets.cellSource(grid, binding), grid + " column " + binding, false);
+		}
 		Document target = setTarget(at, document, grid, row);
 		if (target == null) {
 			return;
@@ -1199,6 +1216,7 @@ final class TaskWalker implements TaskStatementVisitor {
 				confirms.addAll(calleeScan.confirms());
 				holds.addAll(calleeScan.holds());
 				scanned = scanned && calleeScan.scanned();
+				handlerActions = handlerActions || calleeScan.handlerActions();
 				calleeCycles.addAll(walker.cycles);
 				calleeTooDeep.addAll(walker.tooDeep);
 				if (walker.asks) {
@@ -1548,6 +1566,7 @@ final class TaskWalker implements TaskStatementVisitor {
 			expectType(at + AT_ROW, row, document, String.class);
 		}
 		if ((frame == null) || (document == null)) {
+			handlersUnknown();
 			return;
 		}
 		handlers(at, document, frame, binding, ! remove);
@@ -1800,25 +1819,56 @@ final class TaskWalker implements TaskStatementVisitor {
 	 * @param selecting {@code true} for a {@code select}, whose grid's selected handlers run too
 	 */
 	private void handlers(@Nonnull String at, @Nonnull Document document, @Nonnull Frame frame, @Nonnull String binding, boolean selecting) {
+		handlers(at, document, frame, binding, binding, selecting);
+	}
+
+	/**
+	 * Notes the holds of the server actions a handler source runs, and their effect, as
+	 * {@link #handlers(String, Document, Frame, String, boolean)} does, naming the source in its problems by a label:
+	 * for a data grid column's cell, whose source ({@link AgentViewWidgets#cellSource}) is no binding.
+	 *
+	 * @param at the statement's path; never {@code null}
+	 * @param document the current document; never {@code null}
+	 * @param frame the current frame; never {@code null}
+	 * @param source the handlers' source, a widget's binding or a cell's source; never {@code null}
+	 * @param label the source as a problem names it; never {@code null}
+	 * @param selecting {@code true} for a {@code select}, whose grid's selected handlers run too
+	 */
+	private void handlers(@Nonnull String at,
+							@Nonnull Document document,
+							@Nonnull Frame frame,
+							@Nonnull String source,
+							@Nonnull String label,
+							boolean selecting) {
 		AgentViewWidgets widgets = widgets(at, document, frame);
 		if (widgets != null) {
-			for (String unsupported : widgets.unsupportedActions(binding, selecting)) {
-				problem(at, TaskProblem.ACTION, binding + HANDLER_RUNS + unsupported + ", which agents cannot run");
+			for (String unsupported : widgets.unsupportedActions(source, selecting)) {
+				problem(at, TaskProblem.ACTION, label + HANDLER_RUNS + unsupported + ", which agents cannot run");
 			}
-			for (String className : widgets.serverActions(binding, selecting)) {
+			for (String className : widgets.serverActions(source, selecting)) {
+				handlerActions = true;
 				ActionMetaData metaDataAction;
 				try {
 					metaDataAction = repository().getMetaDataAction(customer, document, className);
 				}
 				catch (MetaDataException e) {
-					problem(at, TaskProblem.ACTION, binding + HANDLER_RUNS + className + ", which" + CANNOT_BE_READ + message(e));
+					problem(at, TaskProblem.ACTION, label + HANDLER_RUNS + className + ", which" + CANNOT_BE_READ + message(e));
 					continue;
 				}
 				if (policy(document, className, metaDataAction) == AgentPolicy.never) {
-					problem(at, TaskProblem.ACTION, binding + HANDLER_RUNS + className + ", whose agent policy is never: an agent may never run it");
+					problem(at, TaskProblem.ACTION, label + HANDLER_RUNS + className + ", whose agent policy is never: an agent may never run it");
 				}
 			}
 		}
+	}
+
+	/**
+	 * Notes that a statement that runs a view's handlers is at a place whose record is not known (an {@code onFailure}
+	 * before it opens a record, or past a statement that could not be resolved), so that its handlers may run any
+	 * server action: {@link TaskScan#handlerActions()} is set, as {@code commitUnknown} takes a save there to commit.
+	 */
+	private void handlersUnknown() {
+		handlerActions = true;
 	}
 
 	/**

@@ -218,7 +218,7 @@ public final class TaskValidator {
 		TaskStatements steps = task.getSteps();
 		TaskEffect declared = task.getEffect();
 		if (steps == null) {
-			return new TaskScan(declared, List.of(), List.of(), false);
+			return new TaskScan(declared, List.of(), List.of(), false, false);
 		}
 		TaskWalker walker = new TaskWalker(customer, module, TaskStore.file, javaActions, task.getConfirm() == TaskConfirm.human, List.of(key(module, task)));
 		walker.walk(TaskTypes.inputTypes(customer, module, task), steps, task.getOnFailure());
@@ -226,7 +226,7 @@ public final class TaskValidator {
 		// what a called Java task reaches is not known: the declared effect stands for it
 		TaskEffect effect = result.effect();
 		if ((! result.scanned()) && (declared.compareTo(effect) > 0)) {
-			result = new TaskScan(declared, result.confirms(), result.holds(), false);
+			result = new TaskScan(declared, result.confirms(), result.holds(), false, result.handlerActions());
 		}
 		return result;
 	}

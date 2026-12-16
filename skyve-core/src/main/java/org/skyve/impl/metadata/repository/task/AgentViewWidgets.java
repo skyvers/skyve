@@ -59,10 +59,10 @@ import jakarta.annotation.Nullable;
 
 /**
  * What the task validator's scan and walk need of a view for the {@code agent} UX/UI: the server actions each widget's
- * event handlers run, by the widget's binding (a list grid's by its query or model name), the inline data grids, the
- * list grids, and the widgets the engine finds a binding on ({@code ViewGuard}): the input widgets and the bound labels
- * and progress bars outside data widgets, the data grids and repeaters with their bound columns, and the
- * {@code zoomIn} widgets. Whether a condition hides or disables a widget is left to the run: the validator needs only
+ * event handlers run, by the widget's binding (a list grid's by its query or model name, a data grid column's input
+ * widget's by its cell source), the inline data grids, the list grids, and the widgets the engine finds a binding on
+ * ({@code ViewGuard}): the input widgets and the bound labels and progress bars outside data widgets, the data grids
+ * and repeaters with their bound columns, and the {@code zoomIn} widgets. Whether a condition hides or disables a widget is left to the run: the validator needs only
  * whether a widget is there at all. Read once per view by a view visitor that resolves nothing against generated
  * classes, so that it works in {@code generateDomain} before the domain compiles.
  *
@@ -102,6 +102,13 @@ public final class AgentViewWidgets extends NoOpViewVisitor {
 	private final @Nonnull Map<String, Set<String>> dataGrids = new HashMap<>();
 	/** The bound columns of the data grid or repeater being visited, or {@code null} outside one. */
 	private @Nullable Set<String> columns;
+	/** The binding of the data grid or repeater being visited, or {@code null} outside one. */
+	private @Nullable String gridBinding;
+	/**
+	 * The binding of the bound column being visited, or {@code null} outside one: its input widget's handlers are filed
+	 * under its cell's source ({@link #cellSource}), as the engine runs them when a cell of the column is set.
+	 */
+	private @Nullable String columnBinding;
 	/** The source of the event handler being visited, or {@code null} outside one. */
 	private @Nullable String source;
 	/** Whether the handlers being visited are a grid's selected handlers. */
@@ -157,6 +164,19 @@ public final class AgentViewWidgets extends NoOpViewVisitor {
 	 */
 	@Nonnull List<String> serverActions(@Nonnull String binding, boolean select) {
 		return withSelected(serverActions, selectedServerActions, binding, select);
+	}
+
+	/**
+	 * Returns the source under which the handlers of a data grid or repeater column's input widget are filed, which
+	 * {@link #serverActions} and {@link #unsupportedActions} take for the cells of that column: the engine runs the
+	 * column widget's handlers when a cell is set. The {@code #} is in no binding, so the source is no widget's.
+	 *
+	 * @param grid the grid's binding; never {@code null}
+	 * @param column the column's binding; never {@code null}
+	 * @return the source; never {@code null}
+	 */
+	static @Nonnull String cellSource(@Nonnull String grid, @Nonnull String column) {
+		return grid + '#' + column;
 	}
 
 	/**
@@ -323,6 +343,7 @@ public final class AgentViewWidgets extends NoOpViewVisitor {
 			inlineGrids.add(binding);
 		}
 		columns = dataGrids.computeIfAbsent(binding, k -> new HashSet<>());
+		gridBinding = binding;
 	}
 
 	/**
@@ -331,6 +352,7 @@ public final class AgentViewWidgets extends NoOpViewVisitor {
 	@Override
 	public void visitedDataGrid(@Nonnull DataGrid grid, boolean parentVisible, boolean parentEnabled) {
 		columns = null;
+		gridBinding = null;
 	}
 
 	/**
@@ -338,7 +360,9 @@ public final class AgentViewWidgets extends NoOpViewVisitor {
 	 */
 	@Override
 	public void visitDataRepeater(@Nonnull DataRepeater repeater, boolean parentVisible, boolean parentEnabled) {
-		columns = dataGrids.computeIfAbsent(repeater.getBinding(), k -> new HashSet<>());
+		String binding = repeater.getBinding();
+		columns = dataGrids.computeIfAbsent(binding, k -> new HashSet<>());
+		gridBinding = binding;
 	}
 
 	/**
@@ -347,6 +371,7 @@ public final class AgentViewWidgets extends NoOpViewVisitor {
 	@Override
 	public void visitedDataRepeater(@Nonnull DataRepeater repeater, boolean parentVisible, boolean parentEnabled) {
 		columns = null;
+		gridBinding = null;
 	}
 
 	/**
@@ -359,6 +384,15 @@ public final class AgentViewWidgets extends NoOpViewVisitor {
 		if ((gridColumns != null) && (binding != null)) {
 			gridColumns.add(binding);
 		}
+		columnBinding = binding;
+	}
+
+	/**
+	 * Leaves a bound column of the data grid or repeater being visited.
+	 */
+	@Override
+	public void visitedDataGridBoundColumn(@Nonnull DataGridBoundColumn column, boolean parentVisible, boolean parentEnabled) {
+		columnBinding = null;
 	}
 
 	/**
@@ -690,7 +724,11 @@ public final class AgentViewWidgets extends NoOpViewVisitor {
 	 * @param eventSource the widget whose handlers are being visited; never {@code null}
 	 */
 	private void handlersOf(@Nonnull EventSource eventSource) {
-		source = eventSource.getSource();
+		String grid = gridBinding;
+		String column = columnBinding;
+		source = ((grid != null) && (column != null)) ?
+					cellSource(grid, column) :
+					eventSource.getSource();
 		selecting = false;
 	}
 }
