@@ -7,6 +7,7 @@ import java.util.List;
 
 import org.apache.commons.lang3.StringUtils;
 import org.skyve.CORE;
+import org.skyve.impl.mail.MailServiceStaticSingleton;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.persistence.DocumentQuery;
 
@@ -133,7 +134,7 @@ public class ConfigurationExtension extends Configuration {
 	 * @return
 	 */
 	public static boolean validSMTPHost() {
-		return !"localhost".equals(UtilImpl.SMTP);
+		return ! MailServiceStaticSingleton.isSmtpServerUnconfigured();
 	}
 
 	/**
