@@ -110,7 +110,7 @@ class TaskValidationTreeH2Test extends AbstractH2Test {
 		for (String action : fileNames(ACTIONS)) {
 			checks.add(() -> assertTrue(message.contains("\nAction kitchensink.AgentGridFixture." + action + ' '), action + " is not named in " + message));
 		}
-		checks.add(() -> assertEquals(17, fileNames(TASKS).size(), "the task fixtures in the tree"));
+		checks.add(() -> assertEquals(18, fileNames(TASKS).size(), "the task fixtures in the tree"));
 		checks.add(() -> assertEquals(3, fileNames(ACTIONS).size(), "the action fixtures in the tree"));
 		assertAll(checks);
 	}
@@ -165,6 +165,7 @@ class TaskValidationTreeH2Test extends AbstractH2Test {
 					expect(problems, "Task kitchensink.Unreferenced", "task@confirm [confirm]"),
 					expect(problems, "Task kitchensink.WrongName", "task [load]"),
 					expect(problems, "Task kitchensink.Malformed", "task [load]"),
+					expect(problems, "Task kitchensink.Unresolved", "steps[1].unresolved [unresolved]"),
 					expect(problems, "Action kitchensink.AgentGridFixture.Malformed", "action [load]"),
 					expect(problems, "Action kitchensink.AgentGridFixture.BadBinding", "statements[0].set@binding [binding]"),
 					expect(problems, "Action kitchensink.AgentGridFixture.BadExpression", "statements[0].if@condition [expression]"));

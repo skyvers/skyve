@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<task name="Unresolved" effect="updates"
+		xmlns="http://www.skyve.org/xml/task"
+		xsi:schemaLocation="http://www.skyve.org/xml/task ../../../../../schemas/task.xsd"
+		xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<description>Bad: a draft's step that could not become a statement, saved as a file task.</description>
+	<steps>
+		<new document="AgentGridFixture" />
+		<unresolved step="navigateLink" reason="browser only: a link" />
+		<cancel />
+	</steps>
+</task>

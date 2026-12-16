@@ -243,6 +243,29 @@ public abstract class AbstractEngineSail extends AbstractH2TestTruncate {
 	 * @throws IllegalArgumentException if the suite has no such member
 	 */
 	protected final @Nonnull EngineRun engineMember(@Nonnull String suiteResource, @Nonnull String memberFile, @Nonnull Map<String, String> variables) {
+		RunState run = new RunState();
+		for (Map.Entry<String, String> variable : variables.entrySet()) {
+			run.putVariable(variable.getKey(), variable.getValue());
+		}
+		return engineMember(suiteResource, memberFile, new SailEngineExecutor(), run);
+	}
+
+	/**
+	 * Runs a member of a suite through the engine as {@link #engineMember(String, String, Map)} does, with an executor
+	 * and a run state of the test's own: an executor that reaches the engine through an endpoint the test records, and
+	 * the run state whose token and variables the test reads afterwards.
+	 *
+	 * @param suiteResource the suite, such as {@code sail/kitchenSink/kitchensink.suite.xml}; never {@code null}
+	 * @param memberFile the member's file, as the suite names it; never {@code null}
+	 * @param executor the executor; never {@code null}
+	 * @param run the run's state, its variables set; never {@code null}
+	 * @return what each step did, and the failure if any; never {@code null}
+	 * @throws IllegalArgumentException if the suite has no such member
+	 */
+	protected final @Nonnull EngineRun engineMember(@Nonnull String suiteResource,
+													@Nonnull String memberFile,
+													@Nonnull SailEngineExecutor executor,
+													@Nonnull RunState run) {
 		Suite suite = XMLMetaData.unmarshalSAILSuiteString(resource(suiteResource), suiteResource);
 		SuiteMember member = suite.getMember(memberFile);
 		if (member == null) {
@@ -253,11 +276,7 @@ public abstract class AbstractEngineSail extends AbstractH2TestTruncate {
 		}
 		String memberResource = suiteResource.substring(0, suiteResource.lastIndexOf('/') + 1) + memberFile;
 		Scenario scenario = XMLMetaData.unmarshalSAILScenarioString(resource(memberResource));
-		RunState run = new RunState();
-		for (Map.Entry<String, String> variable : variables.entrySet()) {
-			run.putVariable(variable.getKey(), variable.getValue());
-		}
-		return run(memberResource, scenario, new SailEngineExecutor(), run, new SuiteRun(suite, member));
+		return run(memberResource, scenario, executor, run, new SuiteRun(suite, member));
 	}
 
 	/**

@@ -4723,6 +4723,85 @@ backup and restore bracket around it (see
 [Admin: application suite](#admin-application-suite)), or it leaves rows that
 fail the next run.
 
+### Converting a script to a task
+
+skyve-sail's `org.skyve.sail.engine.SailTaskConverter` converts a parsed script
+to task drafts without running it (plan_agent_mcp_3.md, scope item 17):
+`SailTaskConverter.convert(customer, automation)`, on a thread whose user is of
+the customer (it reads the customer's metadata, as the engine executor does),
+returns a `SailConversion` for each part of the automation: its before steps,
+each interaction (its before steps, steps and after steps) and its after steps.
+Each part has the draft steps the task draft builder takes (`DraftCall`s that
+are not answered, and a `DraftUnresolved` for each step that cannot cross) and
+a report of one line per step, at its place as the engine executor names it
+(`Interaction name #3`), in script order: `converted` with its calls,
+`carried nothing (reason)`, or `cannot cross (reason)`, with notes.
+`SailConversion.text()` is the plain report; the records are for tests and
+callers. There is no command line: the converter needs a loaded repository, so
+it runs inside Skyve.
+
+A step converts to exactly the calls the engine executor makes for it, with what
+the metadata tells in place of what an observation would (a field's widget, a
+grid's inline flag, a constant domain's options, an action's class); values
+typed as display text go through `DisplayText` as the executor types them, and a
+value stored differently from how it was typed is said ("typed '1.234' is stored
+as shown, '1.23'"). The converter writes only task statements' calls
+(decision 44); a SAIL step name reaches a draft only as the name of an
+`<unresolved>` step.
+
+| Step | Conversion |
+|---|---|
+| `login`, `logout`, `switchMode`, the context steps, `navigateList`, a menu's list item, `tabSelect`, the checks (`testValue`, `testGridRows`, `testWidget`, `testMessage`, `testMenu`, `testScript`), `testSuccess`, `comment`, `pause`, `waitFor` | Carry nothing. A list view's `listGridFilter`, `listGridClearFilter` and `listGridSort` carry nothing too, and are folded into the `query` of the next finder of the list ("folded into the finder of ..."); `listGridSelect` and `listGridTool` on a list view change nothing a task reads. |
+| `navigateEdit`, a menu's edit item, a list view's `listGridNew` | `open` of a new record, or of the record a `bizId` names: a literal bizId is kept as an identity input, never a constant of the task. |
+| `dataEnter` | `set`, the value typed as the executor types it (a combo or radio's option from its constant domain, by label, code or position); into a lookup, a `find` with the text and a `set` of the record it answers; into an inline row's cell, a `set` of the cell. |
+| `lookupDescriptionAutoComplete`, `lookupDescriptionPick rowContaining` | `find` and `set` of the record it answers. |
+| `lookupDescriptionNew`, `lookupDescriptionEdit`, `zoomIn`, `dataGridNew`, `dataGridZoom`, `dataGridEdit`, `dataGridRemove`, `dataGridSelect` | `add`, `zoomIn`, `remove` or `select` as the executor calls them; an inline grid's row edit makes no call. |
+| `action`, `save`, `ok`, `cancel`, `delete`, `zoomOut`, `remove` | The same tool, confirmed. |
+| `upload` with a `binding` | `attach`, naming the classpath file by its name, type, size and SHA-256, never its bytes. |
+| a list view's `listGridZoom rowContaining` | `query` (the list's filter and sort, first page) and `open` of the record it answers. |
+| `captureValue` with no pattern, of a field that shows its value | `get`; a later value that is exactly its `{var:x}` (a text field's value, a `navigateEdit` bizId) is the `get`'s answer. |
+
+A value only a run would know is `DraftCall.answerOf(n)`, the answer of the
+part's call `n`, with the text that chose it in the call's `shown`: the record
+a `find` or a list's `query` answers, the row an `add` made, the row a `rows`
+call answers (a row of a record the task did not make, found by its text), the
+value a `get` read. In a record the converter's own call made, a grid's rows are
+exactly the rows its `add`s made, so row `n` and a `rowContaining` are found
+among them with no call. Every row found by text is said ("the first row that
+contains it in any column"): a parsed script keeps no recorded comment that
+would say a text matched several rows. `{run}` and a `{var:x}` the script is
+given from outside stay as written, and the report says each becomes an input.
+A `testValue` after a save with no change since is listed as an output
+candidate.
+
+Cannot cross, each with its reason: the browser-only steps (`navigateTree`,
+`navigateMap`, `navigateCalendar`, `navigateLink`, `navigateBack`, `refresh`,
+`closeWindow`, a menu's tree, map, calendar, link or group, `execute`,
+`executeAsync`, `call`), which also leave a view the converter cannot follow, so
+the steps in it cannot cross either; `testFailure`, the step it checks, a step
+with `testSuccess="false"`, and a declined confirmation (`confirm="false"`): a
+task of a failing or declined path is not a task; `dataGridMove`,
+`dataGridLink`, `listMembershipMove` (no tool); `captureCell`, `captureTitle`, a
+capture with a pattern or of what a combo, lookup or membership shows, and any
+later use of their variable; a captured value used inside other text; a
+membership's `dataEnter`; `testDataEnter` (a fixture's generated values); a
+list grid's New, zoom or selection on an edit view (whether it continues the
+conversation is known only to a run); a row by position in a record the task did
+not make, or of a list; a list whose filter cannot be typed without running (a
+variant domain, a model's list); a step in a record another part opened.
+
+`SailConversionOracleH2Test` (skyve-war) converts every member of the
+kitchen-sink and converters suites, runs each through the engine executor on H2
+with an endpoint that records its calls, and asserts that the converter's calls
+for each step it converts equal the executor's where the executor's step passed,
+with each `answerOf(n)` a value the executor's call answered, and that a step
+that carries nothing makes only reads in the run. The differences it allows are
+named, each with its reason, in its `Difference` table, and each must be met: so
+far one, the executor's confirmation or answer as the person who stands in for
+the run, which a task's confirm policy gives. `SailTaskConverterH2Test` pins each
+rule on a short script, including the rules the suites do not reach (a row of a
+record the task did not make, read with `rows`).
+
 ## Adding an Op-code
 
 An op-code touches the language, every executor, the harness, the recorder,
@@ -4758,7 +4837,9 @@ meaning without a browser; see
 [The agent engine executor](#the-agent-engine-executor). Test each way it passes
 and fails in `SailEngineStepsH2Test` (skyve-war), and update the known
 differences of `KitchenSinkEngineH2Test` and `AdminSuiteEngineH2Test`, which fail
-when a step they name starts to pass.
+when a step they name starts to pass. Then teach `SailStepMapper` (skyve-sail) the step: the calls the
+executor makes for it, or why it carries nothing or cannot cross. Its visitor
+has no default, so a new step does not compile until it does.
 
 **3. Harness (skyve-war tests).** `InterpretedWebDriverExecutor` does what is
 the same for both renderers: `substituteTokens` on values, checking columns

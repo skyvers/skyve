@@ -1,0 +1,935 @@
+package sail.engine;
+
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.Deque;
+import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.TreeSet;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
+import org.skyve.CORE;
+import org.skyve.impl.sail.execution.RunState;
+import org.skyve.impl.util.XMLMetaData;
+import org.skyve.impl.web.service.agent.AgentToolNames;
+import org.skyve.impl.web.service.agent.draft.DraftCall;
+import org.skyve.impl.web.service.agent.draft.DraftStep;
+import org.skyve.impl.web.service.agent.draft.DraftUnresolved;
+import org.skyve.metadata.customer.Customer;
+import org.skyve.metadata.sail.language.Automation;
+import org.skyve.metadata.sail.language.Automation.TestStrategy;
+import org.skyve.metadata.sail.language.Interaction;
+import org.skyve.metadata.sail.language.Procedure;
+import org.skyve.metadata.sail.language.Scenario;
+import org.skyve.metadata.sail.language.Step;
+import org.skyve.metadata.sail.language.Suite;
+import org.skyve.metadata.sail.language.SuiteMember;
+import org.skyve.sail.engine.EngineStepResult;
+import org.skyve.sail.engine.SailConversion;
+import org.skyve.sail.engine.SailEngineExecutor;
+import org.skyve.sail.engine.SailStepReport;
+import org.skyve.sail.engine.SailTaskConverter;
+import org.skyve.util.JSON;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import jakarta.annotation.Nonnull;
+import jakarta.annotation.Nullable;
+import util.AbstractEngineSail;
+
+/**
+ * The SAIL converter's oracle (plan_agent_mcp_3.md, the 3c checklist item 4; "Name every difference"): every member of
+ * the kitchen-sink and converters suites is converted ({@link SailTaskConverter}) and run through the engine executor on
+ * H2 with an endpoint that records every call ({@link RecordingEndpoint}), and the converter's calls for each step it
+ * converts equal the calls the executor made for it where the executor's step passed: the same tools with the same
+ * arguments, a conversation label standing for the same engine conversation throughout, and each
+ * {@code DraftCall.answerOf(n)} a value the executor's call {@code n} answered. Every other difference is one of
+ * {@link Difference}'s, each with its reason, and each is met. The claims are split so that each fails on its own:
+ * every step reported in script order; every step that cannot cross an unresolved step; the calls equal; the steps
+ * that carry nothing only read; no call holding a bizId the run saw; every named difference met.
+ */
+class SailConversionOracleH2Test extends AbstractEngineSail {
+	/** The kitchen-sink suite. */
+	private static final String KITCHEN_SINK = "sail/kitchenSink/kitchensink.suite.xml";
+	/** The converters suite. */
+	private static final String CONVERTERS = "sail/kitchenSink/converters.suite.xml";
+	/** The run's variables, as the suites' integration tests give them. */
+	private static final Map<String, String> VARIABLES = Map.of("password", "admin");
+	/** The tools that change nothing. */
+	private static final Set<String> READS = Set.of(AgentToolNames.DESCRIBE_SYSTEM,
+													AgentToolNames.OBSERVE,
+													AgentToolNames.GET,
+													AgentToolNames.ROWS,
+													AgentToolNames.QUERY,
+													AgentToolNames.FIND);
+	/** An attach's SHA-256 argument in a draft. */
+	private static final String SHA256_KEY = "sha256";
+
+	/** The tools whose answer a draft can name with {@code DraftCall.answerOf(n)}: a record, a row or a value. */
+	private static final Set<String> ANSWERING = Set.of(AgentToolNames.FIND,
+														AgentToolNames.QUERY,
+														AgentToolNames.ADD,
+														AgentToolNames.ROWS,
+														AgentToolNames.GET);
+	/** The logger. */
+	private static final Logger LOGGER = LoggerFactory.getLogger(SailConversionOracleH2Test.class);
+
+	/** Each member's run, by suite and member, run once for the class's tests. */
+	private static final Map<String, Ran> RUNS = new HashMap<>();
+
+	/**
+	 * The named differences between the converter's calls and the executor's, each with why. The converter writes the
+	 * calls a task makes; the executor drives the engine as a person would, and reads what a person would see.
+	 */
+	enum Difference {
+		/** The executor confirms or answers as the person who stands in for the run. */
+		PERSON_STANDS_IN("the executor confirms a held call or answers a question as the person standing in; a task's confirm policy does that");
+
+		/** Why. */
+		private final @Nonnull String why;
+
+		/**
+		 * @param why why
+		 */
+		Difference(@Nonnull String why) {
+			this.why = why;
+		}
+
+		@Override
+		public String toString() {
+			return name() + " (" + why + ")";
+		}
+	}
+
+	/**
+	 * A suite member converted and run.
+	 *
+	 * @param name the member, as {@code suite member}
+	 * @param automations the member's automations
+	 * @param conversions each automation's conversion
+	 * @param run what each step did
+	 * @param endpoint the recorded calls
+	 * @param state the run's token and variables
+	 */
+	private record Ran(@Nonnull String name,
+						@Nonnull List<Automation> automations,
+						@Nonnull List<List<SailConversion>> conversions,
+						@Nullable EngineRun run,
+						@Nullable RecordingEndpoint endpoint,
+						@Nullable RunState state) {}
+
+	/**
+	 * What the comparison of one suite found.
+	 */
+	private static final class Comparison {
+		/** The steps compared. */
+		private int compared;
+		/** The converted steps whose executor step did not pass, so were not compared. */
+		private int notCompared;
+		/** How often each named difference was met. */
+		private final Map<Difference, Integer> met = new EnumMap<>(Difference.class);
+		/** Each difference no name covers. */
+		private final List<String> unnamed = new ArrayList<>();
+		/** Each call the executor made that changed something for a step the converter says carries nothing. */
+		private final List<String> writes = new ArrayList<>();
+		/** Each draft call that holds a bizId the run saw. */
+		private final List<String> literals = new ArrayList<>();
+
+		/**
+		 * Counts a named difference.
+		 *
+		 * @param difference the difference
+		 */
+		void met(@Nonnull Difference difference) {
+			met.merge(difference, Integer.valueOf(1), (a, b) -> Integer.valueOf(a.intValue() + b.intValue()));
+		}
+	}
+
+	/**
+	 * Signs in as admin, the bootstrap user the suites use, under Verify so that every step that can run does.
+	 */
+	@BeforeEach
+	void admin() {
+		user("admin", "admin");
+		testStrategy(TestStrategy.Verify);
+	}
+
+	/**
+	 * Every step of every member is reported once, in script order, at its place as the executor names it.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void everyStepIsReportedInScriptOrder() {
+		List<Executable> checks = new ArrayList<>();
+		for (Ran ran : converted()) {
+			List<Automation> automations = ran.automations();
+			List<List<SailConversion>> conversions = ran.conversions();
+			for (int a = 0, l = automations.size(); a < l; a++) {
+				List<String> expected = places(automations.get(a));
+				List<String> reported = new ArrayList<>();
+				for (SailConversion conversion : conversions.get(a)) {
+					for (SailStepReport line : conversion.report()) {
+						reported.add(line.procedure() + " #" + line.number() + ' ' + line.step());
+					}
+				}
+				String what = ran.name() + " automation " + a;
+				checks.add(() -> assertEquals(expected, reported, what));
+			}
+		}
+		assertFalse(checks.isEmpty(), "no member was converted");
+		assertAll(checks);
+	}
+
+	/**
+	 * Every step that cannot cross is one {@code DraftUnresolved} with its step and reason, every converted step's calls
+	 * are calls not answered, every step that carries nothing says why and has no draft step, and the draft steps of each
+	 * part are numbered from 1 and each belongs to one report line.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void everyStepThatCannotCrossIsAnUnresolvedStep() {
+		List<Executable> checks = new ArrayList<>();
+		int unresolved = 0;
+		for (Ran ran : converted()) {
+			for (List<SailConversion> automation : ran.conversions()) {
+				for (SailConversion conversion : automation) {
+					String part = ran.name() + " part " + conversion.name();
+					List<DraftStep> steps = conversion.steps();
+					Set<Integer> claimed = new HashSet<>();
+					for (int i = 0, l = steps.size(); i < l; i++) {
+						int sequence = steps.get(i).sequence();
+						int expected = i + 1;
+						checks.add(() -> assertEquals(expected, sequence, part + " numbers its steps from 1"));
+					}
+					for (SailStepReport line : conversion.report()) {
+						String place = part + ' ' + line.procedure() + " #" + line.number();
+						List<Integer> sequences = line.sequences();
+						for (Integer sequence : sequences) {
+							checks.add(() -> assertTrue(claimed.add(sequence), place + " claims a draft step another line claims"));
+						}
+						SailStepReport.Result result = line.result();
+						if (result == SailStepReport.Result.CANNOT_CROSS) {
+							unresolved++;
+							checks.add(() -> assertUnresolved(place, line, steps));
+						}
+						else if (result == SailStepReport.Result.CARRIED_NOTHING) {
+							checks.add(() -> assertTrue(sequences.isEmpty() && (line.reason() != null), place + " carries nothing, with a reason"));
+						}
+						else {
+							checks.add(() -> assertConverted(place, line, steps));
+						}
+					}
+					int count = steps.size();
+					checks.add(() -> assertEquals(count, claimed.size(), part + ": every draft step belongs to a line"));
+				}
+			}
+		}
+		assertTrue(unresolved > 0, "the suites have steps that cannot cross");
+		assertAll(checks);
+	}
+
+	/**
+	 * Asserts that a line that cannot cross is one unresolved step with the line's step and reason.
+	 *
+	 * @param place the line's place
+	 * @param line the line
+	 * @param steps the part's draft steps
+	 */
+	private static void assertUnresolved(@Nonnull String place, @Nonnull SailStepReport line, @Nonnull List<DraftStep> steps) {
+		List<Integer> sequences = line.sequences();
+		assertEquals(1, sequences.size(), place + " cannot cross with one unresolved step");
+		DraftStep step = steps.get(sequences.get(0).intValue() - 1);
+		assertTrue(step instanceof DraftUnresolved, place + " is an unresolved step");
+		DraftUnresolved unresolved = (DraftUnresolved) step;
+		assertEquals(line.step(), unresolved.step(), place + " names its step");
+		assertEquals(line.reason(), unresolved.reason(), place + " gives its reason");
+	}
+
+	/**
+	 * Asserts that a converted line's steps are calls that are not answered.
+	 *
+	 * @param place the line's place
+	 * @param line the line
+	 * @param steps the part's draft steps
+	 */
+	private static void assertConverted(@Nonnull String place, @Nonnull SailStepReport line, @Nonnull List<DraftStep> steps) {
+		List<Integer> sequences = line.sequences();
+		assertFalse(sequences.isEmpty(), place + " converts to calls");
+		for (Integer sequence : sequences) {
+			DraftStep step = steps.get(sequence.intValue() - 1);
+			assertTrue((step instanceof DraftCall call) &&
+							(! call.answered()) &&
+							call.changes().isEmpty() &&
+							call.rows().isEmpty() &&
+							(call.refusal() == null),
+						place + " call " + sequence + " is a call not answered");
+		}
+	}
+
+	/**
+	 * The converter's calls for each kitchen-sink step it converts equal the executor's, but for the named differences.
+	 */
+	@Test
+	void kitchenSinkCallsEqualTheExecutors() {
+		assertCallsEqual(compare(KITCHEN_SINK));
+	}
+
+	/**
+	 * The converter's calls for each converters step it converts equal the executor's, but for the named differences.
+	 */
+	@Test
+	void convertersCallsEqualTheExecutors() {
+		assertCallsEqual(compare(CONVERTERS));
+	}
+
+	/**
+	 * Asserts a suite's comparison found no difference no name covers.
+	 *
+	 * @param comparison the comparison
+	 */
+	private static void assertCallsEqual(@Nonnull Comparison comparison) {
+		LOGGER.info("SAIL conversion oracle: {} steps compared, {} converted steps whose executor step did not pass, named {}",
+						Integer.valueOf(comparison.compared), Integer.valueOf(comparison.notCompared), comparison.met);
+		assertTrue(comparison.compared > 0, "no converted step was compared");
+		assertEquals(List.of(), comparison.unnamed, "differences no name covers");
+	}
+
+	/**
+	 * Every step the converter says carries nothing makes only reads in the executor, so a task without it changes
+	 * nothing the script changes.
+	 */
+	@Test
+	void stepsThatCarryNothingOnlyRead() {
+		List<String> writes = new ArrayList<>(compare(KITCHEN_SINK).writes);
+		writes.addAll(compare(CONVERTERS).writes);
+		assertEquals(List.of(), writes);
+	}
+
+	/**
+	 * No draft call holds a bizId the run saw: a record a run finds is an answer, never a constant (P18).
+	 */
+	@Test
+	void noCallHoldsABizIdTheRunSaw() {
+		List<String> literals = new ArrayList<>(compare(KITCHEN_SINK).literals);
+		literals.addAll(compare(CONVERTERS).literals);
+		assertEquals(List.of(), literals);
+	}
+
+	/**
+	 * Every named difference is met by some step, so no name outlives its difference.
+	 */
+	@Test
+	void everyNamedDifferenceIsMet() {
+		Set<Difference> met = new TreeSet<>(compare(KITCHEN_SINK).met.keySet());
+		met.addAll(compare(CONVERTERS).met.keySet());
+		Set<Difference> stale = new TreeSet<>(List.of(Difference.values()));
+		stale.removeAll(met);
+		assertEquals(Set.of(), stale, "named differences no step meets");
+	}
+
+	/**
+	 * Returns every member of both suites, converted, without running them.
+	 *
+	 * @return the members; never {@code null}
+	 */
+	private static @Nonnull List<Ran> converted() {
+		List<Ran> result = new ArrayList<>();
+		for (String suite : List.of(KITCHEN_SINK, CONVERTERS)) {
+			for (String member : members(suite)) {
+				Ran ran = RUNS.get(suite + ' ' + member);
+				result.add((ran == null) ? convert(suite, member) : ran);
+			}
+		}
+		return result;
+	}
+
+	/**
+	 * Returns the member files of a suite.
+	 *
+	 * @param suite the suite's resource
+	 * @return the files; never {@code null}
+	 */
+	private static @Nonnull List<String> members(@Nonnull String suite) {
+		Suite parsed = XMLMetaData.unmarshalSAILSuiteString(resource(suite), suite);
+		List<String> result = new ArrayList<>();
+		for (SuiteMember member : parsed.getMembers()) {
+			result.add(member.getFile());
+		}
+		return result;
+	}
+
+	/**
+	 * Converts a member, each automation.
+	 *
+	 * @param suite the suite's resource
+	 * @param member the member's file
+	 * @return the member, not run; never {@code null}
+	 */
+	private static @Nonnull Ran convert(@Nonnull String suite, @Nonnull String member) {
+		String resource = suite.substring(0, suite.lastIndexOf('/') + 1) + member;
+		Scenario scenario = XMLMetaData.unmarshalSAILScenarioString(resource(resource));
+		Customer customer = CORE.getUser().getCustomer();
+		List<Automation> automations = scenario.getAutomations();
+		List<List<SailConversion>> conversions = new ArrayList<>();
+		for (Automation automation : automations) {
+			conversions.add(SailTaskConverter.convert(customer, automation));
+		}
+		return new Ran(suite + ' ' + member, automations, conversions, null, null, null);
+	}
+
+	/**
+	 * Converts and runs every member of a suite, once for the class.
+	 *
+	 * @param suite the suite's resource
+	 * @return the comparison; never {@code null}
+	 */
+	private @Nonnull Comparison compare(@Nonnull String suite) {
+		Comparison result = new Comparison();
+		for (String member : members(suite)) {
+			String key = suite + ' ' + member;
+			Ran ran = RUNS.get(key);
+			if (ran == null) {
+				Ran converted = convert(suite, member);
+				RecordingEndpoint endpoint = new RecordingEndpoint();
+				SailEngineExecutor executor = new SailEngineExecutor(endpoint);
+				endpoint.watch(executor);
+				RunState state = new RunState();
+				for (Map.Entry<String, String> variable : VARIABLES.entrySet()) {
+					state.putVariable(variable.getKey(), variable.getValue());
+				}
+				EngineRun run = engineMember(suite, member, executor, state);
+				ran = new Ran(key, converted.automations(), converted.conversions(), run, endpoint, state);
+				RUNS.put(key, ran);
+			}
+			compare(ran, result);
+		}
+		return result;
+	}
+
+	/**
+	 * Compares a member's conversion with its run.
+	 *
+	 * @param ran the member; never {@code null}
+	 * @param comparison what the comparison found so far; never {@code null}
+	 */
+	private static void compare(@Nonnull Ran ran, @Nonnull Comparison comparison) {
+		EngineRun run = Objects.requireNonNull(ran.run());
+		RecordingEndpoint endpoint = Objects.requireNonNull(ran.endpoint());
+		RunState state = Objects.requireNonNull(ran.state());
+		List<EngineStepResult> results = run.steps();
+		List<RecordingEndpoint.Recorded> calls = endpoint.calls();
+		Map<Integer, List<RecordingEndpoint.Recorded>> byStep = new HashMap<>();
+		for (RecordingEndpoint.Recorded call : calls) {
+			byStep.computeIfAbsent(Integer.valueOf(call.step()), k -> new ArrayList<>()).add(call);
+		}
+		Map<String, String> roots = conversationRoots(calls);
+		Set<String> bizIds = new HashSet<>();
+		for (RecordingEndpoint.Recorded call : calls) {
+			collectBizIds(call.answer().result(), bizIds);
+		}
+		List<Integer> ends = endpoint.automationEnds();
+		List<List<SailConversion>> conversions = ran.conversions();
+		int start = 0;
+		for (int a = 0, l = conversions.size(); a < l; a++) {
+			int end = (a < ends.size()) ? ends.get(a).intValue() : start;
+			Map<String, Deque<Integer>> at = new HashMap<>();
+			for (int i = start; i < end; i++) {
+				EngineStepResult result = results.get(i);
+				at.computeIfAbsent(result.procedure() + " #" + result.number(), k -> new ArrayDeque<>()).add(Integer.valueOf(i));
+			}
+			Map<String, String> labels = new HashMap<>();
+			for (SailConversion conversion : conversions.get(a)) {
+				Part step = new Part(ran.name() + " automation " + a, conversion, labels, roots, state);
+				for (DraftStep draft : conversion.steps()) {
+					if (draft instanceof DraftCall call) {
+						literals(call.arguments(), bizIds, step.where + " call " + call.sequence(), comparison);
+					}
+				}
+				for (SailStepReport line : conversion.report()) {
+					Deque<Integer> indexes = at.get(line.procedure() + " #" + line.number());
+					Integer index = (indexes == null) ? null : indexes.poll();
+					if (index == null) {
+						continue;
+					}
+					List<RecordingEndpoint.Recorded> theirs = byStep.getOrDefault(index, List.of());
+					SailStepReport.Result outcome = line.result();
+					if (outcome == SailStepReport.Result.CARRIED_NOTHING) {
+						for (RecordingEndpoint.Recorded call : theirs) {
+							if (! ("call".equals(call.kind()) && READS.contains(call.tool()))) {
+								comparison.writes.add(step.where + ' ' + line.procedure() + " #" + line.number() + ' ' + line.step() +
+														" carries nothing, but the executor's " + call.kind() + ' ' + call.tool() + " is not a read");
+							}
+						}
+					}
+					else if (outcome == SailStepReport.Result.CONVERTED) {
+						step.compare(line, theirs, results.get(index.intValue()).outcome(), comparison);
+					}
+				}
+			}
+			start = end;
+		}
+	}
+
+	/**
+	 * The comparison of one part's steps: the draft steps by sequence, which executor call each converter call was
+	 * paired with, and the conversation labels' engine conversations.
+	 */
+	private static final class Part {
+		/** The member and automation, for messages. */
+		private final @Nonnull String where;
+		/** The part's draft steps, by sequence. */
+		private final Map<Integer, DraftStep> drafts = new HashMap<>();
+		/** The executor call each converter call was paired with, by the converter call's sequence. */
+		private final Map<Integer, RecordingEndpoint.Recorded> paired = new HashMap<>();
+		/** The engine conversation (its root c) each converter label stands for, across the automation. */
+		private final Map<String, String> labels;
+		/** The root of each engine c. */
+		private final Map<String, String> roots;
+		/** The run's token and variables. */
+		private final RunState state;
+
+		/**
+		 * @param where the member and automation
+		 * @param conversion the part
+		 * @param labels the labels' conversations, shared by the automation's parts
+		 * @param roots the root of each engine c
+		 * @param state the run's state
+		 */
+		Part(@Nonnull String where,
+				@Nonnull SailConversion conversion,
+				@Nonnull Map<String, String> labels,
+				@Nonnull Map<String, String> roots,
+				@Nonnull RunState state) {
+			this.where = where + " part " + conversion.name();
+			for (DraftStep step : conversion.steps()) {
+				drafts.put(Integer.valueOf(step.sequence()), step);
+			}
+			this.labels = labels;
+			this.roots = roots;
+			this.state = state;
+		}
+
+		/**
+		 * Compares a converted step's calls with the executor's.
+		 *
+		 * @param line the step's line
+		 * @param theirs the executor's calls for the step
+		 * @param outcome the executor's outcome for the step
+		 * @param comparison what the comparison found so far
+		 */
+		void compare(@Nonnull SailStepReport line,
+						@Nonnull List<RecordingEndpoint.Recorded> theirs,
+						@Nonnull EngineStepResult.Outcome outcome,
+						@Nonnull Comparison comparison) {
+			boolean passed = (outcome == EngineStepResult.Outcome.PASSED);
+			List<RecordingEndpoint.Recorded> kept = new ArrayList<>();
+			for (RecordingEndpoint.Recorded call : theirs) {
+				if ("call".equals(call.kind())) {
+					kept.add(call);
+				}
+				else if (passed) {
+					comparison.met(Difference.PERSON_STANDS_IN);
+				}
+			}
+			List<DraftCall> ours = new ArrayList<>();
+			for (Integer sequence : line.sequences()) {
+				ours.add((DraftCall) drafts.get(sequence));
+			}
+			String place = where + ' ' + line.procedure() + " #" + line.number() + ' ' + line.step();
+			int size = ours.size();
+			boolean aligned = (size == kept.size());
+			for (int i = 0; aligned && (i < size); i++) {
+				aligned = ours.get(i).tool().equals(kept.get(i).tool());
+			}
+			if (aligned) {
+				for (int i = 0; i < size; i++) {
+					paired.put(Integer.valueOf(ours.get(i).sequence()), kept.get(i));
+				}
+			}
+			if (! passed) {
+				comparison.notCompared++;
+				return;
+			}
+			comparison.compared++;
+			if (! aligned) {
+				comparison.unnamed.add(place + ": the converter calls " + tools(ours) + " and the executor " + tools(kept));
+				return;
+			}
+			for (int i = 0; i < size; i++) {
+				DraftCall call = ours.get(i);
+				String difference = differ(call, kept.get(i), comparison);
+				if (difference != null) {
+					comparison.unnamed.add(place + " call " + call.sequence() + ' ' + call.tool() + ": " + difference);
+				}
+			}
+		}
+
+		/**
+		 * Compares one converter call with the executor call it was paired with.
+		 *
+		 * @param ours the converter's call
+		 * @param theirs the executor's call
+		 * @param comparison what the comparison found so far
+		 * @return the difference, or {@code null} for none
+		 */
+		@SuppressWarnings("unchecked")
+		private @Nullable String differ(@Nonnull DraftCall ours, @Nonnull RecordingEndpoint.Recorded theirs, @Nonnull Comparison comparison) {
+			Map<String, Object> mine = (Map<String, Object>) roundTrip(substituted(ours.arguments()));
+			Map<String, Object> executor = (Map<String, Object>) roundTrip(attached(theirs.arguments()));
+			Object c = executor.remove(AgentToolNames.CONVERSATION_KEY);
+			mine.remove(AgentToolNames.CONVERSATION_KEY);
+			String label = ours.conversation();
+			if (c == null) {
+				Map<String, Object> answered = theirs.answer().result();
+				c = (answered == null) ? null : answered.get(AgentToolNames.CONVERSATION_KEY);
+			}
+			if ((label != null) && (c instanceof String engine)) {
+				String root = root(roots, engine);
+				String known = labels.putIfAbsent(label, root);
+				if ((known != null) && (! known.equals(root))) {
+					return "the label " + label + " stands for two engine conversations";
+				}
+			}
+			return differ("", mine, executor, comparison);
+		}
+
+		/**
+		 * Compares two argument values, an answer by the value the executor used.
+		 *
+		 * @param path where in the arguments
+		 * @param ours the converter's value
+		 * @param theirs the executor's value
+		 * @param comparison what the comparison found so far
+		 * @return the difference, or {@code null} for none
+		 */
+		private @Nullable String differ(@Nonnull String path, @Nullable Object ours, @Nullable Object theirs, @Nonnull Comparison comparison) {
+			Integer answer = DraftCall.answeredBy(ours);
+			if (answer != null) {
+				RecordingEndpoint.Recorded source = paired.get(answer);
+				if (source == null) {
+					return path + ": the answer of call " + answer + ", which no executor call was paired with";
+				}
+				String tool = source.tool();
+				if (! ANSWERING.contains(tool)) {
+					return path + ": the answer of call " + answer + ", a " + tool + ", which answers no record, row or value";
+				}
+				return holds(source.answer().result(), theirs) ? null :
+						path + ": " + theirs + " is not in the answer of the executor's " + source.tool();
+			}
+			if ((ours instanceof Map<?, ?> mine) && (theirs instanceof Map<?, ?> executor)) {
+				if (! mine.keySet().equals(executor.keySet())) {
+					return path + ": the converter's keys " + new TreeSet<>(mine.keySet()) + ", the executor's " + new TreeSet<>(executor.keySet());
+				}
+				for (Map.Entry<?, ?> entry : mine.entrySet()) {
+					Object key = entry.getKey();
+					String difference = differ(path + '.' + key, entry.getValue(), executor.get(key), comparison);
+					if (difference != null) {
+						return difference;
+					}
+				}
+				return null;
+			}
+			if ((ours instanceof List<?> mine) && (theirs instanceof List<?> executor)) {
+				int size = mine.size();
+				if (size != executor.size()) {
+					return path + ": the converter's " + mine + ", the executor's " + executor;
+				}
+				for (int i = 0; i < size; i++) {
+					String difference = differ(path + '[' + i + ']', mine.get(i), executor.get(i), comparison);
+					if (difference != null) {
+						return difference;
+					}
+				}
+				return null;
+			}
+			return Objects.equals(ours, theirs) ? null : path + ": the converter's " + ours + ", the executor's " + theirs;
+		}
+
+		/**
+		 * Puts the run's token and variables in place of the tokens in the converter's strings, as the executor
+		 * substitutes them.
+		 *
+		 * @param value the value
+		 * @return the value with the tokens substituted
+		 */
+		private @Nullable Object substituted(@Nullable Object value) {
+			if (value instanceof String text) {
+				String result = text.replace("{run}", state.getRunToken());
+				for (Map.Entry<String, String> variable : state.variables().entrySet()) {
+					result = result.replace("{var:" + variable.getKey() + '}', variable.getValue());
+				}
+				return result;
+			}
+			if (value instanceof Map<?, ?> map) {
+				Map<String, Object> result = new LinkedHashMap<>();
+				for (Map.Entry<?, ?> entry : map.entrySet()) {
+					result.put((String) entry.getKey(), substituted(entry.getValue()));
+				}
+				return result;
+			}
+			if (value instanceof List<?> list) {
+				List<Object> result = new ArrayList<>();
+				for (Object element : list) {
+					result.add(substituted(element));
+				}
+				return result;
+			}
+			return value;
+		}
+	}
+
+	/**
+	 * Puts an attach's file size and SHA-256 in place of its bytes, as a draft names the file.
+	 *
+	 * @param arguments the executor's arguments
+	 * @return the arguments a draft would hold
+	 */
+	private static @Nonnull Map<String, Object> attached(@Nonnull Map<String, Object> arguments) {
+		Object base64 = arguments.get(AgentToolNames.BASE64_KEY);
+		if (! (base64 instanceof String encoded)) {
+			return arguments;
+		}
+		byte[] bytes = Base64.getDecoder().decode(encoded);
+		Map<String, Object> result = new LinkedHashMap<>(arguments);
+		result.remove(AgentToolNames.BASE64_KEY);
+		result.put("size", Long.valueOf(bytes.length));
+		try {
+			result.put(SHA256_KEY, HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)));
+		}
+		catch (NoSuchAlgorithmException e) {
+			throw new IllegalStateException(e);
+		}
+		return result;
+	}
+
+	/**
+	 * Makes a JSON round trip of a value, as the executor makes of its arguments, so numbers compare alike.
+	 *
+	 * @param value the value
+	 * @return the value read back
+	 */
+	private static @Nonnull Object roundTrip(@Nullable Object value) {
+		try {
+			return Objects.requireNonNull(JSON.unmarshall(JSON.marshall(value), Map.class));
+		}
+		catch (Exception e) {
+			throw new IllegalStateException("No JSON round trip of " + value, e);
+		}
+	}
+
+	/**
+	 * Indicates whether a value is one of the leaves of an answer.
+	 *
+	 * @param answer the answer
+	 * @param value the value
+	 * @return {@code true} if a leaf equals it
+	 */
+	private static boolean holds(@Nullable Object answer, @Nullable Object value) {
+		if (answer instanceof Map<?, ?> map) {
+			for (Object element : map.values()) {
+				if (holds(element, value)) {
+					return true;
+				}
+			}
+			return false;
+		}
+		if (answer instanceof List<?> list) {
+			for (Object element : list) {
+				if (holds(element, value)) {
+					return true;
+				}
+			}
+			return false;
+		}
+		return (answer != null) && (value != null) && answer.toString().equals(value.toString());
+	}
+
+	/**
+	 * Collects the bizIds in an answer.
+	 *
+	 * @param answer the answer
+	 * @param bizIds the bizIds so far
+	 */
+	private static void collectBizIds(@Nullable Object answer, @Nonnull Set<String> bizIds) {
+		if (answer instanceof Map<?, ?> map) {
+			for (Map.Entry<?, ?> entry : map.entrySet()) {
+				Object value = entry.getValue();
+				if ("bizId".equals(entry.getKey()) && (value instanceof String bizId)) {
+					bizIds.add(bizId);
+				}
+				collectBizIds(value, bizIds);
+			}
+		}
+		else if (answer instanceof List<?> list) {
+			for (Object element : list) {
+				collectBizIds(element, bizIds);
+			}
+		}
+	}
+
+	/**
+	 * Records each string in a draft call's arguments that is a bizId the run saw.
+	 *
+	 * @param value the arguments, or a value in them
+	 * @param bizIds the bizIds the run saw
+	 * @param where the call
+	 * @param comparison what the comparison found so far
+	 */
+	private static void literals(@Nullable Object value, @Nonnull Set<String> bizIds, @Nonnull String where, @Nonnull Comparison comparison) {
+		if (value instanceof String text) {
+			if (bizIds.contains(text)) {
+				comparison.literals.add(where + " holds the bizId " + text);
+			}
+		}
+		else if (value instanceof Map<?, ?> map) {
+			for (Object element : map.values()) {
+				literals(element, bizIds, where, comparison);
+			}
+		}
+		else if (value instanceof List<?> list) {
+			for (Object element : list) {
+				literals(element, bizIds, where, comparison);
+			}
+		}
+	}
+
+	/**
+	 * Groups the engine's conversation ids that are one conversation: a call's c and the c its answer gives, unless the
+	 * answer opened a conversation from it.
+	 *
+	 * @param calls the recorded calls
+	 * @return each c's parent; read through {@link #root}
+	 */
+	private static @Nonnull Map<String, String> conversationRoots(@Nonnull List<RecordingEndpoint.Recorded> calls) {
+		Map<String, String> result = new HashMap<>();
+		for (RecordingEndpoint.Recorded call : calls) {
+			Map<String, Object> answer = call.answer().result();
+			Object answered = (answer == null) ? null : answer.get(AgentToolNames.CONVERSATION_KEY);
+			Object asked = call.arguments().get(AgentToolNames.CONVERSATION_KEY);
+			if ((answer != null) && (answered instanceof String to) && (asked instanceof String from) && (! answer.containsKey(AgentToolNames.OPENED_FROM_KEY))) {
+				String a = root(result, from);
+				String b = root(result, to);
+				if (! a.equals(b)) {
+					result.put(b, a);
+				}
+			}
+		}
+		return result;
+	}
+
+	/**
+	 * Returns the root of an engine c.
+	 *
+	 * @param parents each c's parent
+	 * @param c the c
+	 * @return its root
+	 */
+	private static @Nonnull String root(@Nonnull Map<String, String> parents, @Nonnull String c) {
+		String result = c;
+		String parent = parents.get(result);
+		while (parent != null) {
+			result = parent;
+			parent = parents.get(result);
+		}
+		return result;
+	}
+
+	/**
+	 * Returns the tools of calls.
+	 *
+	 * @param calls the converter's or the executor's calls
+	 * @return the tools, in order
+	 */
+	private static @Nonnull List<String> tools(@Nonnull List<?> calls) {
+		List<String> result = new ArrayList<>();
+		for (Object call : calls) {
+			result.add((call instanceof DraftCall draft) ? draft.tool() : ((RecordingEndpoint.Recorded) call).tool());
+		}
+		return result;
+	}
+
+	/**
+	 * Returns the place and op-code of each step of an automation, as the executor names them.
+	 *
+	 * @param automation the automation
+	 * @return the places, in script order
+	 */
+	private static @Nonnull List<String> places(@Nonnull Automation automation) {
+		List<String> result = new ArrayList<>();
+		Procedure before = automation.getBefore();
+		if (before != null) {
+			places("Before Automation", before.getSteps(), result);
+		}
+		for (Interaction interaction : automation.getInteractions()) {
+			String name = interaction.getName();
+			List<Step> steps = new ArrayList<>();
+			Procedure interactionBefore = interaction.getBefore();
+			if (interactionBefore != null) {
+				steps.addAll(interactionBefore.getSteps());
+			}
+			steps.addAll(interaction.getSteps());
+			places(name, steps, result);
+			Procedure after = interaction.getAfter();
+			if (after != null) {
+				places(name + " (after)", after.getSteps(), result);
+			}
+		}
+		Procedure after = automation.getAfter();
+		if (after != null) {
+			places("After Automation", after.getSteps(), result);
+		}
+		return result;
+	}
+
+	/**
+	 * Adds the places and op-codes of a procedure's steps.
+	 *
+	 * @param procedure the procedure's name
+	 * @param steps the steps
+	 * @param places the places so far
+	 */
+	private static void places(@Nonnull String procedure, @Nonnull List<Step> steps, @Nonnull List<String> places) {
+		for (int i = 0, l = steps.size(); i < l; i++) {
+			String simpleName = steps.get(i).getClass().getSimpleName();
+			places.add(procedure + " #" + (i + 1) + ' ' + Character.toLowerCase(simpleName.charAt(0)) + simpleName.substring(1));
+		}
+	}
+
+	/**
+	 * Reads a test classpath resource.
+	 *
+	 * @param name the resource's name
+	 * @return its text
+	 */
+	private static @Nonnull String resource(@Nonnull String name) {
+		try (InputStream stream = Thread.currentThread().getContextClassLoader().getResourceAsStream(name)) {
+			if (stream == null) {
+				throw new IllegalArgumentException(name + " is not on the test classpath");
+			}
+			return new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+		}
+		catch (IOException e) {
+			throw new IllegalArgumentException(name + " cannot be read", e);
+		}
+	}
+}

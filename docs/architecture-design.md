@@ -1721,6 +1721,40 @@ an agent administrator can change a task file for one customer.
 - **A customer whose admin module does not list `Task`** (its own copy of `admin.xml`) has no stored tasks: the
   catalogue lists its task files only, and the startup check logs it at WARN.
 
+##### SAIL conversion
+
+A SAIL script converts to task drafts without running it (skyve-sail, `org.skyve.sail.engine.SailTaskConverter`; how
+to use it, the table of steps and what cannot cross are in [sail.md](sail.md#converting-a-script-to-a-task)).
+
+- **One mapper, the executor's contexts** — `SailStepMapper` is a SAIL executor (`ContextualExecutor`) beside the
+  engine executor, `SailEngineExecutor`: it walks the same parts (before steps, each interaction with its before, own
+  and after steps, after steps), names each step's place as the executor does, and keeps the same stack of contexts
+  (list views, edit views, zoomed frames, the conversation of each). Where the executor reads an observation, the
+  mapper reads the metadata: a field's widget (option, lookup, membership or plain value), a grid's inline flag and
+  columns, a constant domain's options, a document's queries. Values are typed through `DisplayText`, as the executor
+  types them, so a step's calls are the executor's calls. It is package-private; the entry point is
+  `SailTaskConverter.convert(customer, automation)` on a thread whose user is of that customer, and there is no
+  `main`, because conversion needs a loaded repository.
+- **Three outcomes per step** — each step converts to `DraftCall`s (not answered), carries nothing with a reason (a
+  sign-in, a check, a view change; a list's filter and sort are folded into its next finder), or cannot cross and
+  becomes one `DraftUnresolved` naming the step and why. A step the metadata says would fail as the script stands
+  cannot cross with that reason. When a step cannot cross, the calls it had made are taken back, and every later
+  reference to what they would have answered cannot cross too.
+- **Answers, not constants** — a value only a run knows (the record a `find` or a list's `query` answers, the row an
+  `add` made, a value a `get` read) is `DraftCall.answerOf(n)` of the part's call `n`, with the text that chose it in
+  the call's `shown`. A literal bizId, `{run}` and a `{var:x}` the script is given are kept as written and reported as
+  inputs; a `testValue` after a save is reported as an output candidate. In a record the task's own call made, the
+  grid rows are the rows its `add`s made, so finding one needs no call.
+- **The report** — `SailConversion` per part: its draft steps, numbered from 1, and a `SailStepReport` line per step
+  in script order (result, reason, sequences, notes), with `text()` for people.
+- **The oracle** — `SailConversionOracleH2Test` converts every member of the kitchen-sink and converters suites, runs
+  each through the engine executor on H2 behind an endpoint that records its calls, and holds the converter's calls
+  equal to the executor's for every step that passed, each `answerOf(n)` to a value the executor's call answered, and
+  each step that carries nothing to reads only; the differences it allows are named in a table, each with its reason.
+- **`<unresolved>` never runs** — `TaskWalker` refuses a draft's `<unresolved>` step in every store and on
+  `generateDomain`'s validation, so a draft holding one is never saved as a task, and the interpreter's branch for it
+  is unreachable (`AgentTasks.check` validates before every run, and a called task is checked as its caller is).
+
 #### Expressions
 
 Expressions that people and agents type (an agent task's, and the `{el:...}` and `{rtel:...}` parts of text users
