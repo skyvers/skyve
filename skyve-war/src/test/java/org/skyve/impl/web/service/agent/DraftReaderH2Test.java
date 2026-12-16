@@ -18,6 +18,7 @@ import org.skyve.agent.AgentAnswer;
 import org.skyve.domain.Bean;
 import org.skyve.impl.metadata.model.AbstractAttribute;
 import org.skyve.impl.metadata.model.document.DocumentImpl;
+import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.repository.task.TaskConfirm;
 import org.skyve.impl.metadata.repository.task.TaskInput;
 import org.skyve.impl.metadata.repository.task.TaskInputType;
@@ -414,6 +415,29 @@ class DraftReaderH2Test extends AbstractSkyveTest {
 					() -> assertTrue(draft.decisions().stream().anyMatch(d -> "call".equals(d.code()) && d.calls().equals(List.of(Integer.valueOf(5))) &&
 																				d.message().endsWith("none is marked personal: mark those that are")),
 										draft.decisions()::toString));
+	}
+
+	/**
+	 * A run of a task one of whose bound inputs no longer resolves (here the kitchen sink's NewAgentFixture's kind input,
+	 * bound to no attribute for the test only) marks none of its inputs personal, and its call decision says so.
+	 */
+	@Test
+	void aCalledTaskWhoseBoundInputDoesNotResolveMarksNone() {
+		TaskMetaData task = Objects.requireNonNull(ProvidedRepositoryFactory.getNullSafe().getTask(c, c.getModule(KITCHEN_SINK), "NewAgentFixture"));
+		TaskInput kind = task.getInputs().stream().filter(input -> "kind".equals(input.getName())).findFirst().orElseThrow();
+		String bound = kind.getAttribute();
+		TaskDraft draft;
+		try {
+			kind.setAttribute("noSuchAttribute");
+			draft = build(runTask(1, map(AgentToolNames.TASK_KEY, "kitchensink.NewAgentFixture", AgentToolNames.INPUTS_KEY, map("kind", "travel"))));
+		}
+		finally {
+			kind.setAttribute(bound);
+		}
+		DraftDecision call = decision(draft, "call");
+
+		assertAll(() -> assertEquals(List.of(Integer.valueOf(1)), call.calls()),
+					() -> assertTrue(call.message().endsWith("none is marked personal: mark those that are"), call::message));
 	}
 
 	/**

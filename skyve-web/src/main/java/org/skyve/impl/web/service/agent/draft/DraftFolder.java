@@ -182,7 +182,8 @@ final class DraftFolder {
 	}
 
 	/**
-	 * Returns where an inline row's group ends: its last statement that names the row, before the next {@code add}.
+	 * Returns where an inline row's group ends: the last of the statements after it that name the row (an {@code add}
+	 * names none, so the next row's {@code add} ends it).
 	 *
 	 * @param ops the statements; never {@code null}
 	 * @param start the opener
@@ -202,7 +203,7 @@ final class DraftFolder {
 		int end = start + 1;
 		while (end + 1 < size) {
 			DraftOp following = ops.get(end + 1);
-			if ((! names(following, named)) || DraftOp.ADD.equals(following.kind)) {
+			if (! names(following, named)) {
 				break;
 			}
 			end++;

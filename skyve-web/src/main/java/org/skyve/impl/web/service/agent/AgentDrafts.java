@@ -65,10 +65,12 @@ final class AgentDrafts {
 	/** The decision {@value}: the outcome of the preview replay check. */
 	static final String REPLAY_DECISION = "replay";
 	/**
-	 * How the run id of a preview replay starts, which the session log keeps nothing of ({@link #isReplay}). Reserved:
-	 * every run id is made on the server, and no other task runner may start one with it.
+	 * How a preview replay's run id and the key of the draft it runs start: the run id, so that the session log keeps
+	 * nothing of the replay ({@link #isReplay}); the key, so that the run's id and log lines name the draft as one,
+	 * never as a file task ({@code <module>.<Name>}) or a saved one ({@code saved:...}). Reserved: every run id is made
+	 * on the server, and no other task runner may start one with it.
 	 */
-	private static final String REPLAY_RUN_PREFIX = "draft:";
+	private static final String REPLAY_PREFIX = "draft:";
 
 	/**
 	 * Prevents instances.
@@ -140,7 +142,7 @@ final class AgentDrafts {
 	 * @return {@code true} for a replay's
 	 */
 	static boolean isReplay(@Nonnull String taskRun) {
-		return taskRun.startsWith(REPLAY_RUN_PREFIX);
+		return taskRun.startsWith(REPLAY_PREFIX);
 	}
 
 	/**
@@ -382,7 +384,7 @@ final class AgentDrafts {
 		TaskMetaData task = built.draft().task();
 		String module = built.module();
 		String name = task.getName();
-		String key = "draft:" + module + '.' + name;
+		String key = REPLAY_PREFIX + module + '.' + name;
 		TaskEntry entry = new TaskEntry(key, module, name, name, task.getDescription(), TaskStore.saved, task.getEffect(), TaskConfirm.preview, task, null);
 		Map<String, Object> variables;
 		try {
@@ -391,7 +393,7 @@ final class AgentDrafts {
 		catch (AgentRefusal e) {
 			return new DraftDecision(REPLAY_DECISION, "The draft was not replayed: the session's values do not fit its inputs (" + e.getMessage() + ')', List.of());
 		}
-		TaskCaller caller = new TaskCaller(principal.withTaskRun(DefaultTaskRunner.taskRun(REPLAY_RUN_PREFIX + UUID.randomUUID(), key)),
+		TaskCaller caller = new TaskCaller(principal.withTaskRun(DefaultTaskRunner.taskRun(REPLAY_PREFIX + UUID.randomUUID(), key)),
 											TaskCaller.Budget.current(),
 											now);
 		TaskInterpreter interpreter = new TaskInterpreter(caller);

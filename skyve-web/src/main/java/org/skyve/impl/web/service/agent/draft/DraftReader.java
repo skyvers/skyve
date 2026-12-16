@@ -1111,14 +1111,12 @@ final class DraftReader {
 	/**
 	 * Returns the names of a file task's inputs bound to an attribute that is {@code personal} or stricter.
 	 *
-	 * @param task the task's key, its module's name, a dot and its name; never {@code null}
+	 * @param task the task's key, its module's name, a dot and its name, as every answered run's is (the catalogue finds
+	 * 			no other, and a saved task's run never comes here); never {@code null}
 	 * @return the names, or {@code null} when the task or one of its bound inputs does not resolve
 	 */
 	private @Nullable Set<String> personalInputs(@Nonnull String task) {
 		int dot = task.indexOf('.');
-		if (dot <= 0) {
-			return null;
-		}
 		try {
 			Module module = customer.getModule(task.substring(0, dot));
 			TaskMetaData metaData = ProvidedRepositoryFactory.getNullSafe().getTask(customer, module, task.substring(dot + 1));
