@@ -219,30 +219,32 @@ class AgentDraftReplayH2Test extends AbstractSkyveTest {
 
 	/**
 	 * Each replayed row is taken for the row the session showed with the same values, in whatever order the replay
-	 * lists them, and a row saved differently is still reported, once for each value that differs.
+	 * lists them, exact matches first, so that a row saved differently is reported once for each value that differs and
+	 * no other; a row more or fewer than the session wrote is reported too.
 	 */
 	@Test
 	@SuppressWarnings("static-method") // JUnit runs test methods on an instance
 	void aRowSavedDifferentlyIsReportedAndOrderDoesNotMatter() {
-		List<DraftStep> span = new ArrayList<>();
-		span.add(grid(1, AgentGridFixture.DOCUMENT_NAME, AgentToolNames.OPEN, Map.of(AgentGridFixture.namePropertyName, "Week")));
-		int sequence = 2;
-		for (String[] row : new String[][] {{"Alpha", "1"}, {"Beta", "2"}}) {
-			span.add(grid(sequence++, AgentGridFixture.DOCUMENT_NAME, AgentToolNames.ADD, Map.of()));
-			span.add(grid(sequence++, ROW, AgentToolNames.SET, Map.of("name", row[0])));
-			span.add(grid(sequence++, ROW, AgentToolNames.SET, Map.of("amount", new BigDecimal(row[1]))));
-			span.add(grid(sequence++, ROW, AgentToolNames.ZOOM_OUT, Map.of()));
-		}
-		span.add(grid(sequence, AgentGridFixture.DOCUMENT_NAME, AgentToolNames.SAVE, Map.of()));
-		List<AgentDrafts.ShownRecord> saved = AgentDrafts.saved(span);
+		List<AgentDrafts.ShownRecord> two = shownRows("Alpha", "1", "Beta", "2");
+		List<AgentDrafts.ShownRecord> three = shownRows("Alpha", "1", "Beta", "2", "Gamma", "4");
 
-		String reordered = AgentDrafts.compare(saved, pending(pendingRow("Beta", 2), pendingRow("Alpha", 1))).message();
-		String different = AgentDrafts.compare(saved, pending(pendingRow("Alpha", 1), pendingRow("Beta", 3))).message();
+		String reordered = AgentDrafts.compare(two, pending(pendingRow("Beta", 2), pendingRow("Alpha", 1))).message();
+		String different = AgentDrafts.compare(two, pending(pendingRow("Alpha", 1), pendingRow("Beta", 3))).message();
+		String differentFirst = AgentDrafts.compare(two, pending(pendingRow("Beta", 3), pendingRow("Alpha", 1))).message();
+		String tied = AgentDrafts.compare(two, pending(pendingRow("Beta", 1), pendingRow("Alpha", 1))).message();
+		String bothDifferent = AgentDrafts.compare(two, pending(pendingRow("Beta", 3), pendingRow("Alpha", 5))).message();
+		String more = AgentDrafts.compare(three, pending(pendingRow("Alpha", 1), pendingRow("Beta", 2), pendingRow("Gamma", 4), pendingRow("Delta", 9)))
+									.message();
+		String fewer = AgentDrafts.compare(three, pending(pendingRow("Alpha", 1), pendingRow("Gamma", 4))).message();
 
-		assertAll(() -> assertEquals(3, saved.size(), saved::toString),
+		assertAll(() -> assertEquals(3, two.size(), two::toString),
 					() -> assertEquals("A preview replay with the session's values would save the same 4 values as the session showed", reordered),
-					() -> assertTrue(different.startsWith("A preview replay with the session's values would save " + ROW + ".amount differently "),
-										different));
+					() -> assertEquals(notSaved(ROW + ".amount differently"), different),
+					() -> assertEquals(notSaved(ROW + ".amount differently"), differentFirst),
+					() -> assertEquals(notSaved(ROW + ".amount differently"), tied, "exact matches are taken first"),
+					() -> assertEquals(notSaved(ROW + ".amount differently, " + ROW + ".amount differently"), bothDifferent, "the row that differs least"),
+					() -> assertEquals(notSaved("1 " + ROW + " more than the session showed"), more),
+					() -> assertEquals(notSaved("1 " + ROW + " fewer than the session wrote"), fewer));
 	}
 
 	/** A session with no step that names a module cannot be drafted: it is refused {@code invalid}, saying why. */
@@ -318,6 +320,30 @@ class AgentDraftReplayH2Test extends AbstractSkyveTest {
 	private static DraftCall renumber(DraftCall call, int sequence) {
 		return new DraftCall(sequence, call.answered(), call.conversation(), call.openedFrom(), call.module(), call.document(), call.tool(), call.arguments(),
 								call.refusal(), call.personConfirmed(), call.answerCode(), call.changes(), call.shown(), call.rows());
+	}
+
+	/**
+	 * Returns what a session showed that named a grid fixture and added rows, each zoomed into, given a name and an
+	 * amount and zoomed out of, then saved: the rows' names and amounts in pairs.
+	 */
+	private static List<AgentDrafts.ShownRecord> shownRows(String... namesAndAmounts) {
+		List<DraftStep> span = new ArrayList<>();
+		span.add(grid(1, AgentGridFixture.DOCUMENT_NAME, AgentToolNames.OPEN, Map.of(AgentGridFixture.namePropertyName, "Week")));
+		int sequence = 2;
+		for (int i = 0; i < namesAndAmounts.length; i += 2) {
+			span.add(grid(sequence++, AgentGridFixture.DOCUMENT_NAME, AgentToolNames.ADD, Map.of()));
+			span.add(grid(sequence++, ROW, AgentToolNames.SET, Map.of("name", namesAndAmounts[i])));
+			span.add(grid(sequence++, ROW, AgentToolNames.SET, Map.of("amount", new BigDecimal(namesAndAmounts[i + 1]))));
+			span.add(grid(sequence++, ROW, AgentToolNames.ZOOM_OUT, Map.of()));
+		}
+		span.add(grid(sequence, AgentGridFixture.DOCUMENT_NAME, AgentToolNames.SAVE, Map.of()));
+		return AgentDrafts.saved(span);
+	}
+
+	/** Returns the replay decision's message for a replay that would not save what the session showed. */
+	private static String notSaved(String what) {
+		return "A preview replay with the session's values would not save what the session showed: " + what +
+				": check the steps that set them, as a value may come from what the session saw rather than what it typed";
 	}
 
 	/** Makes an answered call of the grid fixture's conversation on a frame of a document, showing changes. */

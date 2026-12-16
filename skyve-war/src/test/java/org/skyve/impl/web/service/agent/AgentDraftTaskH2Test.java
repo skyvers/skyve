@@ -33,6 +33,7 @@ import org.skyve.impl.metadata.task.TaskStatement;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.web.service.agent.draft.DraftCall;
+import org.skyve.impl.web.service.agent.draft.DraftDecision;
 import org.skyve.impl.web.service.agent.draft.DraftStep;
 import org.skyve.impl.web.service.agent.draft.DraftUnresolved;
 
@@ -219,8 +220,9 @@ class AgentDraftTaskH2Test extends AbstractSkyveTest {
 
 	/**
 	 * A task run made before the conversation, naming none, is taken in as the draft's first step, and a decision names
-	 * it, as it may be earlier work on the same key; a read before it drafts nothing and is not named. A draft whose
-	 * conversation came first names nothing taken in.
+	 * it, as it may be earlier work on the same key; a read before it drafts nothing and is not named, but a call the log
+	 * kept as unresolved is. A draft whose conversation came first names nothing taken in, nor does the step standing for
+	 * calls the log dropped.
 	 */
 	@Test
 	void aCallNamingNoConversationTakenInBeforeIsNamed() {
@@ -235,12 +237,19 @@ class AgentDraftTaskH2Test extends AbstractSkyveTest {
 		String xml = DraftSessions.xml(draft);
 		List<DraftStep> conversationFirst = List.of(step(1, "A", null, AgentToolNames.OPEN), step(2, null, null, AgentToolNames.RUN_TASK));
 		List<DraftStep> noConversation = List.of(step(1, null, null, AgentToolNames.RUN_TASK));
+		DraftUnresolved unkept = new DraftUnresolved(1, AgentToolNames.RUN_TASK, "too large to keep");
+		DraftUnresolved dropped = new DraftUnresolved(1, AgentToolNames.RUN_TASK, "dropped");
+		DraftCall open = step(2, "A", null, AgentToolNames.OPEN);
+		DraftDecision unkeptBefore = AgentDrafts.takenBefore(List.of(unkept, open), kept(List.of(unkept, open)));
 
 		assertAll(() -> assertEquals(1, before.size(), draft::toString),
 					() -> assertTrue(before.get(0).contains("first call (2 " + AgentToolNames.RUN_TASK + "):"), before::toString),
 					() -> assertTrue(xml.contains("<call task=\"kitchensink.NewAgentFixture\">"), xml),
-					() -> assertNull(AgentDrafts.takenBefore(conversationFirst, Map.of()), "the conversation came first"),
-					() -> assertNull(AgentDrafts.takenBefore(noConversation, Map.of()), "no conversation: the span is those calls alone"));
+					() -> assertNull(AgentDrafts.takenBefore(conversationFirst, kept(conversationFirst)), "the conversation came first"),
+					() -> assertNull(AgentDrafts.takenBefore(noConversation, kept(noConversation)), "no conversation: the span is those calls alone"),
+					() -> assertTrue((unkeptBefore != null) && unkeptBefore.message().contains("first call (1 " + AgentToolNames.RUN_TASK + "):"),
+										"a call kept as unresolved: " + unkeptBefore),
+					() -> assertNull(AgentDrafts.takenBefore(List.of(dropped, open), kept(List.of(open))), "the step standing for dropped calls names itself"));
 	}
 
 	/**
@@ -390,6 +399,11 @@ class AgentDraftTaskH2Test extends AbstractSkyveTest {
 	/** Makes an answered call of a conversation, opened from another or none. */
 	private static DraftCall step(int sequence, String conversation, String openedFrom, String tool) {
 		return new DraftCall(sequence, true, conversation, openedFrom, null, null, tool, Map.of(), null, false, null, Map.of(), Map.of(), List.of());
+	}
+
+	/** Returns what a log kept of steps, whole: nothing unresolved in a conversation, nothing dropped. */
+	private static AgentSessionLog.Kept kept(List<DraftStep> steps) {
+		return new AgentSessionLog.Kept(steps, Map.of(), Map.of(), null, null);
 	}
 
 	/** Returns the span of steps the log kept whole, of a root or of the latest. */
