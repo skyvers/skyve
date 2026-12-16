@@ -189,8 +189,9 @@ with the changes written into them below.
 45. **The model provider is chosen when the assistant is built; only its shape is fixed now.** The assistant waits on
     phases 0 to 2, and third-party agents over MCP need no provider. The shape: a small provider interface in Skyve,
     configured in the JSON with the model name as a setting; Skyve hosts the loop and runs the tools in-process as the
-    user, so it needs a model API with tool calls, not a hosted agent service; and a rule per customer for what
-    leaves the server, with redaction by `sensitivity`. See [Cockpit](#cockpit).
+    user, so it needs a model API with tool calls, wherever that model is hosted (Azure, AWS Bedrock and the like
+    qualify), not a hosted agent service that runs the tools itself; and a rule per customer for what leaves the
+    server, with redaction by `sensitivity`. See [Cockpit](#cockpit).
 46. **The `<scenario>` rename (decision 42) is made on master, and only after the SAIL jar change has merged there.**
     `<workflow>` is on master, the Skyve 10 line, so renaming it only on `skyve12` or `cockpit` would let Skyve 10
     ship with `<workflow>` and make the element released. The rename then flows down the same route as the jar change:
@@ -988,7 +989,12 @@ is built (decision 45). What is fixed now:
 - **A provider interface in Skyve**, selected and configured in the JSON configuration, with the model name as a
   setting. No provider is built into the engine or the agent service.
 - **Skyve hosts the loop.** The assistant's endpoint sends the conversation and the tool definitions to the model, runs
-  each tool call in-process as the user, and streams the reply. It needs a model API with tool calls and streaming.
+  each tool call in-process as the user, and streams the reply. It needs a model API with tool calls and streaming,
+  which the model's own vendor or a cloud host such as Azure or AWS Bedrock can provide. A hosted agent service that
+  runs the tools itself does not fit, because the tool calls would leave the user's session; such an agent can still
+  use Skyve as an MCP client.
+- **Several models, user choice, budgets and spend** are set out in
+  [plan_assistant_models.md](plan_assistant_models.md), accepted by Mike on 16 December 2026.
 - **A rule per customer for what leaves the server.** An observation carries record data, so the rule decides which
   documents and attributes may be sent, with redaction by `sensitivity`.
 
