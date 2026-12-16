@@ -1475,7 +1475,13 @@ flowchart LR
   10,485,760 bytes by default, refuses a larger body with an HTML 413 before the servlet, capping an attachment at about
   7.8 MB unless it is raised, which raises it for every request on that listener, browser uploads included, see
   [The agent service](skyve-12-changes.md#the-agent-service)), then the request metadata headers
-  (`MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name`, checked in `McpHeaders`), even for a notification. A refusal is
+  (`MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name`, checked in `McpHeaders`), even for a notification.
+  `tools/list` gives each tool's MCP annotations, hints that no check reads: a tool that changes nothing is read-only
+  and closed; one that opens, zooms in or adds is additive; one that may overwrite or remove in the application is
+  destructive, `select` and `zoomOut` included, as they run the view's handlers, which may set values and run server
+  actions as `set` does; `action`, `answer`, `runTask` and `endTask` are destructive and open world; no tool that
+  changes something is idempotent. A client may keep `tools/list` for up to 5 minutes (`ttlMs`), so its tools can lag
+  the user's roles and the customer's overrides by that long; every call is checked afresh. A refusal is
   a tool error whose JSON carries the code, the message and the detail's members. A held call is asked of the
   person through MCP's multi round-trip form elicitation when the request is of revision 2026-07-28 and declares form
   elicitation: `input_required` with one boolean field and the confirmation's id as `requestState`, its message naming
@@ -1541,6 +1547,20 @@ flowchart LR
   the scan with Java actions' policies read (`TaskValidator.scan(..., true)`), whose effect must not exceed the declared
   one and, at `deletes` or more, needs `confirm="human"`. `describeSystem` lists up to 20 of the user's tasks, and the instructions tell an agent to look for a task
   before driving views.
+- **Surfaced tasks** (`SurfacedTasks`) — a task file with `surface="tool"` is also a tool of its own, named
+  `<module>_<Name>`, listed after the fixed tools to a `write` principal whose user the catalogue's `find` gives the
+  task's key to (no copy of its rules), so anyone else, a `read` token included, finds no such tool (`notFound`). Its
+  input schema is `describeTask`'s inputs and its output schema `runTask`'s with the task's outputs, each output also
+  allowing `null`, both without `x-skyve`; its annotations follow the declared effect. A call runs the task exactly as
+  `runTask` with its key would (`TaskRunner.run`), so its waits, preview, `endTask`, `answer` and audit `taskRun` are
+  `runTask`'s, and a reply sent with the tool's name reaches the run. A customer's override of the file is what the
+  tool runs and describes; an override that is not valid is listed and refused `taskInvalid`. A stored task is never
+  surfaced (the validator refuses `surface` in one), and a Java task may not call a surfaced tool. The validator
+  refuses a surfaced task whose tool name is not a valid MCP name (`surfaceName`: at most 128 ASCII letters, digits
+  and underscores, with no underscore in the task's name); such a name that reaches `SurfacedTasks` anyway, or two
+  surfaced tasks of one tool name, fail the listing and every call of a surfaced name, loudly. A call looks up its one
+  name (`AgentService.tool`), so a fixed tool's call reads no task file. Override, started from a surfaced file, drops
+  `surface` from the copy, since a stored task may not carry it, and the tool runs the override.
 - **`DefaultTaskRunner`** (skyve-web; `EXT.getTaskRunner()`, installed by `SkyveContextListener`) — finds and checks
   the task, decodes the inputs (unknown, missing or over-long inputs are `badRequest` before any step runs), then runs
   it under a run id. Every call carries `taskRun` (the run id, then the task's key, at most 254 characters) on a derived
@@ -1636,8 +1656,8 @@ flowchart LR
   a run never evicts the agent's own conversations), `stepsPerMinute` 3,000 per user, and `maxStatements` 10,000
   statements). A limit once reached is sticky: every later call is refused with it, and a Java task that caught it
   still ends `taskLimit`, whatever it throws after. A Java task (`TaskImplementation`) gets a
-  `TaskContext` whose `call` is one engine call as the caller; it may not call `runTask`, `endTask`, `answer` or the
-  catalogue tools.
+  `TaskContext` whose `call` is one engine call as the caller; it may not call `runTask`, `endTask`, `answer`, the
+  catalogue tools or a surfaced task's tool.
 
 ##### Stored tasks
 
@@ -1720,6 +1740,62 @@ an agent administrator can change a task file for one customer.
   was written: a save, or a write past Skyve that leaves `bizVersion` alone.
 - **A customer whose admin module does not list `Task`** (its own copy of `admin.xml`) has no stored tasks: the
   catalogue lists its task files only, and the startup check logs it at WARN.
+
+##### Session log and drafts
+
+An agent that did something by hand asks `draftTask` for a task that does it again (P19). It drafts from the session
+log, and the agent and the person refine the draft and save it as a stored task.
+
+- **The session log** — `AgentSessionLog` (skyve-web, package-private) keeps every call through the gate, after it
+  answers (`DefaultAgentService.gate`; keeping one never throws), in node memory per principal key: at most 500 calls
+  and 4 Mi characters of text in them a key (the oldest dropped first), forgotten as a whole once the key has been
+  idle as long as an agent conversation may be (the conversation cache's time to idle, read each time), never
+  persisted, never logged with a value, and read only by the key that made it. A call is kept as a `DraftCall`: its
+  sequence, conversation (the key, never the bizId part of its web id) and the one it was opened from, the module and
+  document it acted on, its tool and arguments, its refusal, the task run that made it (`principal.taskRun()`), the
+  person's confirmation or answer it carried, and what its answer showed, diffed against the last observation kept for
+  the conversation (every field of a frame it entered, else the fields that changed), the text a lookup showed and the
+  rows it offered or made. A file's bytes are never kept: an `attach`'s base64 (a `base64` beside a `fileName`)
+  becomes its size and SHA-256, worked out before the log's lock is taken; one that does not decode makes the call a
+  step that says so. A refused call keeps only the arguments that are never data (an allow-list: what it acted on and
+  how, such as `c`, `binding`, `name`, `task`), and a refused surfaced task's call none, so a value a tool refused (a
+  `secret` field's) is never kept; the tools never show one. One call keeps at most 64 Ki characters of text (its rows
+  dropped first, else it is kept as a step that says it was too large, with its conversation beside it, so that only
+  its conversation's span takes it), and arguments nested at most 32 deep (else the same); a task run's own call it
+  cannot keep is an empty call of the run, which no draft holds; the last observation of a conversation is kept for
+  the diffs only within the same 64 Ki characters. A span that lost calls to the key's bounds (a call of its
+  conversations, or one naming none just before its first; never a `draftTask` call or a run's own) is drafted with an
+  `<unresolved>` step in their place that says so. Revoking a token does not clear its log: the token cannot read it,
+  and it expires when idle. The log is node-local, as the conversations are.
+- **The builder** — `TaskDraftBuilder` (`org.skyve.impl.web.service.agent.draft`) turns steps into a task draft: the
+  session log's answered calls for `draftTask`, or the unanswered calls the SAIL converter derives from a script. It
+  drops refused calls, reads, overwritten sets, sets of what a field already showed, and a task run's own calls (its
+  `runTask`, or its surfaced `<module>_<Task>` tool's call, is a `<call>`); maps each call to statements, and makes any
+  other call it has no statement for `<unresolved>`; and never writes a value: each value typed is an input
+  bound to the attribute it set, a record is found through `find` by the text that chose it, a record opened from a
+  query's rows is a list `find` with `<where>` terms, a value the application showed and the agent copied is a `get`,
+  and the saver's own identity is `{USERID}`, `{CONTACTID}`, `{DATAGROUPID}` or `{USERNAME}`. Consecutive rows of
+  one grid that take the same steps fold into a `forEach` over a collection input bound to the grid's collection. The
+  effect is the validator's scan; the task is confirmed `human` when a person confirmed a call or the agent confirmed
+  a confirmation text (a saved task may not), when it can delete or reach outside, or meets a confirmation text;
+  `preview` when its first commit is a save and only saves follow; else `none`, which is a decision. Whatever the
+  builder cannot know is a decision (`{code, message, calls}`): the name, the inputs (never a `personal` one as a
+  constant), a lookup's text, the columns that find a row, the outputs (the values the application worked out, offered
+  as `<get>` and `<output>` to add), the confirmation, the validator's problems as a saved task. What it cannot carry
+  is an `<unresolved step reason>` at its place, which every store's validator refuses.
+- **`draftTask`** — drafts the conversation `c` names (or the root of the latest one) and the conversations opened
+  from it, with the conversation-less calls just before and among them (never a `draftTask` call itself) and the steps
+  the log kept as unresolved in them (by the conversation kept beside each), and answers
+  `{xml, decisions, unresolved}`. An empty or forgotten log is refused `notFound`, never answered an empty task. A
+  draft confirmed `preview`, with nothing unresolved, that validates as a saved task and takes no file, is replayed in
+  preview with the session's own input values as the agent's own run, which commits nothing; what it would save is
+  compared with what the session last showed of records of the same document, and the `replay` decision names each
+  binding that differs (never a value), or says why it was not replayed.
+- **Saving a draft** — there is no save path of its own: the agent saves the refined XML as an `admin.Task` through the
+  conversation tools (open `admin.Task` new, set `module`, `name` and `xml`, save), under the rules of stored tasks
+  above. The row is its user's own and private: a plain save may not share it or make it a `system` row, `Share` is held
+  for a person, and an agent may not change what a shared row defines. The person reviews the draft through the agent,
+  which the instructions tell to show them the decisions before it saves.
 
 ##### SAIL conversion
 

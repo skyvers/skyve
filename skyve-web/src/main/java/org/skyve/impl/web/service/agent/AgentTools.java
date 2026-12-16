@@ -45,13 +45,41 @@ import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 
 /**
- * The agent service's tool registry: the six read tools, the nineteen conversation tools and
- * {@value AgentToolNames#RUN_TASK}, with their JSON Schemas, the instructions a transport gives an agent, and the
- * reading of a call's arguments, which refuses anything a tool's input schema does not allow.
+ * The agent service's tool registry: the six read tools, the nineteen conversation tools,
+ * {@value AgentToolNames#RUN_TASK}, {@value AgentToolNames#END_TASK} and {@value AgentToolNames#DRAFT_TASK}, then, for
+ * a principal with the {@code write} scope, the tools of the file tasks surfaced to them ({@link SurfacedTasks}), with
+ * their JSON Schemas and MCP annotations, the instructions a transport gives an agent, and the reading of a call's
+ * arguments, which refuses anything a tool's input schema does not allow.
  *
- * <p>Threading: thread-safe; the tools are built once, and their schemas are unmodifiable all the way down.
+ * <p>Every tool carries annotations, hints for a client that no check of the service reads: the tools that change
+ * nothing are read-only; the others say whether they may overwrite or remove what is there (destructive) and whether
+ * they reach past this application (open world: an action, and what runs one again or runs a task). A conversation
+ * tool's hints are of the tool itself; the handlers and Bizlet code a call runs are the application's.
+ *
+ * <p>Threading: thread-safe; the fixed tools are built once, a surfaced task's on each listing or lookup, and their
+ * schemas are unmodifiable all the way down.
  */
 final class AgentTools {
+	/** The annotations of a tool that changes nothing and reads only this application. */
+	private static final AgentToolAnnotations READ_ONLY = new AgentToolAnnotations(Boolean.TRUE, null, null, Boolean.FALSE);
+	/**
+	 * The annotations of a conversation tool that only adds or moves: opens a record, zooms in or adds a row, none of
+	 * which overwrites a value or removes a row, and none twice to no further effect.
+	 */
+	private static final AgentToolAnnotations ADDITIVE = new AgentToolAnnotations(Boolean.FALSE, Boolean.FALSE, Boolean.FALSE, Boolean.FALSE);
+	/**
+	 * The annotations of a tool that may overwrite or remove what is there, in this application only: sets, saves,
+	 * deletes, removes a row, attaches a file or discards what was not saved, or selects a row or zooms out, which run
+	 * the view's handlers and so may set values and run server actions as setting does; none is idempotent, as each,
+	 * made again after a list grid's record went back to the record below, acts on that record.
+	 */
+	private static final AgentToolAnnotations DESTRUCTIVE = new AgentToolAnnotations(Boolean.FALSE, Boolean.TRUE, Boolean.FALSE, Boolean.FALSE);
+	/**
+	 * The annotations of a tool whose effect is what it runs, which may reach past this application: an action (a
+	 * task's effect is {@code external} for an action whose policy is {@code human}), the call an answer runs again,
+	 * and a task run.
+	 */
+	private static final AgentToolAnnotations OPEN_WORLD = new AgentToolAnnotations(Boolean.FALSE, Boolean.TRUE, Boolean.FALSE, Boolean.TRUE);
 	/**
 	 * What a filter's {@code notEquals} lists, which an agent would not assume: the {@value AgentToolNames#QUERY} and
 	 * {@value AgentToolNames#ROWS} descriptions and the filter's operator say it.
@@ -134,7 +162,14 @@ final class AgentTools {
 										"A wait ends after " + TaskRuns.WAIT_MINUTES + " minutes and a preview after " +
 										TaskRuns.PREVIEW_MINUTES + ", or sooner if one of the run's records is closed " +
 										"(taskEnded); a token has at most " + TaskRuns.MAX_RUNS + " task runs at once, " +
-										"and endTask with commit false ends one that waits.";
+										"and endTask with commit false ends one that waits. A tool named " +
+										"<module>_<Task> is a task of its own: call it with the task's inputs as its " +
+										"arguments, and it answers, waits, previews and fails as runTask does. When your user wants " +
+										"something you did by hand done again, call draftTask after it, show them " +
+										"its decisions, and refine the XML with them: replace each unresolved element, " +
+										"settle each decision, then save it as an admin Task through the conversation " +
+										"tools (open admin.Task new, set module, name and xml, save). It is yours " +
+										"alone until your user shares it, which they do themselves.";
 
 	/**
 	 * The tools, in the order they are listed: the read tools, the conversation tools, then
@@ -168,9 +203,11 @@ final class AgentTools {
 	}
 
 	/**
-	 * Returns the tools a principal may call, in a fixed order.
+	 * Returns the tools a principal may call, in a fixed order: the fixed tools of its scopes, then, with the
+	 * {@code write} scope, the tools of the file tasks surfaced to its user ({@link SurfacedTasks#tools}), so that the
+	 * list follows the user's roles and the customer's overrides.
 	 *
-	 * <p>Complexity: O(t) time, where t is the number of tools.
+	 * <p>Complexity: O(t) time in the fixed tools, plus, with the {@code write} scope, {@link SurfacedTasks#tools}'s.
 	 *
 	 * @param principal the agent; never {@code null}
 	 * @return a new list of the tools whose scope the principal has; never {@code null}
@@ -183,20 +220,28 @@ final class AgentTools {
 				result.add(tool);
 			}
 		}
+		if (scopes.contains(AgentScope.write)) {
+			result.addAll(SurfacedTasks.tools(principal.user()));
+		}
 		return result;
 	}
 
 	/**
-	 * Returns the tool of a name that a principal may see: the tool {@code DefaultAgentService.gate} runs a call by.
+	 * Returns the tool of a name that a principal may see: the tool {@code DefaultAgentService.gate} runs a call by. A
+	 * surfaced task's name ({@link SurfacedTasks#isSurfaced(String)}) is found only for a principal with the
+	 * {@code write} scope whose {@link #tools(AgentPrincipal)} lists it; any other name is a fixed tool's, whose scope
+	 * the gate checks.
 	 *
-	 * <p>Seam (3c): S9 makes this per principal, so that a surfaced task's tool is found only for a principal its
-	 * {@link #tools(AgentPrincipal)} lists it to; until then it is {@link #tool(String)}, whose scope the gate checks.
+	 * <p>Complexity: O(t) time in the fixed tools, or {@link SurfacedTasks#tool}'s for a surfaced task's name.
 	 *
 	 * @param principal the agent; never {@code null}
 	 * @param name the tool's name; never {@code null}
 	 * @return the tool, or {@code null} if the principal has none of that name
 	 */
 	static @Nullable AgentTool tool(@Nonnull AgentPrincipal principal, @Nonnull String name) {
+		if (SurfacedTasks.isSurfaced(name)) {
+			return principal.scopes().contains(AgentScope.write) ? SurfacedTasks.tool(principal.user(), name) : null;
+		}
 		return tool(name);
 	}
 
@@ -346,7 +391,8 @@ final class AgentTools {
 									"resource " + ExpressionGuide.URI + " gives them. Start here.",
 								freeze(object(map(AgentToolNames.EXPRESSION_LISTS_KEY, bool()))),
 								freeze(output),
-								AgentScope.read);
+								AgentScope.read,
+								READ_ONLY);
 	}
 
 	/**
@@ -398,7 +444,8 @@ final class AgentTools {
 									"you can reach, with their columns; a list that cannot be queried says why.",
 								freeze(object(map(AgentToolNames.MODULE_KEY, string(), AgentToolNames.DOCUMENT_KEY, string()), AgentToolNames.MODULE_KEY, AgentToolNames.DOCUMENT_KEY)),
 								freeze(output),
-								AgentScope.read);
+								AgentScope.read,
+								READ_ONLY);
 	}
 
 	/**
@@ -421,7 +468,8 @@ final class AgentTools {
 									"documents, lists and attributes.",
 								freeze(object(map(AgentToolNames.TEXT_KEY, text, AgentToolNames.LIMIT_KEY, JsonSchemas.integer(1, AgentToolNames.MAX_SEARCH_LIMIT)), AgentToolNames.TEXT_KEY)),
 								freeze(object(map(AgentToolNames.HITS_KEY, array(hit)), AgentToolNames.HITS_KEY)),
-								AgentScope.read);
+								AgentScope.read,
+								READ_ONLY);
 	}
 
 	/**
@@ -455,7 +503,8 @@ final class AgentTools {
 									"in its own order, which may not be stable.",
 								freeze(input),
 								freeze(output),
-								AgentScope.read);
+								AgentScope.read,
+								READ_ONLY);
 	}
 
 	/**
@@ -487,7 +536,8 @@ final class AgentTools {
 									"invalid true; describeTask gives its error.",
 								freeze(input),
 								freeze(output),
-								AgentScope.read);
+								AgentScope.read,
+								READ_ONLY);
 	}
 
 	/**
@@ -520,7 +570,8 @@ final class AgentTools {
 									"(addKeyword) or compile them non-strict.",
 								freeze(object(map(AgentToolNames.TASK_KEY, string()), AgentToolNames.TASK_KEY)),
 								freeze(output),
-								AgentScope.read);
+								AgentScope.read,
+								READ_ONLY);
 	}
 
 	/**
@@ -543,7 +594,8 @@ final class AgentTools {
 							"humanConfirmationRequired. A task whose confirm is preview answers status previewed, its " +
 							"pending changes, the step it stopped before and the c of its record: end it with endTask.",
 						object(map(AgentToolNames.TASK_KEY, string(), AgentToolNames.INPUTS_KEY, map(TYPE, TYPE_OBJECT)), AgentToolNames.TASK_KEY),
-						ran(List.of(AgentToolNames.DONE_STATUS, AgentToolNames.PREVIEWED_STATUS)));
+						ran(List.of(AgentToolNames.DONE_STATUS, AgentToolNames.PREVIEWED_STATUS)),
+						OPEN_WORLD);
 	}
 
 	/**
@@ -561,13 +613,14 @@ final class AgentTools {
 							"more, and answers status discarded with the records it saved before it waited. A run " +
 							"that has expired, or one of whose records was closed, is refused taskEnded.",
 						object(map(AgentToolNames.RUN_KEY, string(), AgentToolNames.COMMIT_KEY, bool()), AgentToolNames.RUN_KEY, AgentToolNames.COMMIT_KEY),
-						ran(List.of(AgentToolNames.DONE_STATUS, AgentToolNames.PREVIEWED_STATUS, AgentToolNames.DISCARDED_STATUS)));
+						ran(List.of(AgentToolNames.DONE_STATUS, AgentToolNames.PREVIEWED_STATUS, AgentToolNames.DISCARDED_STATUS)),
+						OPEN_WORLD);
 	}
 
 	/**
 	 * Builds the {@value AgentToolNames#DRAFT_TASK} tool. It saves nothing: it reads the principal's own session log, and
-	 * its preview replay check opens throwaway conversations of the principal's, so it is not read-only and not
-	 * idempotent.
+	 * its preview replay check opens throwaway conversations of the principal's (and adds their calls to the log), so it
+	 * is not read-only and not idempotent; it is not destructive, and it reaches nothing outside the application.
 	 *
 	 * @return the tool; never {@code null}
 	 */
@@ -575,14 +628,22 @@ final class AgentTools {
 		Map<String, Object> decision = object(map(AgentToolNames.CODE_KEY, string(), AgentToolNames.MESSAGE_KEY, string(),
 													AgentToolNames.CALLS_KEY, array(JsonSchemas.integer())),
 												AgentToolNames.CODE_KEY, AgentToolNames.MESSAGE_KEY, AgentToolNames.CALLS_KEY);
-		Map<String, Object> unresolved = object(map(DefaultTaskRunner.STEP_KEY, string(), AgentToolNames.REASON_KEY, string()),
-												DefaultTaskRunner.STEP_KEY, AgentToolNames.REASON_KEY);
+		Map<String, Object> unresolved = object(map(DefaultTaskRunner.STEP_KEY, string(), AgentToolNames.REASON_KEY, string(),
+													AgentToolNames.CALLS_KEY, array(JsonSchemas.integer())),
+												DefaultTaskRunner.STEP_KEY, AgentToolNames.REASON_KEY, AgentToolNames.CALLS_KEY);
 		return new AgentTool(AgentToolNames.DRAFT_TASK,
 								"Draft a task from this session",
-								"Drafts a task from what you did in this session: the calls of the conversation c (or your " +
-									"latest) and of those it opened. Answers the task's XML, the decisions left to you " +
-									"and your user, and the steps it could not carry, each written in the XML as an " +
-									"unresolved element that must be replaced before the task can be saved.",
+								"Drafts a task from what you did in this session: the calls of the conversation c (or of " +
+									"your latest) and of those it opened, with the queries and task runs just before " +
+									"and among them. Each value you typed is an input, each record you chose is found " +
+									"by its text, and same-shaped rows you added are a forEach over a collection " +
+									"input; no bizId and no personal value is written into it. Answers the task's XML, " +
+									"the decisions left to you and your user (each with the calls it rests on, by their " +
+									"place in your session), and the steps it could not carry, each written in the XML " +
+									"as an unresolved element that must be replaced before the task can be saved. A " +
+									"draft confirmed preview is replayed in preview with your session's values, " +
+									"saving nothing, and the replay decision says whether it would save what you did. " +
+									"Nothing is kept once your calls have been idle as long as a conversation may be.",
 								freeze(object(map(AgentToolNames.CONVERSATION_KEY, string()))),
 								freeze(object(map(AgentToolNames.XML_KEY, string(), AgentToolNames.DECISIONS_KEY, array(decision),
 													AgentToolNames.UNRESOLVED_KEY, array(unresolved)),
@@ -723,7 +784,8 @@ final class AgentTools {
 							"Opens a new record of a document, or an existing one by its bizId, in the view the user " +
 								"would see, and answers its observation; its c starts the conversation.",
 							object(map(AgentToolNames.MODULE_KEY, string(), AgentToolNames.DOCUMENT_KEY, string(), Bean.DOCUMENT_ID, string()), AgentToolNames.MODULE_KEY, AgentToolNames.DOCUMENT_KEY),
-							observation));
+							observation,
+							ADDITIVE));
 		result.add(write(AgentToolNames.OBSERVE,
 							"Observe a record",
 							"Answers what the view shows now: its visible fields with their labels, help, groups, " +
@@ -733,7 +795,8 @@ final class AgentTools {
 								"record with its changed values (from and to) and the rows its grids gained or lost, as " +
 								"far as the views show them; hiddenChanges counts the rest.",
 							object(map(AgentToolNames.CONVERSATION_KEY, string(), AgentToolNames.CHANGES_KEY, bool()), AgentToolNames.CONVERSATION_KEY),
-							observation));
+							observation,
+							READ_ONLY));
 		result.add(write(AgentToolNames.SET,
 							"Set fields",
 							"Sets one field (binding and value) or several in order (values), each as the user would " +
@@ -744,19 +807,22 @@ final class AgentTools {
 							object(map(AgentToolNames.CONVERSATION_KEY, string(), AgentToolNames.BINDING_KEY, string(), AgentToolNames.VALUE_KEY, value(), AgentToolNames.MEMBERS_KEY, members,
 											AgentToolNames.GRID_KEY, string(), AgentToolNames.ROW_KEY, string(), AgentToolNames.VALUES_KEY, pairs),
 									AgentToolNames.CONVERSATION_KEY),
-							observation));
+							observation,
+							DESTRUCTIVE));
 		result.add(write(AgentToolNames.GET,
 							"Get a field",
 							"Answers the observation with the typed value of one field the view shows, enabled or not.",
 							object(map(AgentToolNames.CONVERSATION_KEY, string(), AgentToolNames.BINDING_KEY, string()), AgentToolNames.CONVERSATION_KEY, AgentToolNames.BINDING_KEY),
-							observation(true)));
+							observation(true),
+							READ_ONLY));
 		result.add(write(AgentToolNames.ACTION,
 							"Run an action",
 							"Runs one of the custom actions the observation lists, by its name; custom actions only: " +
 								"the save and delete tools run Save and Delete. One with confirm text needs confirmed: true; " +
 								"one listed disabled is refused disabled.",
 							object(map(AgentToolNames.CONVERSATION_KEY, string(), AgentToolNames.NAME_KEY, string(), AgentToolNames.CONFIRMED_KEY, bool()), AgentToolNames.CONVERSATION_KEY, AgentToolNames.NAME_KEY),
-							observation));
+							observation,
+							OPEN_WORLD));
 		result.add(write(AgentToolNames.FIND,
 							"Find lookup records",
 							"Answers a page of the records a lookup field offers, as its drop-down lists them, " +
@@ -764,14 +830,16 @@ final class AgentTools {
 							object(map(AgentToolNames.CONVERSATION_KEY, string(), AgentToolNames.BINDING_KEY, string(), AgentToolNames.TEXT_KEY, text,
 										AgentToolNames.START_KEY, JsonSchemas.integer(0, Integer.MAX_VALUE), AgentToolNames.LIMIT_KEY, JsonSchemas.integer(1, AgentToolNames.MAX_FIND_LIMIT)),
 									AgentToolNames.CONVERSATION_KEY, AgentToolNames.BINDING_KEY),
-							found));
+							found,
+							READ_ONLY));
 		result.add(write(AgentToolNames.SAVE,
 							"Save the record",
 							"Saves the record as the view's Save does, with its validation, and answers the saved " +
 								"record's observation; a Save with confirm text needs confirmed: true. Not while zoomed " +
 								"in below the record (zoomedIn): zoom out first.",
 							object(map(AgentToolNames.CONVERSATION_KEY, string(), AgentToolNames.CONFIRMED_KEY, bool()), AgentToolNames.CONVERSATION_KEY),
-							observation));
+							observation,
+							DESTRUCTIVE));
 		result.add(write(AgentToolNames.CANCEL,
 							"End the conversation",
 							"Ends the conversation, discarding what was not saved. In a list grid's record opened in " +
@@ -779,7 +847,8 @@ final class AgentTools {
 								"answers c, as the conversation goes on there. Always runs, whatever the view's Cancel " +
 								"shows.",
 							object(c, AgentToolNames.CONVERSATION_KEY),
-							object(map(AgentToolNames.CANCELLED_KEY, bool(), AgentToolNames.CONVERSATION_KEY, string()), AgentToolNames.CANCELLED_KEY)));
+							object(map(AgentToolNames.CANCELLED_KEY, bool(), AgentToolNames.CONVERSATION_KEY, string()), AgentToolNames.CANCELLED_KEY),
+							DESTRUCTIVE));
 		result.add(write(AgentToolNames.DELETE,
 							"Delete the record",
 							"Deletes the record as the view's Delete does, which ends the conversation; it needs " +
@@ -787,7 +856,8 @@ final class AgentTools {
 								"record (zoomedIn). In a list grid's record opened in this conversation, it goes back to " +
 								"the record below and answers c, as the conversation goes on there.",
 							object(map(AgentToolNames.CONVERSATION_KEY, string(), AgentToolNames.CONFIRMED_KEY, bool()), AgentToolNames.CONVERSATION_KEY),
-							object(map(AgentToolNames.DELETED_KEY, bool(), AgentToolNames.CONVERSATION_KEY, string()), AgentToolNames.DELETED_KEY)));
+							object(map(AgentToolNames.DELETED_KEY, bool(), AgentToolNames.CONVERSATION_KEY, string()), AgentToolNames.DELETED_KEY),
+							DESTRUCTIVE));
 		rowTools(result, observation);
 		contentTools(result, observation);
 		return List.copyOf(result);
@@ -811,7 +881,8 @@ final class AgentTools {
 								"changes saved first (disabled). Refused notForAgents where leaving the zoom would run " +
 								"an action whose policy is never.",
 							object(map(AgentToolNames.CONVERSATION_KEY, string(), AgentToolNames.BINDING_KEY, string(), AgentToolNames.ROW_KEY, string()), AgentToolNames.CONVERSATION_KEY, AgentToolNames.BINDING_KEY),
-							observation));
+							observation,
+							ADDITIVE));
 		result.add(write(AgentToolNames.ZOOM_OUT,
 							"Zoom out",
 							"Leaves the zoomed-in row or record as the view's ZoomOut does: checks it (refused invalid " +
@@ -819,7 +890,8 @@ final class AgentTools {
 								"handlers, and answers its observation. Refused notZoomedIn at the record itself, and " +
 								"disabled when the observation lists ZoomOut disabled.",
 							object(map(AgentToolNames.CONVERSATION_KEY, string()), AgentToolNames.CONVERSATION_KEY),
-							observation));
+							observation,
+							DESTRUCTIVE));
 		result.add(write(AgentToolNames.ADD,
 							"Add a row",
 							"Adds a new row to a grid (by its binding, or a list grid's name) and zooms into it, unless " +
@@ -829,7 +901,8 @@ final class AgentTools {
 								"handlers are not run, as neither browser runs them. Refused notForAgents where " +
 								"leaving the zoom would run an action whose policy is never.",
 							object(map(AgentToolNames.CONVERSATION_KEY, string(), AgentToolNames.BINDING_KEY, string()), AgentToolNames.CONVERSATION_KEY, AgentToolNames.BINDING_KEY),
-							observation));
+							observation,
+							ADDITIVE));
 		result.add(write(AgentToolNames.REMOVE,
 							"Remove a row",
 							"Removes a row of a grid (binding and row), or, with neither, the data grid row " +
@@ -838,7 +911,8 @@ final class AgentTools {
 								"field to null, not removed. Nothing is deleted from the database until the " +
 								"record is saved.",
 							object(map(AgentToolNames.CONVERSATION_KEY, string(), AgentToolNames.BINDING_KEY, string(), AgentToolNames.ROW_KEY, string()), AgentToolNames.CONVERSATION_KEY),
-							observation));
+							observation,
+							DESTRUCTIVE));
 		result.add(write(AgentToolNames.SELECT,
 							"Select a row",
 							"Selects a row of a grid (binding, or a list grid's name, and row), as clicking it does: " +
@@ -847,7 +921,8 @@ final class AgentTools {
 								"row's id and has none selected runs nothing.",
 							object(map(AgentToolNames.CONVERSATION_KEY, string(), AgentToolNames.BINDING_KEY, string(), AgentToolNames.ROW_KEY, string()),
 									AgentToolNames.CONVERSATION_KEY, AgentToolNames.BINDING_KEY),
-							observation));
+							observation,
+							DESTRUCTIVE));
 		result.add(write(AgentToolNames.ROWS,
 							"Read a grid's rows",
 							"Answers the observation with a page of a grid's rows (binding, or a list grid's name), " +
@@ -859,7 +934,8 @@ final class AgentTools {
 							object(map(AgentToolNames.CONVERSATION_KEY, string(), AgentToolNames.BINDING_KEY, string(), AgentToolNames.FILTER_KEY, filters(), AgentToolNames.SORT_KEY, sorts(),
 											AgentToolNames.OFFSET_KEY, JsonSchemas.integer(0, Integer.MAX_VALUE), AgentToolNames.LIMIT_KEY, JsonSchemas.integer(1, AgentToolNames.MAX_ROWS_LIMIT)),
 									AgentToolNames.CONVERSATION_KEY, AgentToolNames.BINDING_KEY),
-							observation));
+							observation,
+							READ_ONLY));
 		result.add(write(AgentToolNames.OK,
 							"Save and close",
 							"Saves the record as the view's OK does, with its validation, and ends the conversation; " +
@@ -868,7 +944,8 @@ final class AgentTools {
 								"conversation, it goes back to the record below and answers c, as the conversation goes on " +
 								"there.",
 							object(map(AgentToolNames.CONVERSATION_KEY, string(), AgentToolNames.CONFIRMED_KEY, bool()), AgentToolNames.CONVERSATION_KEY),
-							object(map(AgentToolNames.SAVED_KEY, bool(), Bean.DOCUMENT_ID, string(), AgentToolNames.CONVERSATION_KEY, string()), AgentToolNames.SAVED_KEY, Bean.DOCUMENT_ID)));
+							object(map(AgentToolNames.SAVED_KEY, bool(), Bean.DOCUMENT_ID, string(), AgentToolNames.CONVERSATION_KEY, string()), AgentToolNames.SAVED_KEY, Bean.DOCUMENT_ID),
+							DESTRUCTIVE));
 		result.add(write(AgentToolNames.ANSWER,
 							"Answer a question",
 							"Answers the question a call asked (refused questionPending, its pendingQuestion shown by " +
@@ -883,7 +960,8 @@ final class AgentTools {
 								"is refused confirmationExpired.",
 							object(map(AgentToolNames.CONVERSATION_KEY, string(), AgentToolNames.ID_KEY, string(), AgentToolNames.CODE_KEY, string()),
 									AgentToolNames.ID_KEY, AgentToolNames.CODE_KEY),
-							answered(observation)));
+							answered(observation),
+							OPEN_WORLD));
 	}
 
 	/**
@@ -931,7 +1009,8 @@ final class AgentTools {
 							object(map(AgentToolNames.CONVERSATION_KEY, string(), AgentToolNames.BINDING_KEY, string(), AgentContent.FILE_NAME_KEY, string(),
 											AgentContent.CONTENT_TYPE_KEY, string(), AgentToolNames.BASE64_KEY, base64),
 									AgentToolNames.CONVERSATION_KEY, AgentToolNames.BINDING_KEY, AgentContent.FILE_NAME_KEY, AgentContent.CONTENT_TYPE_KEY, AgentToolNames.BASE64_KEY),
-							observation));
+							observation,
+							DESTRUCTIVE));
 		result.add(write(AgentToolNames.DOWNLOAD,
 							"Download a file",
 							"Answers the file of a content or image field the view shows: a PNG, JPEG, GIF or " +
@@ -942,25 +1021,53 @@ final class AgentTools {
 							object(map(AgentToolNames.CONVERSATION_KEY, string(), AgentToolNames.BINDING_KEY, string()), AgentToolNames.CONVERSATION_KEY, AgentToolNames.BINDING_KEY),
 							object(map(AgentToolNames.BINDING_KEY, string(), AgentContent.FILE_NAME_KEY, string(), AgentContent.CONTENT_TYPE_KEY, string(),
 											AgentContent.SIZE_KEY, JsonSchemas.integer()),
-									AgentToolNames.BINDING_KEY, AgentContent.FILE_NAME_KEY, AgentContent.CONTENT_TYPE_KEY, AgentContent.SIZE_KEY)));
+									AgentToolNames.BINDING_KEY, AgentContent.FILE_NAME_KEY, AgentContent.CONTENT_TYPE_KEY, AgentContent.SIZE_KEY),
+									READ_ONLY));
 	}
 
 	/**
-	 * Builds a conversation tool, which needs {@link AgentScope#write}.
+	 * Builds a tool that needs {@link AgentScope#write}: a conversation tool, or a task run's.
 	 *
 	 * @param name the tool's name; never {@code null}
 	 * @param title the tool's title; never {@code null}
 	 * @param description the tool's description; never {@code null}
 	 * @param input the tool's input schema; never {@code null}
 	 * @param output the tool's output schema; never {@code null}
+	 * @param annotations the tool's MCP annotations; never {@code null}
 	 * @return the tool, its schemas unmodifiable; never {@code null}
 	 */
 	private static @Nonnull AgentTool write(@Nonnull String name,
 											@Nonnull String title,
 											@Nonnull String description,
 											@Nonnull Map<String, Object> input,
-											@Nonnull Map<String, Object> output) {
-		return new AgentTool(name, title, description, freeze(input), freeze(output), AgentScope.write);
+											@Nonnull Map<String, Object> output,
+											@Nonnull AgentToolAnnotations annotations) {
+		return new AgentTool(name, title, description, freeze(input), freeze(output), AgentScope.write, annotations);
+	}
+
+	/**
+	 * Builds a surfaced task's tool ({@link SurfacedTasks}): its arguments are the task's inputs, and it answers what
+	 * {@value AgentToolNames#RUN_TASK} answers, its {@value AgentToolNames#OUTPUTS_KEY} the task's own.
+	 *
+	 * @param name the tool's name, {@code <module>_<Name>}; never {@code null}
+	 * @param title the task's title; never {@code null}
+	 * @param description what the tool does; never {@code null}
+	 * @param inputs the schema of the task's inputs; never {@code null}
+	 * @param outputs the schema of the task's outputs; never {@code null}
+	 * @param annotations the annotations of the task's effect; never {@code null}
+	 * @return the tool, its schemas unmodifiable; never {@code null}
+	 */
+	static @Nonnull AgentTool surfaced(@Nonnull String name,
+										@Nonnull String title,
+										@Nonnull String description,
+										@Nonnull Map<String, Object> inputs,
+										@Nonnull Map<String, Object> outputs,
+										@Nonnull AgentToolAnnotations annotations) {
+		Map<String, Object> output = ran(List.of(AgentToolNames.DONE_STATUS, AgentToolNames.PREVIEWED_STATUS));
+		@SuppressWarnings("unchecked") // a schema is a map of strings to schema values
+		Map<String, Object> properties = (Map<String, Object>) output.get(PROPERTIES);
+		properties.put(AgentToolNames.OUTPUTS_KEY, outputs);
+		return write(name, title, description, inputs, output, annotations);
 	}
 
 	/**

@@ -52,7 +52,8 @@ public final class AgentSchemas {
 		}
 		Object properties = schema.get("properties");
 		if (properties != null) {
-			assertEquals(List.of("object"), types, path + ": properties of a non-object");
+			// an object, or a nullable object as a surfaced task's output may be
+			assertTrue(List.of("object").equals(types) || List.of("object", "null").equals(types), path + ": properties of a non-object " + types);
 			Map<?, ?> declared = assertInstanceOf(Map.class, properties, path);
 			for (Map.Entry<?, ?> property : declared.entrySet()) {
 				String name = assertInstanceOf(String.class, property.getKey(), path);
@@ -142,11 +143,11 @@ public final class AgentSchemas {
 				List<?> list = assertInstanceOf(List.class, value, path);
 				Object minItems = schema.get("minItems");
 				if (minItems != null) {
-					assertTrue(list.size() >= ((Integer) minItems).intValue(), path + ": too few items");
+					assertTrue(list.size() >= ((Number) minItems).intValue(), path + ": too few items");
 				}
 				Object maxItems = schema.get("maxItems");
 				if (maxItems != null) {
-					assertTrue(list.size() <= ((Integer) maxItems).intValue(), path + ": too many items");
+					assertTrue(list.size() <= ((Number) maxItems).intValue(), path + ": too many items");
 				}
 				Map<?, ?> items = (Map<?, ?>) schema.get("items");
 				for (int i = 0; i < list.size(); i++) {

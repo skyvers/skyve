@@ -30,14 +30,15 @@ import jakarta.annotation.Nonnull;
  * what a Java task will reach.
  *
  * <p>The context refuses {@value AgentToolNames#RUN_TASK}, {@value AgentToolNames#END_TASK},
- * {@value AgentToolNames#DRAFT_TASK}, {@value AgentToolNames#ANSWER} and the catalogue tools
- * {@value AgentToolNames#SEARCH_TASKS} and {@value AgentToolNames#DESCRIBE_TASK}, so that a Java task cannot run a task, answer for a person, or read the
+ * {@value AgentToolNames#DRAFT_TASK}, {@value AgentToolNames#ANSWER}, the catalogue tools
+ * {@value AgentToolNames#SEARCH_TASKS} and {@value AgentToolNames#DESCRIBE_TASK}, and every surfaced task's tool
+ * ({@link SurfacedTasks#isSurfaced(String)}), so that a Java task cannot run a task, answer for a person, or read the
  * catalogue around its own contract.
  *
  * <p>Threading: one per run, on the run's thread.
  */
 final class JavaTasks {
-	/** The tools a Java task may not call. */
+	/** The fixed tools a Java task may not call; nor may it call a surfaced task's. */
 	static final Set<String> REFUSED = Set.of(AgentToolNames.RUN_TASK,
 												AgentToolNames.END_TASK,
 												AgentToolNames.DRAFT_TASK,
@@ -141,7 +142,7 @@ final class JavaTasks {
 		 */
 		@Override
 		public @Nonnull Map<String, Object> call(@Nonnull String tool, @Nonnull Map<String, Object> arguments) {
-			if (REFUSED.contains(tool)) {
+			if (REFUSED.contains(tool) || SurfacedTasks.isSurfaced(tool)) {
 				throw new TaskStepException(AgentRefusal.UNSUPPORTED, "A Java task cannot call " + tool, null);
 			}
 			try {
