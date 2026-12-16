@@ -638,11 +638,12 @@ final class AgentDrafts {
 					if (candidate.document().equals(key)) {
 						List<String> bindings = new ArrayList<>();
 						int n = differ(candidate.values(), values, bindings);
-						if ((n > 0) && ((taken == null) || bindings.isEmpty())) {
+						boolean same = bindings.isEmpty();
+						if ((n > 0) && ((taken == null) || same)) {
 							taken = candidate;
 							different = bindings;
 							count = n;
-							if (bindings.isEmpty()) {
+							if (same) {
 								break;
 							}
 						}
