@@ -215,6 +215,60 @@ class SurfacedTaskH2Test extends AbstractSkyveTest {
 	}
 
 	/**
+	 * A task declared {@code reads} that sets an inline grid's cell whose column widget runs a server action on change
+	 * is annotated as {@code updates} is: the engine sets the cell through its column widget's field, which runs that
+	 * widget's handlers. The agent grid fixture's view is replaced, for this test only, by one whose {@code lines}
+	 * name column runs {@code MetaAllow} on change, so that the fixture's view, which other streams' tests replay
+	 * cells of, is unchanged.
+	 */
+	@Test
+	void aReadsTaskWhoseCellSetRunsAServerActionIsNotReadOnly() {
+		AgentFixtures.substituteView(c, KITCHEN_SINK, AgentGridFixture.DOCUMENT_NAME,
+										"<dataGrid binding=\"lines\" title=\"Lines\" inline=\"true\">" +
+											"<boundColumn binding=\"name\"><input><textField><onChangedHandlers>" +
+											"<server action=\"MetaAllow\" />" +
+											"</onChangedHandlers></textField></input></boundColumn>" +
+										"</dataGrid>" +
+										"<actions><action className=\"MetaAllow\" displayName=\"Meta Allow\" inActionPanel=\"false\" /></actions>");
+		TaskMetaData cell = TaskFixtures.task("SurfacedCell", "reads", null,
+												"<description>Names a new grid's line.</description>" +
+													"<roles><role name=\"dev\" /></roles>" +
+													"<steps><new document=\"AgentGridFixture\" /><add binding=\"lines\" variable=\"line\" />" +
+													"<set grid=\"lines\" row=\"{el:line}\" binding=\"name\" expression=\"cell\" />" +
+													"<cancel /></steps>");
+		cell.setSurface(TaskSurface.tool);
+		tasks.put("SurfacedCell", cell);
+
+		List<TaskProblem> problems = TaskValidator.validate(c, c.getModule(KITCHEN_SINK), cell, TaskStore.file);
+		AgentTool tool = tool(client.principal(), KITCHEN_SINK + "_SurfacedCell");
+
+		assertAll(() -> assertEquals(List.of(), problems, "reads is valid: the derived effect does not count the cell handler's action"),
+					() -> assertEquals(new AgentToolAnnotations(Boolean.FALSE, Boolean.TRUE, Boolean.FALSE, Boolean.FALSE), tool.annotations()));
+	}
+
+	/**
+	 * A task declared {@code reads} whose {@code onFailure} sets a field is annotated as {@code updates} is: there the
+	 * record is not known to the scan (the steps that failed left it open), so the handlers the {@code set} runs may run
+	 * any server action, as the agent fixture's {@code flagged} runs {@code MarkReviewed}.
+	 */
+	@Test
+	void aReadsTaskWhoseOnFailureSetsAFieldIsNotReadOnly() {
+		TaskMetaData failing = TaskFixtures.task("SurfacedFailing", "reads", null,
+													"<description>Flags a new claim when it fails.</description>" +
+														"<roles><role name=\"dev\" /></roles>" +
+														"<steps><new document=\"AgentFixture\" /><fail message=\"stop\" /></steps>" +
+														"<onFailure><set binding=\"flagged\" expression=\"{el:true}\" /><cancel /></onFailure>");
+		failing.setSurface(TaskSurface.tool);
+		tasks.put("SurfacedFailing", failing);
+
+		List<TaskProblem> problems = TaskValidator.validate(c, c.getModule(KITCHEN_SINK), failing, TaskStore.file);
+		AgentTool tool = tool(client.principal(), KITCHEN_SINK + "_SurfacedFailing");
+
+		assertAll(() -> assertEquals(List.of(), problems),
+					() -> assertEquals(new AgentToolAnnotations(Boolean.FALSE, Boolean.TRUE, Boolean.FALSE, Boolean.FALSE), tool.annotations()));
+	}
+
+	/**
 	 * A principal with only the read scope is not listed the surfaced task, and its call is not found; nothing runs.
 	 */
 	@Test

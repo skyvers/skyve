@@ -849,8 +849,9 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 	/**
 	 * Normalise and rethrow persistence exceptions as Skyve domain exceptions.
 	 * A {@link QuestionException} is rethrown as it is, without being logged.
-	 * An expected refusal ({@link #expectedRefusal(Throwable)}) is logged at INFO with its message, and its stack
-	 * trace at DEBUG; anything else at ERROR with its stack trace.
+	 * An expected refusal ({@link #expectedRefusal(Throwable)}) is logged at INFO with the bean's module and document,
+	 * the user's name and the refusal's message (never a value of the bean), and its stack trace at DEBUG; anything
+	 * else at ERROR with its stack trace.
 	 *
 	 * @param t The throwable to interpret.
 	 * @param operationType The persistence operation being performed.
@@ -869,8 +870,14 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 			LOGGER.error(t.getMessage(), t);
 		}
 		else {
-			// an ordinary user mistake, which the user is shown: not a failure of the server
-			LOGGER.info("Refused with {}: {}", refusal.getClass().getSimpleName(), refusal.getMessage());
+			// an ordinary user mistake, which the user is shown: not a failure of the server; the document and the user
+			// say which save it was
+			User current = user;
+			LOGGER.info("Refused with {} on {} by {}: {}",
+							refusal.getClass().getSimpleName(),
+							(bean == null) ? "no document" : bean.getBizModule() + '.' + bean.getBizDocument(),
+							(current == null) ? "no user" : current.getName(),
+							refusal.getMessage());
 			LOGGER.debug("The stack trace of the refusal", t);
 		}
 		if (t instanceof jakarta.persistence.OptimisticLockException) {

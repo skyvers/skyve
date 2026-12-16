@@ -224,12 +224,13 @@ class SailTaskConverterH2Test extends AbstractH2Test {
 										"<dataEnter binding=\"name\" value=\"Quokka\" />",
 										"<save />").get(0);
 		SailStepReport open = line(test, 1);
+		String text = open.text();
 		TaskDraft draft = Objects.requireNonNull(test.draft());
 		String xml = draft.xml();
 		List<String> decisions = draft.decisions().stream().map(DraftDecision::code).toList();
-		assertAll(() -> assertEquals(Result.CONVERTED, open.result(), open.text()),
+		assertAll(() -> assertEquals(Result.CONVERTED, open.result(), text),
 					() -> assertEquals(bizId, calls(test, 1).get(0).arguments().get("bizId")),
-					() -> assertTrue(open.notes().toString().contains("input: the literal bizId '" + bizId + "' becomes the draft's input of the record's bizId (its openedRecord decision)"), open.text()),
+					() -> assertTrue(open.notes().toString().contains("input: the literal bizId '" + bizId + "' becomes the draft's input of the record's bizId (its openedRecord decision)"), text),
 					() -> assertTrue(decisions.contains("openedRecord"), decisions.toString()),
 					() -> assertFalse(xml.contains(bizId), xml),
 					() -> assertFalse(xml.contains("Quokka"), xml),
@@ -467,9 +468,11 @@ class SailTaskConverterH2Test extends AbstractH2Test {
 		List<SailConversion> parts = convertInteractions(NEW_FIXTURE + "<dataEnter binding=\"name\" value=\"x\" /><save /><testValue binding=\"name\" value=\"x\" />",
 															"<dataEnter binding=\"name\" value=\"y\" />");
 		SailConversion first = parts.get(0);
-		assertAll(() -> assertTrue(line(first, 4).notes().toString().contains("output candidate: [name] after the save of Test 0 #3"), line(first, 4).text()),
+		SailStepReport check = line(first, 4);
+		String text = first.text();
+		assertAll(() -> assertTrue(check.notes().toString().contains("output candidate: [name] after the save of Test 0 #3"), check.text()),
 					() -> assertCannotCross(parts.get(1), 1, "opened in an earlier part"),
-					() -> assertTrue(first.text().startsWith("Test 0\n  Test 0 #1 navigateEdit: converted [1]"), first.text()));
+					() -> assertTrue(text.startsWith("Test 0\n  Test 0 #1 navigateEdit: converted [1]"), text));
 	}
 
 	/**
@@ -609,7 +612,8 @@ class SailTaskConverterH2Test extends AbstractH2Test {
 
 	/**
 	 * A captured value cannot be used when its capture's call was taken back, when its capture formats it and a bizId
-	 * needs it whole, when its capture could not cross, or in a later part, which opens its own records.
+	 * needs it whole, when its capture could not cross, or in a later part, which opens its own records; nor can the
+	 * steps in the view such a navigateEdit opened.
 	 */
 	@Test
 	@SuppressWarnings("static-method")
@@ -622,15 +626,18 @@ class SailTaskConverterH2Test extends AbstractH2Test {
 															"<navigateEdit module=\"kitchensink\" document=\"AgentGridFixture\" bizId=\"{var:h}\" />" +
 															"<captureTitle variable=\"t\" />" +
 															"<navigateEdit module=\"kitchensink\" document=\"AgentGridFixture\" bizId=\"{var:t}\" />" +
+															"<dataEnter binding=\"name\" value=\"x\" />" +
 															NEW_FIXTURE +
 															"<captureValue binding=\"name\" variable=\"m\" />",
 															NEW_FIXTURE +
 															"<dataEnter binding=\"name\" value=\"{var:m}\" />");
 		SailConversion first = parts.get(0);
+		SailStepReport capture = line(first, 11);
 		assertAll(() -> assertCannotCross(first, 4, "{var:n} comes from a step that cannot cross"),
 					() -> assertCannotCross(first, 6, "a captured value its converter formats cannot name a record"),
 					() -> assertCannotCross(first, 8, "{var:t} is kept by Test 0 #7, which cannot cross"),
-					() -> assertEquals(Result.CONVERTED, line(first, 10).result(), line(first, 10).text()),
+					() -> assertCannotCross(first, 9, "the record of Test 0 #8, which cannot cross"),
+					() -> assertEquals(Result.CONVERTED, capture.result(), capture.text()),
 					() -> assertCannotCross(parts.get(1), 2, "{var:m} comes from an earlier part of the script"));
 	}
 

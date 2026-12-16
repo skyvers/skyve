@@ -3102,11 +3102,14 @@ A task can now be kept as data, in admin's new "Agent Tasks" list (`admin.Task`)
   every agent administrator by cockpit notifications, and writes one security log entry, emailed as other security
   log entries are: to the security notifications address (else the support address). An owner who cannot use the
   cockpit is emailed instead, at their contact's email address, with the module and name of each task now invalid and
-  a pointer to "Agent Tasks" for the problems (never the definition or the problems themselves); one with no email
-  address is named in the security log entry as not told. A failure while telling one owner is logged at ERROR, and
-  the others are still told. It tells only of what changed, so a restart or a second server tells no one again. A row
-  the check cannot check (one a write past Skyve left without a module, say) is marked invalid with that as its
-  problem, and the check goes on to the others. A customer without `<agentRoles>` is not read.
+  a pointer to "Agent Tasks" for the problems (never the definition or the problems themselves); one who is not
+  emailed (no email address, no mail service configured: the no-op mail service, or SMTP with no server or with
+  `localhost`, the shipped `skyve.json`'s marker of email not configured, or a send that failed at once) is named in
+  the security log entry as not told, with the reason. A send that fails later is logged by the mail service, and that
+  owner counts as told. A failure while telling one owner is logged at ERROR, and the others are still told. It tells
+  only of what changed, so a restart or a second server tells no one again. A row the check cannot check (one a write
+  past Skyve left without a module, say) is marked invalid with that as its problem, and the check goes on to the
+  others. A customer without `<agentRoles>` is not read.
 - **The build.** "Export" on an agent task (agent administrators) downloads `<customer>-tasks.zip`, every stored
   task of the customer as task files: `<customer>/system/modules/<module>/tasks/<Name>.xml` and
   `<customer>/saved/<owner bizId>/modules/<module>/tasks/<Name>.xml`. The new goal validates such an export, its
@@ -3206,12 +3209,23 @@ well as the token's scope; a client may keep it for up to 5 minutes, so it can l
 checked as it is made. A stored task is never surfaced.
 
 **Tool annotations.** Every agent tool now carries MCP annotations (`readOnlyHint`, `destructiveHint`,
-`idempotentHint`, `openWorldHint`) in `tools/list`. They are hints for clients, never enforced: the read tools are
-read-only; `open`, `zoomIn`, `add` and `draftTask` add without destroying; `set`, `select`, `zoomOut`, `save`,
-`cancel`, `delete`, `remove`, `ok` and `attach` may destroy (they run the view's handlers); `action`, `answer`,
-`runTask` and `endTask` are open world. A surfaced task's hints follow the effect its file declares; for a Java task
-Skyve cannot read the steps, so a deployer who declares `effect="reads"` vouches that it only reads (clients such as
-Claude Code may run a read-only tool without asking).
+`idempotentHint`, `openWorldHint`) in `tools/list`. They are hints for clients, never enforced. Eleven tools are
+read-only: the six read tools (`describeSystem`, `describeDocument`, `searchMetadata`, `query`, `searchTasks`,
+`describeTask`) and five conversation tools (`observe`, `get`, `find`, `rows`, `download`), of which `find` and
+`rows` run queries as the user. `open`, `zoomIn`, `add` and `draftTask` add without destroying; `set`, `select`,
+`zoomOut`, `save`, `cancel`, `delete`, `remove`, `ok` and `attach` may destroy (they run the view's handlers);
+`action`, `answer`, `runTask` and `endTask` are open world. No tool is marked idempotent. Clients such as Claude Code
+may run a read-only tool without asking, so a deployer who allows only read-only tools to run unasked still allows
+those five conversation tools.
+
+A surfaced task's hints follow the effect declared by the task that runs, which is the customer's override when
+there is one: `reads` is read-only, `creates` adds, `updates` and `deletes` may destroy, and `external` is open
+world. A task declared `reads` whose steps, or a task they call, make a view's handlers run a server action (by a
+`set`, including an inline grid's cell, a `select`, `remove`, `zoomIn` or `add`, or such a statement in `onFailure`)
+is marked as `updates` would be, since the action may save through application code. For a Java task Skyve cannot
+read the steps, so a deployer who declares `effect="reads"` vouches that it only reads. Each surfaced task adds its
+schemas to every write token's `tools/list` (about 3 KB for a small task), with no cap: surface the tasks agents
+should call directly, not every task.
 
 For implementers of `org.skyve.agent.AgentService`: `AgentTool` has a seventh component, `annotations`
 (`AgentToolAnnotations`, nullable), and its six-argument constructor is gone; `AgentService` has a new default method

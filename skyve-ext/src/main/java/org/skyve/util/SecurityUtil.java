@@ -13,6 +13,7 @@ import org.skyve.EXT;
 import org.skyve.domain.app.admin.SecurityLog;
 import org.skyve.domain.messages.DomainException;
 import org.skyve.domain.types.Timestamp;
+import org.skyve.impl.mail.MailServiceStaticSingleton;
 import org.skyve.impl.metadata.user.SuperUser;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.persistence.hibernate.AbstractHibernatePersistence;
@@ -232,7 +233,7 @@ public class SecurityUtil {
 		}
 
 		// Check email configuration
-		if ("localhost".equals(UtilImpl.SMTP)) {
+		if (MailServiceStaticSingleton.isSmtpServerUnconfigured()) {
 			LOGGER.warn("Cannot send security log notification as email is not configured");
 			return;
 		}

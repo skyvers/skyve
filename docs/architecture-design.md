@@ -1695,7 +1695,8 @@ an agent administrator can change a task file for one customer.
   them, so the view names it and keeps it. `Share` tests the target chosen against the rule itself, not against the
   list: a target the rule allows is accepted, one outside it refused. The engine accepts an agent's `set` of a combo
   only for a value the combo offers. So a new target past the first 100 cannot yet be chosen through the view, by a
-  person or by an agent; a row already shared with one keeps it (FOR-MIKE-3c 1). The catalogue (what agents list,
+  person or by an agent; a row already shared with one keeps it. This is a known limit, open for a choice of how to
+  reach such a target (a search beside "Shared With", say). The catalogue (what agents list,
   describe and run) shows a row to its owner, to the user, group members or role holders it is shared with, and to
   everyone of the customer for `customer`: an agent administrator's agent included, as for anyone else; a row whose
   module is gone, only to its owner and agent administrators. The catalogue reads by the sharing predicate, not the
@@ -1722,16 +1723,18 @@ an agent administrator can change a task file for one customer.
   errors' digest changed), marks an override whose file changed, and tells the owners, the agent administrators
   (cockpit notifications) and the security log (emailed) only of the rows it changed, so a restart or a second node
   tells no one twice; an owner who cannot use the cockpit (`User.canUseCockpit()`) is emailed at their contact's
-  address through Skyve's mail service, naming the tasks and "Agent Tasks", never the XML or the problems, and one
-  with no address is named in the security log entry as not told (at most 20 names and a count); a failure while
-  telling one owner is logged at ERROR and the others are still told; (4) every run and `describeTask`:
-  `AgentTasks.check` re-validates the row against the current metadata, so the startup mark is for people, and a row a
-  later deployment fixes runs again. A row whose XML cannot be read, whose module is gone, that a write past Skyve
-  left without a required column, or that is one of two enabled overrides of a task, is listed as an `UnreadableTask`
-  stand-in naming its problem, refused `taskInvalid`, never skipped; one whose first document is gone stays listed and
-  the validator reports it. The startup check marks such a row invalid with its problem and goes on to the next. An
-  export holds one customer's rows; a backup holds every customer's, and the goal validates each row against its own
-  customer.
+  address through Skyve's mail service, naming the tasks and "Agent Tasks", never the XML or the problems, and one who
+  is not emailed (no address, no mail service (`MailServiceStaticSingleton.isMailUnconfigured()`: the no-op service,
+  or SMTP with no server or `localhost`, the marker `SecurityUtil` also skips), or a send that was not handed off) is
+  named in the security log entry as not told, with the reason (at most 20 and a count); a send that fails later, on
+  the mail thread, is logged by the mail service, and the owner counts as told; a failure while telling one owner is
+  logged at ERROR and the others are still told; (4) every run and `describeTask`: `AgentTasks.check` re-validates the
+  row against the current metadata, so the startup mark is for people, and a row a later deployment fixes runs again.
+  A row whose XML cannot be read, whose module is gone, that a write past Skyve left without a required column, or
+  that is one of two enabled overrides of a task, is listed as an `UnreadableTask` stand-in naming its problem,
+  refused `taskInvalid`, never skipped; one whose first document is gone stays listed and the validator reports it.
+  The startup check marks such a row invalid with its problem and goes on to the next. An export holds one customer's
+  rows; a backup holds every customer's, and the goal validates each row against its own customer.
 - **Reading at scale** — a listing reads no XML for rows its query leaves out: the database half filters on
   namespace, enabled, module, effect, name or description text (its wildcards escaped) and the sharing predicate in
   its query, then reads the XML of a page of 50 rows at a time until the search's limit (`describeSystem`'s few tasks
@@ -1838,7 +1841,8 @@ to use it, the table of steps and what cannot cross are in [sail.md](sail.md#con
   opens a record by a captured bizId by the variable of the capture's `get`.
 - **The oracle** — `SailConversionOracleH2Test` converts every member of the kitchen-sink and converters suites, runs
   each through the engine executor on H2 behind an endpoint that records its calls, and holds the converter's calls
-  equal to the executor's for every step that passed, each `answerOf(n)` to a value the executor's call answered, and
+  equal to the executor's for every step that passed, each `answerOf(n)` to a value the executor's call answered (of
+  rows, the bizId of the first row with the text the converter shows, as the executor picks it), and
   each step that carries nothing to reads only; the differences it allows, the refusals of steps the executor passed
   and the builder's gaps are named in tables, each with its reason, each suite's counts are held to floors, and each
   builder gap (named by its reason and the shape of its call) to a ceiling of both suites' steps. Every

@@ -1,13 +1,10 @@
 package org.skyve.sail.engine;
 
 import java.beans.Introspector;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -133,7 +130,6 @@ import org.skyve.metadata.sail.language.step.interaction.session.Logout;
 import org.skyve.metadata.sail.language.step.interaction.session.SwitchMode;
 import org.skyve.metadata.view.View.ViewType;
 import org.skyve.util.Binder.TargetMetaData;
-import org.skyve.util.JSON;
 import org.skyve.util.OWASP;
 
 import jakarta.annotation.Nonnull;
@@ -325,9 +321,10 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	}
 
 	/**
-	 * Thrown by a step's mapping when the step cannot cross.
+	 * Thrown by a step's mapping when the step cannot cross; {@code runStep} catches it and reports the step with its
+	 * reason. It is unchecked, as an {@code execute} method of the {@code Executor} interface cannot throw a checked one.
 	 */
-	private static final class CannotCross extends Exception {
+	private static final class CannotCross extends RuntimeException {
 		private static final long serialVersionUID = 1L;
 
 		/**
@@ -426,7 +423,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 				continue;
 			}
 			@SuppressWarnings("unchecked")
-			Map<String, Object> arguments = (Map<String, Object>) Objects.requireNonNull(numbered(Objects.requireNonNull(each.arguments()), sequences));
+			Map<String, Object> arguments = (Map<String, Object>) Objects.requireNonNull(numbered(each.arguments(), sequences));
 			steps.add(new DraftCall(sequence,
 									false,
 									each.conversation(),
@@ -462,6 +459,18 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 											List.copyOf(each.notes)));
 		}
 		conversions.add(new SailConversion(partName, steps, report, null));
+	}
+
+	/**
+	 * Returns the text that chooses a step's row once its position is ruled out: the SAIL schema gives a row step either
+	 * {@code row} or {@code rowContaining}, so a step with no position has the text.
+	 *
+	 * @param containing the step's {@code rowContaining}
+	 * @return the text; never {@code null}
+	 * @throws NullPointerException if the step has neither, which the schema refuses
+	 */
+	private static @Nonnull String rowText(@Nullable String containing) {
+		return Objects.requireNonNull(containing, "A row step with neither row nor rowContaining, which the SAIL schema refuses");
 	}
 
 	/**
@@ -529,7 +538,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 			step.execute(this);
 			reason = expectedToFail(step);
 		}
-		catch (CannotCrossUnchecked e) {
+		catch (CannotCross e) {
 			reason = Objects.requireNonNull(e.getMessage());
 		}
 		catch (MetaDataException e) {
@@ -557,8 +566,10 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 			current.result = SailStepReport.Result.CONVERTED;
 			current.reason = null;
 		}
-		else if (current.result == null) {
-			throw new IllegalStateException("The step " + opCode + " neither made a call nor said why it carries nothing");
+		else {
+			// every execute method makes a call, says why its step carries nothing, or throws CannotCross; a new one
+			// that does none of these fails here
+			Objects.requireNonNull(current.result, "The step " + opCode + " neither made a call nor said why it carries nothing");
 		}
 		lines.add(current);
 		line = null;
@@ -673,7 +684,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 * @return the answer; never {@code null}
 	 * @throws CannotCross if the answer cannot be used
 	 */
-	private @Nonnull Answer use(@Nonnull Answer answer, @Nonnull String what) throws CannotCross {
+	private @Nonnull Answer use(@Nonnull Answer answer, @Nonnull String what) {
 		if (voided.contains(Integer.valueOf(answer.id()))) {
 			throw new CannotCross(what + " comes from a step that cannot cross");
 		}
@@ -726,7 +737,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 * @throws CannotCross if the value uses a variable a step that cannot cross kept, or a captured one inside other
 	 * 			text or where a capture cannot go
 	 */
-	private @Nullable Capture tokens(@Nullable String text, boolean whole) throws CannotCross {
+	private @Nullable Capture tokens(@Nullable String text, boolean whole) {
 		if (text == null) {
 			return null;
 		}
@@ -764,7 +775,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 * @return the capture, or {@code null} for a variable given from outside
 	 * @throws CannotCross if a step that cannot cross kept the variable, or a captured one is not the whole value
 	 */
-	private @Nullable Capture variable(@Nonnull String name, boolean whole) throws CannotCross {
+	private @Nullable Capture variable(@Nonnull String name, boolean whole) {
 		String why = uncaptured.get(name);
 		if (why != null) {
 			throw new CannotCross("{var:" + name + "} is kept by " + why);
@@ -789,7 +800,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 * @param text the text; may be {@code null}
 	 * @throws CannotCross if the text uses a captured variable, or one a step that cannot cross kept
 	 */
-	private void textTokens(@Nullable String text) throws CannotCross {
+	private void textTokens(@Nullable String text) {
 		tokens(text, false);
 	}
 
@@ -812,7 +823,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 * @return the context; never {@code null}
 	 * @throws CannotCross if there is none, or the converter cannot follow its view
 	 */
-	private @Nonnull ConversionContext context(@Nonnull String step) throws CannotCross {
+	private @Nonnull ConversionContext context(@Nonnull String step) {
 		ConversionContext result = peek();
 		if (result == null) {
 			throw new CannotCross(step + " has no context: the script navigates to no view before it");
@@ -830,10 +841,11 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 * @return the context; never {@code null}
 	 * @throws CannotCross if there is none, it is a list, or the converter cannot follow its view
 	 */
-	private @Nonnull ConversionContext editContext() throws CannotCross {
-		ConversionContext result = context(current().step);
+	private @Nonnull ConversionContext editContext() {
+		String step = current().step;
+		ConversionContext result = context(step);
 		if (result.getViewType() == ViewType.list) {
-			throw new CannotCross(current().step + " needs an edit view, and the context is a list");
+			throw new CannotCross(step + " needs an edit view, and the context is a list");
 		}
 		return result;
 	}
@@ -845,7 +857,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 * @return the conversation; never {@code null}
 	 * @throws CannotCross if the context has no conversation, or one an earlier part opened
 	 */
-	private @Nonnull ConversionContext.Conversation conversation(@Nonnull ConversionContext context) throws CannotCross {
+	private @Nonnull ConversionContext.Conversation conversation(@Nonnull ConversionContext context) {
 		ConversionContext.Conversation result = context.getConversation();
 		if (result == null) {
 			throw new CannotCross("needs a record a converted call opened, and the context " + context.getModuleName() + '.' +
@@ -956,7 +968,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 * @return the related document; never {@code null}
 	 * @throws CannotCross if the binding is not a relation
 	 */
-	private @Nonnull Document related(@Nonnull ConversionContext context, @Nonnull String binding) throws CannotCross {
+	private @Nonnull Document related(@Nonnull ConversionContext context, @Nonnull String binding) {
 		TargetMetaData target = BindUtil.getMetaDataForBinding(customer, moduleOf(context), documentOf(context), binding);
 		if (! (target.getAttribute() instanceof Relation relation)) {
 			throw new CannotCross("[" + binding + "] is not a collection, an association or an inverse");
@@ -975,7 +987,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 * @return the attribute, or {@code null} for an implicit one
 	 * @throws CannotCross if the grid is not a collection
 	 */
-	private @Nullable Attribute attribute(@Nonnull ConversionContext context, @Nullable String grid, @Nonnull String binding) throws CannotCross {
+	private @Nullable Attribute attribute(@Nonnull ConversionContext context, @Nullable String grid, @Nonnull String binding) {
 		Module module = moduleOf(context);
 		Document document = documentOf(context);
 		if (grid != null) {
@@ -1102,13 +1114,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 */
 	@Override
 	public void executeNavigateList(@Nonnull NavigateList list) {
-		PushListContext push = new PushListContext();
-		push.setModuleName(list.getModuleName());
-		push.setDocumentName(list.getDocumentName());
-		push.setQueryName(list.getQueryName());
-		push.setModelName(list.getModelName());
-		push(newContext(push, new ConversionContext()));
-		nothing("a list view: its finders carry its filter and sort");
+		pushList(list.getModuleName(), list.getDocumentName(), list.getQueryName(), list.getModelName());
 	}
 
 	/**
@@ -1124,18 +1130,19 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 		String bizId = edit.getBizId();
 		Object id = null;
 		if (bizId != null) {
+			String opaque = "the record of " + current().place() + WHICH_CANNOT_CROSS;
 			Capture capture;
 			try {
 				capture = tokens(bizId, true);
 			}
 			catch (CannotCross e) {
-				pushOpaque(moduleName, documentName, "the record of " + current().place() + WHICH_CANNOT_CROSS);
-				throw new CannotCrossUnchecked(e);
+				pushOpaque(moduleName, documentName, opaque);
+				throw e;
 			}
 			if (capture != null) {
 				if (! capture.plain()) {
-					pushOpaque(moduleName, documentName, "the record of " + current().place() + WHICH_CANNOT_CROSS);
-					throw cannot("a captured value its converter formats cannot name a record");
+					pushOpaque(moduleName, documentName, opaque);
+					throw new CannotCross("a captured value its converter formats cannot name a record");
 				}
 				id = capture.answer();
 			}
@@ -1176,8 +1183,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 */
 	@Override
 	public void executeNavigateTree(@Nonnull NavigateTree tree) {
-		pushOpaque(tree.getModuleName(), tree.getDocumentName(), current().place() + " is browser only: a tree view");
-		throw cannot("browser only: a tree view");
+		throw browserOnlyView(tree.getModuleName(), tree.getDocumentName(), "a tree view");
 	}
 
 	/**
@@ -1187,8 +1193,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 */
 	@Override
 	public void executeNavigateMap(@Nonnull NavigateMap map) {
-		pushOpaque(map.getModuleName(), map.getDocumentName(), current().place() + " is browser only: a map view");
-		throw cannot("browser only: a map view");
+		throw browserOnlyView(map.getModuleName(), map.getDocumentName(), "a map view");
 	}
 
 	/**
@@ -1198,8 +1203,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 */
 	@Override
 	public void executeNavigateCalendar(@Nonnull NavigateCalendar calendar) {
-		pushOpaque(calendar.getModuleName(), calendar.getDocumentName(), current().place() + " is browser only: a calendar view");
-		throw cannot("browser only: a calendar view");
+		throw browserOnlyView(calendar.getModuleName(), calendar.getDocumentName(), "a calendar view");
 	}
 
 	/**
@@ -1242,7 +1246,40 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	@Override
 	public void executeCloseWindow(@Nonnull CloseWindow close) {
 		closeWindowContexts();
-		throw cannot("browser only: closing a window");
+		throw new CannotCross("browser only: closing a window");
+	}
+
+	/**
+	 * Follows the list view a step opens, whose finders carry its filter and sort; the step itself carries nothing.
+	 *
+	 * @param moduleName the list's module; never {@code null}
+	 * @param documentName the list's document, or {@code null}
+	 * @param queryName the list's query, or {@code null}
+	 * @param modelName the list's model, or {@code null}
+	 */
+	private void pushList(@Nonnull String moduleName, @Nullable String documentName, @Nullable String queryName, @Nullable String modelName) {
+		PushListContext push = new PushListContext();
+		push.setModuleName(moduleName);
+		push.setDocumentName(documentName);
+		push.setQueryName(queryName);
+		push.setModelName(modelName);
+		push(newContext(push, new ConversionContext()));
+		nothing("a list view: its finders carry its filter and sort");
+	}
+
+	/**
+	 * Pushes the view a browser-only step opens (a tree, map or calendar view, or such a menu item) as one the converter
+	 * cannot follow, and returns the failure of the step.
+	 *
+	 * @param moduleName the view's module, or {@code null}
+	 * @param documentName the view's document, or {@code null}
+	 * @param what what the view is; never {@code null}
+	 * @return the failure, for the step to throw; never {@code null}
+	 */
+	private @Nonnull CannotCross browserOnlyView(@Nullable String moduleName, @Nullable String documentName, @Nonnull String what) {
+		String reason = "browser only: " + what;
+		pushOpaque(moduleName, documentName, current().place() + " is " + reason);
+		return new CannotCross(reason);
 	}
 
 	/**
@@ -1251,13 +1288,13 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 * @param what what the step does; never {@code null}
 	 * @return the failure, for the step to throw; never {@code null}
 	 */
-	private @Nonnull CannotCrossUnchecked browserOnly(@Nonnull String what) {
+	private @Nonnull CannotCross browserOnly(@Nonnull String what) {
 		ConversionContext context = peek();
 		String reason = "browser only: " + what;
 		if (context != null) {
 			context.setOpaque(current().place() + " is " + reason);
 		}
-		return cannot(reason);
+		return new CannotCross(reason);
 	}
 
 	/**
@@ -1276,21 +1313,13 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 		}
 		MenuItem item = path.item();
 		if ((item instanceof TreeItem) || (item instanceof MapItem) || (item instanceof CalendarItem) || (item instanceof LinkItem)) {
-			String reason = "browser only: a menu's " + item.getClass().getSimpleName();
-			pushOpaque(moduleName, null, current().place() + " is " + reason);
-			throw cannot(reason);
+			throw browserOnlyView(moduleName, null, "a menu's " + item.getClass().getSimpleName());
 		}
 		if (item instanceof MenuGroup) {
-			throw cannot("browser only: a menu group only opens in a browser's menu");
+			throw new CannotCross("browser only: a menu group only opens in a browser's menu");
 		}
 		if (item instanceof ListItem listItem) {
-			PushListContext push = new PushListContext();
-			push.setModuleName(moduleName);
-			push.setDocumentName(listItem.getDocumentName());
-			push.setQueryName(listItem.getQueryName());
-			push.setModelName(listItem.getModelName());
-			push(newContext(push, new ConversionContext()));
-			nothing("a list view: its finders carry its filter and sort");
+			pushList(moduleName, listItem.getDocumentName(), listItem.getQueryName(), listItem.getModelName());
 			return;
 		}
 		EditItem editItem = (EditItem) item;
@@ -1328,12 +1357,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 */
 	@Override
 	public void executeDataEnter(@Nonnull DataEnter dataEnter) {
-		try {
-			dataEnter(dataEnter);
-		}
-		catch (CannotCross e) {
-			throw new CannotCrossUnchecked(e);
-		}
+		dataEnter(dataEnter);
 	}
 
 	/**
@@ -1342,7 +1366,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 * @param dataEnter the step; never {@code null}
 	 * @throws CannotCross if it cannot cross
 	 */
-	private void dataEnter(@Nonnull DataEnter dataEnter) throws CannotCross {
+	private void dataEnter(@Nonnull DataEnter dataEnter) {
 		ConversionContext context = editContext();
 		ConversionContext.Conversation conversation = conversation(context);
 		String binding = dataEnter.getBinding();
@@ -1389,7 +1413,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	private void enterLookup(@Nonnull ConversionContext context,
 								@Nonnull ConversionContext.Conversation conversation,
 								@Nonnull String binding,
-								@Nullable String text) throws CannotCross {
+								@Nullable String text) {
 		if ((text == null) || text.isEmpty()) {
 			set(context, conversation, binding, null);
 		}
@@ -1418,7 +1442,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 												@Nullable Kind kind,
 												@Nonnull String binding,
 												@Nullable Object json,
-												@Nullable String text) throws CannotCross {
+												@Nullable String text) {
 		Map<String, Object> result = new LinkedHashMap<>();
 		result.put(AgentToolNames.BINDING_KEY, binding);
 		result.put(AgentToolNames.VALUE_KEY, json);
@@ -1449,7 +1473,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 										@Nonnull String binding,
 										@Nullable Kind kind,
 										@Nullable Object json,
-										@Nullable String text) throws CannotCross {
+										@Nullable String text) {
 		if ((json == null) || (json instanceof Answer)) {
 			return (text == null) ? "" : text;
 		}
@@ -1477,7 +1501,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 										@Nullable Inline row,
 										@Nullable Kind kind,
 										@Nonnull String binding,
-										@Nullable String text) throws CannotCross {
+										@Nullable String text) {
 		String grid = (row == null) ? null : row.grid();
 		Match match = dataEnter.getEffectiveMatch();
 		if (((kind == Kind.COMBO) || (kind == Kind.RADIO)) && (text != null)) {
@@ -1517,7 +1541,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	private @Nullable Object typedValue(@Nonnull ConversionContext context,
 										@Nullable String grid,
 										@Nonnull String binding,
-										@Nullable String text) throws CannotCross {
+										@Nullable String text) {
 		Attribute attribute = attribute(context, grid, binding);
 		if (attribute == null) {
 			throw new CannotCross("[" + binding + "] is not an attribute that takes data entry");
@@ -1551,7 +1575,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 * @return the value, after a JSON round trip; may be {@code null}
 	 * @throws CannotCross if the text cannot be typed into the attribute
 	 */
-	private @Nullable Object displayTyped(@Nonnull Attribute attribute, @Nonnull String binding, @Nullable String typed) throws CannotCross {
+	private @Nullable Object displayTyped(@Nonnull Attribute attribute, @Nonnull String binding, @Nullable String typed) {
 		Object result;
 		try {
 			result = json(DisplayText.toJson(customer, attribute, binding, typed));
@@ -1576,16 +1600,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 * @return the value read back; {@code null} for {@code null}
 	 */
 	private static @Nullable Object json(@Nullable Object value) {
-		if (value == null) {
-			return null;
-		}
-		try {
-			Map<String, Object> read = JSON.unmarshall(JSON.marshall(Map.of(AgentToolNames.VALUE_KEY, value)), Map.class);
-			return Objects.requireNonNull(read).get(AgentToolNames.VALUE_KEY);
-		}
-		catch (Exception e) {
-			throw new IllegalStateException("Could not make a JSON round trip of a " + value.getClass().getSimpleName(), e);
-		}
+		return (value == null) ? null : SailEngineExecutor.json(Map.of(AgentToolNames.VALUE_KEY, value)).get(AgentToolNames.VALUE_KEY);
 	}
 
 	/**
@@ -1612,7 +1627,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 * @return each option's code and description; never {@code null}
 	 * @throws CannotCross if the domain is not constant, so its options are known only to a run
 	 */
-	private @Nonnull List<Map<String, Object>> options(@Nonnull ConversionContext context, @Nullable String grid, @Nonnull String binding) throws CannotCross {
+	private @Nonnull List<Map<String, Object>> options(@Nonnull ConversionContext context, @Nullable String grid, @Nonnull String binding) {
 		Module module = moduleOf(context);
 		Document document = documentOf(context);
 		if (grid != null) {
@@ -1650,7 +1665,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	private static @Nonnull String option(@Nonnull List<Map<String, Object>> options,
 											@Nonnull String binding,
 											@Nonnull String value,
-											@Nonnull Match match) throws CannotCross {
+											@Nonnull Match match) {
 		List<String> codes = EngineHelpers.optionCodes(options, value, match);
 		int matches = codes.size();
 		if (matches != 1) {
@@ -1674,7 +1689,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 											@Nullable Inline row,
 											boolean combo,
 											@Nonnull String binding,
-											@Nonnull String text) throws CannotCross {
+											@Nonnull String text) {
 		int index;
 		try {
 			index = Integer.parseInt(text);
@@ -1760,7 +1775,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 */
 	@Override
 	public void executeTestDataEnter(@Nonnull TestDataEnter testDataEnter) {
-		throw cannot("testDataEnter types a fixture's generated values, which are not a task's");
+		throw new CannotCross("testDataEnter types a fixture's generated values, which are not a task's");
 	}
 
 	/**
@@ -1771,45 +1786,25 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 */
 	@Override
 	public void executeUpload(@Nonnull Upload upload) {
-		try {
-			String binding = upload.getBinding();
-			if (binding == null) {
-				throw new CannotCross("an upload to an action's upload, which the engine does not support");
-			}
-			ConversionContext context = editContext();
-			ConversionContext.Conversation conversation = conversation(context);
-			String resource = upload.getFile();
-			String fileName = resource.substring(resource.lastIndexOf('/') + 1);
-			MimeType mimeType = MimeType.fromFileName(fileName);
-			byte[] bytes = EngineHelpers.classpathFile(resource);
-			Map<String, Object> arguments = conversationArguments(conversation);
-			arguments.put(AgentToolNames.BINDING_KEY, binding);
-			arguments.put(AgentContent.FILE_NAME_KEY, fileName);
-			arguments.put(AgentContent.CONTENT_TYPE_KEY, (mimeType == null) ? UNKNOWN_MEDIA_TYPE : mimeType.toString());
-			arguments.put(AgentContent.SIZE_KEY, Long.valueOf(bytes.length));
-			arguments.put(AgentContent.SHA256_KEY, sha256(bytes));
-			call(context, conversation, AgentToolNames.ATTACH, arguments, Map.of());
-			conversation.saved(null);
-			note("the file " + resource + " is an example of a content input");
+		String binding = upload.getBinding();
+		if (binding == null) {
+			throw new CannotCross("an upload to an action's upload, which the engine does not support");
 		}
-		catch (CannotCross e) {
-			throw new CannotCrossUnchecked(e);
-		}
-	}
-
-	/**
-	 * Returns the SHA-256 of bytes, as lower-case hexadecimal.
-	 *
-	 * @param bytes the bytes; never {@code null}
-	 * @return the digest; never {@code null}
-	 */
-	private static @Nonnull String sha256(@Nonnull byte[] bytes) {
-		try {
-			return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
-		}
-		catch (NoSuchAlgorithmException e) {
-			throw new IllegalStateException("Every Java platform has SHA-256", e);
-		}
+		ConversionContext context = editContext();
+		ConversionContext.Conversation conversation = conversation(context);
+		String resource = upload.getFile();
+		String fileName = resource.substring(resource.lastIndexOf('/') + 1);
+		MimeType mimeType = MimeType.fromFileName(fileName);
+		byte[] bytes = EngineHelpers.classpathFile(resource);
+		Map<String, Object> arguments = conversationArguments(conversation);
+		arguments.put(AgentToolNames.BINDING_KEY, binding);
+		arguments.put(AgentContent.FILE_NAME_KEY, fileName);
+		arguments.put(AgentContent.CONTENT_TYPE_KEY, (mimeType == null) ? UNKNOWN_MEDIA_TYPE : mimeType.toString());
+		arguments.put(AgentContent.SIZE_KEY, Long.valueOf(bytes.length));
+		arguments.put(AgentContent.SHA256_KEY, AgentContent.sha256(bytes));
+		call(context, conversation, AgentToolNames.ATTACH, arguments, Map.of());
+		conversation.saved(null);
+		note("the file " + resource + " is an example of a content input");
 	}
 
 	// Captures
@@ -1848,7 +1843,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 		}
 		catch (CannotCross e) {
 			uncaptured.put(variable, current().place() + WHICH_CANNOT_CROSS);
-			throw new CannotCrossUnchecked(e);
+			throw e;
 		}
 	}
 
@@ -1879,11 +1874,11 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 * @param reason why; never {@code null}
 	 * @return the failure, for the step to throw; never {@code null}
 	 */
-	private @Nonnull CannotCrossUnchecked cannotCapture(@Nonnull CaptureStep capture, @Nonnull String reason) {
+	private @Nonnull CannotCross cannotCapture(@Nonnull CaptureStep capture, @Nonnull String reason) {
 		String variable = capture.getVariable();
 		captures.remove(variable);
 		uncaptured.put(variable, current().place() + WHICH_CANNOT_CROSS);
-		return cannot(reason);
+		return new CannotCross(reason);
 	}
 
 	// Actions
@@ -1895,22 +1890,17 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 */
 	@Override
 	public void executeAction(@Nonnull Action action) {
-		try {
-			ConversionContext context = editContext();
-			ConversionContext.Conversation conversation = conversation(context);
-			declined(action.getConfirm());
-			String actionName = action.getActionName();
-			org.skyve.metadata.view.Action viewAction = editView(context).getAction(actionName);
-			String resource = (viewAction == null) ? null : viewAction.getResourceName();
-			Map<String, Object> arguments = conversationArguments(conversation);
-			arguments.put(AgentToolNames.NAME_KEY, (resource == null) ? actionName : resource);
-			arguments.put(AgentToolNames.CONFIRMED_KEY, Boolean.TRUE);
-			call(context, conversation, AgentToolNames.ACTION, arguments, Map.of());
-			conversation.saved(null);
-		}
-		catch (CannotCross e) {
-			throw new CannotCrossUnchecked(e);
-		}
+		ConversionContext context = editContext();
+		ConversionContext.Conversation conversation = conversation(context);
+		declined(action.getConfirm());
+		String actionName = action.getActionName();
+		org.skyve.metadata.view.Action viewAction = editView(context).getAction(actionName);
+		String resource = (viewAction == null) ? null : viewAction.getResourceName();
+		Map<String, Object> arguments = conversationArguments(conversation);
+		arguments.put(AgentToolNames.NAME_KEY, (resource == null) ? actionName : resource);
+		arguments.put(AgentToolNames.CONFIRMED_KEY, Boolean.TRUE);
+		call(context, conversation, AgentToolNames.ACTION, arguments, Map.of());
+		conversation.saved(null);
 	}
 
 	/**
@@ -1919,7 +1909,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 * @param confirm the step's {@code confirm}, or {@code null}
 	 * @throws CannotCross if the step declines its confirmation
 	 */
-	private static void declined(@Nullable Boolean confirm) throws CannotCross {
+	private static void declined(@Nullable Boolean confirm) {
 		if (Boolean.FALSE.equals(confirm)) {
 			throw new CannotCross("confirm=\"false\": a task has a confirm policy, not a declined click");
 		}
@@ -1932,19 +1922,14 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 */
 	@Override
 	public void executeSave(@Nonnull Save save) {
-		try {
-			ConversionContext context = editContext();
-			ConversionContext.Conversation conversation = conversation(context);
-			declined(save.getConfirm());
-			Map<String, Object> arguments = conversationArguments(conversation);
-			arguments.put(AgentToolNames.CONFIRMED_KEY, Boolean.TRUE);
-			call(context, conversation, AgentToolNames.SAVE, arguments, Map.of());
-			context.created();
-			conversation.saved(current().place());
-		}
-		catch (CannotCross e) {
-			throw new CannotCrossUnchecked(e);
-		}
+		ConversionContext context = editContext();
+		ConversionContext.Conversation conversation = conversation(context);
+		declined(save.getConfirm());
+		Map<String, Object> arguments = conversationArguments(conversation);
+		arguments.put(AgentToolNames.CONFIRMED_KEY, Boolean.TRUE);
+		call(context, conversation, AgentToolNames.SAVE, arguments, Map.of());
+		context.created();
+		conversation.saved(current().place());
 	}
 
 	/**
@@ -1985,28 +1970,23 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 * @param confirmed whether the call carries {@code confirmed}
 	 */
 	private void closing(@Nullable Boolean confirm, @Nonnull String tool, boolean confirmed) {
-		try {
-			ConversionContext context = editContext();
-			ConversionContext.Conversation conversation = conversation(context);
-			declined(confirm);
-			Map<String, Object> arguments = conversationArguments(conversation);
-			if (confirmed) {
-				arguments.put(AgentToolNames.CONFIRMED_KEY, Boolean.TRUE);
-			}
-			call(context, conversation, tool, arguments, Map.of());
-			if (context.getDepth() > 0) {
-				pop();
-				conversation.saved(null);
-				return;
-			}
-			ConversionContext top = peek();
-			while ((top != null) && (top.getConversation() == conversation)) {
-				pop();
-				top = peek();
-			}
+		ConversionContext context = editContext();
+		ConversionContext.Conversation conversation = conversation(context);
+		declined(confirm);
+		Map<String, Object> arguments = conversationArguments(conversation);
+		if (confirmed) {
+			arguments.put(AgentToolNames.CONFIRMED_KEY, Boolean.TRUE);
 		}
-		catch (CannotCross e) {
-			throw new CannotCrossUnchecked(e);
+		call(context, conversation, tool, arguments, Map.of());
+		if (context.getDepth() > 0) {
+			pop();
+			conversation.saved(null);
+			return;
+		}
+		ConversionContext top = peek();
+		while ((top != null) && (top.getConversation() == conversation)) {
+			pop();
+			top = peek();
 		}
 	}
 
@@ -2017,17 +1997,12 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 */
 	@Override
 	public void executeZoomOut(@Nonnull ZoomOut zoomOut) {
-		try {
-			ConversionContext context = editContext();
-			ConversionContext.Conversation conversation = conversation(context);
-			declined(zoomOut.getConfirm());
-			call(context, conversation, AgentToolNames.ZOOM_OUT, conversationArguments(conversation), Map.of());
-			pop();
-			conversation.saved(null);
-		}
-		catch (CannotCross e) {
-			throw new CannotCrossUnchecked(e);
-		}
+		ConversionContext context = editContext();
+		ConversionContext.Conversation conversation = conversation(context);
+		declined(zoomOut.getConfirm());
+		call(context, conversation, AgentToolNames.ZOOM_OUT, conversationArguments(conversation), Map.of());
+		pop();
+		conversation.saved(null);
 	}
 
 	/**
@@ -2037,22 +2012,17 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 */
 	@Override
 	public void executeRemove(@Nonnull Remove remove) {
-		try {
-			ConversionContext context = editContext();
-			ConversionContext.Conversation conversation = conversation(context);
-			declined(remove.getConfirm());
-			call(context, conversation, AgentToolNames.REMOVE, conversationArguments(conversation), Map.of());
-			pop();
-			ConversionContext.AddedRow entered = context.getEnteredRow();
-			ConversionContext below = peek();
-			if ((entered != null) && (below != null)) {
-				below.removeRow(entered);
-			}
-			conversation.saved(null);
+		ConversionContext context = editContext();
+		ConversionContext.Conversation conversation = conversation(context);
+		declined(remove.getConfirm());
+		call(context, conversation, AgentToolNames.REMOVE, conversationArguments(conversation), Map.of());
+		pop();
+		ConversionContext.AddedRow entered = context.getEnteredRow();
+		ConversionContext below = peek();
+		if ((entered != null) && (below != null)) {
+			below.removeRow(entered);
 		}
-		catch (CannotCross e) {
-			throw new CannotCrossUnchecked(e);
-		}
+		conversation.saved(null);
 	}
 
 	/**
@@ -2062,19 +2032,14 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 */
 	@Override
 	public void executeZoomIn(@Nonnull ZoomIn zoom) {
-		try {
-			ConversionContext context = editContext();
-			ConversionContext.Conversation conversation = conversation(context);
-			String binding = zoom.getBinding();
-			Document related = related(context, binding);
-			Map<String, Object> arguments = conversationArguments(conversation);
-			arguments.put(AgentToolNames.BINDING_KEY, binding);
-			call(context, conversation, AgentToolNames.ZOOM_IN, arguments, Map.of());
-			pushFrame(conversation, related.getOwningModuleName(), related.getName(), context.getDepth() + 1, true, false);
-		}
-		catch (CannotCross e) {
-			throw new CannotCrossUnchecked(e);
-		}
+		ConversionContext context = editContext();
+		ConversionContext.Conversation conversation = conversation(context);
+		String binding = zoom.getBinding();
+		Document related = related(context, binding);
+		Map<String, Object> arguments = conversationArguments(conversation);
+		arguments.put(AgentToolNames.BINDING_KEY, binding);
+		call(context, conversation, AgentToolNames.ZOOM_IN, arguments, Map.of());
+		pushFrame(conversation, related.getOwningModuleName(), related.getName(), context.getDepth() + 1, true, false);
 	}
 
 	// Data grids
@@ -2087,28 +2052,23 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 */
 	@Override
 	public void executeDataGridNew(@Nonnull DataGridNew nu) {
-		try {
-			ConversionContext context = editContext();
-			ConversionContext.Conversation conversation = conversation(context);
-			String binding = nu.getBinding();
-			Grid grid = grid(context, binding);
-			Document related = related(context, binding);
-			Map<String, Object> arguments = conversationArguments(conversation);
-			arguments.put(AgentToolNames.BINDING_KEY, binding);
-			Answer answer = call(context, conversation, AgentToolNames.ADD, arguments, Map.of());
-			ConversionContext.AddedRow row = new ConversionContext.AddedRow(answer, new LinkedHashMap<>());
-			context.rows(binding).add(row);
-			conversation.saved(null);
-			if (grid.inline) {
-				inline = new Inline(context, binding, answer, row);
-				return;
-			}
-			ConversionContext frame = pushFrame(conversation, related.getOwningModuleName(), related.getName(), context.getDepth() + 1, false, true);
-			frame.setEnteredRow(row);
+		ConversionContext context = editContext();
+		ConversionContext.Conversation conversation = conversation(context);
+		String binding = nu.getBinding();
+		Grid grid = grid(context, binding);
+		Document related = related(context, binding);
+		Map<String, Object> arguments = conversationArguments(conversation);
+		arguments.put(AgentToolNames.BINDING_KEY, binding);
+		Answer answer = call(context, conversation, AgentToolNames.ADD, arguments, Map.of());
+		ConversionContext.AddedRow row = new ConversionContext.AddedRow(answer, new LinkedHashMap<>());
+		context.rows(binding).add(row);
+		conversation.saved(null);
+		if (grid.inline) {
+			inline = new Inline(context, binding, answer, row);
+			return;
 		}
-		catch (CannotCross e) {
-			throw new CannotCrossUnchecked(e);
-		}
+		ConversionContext frame = pushFrame(conversation, related.getOwningModuleName(), related.getName(), context.getDepth() + 1, false, true);
+		frame.setEnteredRow(row);
 	}
 
 	/**
@@ -2119,7 +2079,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 * @return the grid; never {@code null}
 	 * @throws CannotCross if the view has none with the binding
 	 */
-	private @Nonnull Grid grid(@Nonnull ConversionContext context, @Nonnull String binding) throws CannotCross {
+	private @Nonnull Grid grid(@Nonnull ConversionContext context, @Nonnull String binding) {
 		Grid result = widgets(context).grids.get(binding);
 		if (result == null) {
 			throw new CannotCross("the view has no data grid or repeater [" + binding + "]");
@@ -2152,7 +2112,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	private @Nonnull Row gridRow(@Nonnull ConversionContext context,
 									@Nonnull ConversionContext.Conversation conversation,
 									@Nonnull String binding,
-									@Nonnull GridRowStep step) throws CannotCross {
+									@Nonnull GridRowStep step) {
 		Integer position = step.getRow();
 		String containing = step.getRowContaining();
 		textTokens(containing);
@@ -2166,7 +2126,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 				ConversionContext.AddedRow row = added.get(index);
 				return new Row(use(row.answer(), "row " + index), row, null);
 			}
-			String text = Objects.requireNonNull(containing, "A grid row step with neither row nor rowContaining");
+			String text = rowText(containing);
 			for (ConversionContext.AddedRow row : added) {
 				if (row.contains(text)) {
 					note("row found by text '" + text + "' among the rows the task added");
@@ -2178,7 +2138,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 		if (position != null) {
 			throw new CannotCross("row " + position + " of [" + binding + "] in a record the task did not make: a row by position is known only to a run");
 		}
-		String text = Objects.requireNonNull(containing, "A grid row step with neither row nor rowContaining");
+		String text = rowText(containing);
 		Map<String, Object> arguments = conversationArguments(conversation);
 		arguments.put(AgentToolNames.BINDING_KEY, binding);
 		arguments.put(AgentToolNames.LIMIT_KEY, Integer.valueOf(AgentToolNames.MAX_ROWS_LIMIT));
@@ -2195,12 +2155,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 */
 	@Override
 	public void executeDataGridZoom(@Nonnull DataGridZoom zoom) {
-		try {
-			zoomIntoRow(zoom, zoom.getBinding());
-		}
-		catch (CannotCross e) {
-			throw new CannotCrossUnchecked(e);
-		}
+		zoomIntoRow(zoom, zoom.getBinding());
 	}
 
 	/**
@@ -2211,23 +2166,18 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 */
 	@Override
 	public void executeDataGridEdit(@Nonnull DataGridEdit edit) {
-		try {
-			ConversionContext context = editContext();
-			ConversionContext.Conversation conversation = conversation(context);
-			String binding = edit.getBinding();
-			if (grid(context, binding).inline) {
-				Row row = gridRow(context, conversation, binding, edit);
-				inline = new Inline(context, binding, row.answer(), row.added());
-				if (current().ids.isEmpty()) {
-					nothing("an inline row's edit: the cells' sets that follow name the row");
-				}
-				return;
+		ConversionContext context = editContext();
+		ConversionContext.Conversation conversation = conversation(context);
+		String binding = edit.getBinding();
+		if (grid(context, binding).inline) {
+			Row row = gridRow(context, conversation, binding, edit);
+			inline = new Inline(context, binding, row.answer(), row.added());
+			if (current().ids.isEmpty()) {
+				nothing("an inline row's edit: the cells' sets that follow name the row");
 			}
-			zoomIntoRow(edit, binding);
+			return;
 		}
-		catch (CannotCross e) {
-			throw new CannotCrossUnchecked(e);
-		}
+		zoomIntoRow(edit, binding);
 	}
 
 	/**
@@ -2237,7 +2187,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 * @param binding the grid's binding; never {@code null}
 	 * @throws CannotCross if the row is known only to a run
 	 */
-	private void zoomIntoRow(@Nonnull GridRowStep step, @Nonnull String binding) throws CannotCross {
+	private void zoomIntoRow(@Nonnull GridRowStep step, @Nonnull String binding) {
 		ConversionContext context = editContext();
 		ConversionContext.Conversation conversation = conversation(context);
 		grid(context, binding);
@@ -2292,24 +2242,19 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 * @param tool the tool; never {@code null}
 	 */
 	private void rowOperation(@Nonnull GridRowStep step, @Nonnull String binding, @Nonnull String tool) {
-		try {
-			ConversionContext context = editContext();
-			ConversionContext.Conversation conversation = conversation(context);
-			grid(context, binding);
-			Row row = gridRow(context, conversation, binding, step);
-			Map<String, Object> arguments = conversationArguments(conversation);
-			arguments.put(AgentToolNames.BINDING_KEY, binding);
-			arguments.put(AgentToolNames.ROW_KEY, row.answer());
-			call(context, conversation, tool, arguments, shown(binding, row));
-			ConversionContext.AddedRow added = row.added();
-			if (AgentToolNames.REMOVE.equals(tool) && (added != null)) {
-				context.removeRow(added);
-			}
-			conversation.saved(null);
+		ConversionContext context = editContext();
+		ConversionContext.Conversation conversation = conversation(context);
+		grid(context, binding);
+		Row row = gridRow(context, conversation, binding, step);
+		Map<String, Object> arguments = conversationArguments(conversation);
+		arguments.put(AgentToolNames.BINDING_KEY, binding);
+		arguments.put(AgentToolNames.ROW_KEY, row.answer());
+		call(context, conversation, tool, arguments, shown(binding, row));
+		ConversionContext.AddedRow added = row.added();
+		if (AgentToolNames.REMOVE.equals(tool) && (added != null)) {
+			context.removeRow(added);
 		}
-		catch (CannotCross e) {
-			throw new CannotCrossUnchecked(e);
-		}
+		conversation.saved(null);
 	}
 
 	/**
@@ -2319,7 +2264,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 */
 	@Override
 	public void executeDataGridMove(@Nonnull DataGridMove move) {
-		throw cannot("no tool moves a grid's row");
+		throw new CannotCross("no tool moves a grid's row");
 	}
 
 	/**
@@ -2329,7 +2274,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 */
 	@Override
 	public void executeDataGridLink(@Nonnull DataGridLink link) {
-		throw cannot("no tool follows a grid row's link");
+		throw new CannotCross("no tool follows a grid row's link");
 	}
 
 	/**
@@ -2339,7 +2284,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 */
 	@Override
 	public void executeListMembershipMove(@Nonnull ListMembershipMove move) {
-		throw cannot("no tool moves a membership's member");
+		throw new CannotCross("no tool moves a membership's member");
 	}
 
 	// List grids
@@ -2352,20 +2297,15 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 */
 	@Override
 	public void executeListGridNew(@Nonnull ListGridNew nu) {
-		try {
-			ConversionContext context = context(current().step);
-			ConversionContext list = listContext(context, nu.getModuleName(), nu.getQueryName(), nu.getDocumentName(), nu.getModelName());
-			String moduleName = Objects.requireNonNull(list.getModuleName());
-			String documentName = Objects.requireNonNull(list.getDocumentName());
-			if (context.getViewType() != ViewType.list) {
-				pushOpaque(moduleName, documentName, "the record " + current().place() + " opened from a list grid on an edit view");
-				throw new CannotCross("a list grid's New on an edit view: whether it continues the conversation is known only to a run");
-			}
-			open(moduleName, documentName, null);
+		ConversionContext context = context(current().step);
+		ConversionContext list = listContext(context, nu.getModuleName(), nu.getQueryName(), nu.getDocumentName(), nu.getModelName());
+		String moduleName = Objects.requireNonNull(list.getModuleName());
+		String documentName = Objects.requireNonNull(list.getDocumentName());
+		if (context.getViewType() != ViewType.list) {
+			pushOpaque(moduleName, documentName, "the record " + current().place() + " opened from a list grid on an edit view");
+			throw new CannotCross("a list grid's New on an edit view: whether it continues the conversation is known only to a run");
 		}
-		catch (CannotCross e) {
-			throw new CannotCrossUnchecked(e);
-		}
+		open(moduleName, documentName, null);
 	}
 
 	/**
@@ -2377,40 +2317,35 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 */
 	@Override
 	public void executeListGridZoom(@Nonnull ListGridZoom zoom) {
-		try {
-			ConversionContext context = context(current().step);
-			String moduleName = zoom.getModuleName();
-			String queryName = zoom.getQueryName();
-			String documentName = zoom.getDocumentName();
-			String modelName = zoom.getModelName();
-			ConversionContext list = listContext(context, moduleName, queryName, documentName, modelName);
-			String listModule = Objects.requireNonNull(list.getModuleName());
-			String listDocument = Objects.requireNonNull(list.getDocumentName());
-			String opaque = "the record " + current().place() + " opened, which cannot cross";
-			if (context.getViewType() != ViewType.list) {
-				pushOpaque(listModule, listDocument, opaque);
-				throw new CannotCross("a list grid's zoom on an edit view: whether it continues the conversation is known only to a run");
-			}
-			ConversionContext.ListState state = context.list(NavigateList.listGridIdentifier(context, moduleName, queryName, documentName, modelName));
-			String text = zoom.getRowContaining();
-			String refusal = zoomRefusal(state.why(), zoom.getRow(), text);
-			if (refusal != null) {
-				pushOpaque(listModule, listDocument, opaque);
-				throw new CannotCross(refusal);
-			}
-			String row = Objects.requireNonNull(text, "A list row step with neither row nor rowContaining");
-			Answer found = query(list, state, row);
-			Map<String, Object> arguments = new LinkedHashMap<>();
-			arguments.put(AgentToolNames.MODULE_KEY, listModule);
-			arguments.put(AgentToolNames.DOCUMENT_KEY, listDocument);
-			arguments.put(Bean.DOCUMENT_ID, found);
-			ConversionContext.Conversation conversation = newConversation();
-			call(conversation, listModule, listDocument, AgentToolNames.OPEN, arguments, Map.of(Bean.DOCUMENT_ID, row));
-			pushFrame(conversation, listModule, listDocument, 0, true, false);
+		ConversionContext context = context(current().step);
+		String moduleName = zoom.getModuleName();
+		String queryName = zoom.getQueryName();
+		String documentName = zoom.getDocumentName();
+		String modelName = zoom.getModelName();
+		ConversionContext list = listContext(context, moduleName, queryName, documentName, modelName);
+		String listModule = Objects.requireNonNull(list.getModuleName());
+		String listDocument = Objects.requireNonNull(list.getDocumentName());
+		String opaque = "the record " + current().place() + " opened, which cannot cross";
+		if (context.getViewType() != ViewType.list) {
+			pushOpaque(listModule, listDocument, opaque);
+			throw new CannotCross("a list grid's zoom on an edit view: whether it continues the conversation is known only to a run");
 		}
-		catch (CannotCross e) {
-			throw new CannotCrossUnchecked(e);
+		ConversionContext.ListState state = context.list(NavigateList.listGridIdentifier(context, moduleName, queryName, documentName, modelName));
+		String text = zoom.getRowContaining();
+		String refusal = zoomRefusal(state.why(), zoom.getRow(), text);
+		if (refusal != null) {
+			pushOpaque(listModule, listDocument, opaque);
+			throw new CannotCross(refusal);
 		}
+		String row = rowText(text);
+		Answer found = query(list, state, row);
+		Map<String, Object> arguments = new LinkedHashMap<>();
+		arguments.put(AgentToolNames.MODULE_KEY, listModule);
+		arguments.put(AgentToolNames.DOCUMENT_KEY, listDocument);
+		arguments.put(Bean.DOCUMENT_ID, found);
+		ConversionContext.Conversation conversation = newConversation();
+		call(conversation, listModule, listDocument, AgentToolNames.OPEN, arguments, Map.of(Bean.DOCUMENT_ID, row));
+		pushFrame(conversation, listModule, listDocument, 0, true, false);
 	}
 
 	/**
@@ -2475,16 +2410,11 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 */
 	@Override
 	public void executeListGridSelect(@Nonnull ListGridSelect select) {
-		try {
-			ConversionContext context = context(current().step);
-			if (context.getViewType() != ViewType.list) {
-				throw new CannotCross("a list grid's row selection on an edit view: the row is known only to a run");
-			}
-			nothing("selecting a list view's row changes nothing on the server");
+		ConversionContext context = context(current().step);
+		if (context.getViewType() != ViewType.list) {
+			throw new CannotCross("a list grid's row selection on an edit view: the row is known only to a run");
 		}
-		catch (CannotCross e) {
-			throw new CannotCrossUnchecked(e);
-		}
+		nothing("selecting a list view's row changes nothing on the server");
 	}
 
 	/**
@@ -2512,27 +2442,22 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 */
 	@Override
 	public void executeListGridFilter(@Nonnull ListGridFilter filter) {
-		try {
-			ConversionContext context = listState();
-			if (context == null) {
-				return;
-			}
-			String column = filter.getColumn();
-			String identifier = filter.getIdentifier(context);
-			ConversionContext.ListState state = context.list(identifier);
-			ConversionContext.ListState next = filtered(context, filter, column, state);
-			int count = next.criteria().filterTerms().size();
-			if (count > AgentToolNames.MAX_FILTER_TERMS) {
-				next = state.withFilter(column, null, current().place(), "the list would be filtered by " + count + " terms, more than the tools take");
-			}
-			context.list(identifier, next);
-			String unknown = next.unknown().get(column);
-			listLine((unknown == null) ? "view state with no effect: no finder of the list follows" :
-											"view state with no effect, and a later finder of the list cannot cross: " + unknown);
+		ConversionContext context = listState();
+		if (context == null) {
+			return;
 		}
-		catch (CannotCross e) {
-			throw new CannotCrossUnchecked(e);
+		String column = filter.getColumn();
+		String identifier = filter.getIdentifier(context);
+		ConversionContext.ListState state = context.list(identifier);
+		ConversionContext.ListState next = filtered(context, filter, column, state);
+		int count = next.criteria().filterTerms().size();
+		if (count > AgentToolNames.MAX_FILTER_TERMS) {
+			next = state.withFilter(column, null, current().place(), "the list would be filtered by " + count + " terms, more than the tools take");
 		}
+		context.list(identifier, next);
+		String unknown = next.unknown().get(column);
+		listLine((unknown == null) ? "view state with no effect: no finder of the list follows" :
+										"view state with no effect, and a later finder of the list cannot cross: " + unknown);
 	}
 
 	/**
@@ -2571,18 +2496,13 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 */
 	@Override
 	public void executeListGridClearFilter(@Nonnull ListGridClearFilter clear) {
-		try {
-			ConversionContext context = listState();
-			if (context == null) {
-				return;
-			}
-			String identifier = clear.getIdentifier(context);
-			context.list(identifier, context.list(identifier).withoutFilters());
-			nothing("view state: it clears the list's filters for its later finders");
+		ConversionContext context = listState();
+		if (context == null) {
+			return;
 		}
-		catch (CannotCross e) {
-			throw new CannotCrossUnchecked(e);
-		}
+		String identifier = clear.getIdentifier(context);
+		context.list(identifier, context.list(identifier).withoutFilters());
+		nothing("view state: it clears the list's filters for its later finders");
 	}
 
 	/**
@@ -2592,21 +2512,16 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 */
 	@Override
 	public void executeListGridSort(@Nonnull ListGridSort sort) {
-		try {
-			ConversionContext context = listState();
-			if (context == null) {
-				return;
-			}
-			Map<String, Object> term = new LinkedHashMap<>();
-			term.put(AgentToolNames.BINDING_KEY, sort.getColumn());
-			term.put(AgentToolNames.DIRECTION_KEY, Boolean.TRUE.equals(sort.getDescending()) ? SortDirection.descending.name() : SortDirection.ascending.name());
-			String identifier = sort.getIdentifier(context);
-			context.list(identifier, context.list(identifier).withSort(term, current().place()));
-			listLine("view state with no effect: no finder of the list follows");
+		ConversionContext context = listState();
+		if (context == null) {
+			return;
 		}
-		catch (CannotCross e) {
-			throw new CannotCrossUnchecked(e);
-		}
+		Map<String, Object> term = new LinkedHashMap<>();
+		term.put(AgentToolNames.BINDING_KEY, sort.getColumn());
+		term.put(AgentToolNames.DIRECTION_KEY, Boolean.TRUE.equals(sort.getDescending()) ? SortDirection.descending.name() : SortDirection.ascending.name());
+		String identifier = sort.getIdentifier(context);
+		context.list(identifier, context.list(identifier).withSort(term, current().place()));
+		listLine("view state with no effect: no finder of the list follows");
 	}
 
 	/**
@@ -2617,16 +2532,11 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 */
 	@Override
 	public void executeListGridTool(@Nonnull ListGridTool tool) {
-		try {
-			ConversionContext context = context(current().step);
-			if ((tool.getTool() == ListGridTool.Tool.clearSelection) && (context.getViewType() != ViewType.list)) {
-				throw new CannotCross("clearing a list grid's selection on an edit view: the list grid's name is known only to a run");
-			}
-			nothing("view state: the grid's refresh or selection changes nothing a task reads");
+		ConversionContext context = context(current().step);
+		if ((tool.getTool() == ListGridTool.Tool.clearSelection) && (context.getViewType() != ViewType.list)) {
+			throw new CannotCross("clearing a list grid's selection on an edit view: the list grid's name is known only to a run");
 		}
-		catch (CannotCross e) {
-			throw new CannotCrossUnchecked(e);
-		}
+		nothing("view state: the grid's refresh or selection changes nothing a task reads");
 	}
 
 	/**
@@ -2635,7 +2545,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 * @return the list view's context, or {@code null} for a list grid on an edit view, whose step carries nothing
 	 * @throws CannotCross if there is no context the converter follows
 	 */
-	private @Nullable ConversionContext listState() throws CannotCross {
+	private @Nullable ConversionContext listState() {
 		ConversionContext context = context(current().step);
 		if (context.getViewType() != ViewType.list) {
 			nothing("view state of a list grid on an edit view, whose finders cannot cross");
@@ -2671,7 +2581,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	private @Nonnull List<Map<String, Object>> filterTerms(@Nullable PushListContext push,
 															@Nonnull String column,
 															@Nonnull FilterOperator operator,
-															@Nonnull String text) throws CannotCross {
+															@Nonnull String text) {
 		if ((push == null) || (push.getModelName() != null)) {
 			throw new CannotCross("a filter of a model's list, whose columns are not known");
 		}
@@ -2736,29 +2646,24 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 */
 	@Override
 	public void executeLookupDescriptionPick(@Nonnull LookupDescriptionPick pick) {
-		try {
-			ConversionContext context = editContext();
-			ConversionContext.Conversation conversation = conversation(context);
-			String binding = pick.getBinding();
-			refuseInlineLookup(context, binding);
-			Integer position = pick.getRow();
-			if (position != null) {
-				throw new CannotCross("row " + position + " of a lookup's list: a row by position is known only to a run");
-			}
-			String text = Objects.requireNonNull(pick.getRowContaining(), "A lookup pick with neither row nor rowContaining");
-			textTokens(text);
-			Map<String, Object> arguments = conversationArguments(conversation);
-			arguments.put(AgentToolNames.BINDING_KEY, binding);
-			arguments.put(AgentToolNames.LIMIT_KEY, Integer.valueOf(AgentToolNames.MAX_FIND_LIMIT));
-			arguments.put(AgentToolNames.START_KEY, Integer.valueOf(0));
-			Answer found = call(context, conversation, AgentToolNames.FIND, arguments, Map.of(binding, text));
-			set(context, conversation, binding, found, Map.of(binding, text));
-			note(String.format(FOUND_BY_TEXT, text));
-			conversation.saved(null);
+		ConversionContext context = editContext();
+		ConversionContext.Conversation conversation = conversation(context);
+		String binding = pick.getBinding();
+		refuseInlineLookup(context, binding);
+		Integer position = pick.getRow();
+		if (position != null) {
+			throw new CannotCross("row " + position + " of a lookup's list: a row by position is known only to a run");
 		}
-		catch (CannotCross e) {
-			throw new CannotCrossUnchecked(e);
-		}
+		String text = rowText(pick.getRowContaining());
+		textTokens(text);
+		Map<String, Object> arguments = conversationArguments(conversation);
+		arguments.put(AgentToolNames.BINDING_KEY, binding);
+		arguments.put(AgentToolNames.LIMIT_KEY, Integer.valueOf(AgentToolNames.MAX_FIND_LIMIT));
+		arguments.put(AgentToolNames.START_KEY, Integer.valueOf(0));
+		Answer found = call(context, conversation, AgentToolNames.FIND, arguments, Map.of(binding, text));
+		set(context, conversation, binding, found, Map.of(binding, text));
+		note(String.format(FOUND_BY_TEXT, text));
+		conversation.saved(null);
 	}
 
 	/**
@@ -2768,21 +2673,16 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 */
 	@Override
 	public void executeLookupDescriptionAutoComplete(@Nonnull LookupDescriptionAutoComplete complete) {
-		try {
-			ConversionContext context = editContext();
-			ConversionContext.Conversation conversation = conversation(context);
-			String binding = complete.getBinding();
-			refuseInlineLookup(context, binding);
-			String search = complete.getSearch();
-			String pick = complete.getPick();
-			textTokens(search);
-			textTokens(pick);
-			find(context, conversation, binding, search, (pick == null) ? search : pick);
-			conversation.saved(null);
-		}
-		catch (CannotCross e) {
-			throw new CannotCrossUnchecked(e);
-		}
+		ConversionContext context = editContext();
+		ConversionContext.Conversation conversation = conversation(context);
+		String binding = complete.getBinding();
+		refuseInlineLookup(context, binding);
+		String search = complete.getSearch();
+		String pick = complete.getPick();
+		textTokens(search);
+		textTokens(pick);
+		find(context, conversation, binding, search, (pick == null) ? search : pick);
+		conversation.saved(null);
 	}
 
 	/**
@@ -2792,7 +2692,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 * @param binding the binding; never {@code null}
 	 * @throws CannotCross if the binding is an inline row's cell
 	 */
-	private void refuseInlineLookup(@Nonnull ConversionContext context, @Nonnull String binding) throws CannotCross {
+	private void refuseInlineLookup(@Nonnull ConversionContext context, @Nonnull String binding) {
 		if (inlineFor(context, binding) != null) {
 			throw new CannotCross(current().step + " in a grid cell, which the engine does not support");
 		}
@@ -2825,20 +2725,15 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 * @param tool {@code add} for a new record, or {@code zoomIn}; never {@code null}
 	 */
 	private void zoomIntoLookup(@Nonnull String binding, @Nonnull String tool) {
-		try {
-			ConversionContext context = editContext();
-			ConversionContext.Conversation conversation = conversation(context);
-			Document related = related(context, binding);
-			Map<String, Object> arguments = conversationArguments(conversation);
-			arguments.put(AgentToolNames.BINDING_KEY, binding);
-			call(context, conversation, tool, arguments, Map.of());
-			boolean made = AgentToolNames.ADD.equals(tool);
-			pushFrame(conversation, related.getOwningModuleName(), related.getName(), context.getDepth() + 1, ! made, made);
-			conversation.saved(null);
-		}
-		catch (CannotCross e) {
-			throw new CannotCrossUnchecked(e);
-		}
+		ConversionContext context = editContext();
+		ConversionContext.Conversation conversation = conversation(context);
+		Document related = related(context, binding);
+		Map<String, Object> arguments = conversationArguments(conversation);
+		arguments.put(AgentToolNames.BINDING_KEY, binding);
+		call(context, conversation, tool, arguments, Map.of());
+		boolean made = AgentToolNames.ADD.equals(tool);
+		pushFrame(conversation, related.getOwningModuleName(), related.getName(), context.getDepth() + 1, ! made, made);
+		conversation.saved(null);
 	}
 
 	// Checks and the rest
@@ -2919,7 +2814,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 */
 	@Override
 	public void executeTestFailure(@Nonnull TestFailure test) {
-		throw cannot("testFailure marks a path expected to fail, and a task of a failing path is not a task");
+		throw new CannotCross("testFailure marks a path expected to fail, and a task of a failing path is not a task");
 	}
 
 	/**
@@ -2959,7 +2854,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 */
 	@Override
 	public void executeExecute(@Nonnull Execute execute) {
-		throw cannot("browser only: JavaScript in the page");
+		throw new CannotCross("browser only: JavaScript in the page");
 	}
 
 	/**
@@ -2969,7 +2864,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 */
 	@Override
 	public void executeExecuteAsync(@Nonnull ExecuteAsync execute) {
-		throw cannot("browser only: JavaScript in the page");
+		throw new CannotCross("browser only: JavaScript in the page");
 	}
 
 	/**
@@ -2979,17 +2874,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 */
 	@Override
 	public void executeCall(@Nonnull Call call) {
-		throw cannot("test-side Java: a task reaches Java by an action or a class implementation");
-	}
-
-	/**
-	 * Makes the exception that says a step cannot cross, from an {@code execute} method.
-	 *
-	 * @param reason why; never {@code null}
-	 * @return the exception to throw; never {@code null}
-	 */
-	private static @Nonnull CannotCrossUnchecked cannot(@Nonnull String reason) {
-		return new CannotCrossUnchecked(new CannotCross(reason));
+		throw new CannotCross("test-side Java: a task reaches Java by an action or a class implementation");
 	}
 
 	/**
@@ -2998,23 +2883,8 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 * @param why what the script names that is not there; never {@code null}
 	 * @return the exception to throw; never {@code null}
 	 */
-	private static @Nonnull CannotCrossUnchecked scriptFails(@Nonnull String why) {
-		return cannot(SCRIPT_FAILS + why);
-	}
-
-	/**
-	 * Carries a step's {@link CannotCross} out of an {@code execute} method, which the {@code Executor} interface does
-	 * not let throw a checked exception.
-	 */
-	private static final class CannotCrossUnchecked extends RuntimeException {
-		private static final long serialVersionUID = 1L;
-
-		/**
-		 * @param cause the step's reason
-		 */
-		CannotCrossUnchecked(@Nonnull CannotCross cause) {
-			super(cause.getMessage(), cause, false, false);
-		}
+	private static @Nonnull CannotCross scriptFails(@Nonnull String why) {
+		return new CannotCross(SCRIPT_FAILS + why);
 	}
 
 	// Widgets
@@ -3105,6 +2975,9 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 			}
 		}
 
+		/**
+		 * Records a data grid, inline or not, by its binding, and visits its columns as its own.
+		 */
 		@Override
 		public void visitDataGrid(@Nonnull DataGrid grid, boolean parentVisible, boolean parentEnabled) {
 			Grid visited = new Grid(Boolean.TRUE.equals(grid.getInline()));
@@ -3115,11 +2988,17 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 			within = visited;
 		}
 
+		/**
+		 * Ends the visit of a data grid's columns.
+		 */
 		@Override
 		public void visitedDataGrid(@Nonnull DataGrid grid, boolean parentVisible, boolean parentEnabled) {
 			within = null;
 		}
 
+		/**
+		 * Records a data repeater (never inline) by its binding, and visits its columns as its own.
+		 */
 		@Override
 		public void visitDataRepeater(@Nonnull DataRepeater repeater, boolean parentVisible, boolean parentEnabled) {
 			Grid visited = new Grid(false);
@@ -3130,11 +3009,17 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 			within = visited;
 		}
 
+		/**
+		 * Ends the visit of a data repeater's columns.
+		 */
 		@Override
 		public void visitedDataRepeater(@Nonnull DataRepeater repeater, boolean parentVisible, boolean parentEnabled) {
 			within = null;
 		}
 
+		/**
+		 * Records a bound column of the grid being visited as a plain cell, unless a widget of its binding came first.
+		 */
 		@Override
 		public void visitDataGridBoundColumn(@Nonnull DataGridBoundColumn column, boolean parentVisible, boolean parentEnabled) {
 			Grid grid = within;
@@ -3144,26 +3029,41 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 			}
 		}
 
+		/**
+		 * Records a combo.
+		 */
 		@Override
 		public void visitCombo(@Nonnull Combo combo, boolean parentVisible, boolean parentEnabled) {
 			widget(combo.getBinding(), Kind.COMBO);
 		}
 
+		/**
+		 * Records a radio group.
+		 */
 		@Override
 		public void visitRadio(@Nonnull Radio radio, boolean parentVisible, boolean parentEnabled) {
 			widget(radio.getBinding(), Kind.RADIO);
 		}
 
+		/**
+		 * Records a lookup description.
+		 */
 		@Override
 		public void visitLookupDescription(@Nonnull LookupDescription lookup, boolean parentVisible, boolean parentEnabled) {
 			widget(lookup.getBinding(), Kind.LOOKUP);
 		}
 
+		/**
+		 * Records a check membership.
+		 */
 		@Override
 		public void visitCheckMembership(@Nonnull CheckMembership membership, boolean parentVisible, boolean parentEnabled) {
 			widget(membership.getBinding(), Kind.MEMBERSHIP);
 		}
 
+		/**
+		 * Records a list membership.
+		 */
 		@Override
 		public void visitListMembership(@Nonnull ListMembership membership, boolean parentVisible, boolean parentEnabled) {
 			widget(membership.getBinding(), Kind.MEMBERSHIP);
