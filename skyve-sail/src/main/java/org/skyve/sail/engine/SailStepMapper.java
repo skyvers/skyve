@@ -436,7 +436,6 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 									each.tool(),
 									arguments,
 									null,
-									null,
 									false,
 									null,
 									Map.of(),

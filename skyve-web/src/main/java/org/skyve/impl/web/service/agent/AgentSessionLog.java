@@ -37,8 +37,8 @@ import jakarta.annotation.Nullable;
  *
  * <p>Each call is kept as a {@link DraftCall} (R5.1.4): its sequence, the conversation it acted in (the key, never the
  * bizId part of its web id) and the one that conversation was opened from, the module and document it acted on (the
- * frame's before the call; for an {@code open}, the one it opened), its tool and arguments, its refusal, the task run
- * that made it, the person's confirmation or answer it carried, and what its answer showed: every field of a frame it
+ * frame's before the call; for an {@code open}, the one it opened), its tool and arguments, its refusal, the person's
+ * confirmation or answer it carried, and what its answer showed: every field of a frame it
  * entered, else the fields whose value its answer changed (diffed against the last observation kept for the
  * conversation), the text a lookup then showed, and the rows its answer offered or made. A file's bytes are never
  * kept: every {@value AgentToolNames#BASE64_KEY} beside a {@code fileName} in an answered call's arguments (an
@@ -54,10 +54,16 @@ import jakarta.annotation.Nullable;
  * their place: {@link Kept}); at most {@value #MAX_ENTRY_CHARACTERS} characters of text in one call (its arguments
  * and what its answer showed), past which its rows are dropped and, if that is not enough, the call is kept as a
  * {@link DraftUnresolved} that says so, with its conversation beside it, as is a call whose arguments nest deeper than
- * {@value #MAX_DEPTH} (a task run's own such call is kept as an empty call of the run, which no draft holds); the last
- * observations of at most {@value #MAX_CONVERSATIONS} conversations a key,
- * for the diffs, each of at most {@value #MAX_ENTRY_CHARACTERS} characters (a larger one is not kept, so that the next
- * observation's every field counts as changed). There is no bound across keys but the idle expiry (decision D21). A
+ * {@value #MAX_DEPTH}, or one the log failed to keep; the last observations of at most {@value #MAX_CONVERSATIONS}
+ * conversations a key, for the diffs, each of at most {@value #MAX_ENTRY_CHARACTERS} characters (a larger one is not
+ * kept, so that the next observation's every field counts as changed). There is no bound across keys but the idle
+ * expiry.
+ *
+ * <p>A task run's own calls take no place in the log: no draft holds them, as the {@code runTask} or surfaced tool's
+ * call that made the run stands for them, so they would only push out the agent's own calls. Their observations are
+ * still diffed, so that a conversation the run left open and the agent goes on with by hand is diffed against what the
+ * run last saw. The calls of {@value AgentToolNames#DRAFT_TASK}'s own preview replay leave nothing at all
+ * ({@link AgentDrafts#isReplay}), so that drafting again never changes what is drafted. A
  * key's log is forgotten once it has been idle as long
  * as an agent conversation may be ({@link UtilImpl#AGENT_CONVERSATION_CACHE}'s time to idle), by the next call of any
  * key, so that no key's log outlives its conversations. Revoking a token does not clear its log: a revoked token cannot
@@ -74,7 +80,7 @@ final class AgentSessionLog {
 	static final int MAX_ENTRIES = 500;
 	/**
 	 * The most characters of text a principal key's calls keep in all, counted as one call's are against
-	 * {@link #MAX_ENTRY_CHARACTERS}; the oldest calls are dropped for a newer one (decision D28).
+	 * {@link #MAX_ENTRY_CHARACTERS}; the oldest calls are dropped for a newer one.
 	 */
 	static final int MAX_KEY_CHARACTERS = 4 * 1024 * 1024;
 	/**
@@ -121,7 +127,7 @@ final class AgentSessionLog {
 	 * What a principal key's log keeps, read in one go: its calls, and what it dropped of them that a draft's span may
 	 * have needed, each as the step a draft is given in place of the calls dropped.
 	 *
-	 * <p>Threading: immutable once made; its maps and lists are copies.
+	 * <p>Threading: immutable once made: its maps and list are copied as it is made.
 	 *
 	 * @param steps the calls kept, oldest first; never {@code null}
 	 * @param unresolvedIn the conversation of each step kept as unresolved (a call too large or too deep to keep) that
@@ -138,13 +144,18 @@ final class AgentSessionLog {
 				@Nullable DraftUnresolved droppedLoose,
 				@Nullable DraftUnresolved droppedAtHead) {
 		/**
-		 * Makes what a log keeps from calls of which none were dropped.
+		 * Copies the maps and list, so that what the log goes on to keep or drop never changes what was read.
 		 *
-		 * @param steps the calls, oldest first; never {@code null}
-		 * @return what is kept; never {@code null}
+		 * @param steps the calls kept, oldest first; never {@code null}
+		 * @param unresolvedIn the conversation of each step kept as unresolved, by its sequence; never {@code null}
+		 * @param dropped a step standing for the dropped calls of each conversation; never {@code null}
+		 * @param droppedLoose a step standing for the last dropped call that named no conversation, or {@code null}
+		 * @param droppedAtHead a step standing for the last call dropped, if it named no conversation, or {@code null}
 		 */
-		static @Nonnull Kept of(@Nonnull List<DraftStep> steps) {
-			return new Kept(steps, Map.of(), Map.of(), null, null);
+		Kept {
+			steps = List.copyOf(steps);
+			unresolvedIn = Map.copyOf(unresolvedIn);
+			dropped = Map.copyOf(dropped);
 		}
 	}
 
@@ -227,12 +238,13 @@ final class AgentSessionLog {
 
 	/**
 	 * Keeps one call of the gate in its principal key's log: called by {@code DefaultAgentService.gate} after the call
-	 * has answered, for every tool, refused calls and a task run's own calls included.
+	 * has answered, for every tool, refused calls and a task run's own calls included (a run's calls only feed the
+	 * diffs of what the agent saw, as {@link #keep} says).
 	 *
 	 * <p>It never throws: it runs after the call has answered (and may have committed), outside the gate's {@code try},
-	 * so an exception here would replace the call's answer. A call it cannot keep is logged in one line naming no value,
-	 * and the log goes on without it. A call that fails with an exception the gate does not answer leaves the gate
-	 * before this is called, and leaves no entry.
+	 * so an exception here would replace the call's answer. A call it fails to keep is logged in one line naming no
+	 * value and kept as a step that says so, so that a draft names the gap. A call that fails with an exception the
+	 * gate does not answer leaves the gate before this is called, and leaves no entry.
 	 *
 	 * @param principal the agent that called; never {@code null}
 	 * @param tool the tool called; never {@code null}
@@ -240,11 +252,11 @@ final class AgentSessionLog {
 	 * @param reply the person's confirmation or answer the call carried, or {@code null} for a plain call
 	 * @param answer the call's answer or refusal; {@code null} keeps nothing (the gate always gives one)
 	 */
-	static void record(@Nonnull AgentPrincipal principal,
-						@Nonnull String tool,
-						@Nonnull Map<String, Object> arguments,
-						@Nullable DefaultAgentService.Reply reply,
-						@Nullable AgentAnswer answer) {
+	static void recordCall(@Nonnull AgentPrincipal principal,
+							@Nonnull String tool,
+							@Nonnull Map<String, Object> arguments,
+							@Nullable DefaultAgentService.Reply reply,
+							@Nullable AgentAnswer answer) {
 		try {
 			keep(principal, tool, arguments, reply, answer, System.currentTimeMillis());
 		}
@@ -255,8 +267,9 @@ final class AgentSessionLog {
 	}
 
 	/**
-	 * Keeps one call, as {@link #record(AgentPrincipal, String, Map, DefaultAgentService.Reply, AgentAnswer)} does, at a
-	 * time, after forgetting every log that has been idle too long.
+	 * Keeps one call, as {@link #recordCall} does, at a time, after forgetting every log that has been idle too long. A
+	 * task run's own call only feeds the diffs of what the agent saw, and a call of draftTask's own replay leaves
+	 * nothing.
 	 *
 	 * @param principal the agent that called; never {@code null}
 	 * @param tool the tool called; never {@code null}
@@ -275,14 +288,37 @@ final class AgentSessionLog {
 		if (answer == null) {
 			return;
 		}
-		// outside the lock, so that decoding and hashing a large file holds up no other key's call
-		Sent sent = sent(arguments, answer);
 		String principalKey = principal.key();
+		String taskRun = principal.taskRun();
+		if (taskRun != null) {
+			if (! AgentDrafts.isReplay(taskRun)) {
+				synchronized (SESSIONS) {
+					Session session = SESSIONS.computeIfAbsent(principalKey, k -> new Session());
+					session.used = now;
+					observeRun(session, arguments, answer);
+				}
+			}
+			return;
+		}
+		// outside the lock, so that decoding and hashing a large file holds up no other key's call
+		Sent sent;
+		try {
+			sent = sent(arguments, answer);
+		}
+		catch (RuntimeException e) {
+			sent = new Sent(null, couldNotKeep(e));
+		}
 		synchronized (SESSIONS) {
 			Session session = SESSIONS.computeIfAbsent(principalKey, k -> new Session());
 			session.used = now;
 			int sequence = ++session.sequence;
-			Entry entry = step(session, sequence, principal.taskRun(), tool, arguments, sent, reply, answer);
+			Entry entry;
+			try {
+				entry = step(session, sequence, tool, arguments, sent, reply, answer);
+			}
+			catch (RuntimeException e) {
+				entry = unkept(sequence, null, tool, couldNotKeep(e));
+			}
 			Deque<Entry> entries = session.entries;
 			entries.addLast(entry);
 			session.characters += entry.characters();
@@ -294,6 +330,39 @@ final class AgentSessionLog {
 			}
 			if (dropped) {
 				forgetDropped(session);
+			}
+		}
+	}
+
+	/**
+	 * Logs, in one line naming no value, that the log failed to keep a call, and returns the reason the step kept in its
+	 * place gives, so that a draft says a call is missing rather than silently lacking it.
+	 *
+	 * @param e what failed; never {@code null}
+	 * @return the reason; never {@code null}
+	 */
+	private static @Nonnull String couldNotKeep(@Nonnull RuntimeException e) {
+		// the exception's class only, as its message may hold a value
+		String failure = e.getClass().getName();
+		LOGGER.warn("The session log could not keep a call: {}", failure);
+		return "The session log could not keep this call (" + failure + "): write the step it took";
+	}
+
+	/**
+	 * Diffs what a task run's own call showed against the last observation of its conversation and keeps it as the
+	 * last, for the agent's own calls that may go on in that conversation; the call itself is not kept.
+	 *
+	 * @param session the key's log, whose lock is held; never {@code null}
+	 * @param arguments the call's arguments; never {@code null}
+	 * @param answer the call's answer or refusal; never {@code null}
+	 */
+	private static void observeRun(@Nonnull Session session, @Nonnull Map<String, Object> arguments, @Nonnull AgentAnswer answer) {
+		Map<String, Object> result = answer.result();
+		if (result != null) {
+			String answered = conversationKey(result.get(AgentToolNames.CONVERSATION_KEY));
+			if ((answered != null) && (result.get(AgentToolNames.FIELDS_KEY) instanceof List<?> fields)) {
+				observed(session, answered, conversationKey(arguments.get(AgentToolNames.CONVERSATION_KEY)), result, fields,
+							new LinkedHashMap<>(), new LinkedHashMap<>());
 			}
 		}
 	}
@@ -325,8 +394,8 @@ final class AgentSessionLog {
 
 	/**
 	 * Notes a call dropped from a log: the step a draft's span is given in place of it and the calls before it, under
-	 * its conversation, or as the last that named none. A {@value AgentToolNames#DRAFT_TASK} call and a task run's own
-	 * call are noted for nothing, as no span holds them.
+	 * its conversation, or as the last that named none. A {@value AgentToolNames#DRAFT_TASK} call is noted for nothing,
+	 * as no span holds one.
 	 *
 	 * @param session the key's log; never {@code null}
 	 * @param entry the call dropped; never {@code null}
@@ -335,7 +404,7 @@ final class AgentSessionLog {
 		session.characters -= entry.characters();
 		DraftStep step = entry.step();
 		String tool = (step instanceof DraftCall call) ? call.tool() : ((DraftUnresolved) step).step();
-		if (AgentToolNames.DRAFT_TASK.equals(tool) || ((step instanceof DraftCall call) && (call.taskRun() != null))) {
+		if (AgentToolNames.DRAFT_TASK.equals(tool)) {
 			return;
 		}
 		String conversation = entry.conversation();
@@ -372,17 +441,6 @@ final class AgentSessionLog {
 	}
 
 	/**
-	 * Returns a principal key's log, oldest call first, if it is still kept: read only for the key that made it.
-	 *
-	 * @param principalKey the key; never {@code null}
-	 * @param now the time, in epoch milliseconds
-	 * @return a copy of the calls; empty for a key with none, or whose log was forgotten; never {@code null}
-	 */
-	static @Nonnull List<DraftStep> steps(@Nonnull String principalKey, long now) {
-		return kept(principalKey, now).steps();
-	}
-
-	/**
 	 * Returns what a principal key's log keeps, if it is still kept: its calls and what it dropped of them that a span
 	 * may have needed; read only for the key that made it.
 	 *
@@ -395,7 +453,7 @@ final class AgentSessionLog {
 		synchronized (SESSIONS) {
 			Session session = SESSIONS.get(principalKey);
 			if (session == null) {
-				return Kept.of(List.of());
+				return new Kept(List.of(), Map.of(), Map.of(), null, null);
 			}
 			List<DraftStep> steps = new ArrayList<>(session.entries.size());
 			Map<Integer, String> unresolvedIn = new HashMap<>();
@@ -407,9 +465,9 @@ final class AgentSessionLog {
 					unresolvedIn.put(Integer.valueOf(step.sequence()), conversation);
 				}
 			}
-			return new Kept(List.copyOf(steps),
-							Map.copyOf(unresolvedIn),
-							Map.copyOf(session.dropped),
+			return new Kept(steps,
+							unresolvedIn,
+							session.dropped,
 							session.droppedLoose,
 							session.droppedAtHead);
 		}
@@ -452,7 +510,6 @@ final class AgentSessionLog {
 	 *
 	 * @param session the key's log, whose lock is held; never {@code null}
 	 * @param sequence the call's sequence
-	 * @param taskRun the task run that made the call, or {@code null}
 	 * @param tool the tool; never {@code null}
 	 * @param arguments the call's arguments; never {@code null}
 	 * @param sent what {@link #sent} worked out of them; never {@code null}
@@ -462,7 +519,6 @@ final class AgentSessionLog {
 	 */
 	private static @Nonnull Entry step(@Nonnull Session session,
 										int sequence,
-										@Nullable String taskRun,
 										@Nonnull String tool,
 										@Nonnull Map<String, Object> arguments,
 										@Nonnull Sent sent,
@@ -474,7 +530,7 @@ final class AgentSessionLog {
 		String conversation = (acted == null) ? answered : acted;
 		String unkept = sent.unkept();
 		if (unkept != null) {
-			return unkept(sequence, conversation, taskRun, tool, unkept);
+			return unkept(sequence, conversation, tool, unkept);
 		}
 		String refusal = (result == null) ? Objects.requireNonNullElse(answer.code(), AgentRefusal.INVALID) : null;
 		Frame frame = frame((conversation == null) ? null : session.seen.get(conversation), result, arguments);
@@ -500,7 +556,6 @@ final class AgentSessionLog {
 			if (told > MAX_ENTRY_CHARACTERS) {
 				return unkept(sequence,
 								conversation,
-								taskRun,
 								tool,
 								"The call carried more than " + MAX_ENTRY_CHARACTERS + " characters of text, more than the session log keeps for one call");
 			}
@@ -517,36 +572,25 @@ final class AgentSessionLog {
 										tool,
 										kept,
 										refusal,
-										taskRun,
 										personConfirmed,
 										answerCode,
-										Collections.unmodifiableMap(changes),
-										Collections.unmodifiableMap(shown),
-										List.copyOf(rows));
+										changes,
+										shown,
+										rows);
 		return new Entry(call, characters(call), conversation);
 	}
 
 	/**
-	 * Makes the entry of a call the log cannot keep: the agent's own call is a {@link DraftUnresolved} that says why,
-	 * kept with its conversation; a task run's own call is a {@link DraftCall} with the run's mark and nothing else,
-	 * left out of every span and draft as the run's other calls are, as the run's call stands for them all.
+	 * Makes the entry of a call the log cannot keep: a {@link DraftUnresolved} that says why, kept with its conversation.
 	 *
 	 * @param sequence the call's sequence
-	 * @param conversation the key of the conversation it acted in or answered, or {@code null}
-	 * @param taskRun the task run that made the call, or {@code null}
+	 * @param conversation the key of the conversation it acted in or answered, or {@code null} when not known
 	 * @param tool the tool; never {@code null}
 	 * @param reason why it could not be kept; never {@code null}
 	 * @return the entry; never {@code null}
 	 */
-	private static @Nonnull Entry unkept(int sequence,
-											@Nullable String conversation,
-											@Nullable String taskRun,
-											@Nonnull String tool,
-											@Nonnull String reason) {
-		DraftStep step = (taskRun == null) ?
-							new DraftUnresolved(sequence, tool, reason) :
-							new DraftCall(sequence, true, conversation, null, null, null, tool, Map.of(), null, taskRun, false, null,
-											Map.of(), Map.of(), List.of());
+	private static @Nonnull Entry unkept(int sequence, @Nullable String conversation, @Nonnull String tool, @Nonnull String reason) {
+		DraftUnresolved step = new DraftUnresolved(sequence, tool, reason);
 		return new Entry(step, characters(step), conversation);
 	}
 

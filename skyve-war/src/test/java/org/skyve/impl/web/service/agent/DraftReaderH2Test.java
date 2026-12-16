@@ -10,9 +10,13 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 import org.skyve.agent.AgentAnswer;
+import org.skyve.impl.metadata.model.AbstractAttribute;
+import org.skyve.impl.metadata.model.document.DocumentImpl;
 import org.skyve.impl.metadata.repository.task.TaskConfirm;
 import org.skyve.impl.metadata.repository.task.TaskInput;
 import org.skyve.impl.metadata.repository.task.TaskInputType;
@@ -25,6 +29,8 @@ import org.skyve.impl.web.service.agent.draft.DraftStep;
 import org.skyve.impl.web.service.agent.draft.DraftUnresolved;
 import org.skyve.impl.web.service.agent.draft.TaskDraft;
 import org.skyve.impl.web.service.agent.draft.TaskDraftBuilder;
+import org.skyve.metadata.model.Attribute.Sensitivity;
+import org.skyve.metadata.model.document.Document;
 
 import modules.kitchensink.domain.AgentFixture;
 import modules.kitchensink.domain.AgentFixtureCategory;
@@ -86,9 +92,9 @@ class DraftReaderH2Test extends AbstractSkyveTest {
 	@Test
 	void aTaskRunThatAskedAQuestionSaysItsInputsWereNotKept() {
 		DraftCall asked = new DraftCall(2, true, null, null, null, null, AgentToolNames.RUN_TASK, map(AgentToolNames.TASK_KEY, "kitchensink.NewAgentFixture"),
-										AgentAnswer.QUESTION_PENDING, null, false, null, Map.of(), Map.of(), List.of());
+										AgentAnswer.QUESTION_PENDING, false, null, Map.of(), Map.of(), List.of());
 		DraftCall answer = new DraftCall(3, true, null, null, null, null, AgentToolNames.ANSWER, map(AgentToolNames.ID_KEY, "q-1", AgentToolNames.CODE_KEY, "yes"),
-											null, null, false, null, Map.of(), Map.of(), List.of());
+											null, false, null, Map.of(), Map.of(), List.of());
 		TaskDraft draft = build(open(1, CLAIM, AgentFixture.DOCUMENT_NAME), asked, answer);
 		String xml = draft.xml();
 
@@ -104,9 +110,9 @@ class DraftReaderH2Test extends AbstractSkyveTest {
 	@Test
 	void aPersonsAnswerAndConfirmationAreDecisions() {
 		DraftCall answered = new DraftCall(2, true, CLAIM, null, KITCHEN_SINK, AgentFixture.DOCUMENT_NAME, AgentToolNames.ACTION,
-											withC(CLAIM, map(AgentToolNames.NAME_KEY, "Approve")), null, null, false, "approve", Map.of(), Map.of(), List.of());
+											withC(CLAIM, map(AgentToolNames.NAME_KEY, "Approve")), null, false, "approve", Map.of(), Map.of(), List.of());
 		DraftCall confirmed = new DraftCall(3, true, CLAIM, null, KITCHEN_SINK, AgentFixture.DOCUMENT_NAME, AgentToolNames.SAVE,
-											withC(CLAIM, map()), null, null, true, null, Map.of(), Map.of(), List.of());
+											withC(CLAIM, map()), null, true, null, Map.of(), Map.of(), List.of());
 		TaskDraft draft = build(open(1, CLAIM, AgentFixture.DOCUMENT_NAME), answered, confirmed);
 
 		assertAll(() -> assertEquals(List.of(Integer.valueOf(2)), decision(draft, "question").calls()),
@@ -243,10 +249,12 @@ class DraftReaderH2Test extends AbstractSkyveTest {
 
 	/**
 	 * A row's column that is not a plain attribute of the list's document (an association, a column the document does
-	 * not have, a document the module does not have) is a text input.
+	 * not have, a document the module does not have) is a text input; one that does not resolve at all is a decision,
+	 * as its input cannot be marked personal from metadata.
 	 */
 	@Test
 	void aColumnThatIsNoPlainAttributeIsAText() {
+		List<Integer> unresolvable = List.of(Integer.valueOf(3), Integer.valueOf(5));
 		TaskDraft draft = build(query(1, map(AgentToolNames.MODULE_KEY, KITCHEN_SINK, AgentToolNames.DOCUMENT_KEY, AgentFixture.DOCUMENT_NAME),
 										row("a", "category", "Fares"), row("b", "category", "Meals")),
 								openRecord(2, CLAIM, AgentFixture.DOCUMENT_NAME, "a"),
@@ -257,7 +265,50 @@ class DraftReaderH2Test extends AbstractSkyveTest {
 
 		assertAll(() -> assertEquals(TaskInputType.text, input(draft, "category").getType()),
 					() -> assertEquals(TaskInputType.text, input(draft, "label").getType()),
-					() -> assertEquals(TaskInputType.text, input(draft, "name").getType()));
+					() -> assertEquals(TaskInputType.text, input(draft, "name").getType()),
+					() -> assertEquals(unresolvable, draft.decisions().stream().filter(d -> "column".equals(d.code())).flatMap(d -> d.calls().stream()).toList(),
+										draft.decisions()::toString));
+	}
+
+	/**
+	 * A value is marked personal from metadata wherever it reaches one: a list column whose dotted binding ends at a
+	 * {@code personal} attribute, a lookup's text when the record's business key is {@code personal}, and a task run's
+	 * input bound to a {@code personal} attribute. Here the kitchen sink's metadata is made so for the test only.
+	 */
+	@Test
+	void personalValuesAreMarkedFromMetadata() {
+		Document claim = c.getModule(KITCHEN_SINK).getDocument(c, AgentFixture.DOCUMENT_NAME);
+		DocumentImpl category = (DocumentImpl) c.getModule(KITCHEN_SINK).getDocument(c, CATEGORY);
+		AbstractAttribute kind = (AbstractAttribute) Objects.requireNonNull(claim.getAttribute(AgentFixture.kindPropertyName));
+		AbstractAttribute name = (AbstractAttribute) Objects.requireNonNull(category.getAttribute(AgentFixtureCategory.namePropertyName));
+		Sensitivity kindWas = kind.getSensitivity();
+		Sensitivity nameWas = name.getSensitivity();
+		Sensitivity keyWas = category.getBizKeySensitity();
+		TaskDraft draft;
+		try {
+			kind.setSensitivity(Sensitivity.personal);
+			name.setSensitivity(Sensitivity.personal);
+			category.setBizKeySensitity(Sensitivity.personal);
+			draft = build(query(1, map(AgentToolNames.MODULE_KEY, KITCHEN_SINK, AgentToolNames.DOCUMENT_KEY, AgentFixture.DOCUMENT_NAME),
+									row("a", "category.name", "Fares"), row("b", "category.name", "Meals")),
+							openRecord(2, CLAIM, AgentFixture.DOCUMENT_NAME, "a"),
+							new DraftCall(3, true, CLAIM, null, KITCHEN_SINK, AgentFixture.DOCUMENT_NAME, AgentToolNames.SET,
+											withC(CLAIM, map(AgentToolNames.BINDING_KEY, "category", AgentToolNames.VALUE_KEY, "cat-2")), null, false, null,
+											Map.of(), Map.of("category", "Meals"), List.of()),
+							runTask(4, map(AgentToolNames.TASK_KEY, "kitchensink.NewAgentFixture", AgentToolNames.INPUTS_KEY,
+											map("kind", "travel", "amount", new BigDecimal("2.00")))));
+		}
+		finally {
+			kind.setSensitivity(kindWas);
+			name.setSensitivity(nameWas);
+			category.setBizKeySensitity(keyWas);
+		}
+		String inputs = decision(draft, "inputs").message();
+		int never = inputs.indexOf("; never ");
+		int which = inputs.indexOf(", which hold personal data");
+		Set<String> personal = (never < 0) || (which < never) ? Set.of() : Set.of(inputs.substring(never + 8, which).split(", "));
+
+		assertEquals(Set.of("name", "category", "kind"), personal, inputs);
 	}
 
 	/** An existing record opened by hand, from no list, is opened by its bizId as an input, and a decision says so. */
@@ -306,8 +357,8 @@ class DraftReaderH2Test extends AbstractSkyveTest {
 
 	/**
 	 * A task run is a {@code call}, each input typed from the value sent; a run the session discarded is a decision; a
-	 * run of a saved task is unresolved; a run's own calls are left out; a task that reaches outside makes a {@code Run}
-	 * task.
+	 * run of a saved task is unresolved; a run of a task whose inputs cannot be read says none is marked personal; a
+	 * task that reaches outside makes a {@code Run} task.
 	 */
 	@Test
 	void aTaskRunIsACallWithTypedInputs() {
@@ -317,9 +368,7 @@ class DraftReaderH2Test extends AbstractSkyveTest {
 								runTask(2, map(AgentToolNames.RUN_KEY, "run-1", AgentToolNames.COMMIT_KEY, Boolean.FALSE), AgentToolNames.END_TASK),
 								runTask(3, map(AgentToolNames.RUN_KEY, "run-2", AgentToolNames.COMMIT_KEY, Boolean.TRUE), AgentToolNames.END_TASK),
 								runTask(4, map(AgentToolNames.TASK_KEY, "saved:kitchensink.Mine@u")),
-								new DraftCall(5, true, "c-run", null, KITCHEN_SINK, AgentFixture.DOCUMENT_NAME, AgentToolNames.OPEN,
-												map(AgentToolNames.MODULE_KEY, KITCHEN_SINK, AgentToolNames.DOCUMENT_KEY, AgentFixture.DOCUMENT_NAME), null, "run-1",
-												false, null, Map.of(), Map.of(), List.of()));
+								runTask(5, map(AgentToolNames.TASK_KEY, "kitchensink.NoSuchTask")));
 		String xml = draft.xml();
 		TaskMetaData task = draft.task();
 
@@ -329,7 +378,10 @@ class DraftReaderH2Test extends AbstractSkyveTest {
 					() -> assertEquals(List.of(Integer.valueOf(2)), decision(draft, "discardedRun").calls()),
 					() -> assertEquals(List.of(Integer.valueOf(4)), sequences(draft.unresolved())),
 					() -> assertTrue(task.getName().startsWith("Run"), task::getName),
-					() -> assertFalse(xml.contains("<new "), "a run's own call is left out: " + xml));
+					() -> assertFalse(decision(draft, "call").message().contains("personal"), draft.decisions()::toString),
+					() -> assertTrue(draft.decisions().stream().anyMatch(d -> "call".equals(d.code()) && d.calls().equals(List.of(Integer.valueOf(5))) &&
+																				d.message().endsWith("none is marked personal: mark those that are")),
+										draft.decisions()::toString));
 	}
 
 	/**
@@ -354,7 +406,7 @@ class DraftReaderH2Test extends AbstractSkyveTest {
 																	AgentToolNames.VALUE_KEY, "L")),
 								set(10, CLAIM, "bizKey", "K"),
 								new DraftCall(11, false, CLAIM, null, null, AgentFixture.DOCUMENT_NAME, AgentToolNames.SET,
-												withC(CLAIM, map(AgentToolNames.BINDING_KEY, "reference", AgentToolNames.VALUE_KEY, "M")), null, null, false, null,
+												withC(CLAIM, map(AgentToolNames.BINDING_KEY, "reference", AgentToolNames.VALUE_KEY, "M")), null, false, null,
 												Map.of(), Map.of(), List.of()));
 		String xml = draft.xml();
 		List<String> reasons = draft.unresolved().stream().map(DraftUnresolved::reason).toList();
@@ -392,7 +444,7 @@ class DraftReaderH2Test extends AbstractSkyveTest {
 	@Test
 	void aValueTheViewShowedIsNotTypedAgain() {
 		DraftCall opened = new DraftCall(1, true, CLAIM, null, KITCHEN_SINK, AgentFixture.DOCUMENT_NAME, AgentToolNames.OPEN,
-											map(AgentToolNames.MODULE_KEY, KITCHEN_SINK, AgentToolNames.DOCUMENT_KEY, AgentFixture.DOCUMENT_NAME), null, null, false, null,
+											map(AgentToolNames.MODULE_KEY, KITCHEN_SINK, AgentToolNames.DOCUMENT_KEY, AgentFixture.DOCUMENT_NAME), null, false, null,
 											map("reference", "REF-000123", "internalCode", "IC-1"), Map.of(), List.of());
 		TaskDraft draft = build(opened,
 								answeredSet(2, "internalCode", "IC-1"),
@@ -413,7 +465,7 @@ class DraftReaderH2Test extends AbstractSkyveTest {
 	@Test
 	void aRecordSetIsFoundByWhatChoseIt() {
 		DraftCall shownOnly = new DraftCall(5, true, CLAIM, null, KITCHEN_SINK, AgentFixture.DOCUMENT_NAME, AgentToolNames.SET,
-											withC(CLAIM, map(AgentToolNames.BINDING_KEY, "category", AgentToolNames.VALUE_KEY, "cat-2")), null, null, false, null,
+											withC(CLAIM, map(AgentToolNames.BINDING_KEY, "category", AgentToolNames.VALUE_KEY, "cat-2")), null, false, null,
 											Map.of(), Map.of("category", "Meals"), List.of());
 		TaskDraft draft = build(open(1, CLAIM, AgentFixture.DOCUMENT_NAME),
 								call(2, CLAIM, AgentFixture.DOCUMENT_NAME, AgentToolNames.GET, map(AgentToolNames.BINDING_KEY, "category")),
@@ -563,7 +615,7 @@ class DraftReaderH2Test extends AbstractSkyveTest {
 	/** Makes an answered {@code set} of a claim's field that changed nothing else. */
 	private static DraftCall answeredSet(int sequence, String binding, Object value) {
 		return new DraftCall(sequence, true, CLAIM, null, KITCHEN_SINK, AgentFixture.DOCUMENT_NAME, AgentToolNames.SET,
-								withC(CLAIM, map(AgentToolNames.BINDING_KEY, binding, AgentToolNames.VALUE_KEY, value)), null, null, false, null,
+								withC(CLAIM, map(AgentToolNames.BINDING_KEY, binding, AgentToolNames.VALUE_KEY, value)), null, false, null,
 								Map.of(), Map.of(), List.of());
 	}
 
@@ -574,14 +626,14 @@ class DraftReaderH2Test extends AbstractSkyveTest {
 
 	/** Makes a refused call of a claim. */
 	private static DraftCall refused(int sequence, String conversation, String tool, Map<String, Object> arguments, String code) {
-		return new DraftCall(sequence, true, conversation, null, KITCHEN_SINK, AgentFixture.DOCUMENT_NAME, tool, withC(conversation, arguments), code, null, false, null,
+		return new DraftCall(sequence, true, conversation, null, KITCHEN_SINK, AgentFixture.DOCUMENT_NAME, tool, withC(conversation, arguments), code, false, null,
 								Map.of(), Map.of(), List.of());
 	}
 
 	/** Makes an answered {@code query} of no conversation with its rows. */
 	@SafeVarargs
 	private static DraftCall query(int sequence, Map<String, Object> arguments, Map<String, Object>... rows) {
-		return new DraftCall(sequence, true, null, null, null, null, AgentToolNames.QUERY, arguments, null, null, false, null, Map.of(), Map.of(), List.of(rows));
+		return new DraftCall(sequence, true, null, null, null, null, AgentToolNames.QUERY, arguments, null, false, null, Map.of(), Map.of(), List.of(rows));
 	}
 
 	/** Makes an unanswered {@code runTask}. */
@@ -591,7 +643,7 @@ class DraftReaderH2Test extends AbstractSkyveTest {
 
 	/** Makes an unanswered call of no conversation. */
 	private static DraftCall runTask(int sequence, Map<String, Object> arguments, String tool) {
-		return new DraftCall(sequence, false, null, null, null, null, tool, arguments, null, null, false, null, Map.of(), Map.of(), List.of());
+		return new DraftCall(sequence, false, null, null, null, null, tool, arguments, null, false, null, Map.of(), Map.of(), List.of());
 	}
 
 	/** Makes a query row: its bizId and its values. */
@@ -602,7 +654,7 @@ class DraftReaderH2Test extends AbstractSkyveTest {
 	/** Makes an unanswered call of a conversation on a kitchen sink document. */
 	private static DraftCall call(int sequence, String conversation, String document, String tool, Map<String, Object> arguments) {
 		Map<String, Object> args = AgentToolNames.OPEN.equals(tool) ? arguments : withC(conversation, arguments);
-		return new DraftCall(sequence, false, conversation, null, KITCHEN_SINK, document, tool, args, null, null, false, null, Map.of(), Map.of(), List.of());
+		return new DraftCall(sequence, false, conversation, null, KITCHEN_SINK, document, tool, args, null, false, null, Map.of(), Map.of(), List.of());
 	}
 
 	/** Adds a conversation to arguments. */

@@ -13,7 +13,10 @@ import java.util.Set;
 import org.skyve.agent.AgentAnswer;
 import org.skyve.domain.Bean;
 import org.skyve.impl.bind.TaskExpressionEvaluator;
+import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
+import org.skyve.impl.metadata.repository.task.TaskInput;
 import org.skyve.impl.metadata.repository.task.TaskInputType;
+import org.skyve.impl.metadata.repository.task.TaskMetaData;
 import org.skyve.impl.metadata.task.TaskWhereOperator;
 import org.skyve.impl.web.service.agent.AgentToolNames;
 import org.skyve.metadata.MetaDataException;
@@ -37,7 +40,7 @@ import jakarta.annotation.Nullable;
  * does not repeat, maps each call to its statements, and classifies each value a call set against what the answers
  * showed (for answered calls), with the decisions each choice leaves and the steps it cannot carry.
  *
- * <p>Dropped: refused calls; a task run's own calls ({@code taskRun} set), which its {@code runTask} stands for; reads
+ * <p>Dropped: refused calls; reads
  * ({@code observe}, {@code get}, {@code find}, {@code rows}, {@code query}, {@code download} and the catalogue and
  * discovery tools), each kept only as the evidence of a later call; a {@code set} of a binding that a later
  * {@code set} of the same conversation overwrites before anything else happens there; and, for an answered call, a
@@ -78,6 +81,8 @@ final class DraftReader {
 	static final String DISCARDED_DECISION = "discardedRun";
 	/** The decision {@value}: a task run that asked a question, whose inputs the session log did not keep. */
 	static final String CALL_INPUTS_DECISION = "callInputs";
+	/** The decision {@value}: a list column that does not resolve, found by as a text input. */
+	static final String COLUMN_DECISION = "column";
 	/**
 	 * The tools that only read, which a task has nothing to repeat for: every other tool has a statement, or is
 	 * unresolved.
@@ -132,8 +137,8 @@ final class DraftReader {
 	private final Map<Integer, String> answerVariables = new HashMap<>();
 	/** The {@code query} call that offered each row, by its bizId. */
 	private final Map<String, DraftCall> queried = new HashMap<>();
-	/** The values the application worked out, offered as outputs: by binding, the frame and the call. */
-	private final Map<String, Object[]> candidateOutputs = new LinkedHashMap<>();
+	/** The values the application worked out, offered as outputs: by binding, where it was worked out. */
+	private final Map<String, Candidate> candidateOutputs = new LinkedHashMap<>();
 	/** The sequences of the refused calls left out. */
 	private final List<Integer> refused = new ArrayList<>();
 
@@ -169,16 +174,17 @@ final class DraftReader {
 			}
 		}
 		if (! refused.isEmpty()) {
-			decide(REFUSED_DECISION, "The session's refused calls are left out: they changed nothing", refused);
+			decide(REFUSED_DECISION, "The session's refused calls are left out: they changed nothing", List.copyOf(refused));
 		}
-		for (Map.Entry<String, Object[]> output : candidateOutputs.entrySet()) {
-			Object[] where = output.getValue();
+		for (Map.Entry<String, Candidate> output : candidateOutputs.entrySet()) {
+			Candidate where = output.getValue();
 			String binding = output.getKey();
+			String document = where.document();
 			decide(OUTPUT_DECISION,
-					binding + " was worked out by the application (" + where[1] + "): to return it, add <get binding=\"" + binding +
+					binding + " was worked out by the application (" + document + "): to return it, add <get binding=\"" + binding +
 						"\" variable=\"" + binding + "\"/> where it shows the value and <output name=\"" + binding + "\" document=\"" +
-						where[1] + "\" attribute=\"" + binding + "\"/>",
-					List.of((Integer) where[2]));
+						document + "\" attribute=\"" + binding + "\"/>",
+					List.of(where.sequence()));
 		}
 	}
 
@@ -210,10 +216,6 @@ final class DraftReader {
 	 * @param call the call; never {@code null}
 	 */
 	private void call(@Nonnull DraftCall call) {
-		if (call.taskRun() != null) {
-			// the runTask call that made it stands for it
-			return;
-		}
 		String conversation = call.conversation();
 		String refusal = call.refusal();
 		Integer sequence = Integer.valueOf(call.sequence());
@@ -330,12 +332,10 @@ final class DraftReader {
 		values.putAll(changes);
 		if (AgentToolNames.SET.equals(tool) || AgentToolNames.ACTION.equals(tool) || AgentToolNames.ATTACH.equals(tool)) {
 			Set<String> set = setByAgent.getOrDefault(frame, Set.of());
-			String module = call.module();
-			String document = call.document();
-			Integer sequence = Integer.valueOf(call.sequence());
+			Candidate candidate = new Candidate(call.document(), Integer.valueOf(call.sequence()));
 			for (String binding : changes.keySet()) {
 				if (! set.contains(binding)) {
-					candidateOutputs.computeIfAbsent(binding, k -> new Object[] {module, document, sequence});
+					candidateOutputs.putIfAbsent(binding, candidate);
 				}
 			}
 		}
@@ -449,7 +449,7 @@ final class DraftReader {
 		DraftOp find = new DraftOp(DraftOp.FIND, querySequence.intValue(), module, driving, null)
 							.attribute(DraftOp.MODULE_ATTRIBUTE, module).attribute(DraftOp.DOCUMENT_ATTRIBUTE, (queryName == null) ? driving : null)
 							.attribute(DraftOp.QUERY, queryName);
-		if (! filterWheres(find, module, driving, arguments.get(AgentToolNames.FILTER_KEY))) {
+		if (! filterWheres(find, querySequence, module, driving, arguments.get(AgentToolNames.FILTER_KEY))) {
 			return null;
 		}
 		String by = "by the query's filter";
@@ -461,7 +461,7 @@ final class DraftReader {
 			}
 			Map<String, Object> chosen = cells(Objects.requireNonNull(rowOf(rows, bizId)));
 			for (String column : columns) {
-				find.wheres.add(new DraftOp.Where(column, TaskWhereOperator.EQUALS, slot(module, driving, column, chosen.get(column))));
+				find.wheres.add(new DraftOp.Where(column, TaskWhereOperator.EQUALS, slot(querySequence, module, driving, column, chosen.get(column))));
 			}
 			by = "by " + String.join(" and ", columns) + ", which only that row had among the rows the session saw";
 		}
@@ -480,12 +480,17 @@ final class DraftReader {
 	 * Adds a list {@code find}'s terms from a {@code query}'s filter, each value an input.
 	 *
 	 * @param find the {@code find}; never {@code null}
+	 * @param querySequence the {@code query} call's sequence; never {@code null}
 	 * @param module the list's module; never {@code null}
 	 * @param driving the list's document; never {@code null}
 	 * @param filter the filter, or {@code null}
 	 * @return {@code false} when a term cannot be written (an {@code in} term, or an operator a task does not have)
 	 */
-	private boolean filterWheres(@Nonnull DraftOp find, @Nonnull String module, @Nonnull String driving, @Nullable Object filter) {
+	private boolean filterWheres(@Nonnull DraftOp find,
+									@Nonnull Integer querySequence,
+									@Nonnull String module,
+									@Nonnull String driving,
+									@Nullable Object filter) {
 		if (! (filter instanceof List<?> terms)) {
 			return true;
 		}
@@ -499,7 +504,7 @@ final class DraftReader {
 				return false;
 			}
 			boolean valued = (op != TaskWhereOperator.NULL) && (op != TaskWhereOperator.NOT_NULL);
-			find.wheres.add(new DraftOp.Where(column, op, valued ? slot(module, driving, column, map.get(AgentToolNames.VALUE_KEY)) : null));
+			find.wheres.add(new DraftOp.Where(column, op, valued ? slot(querySequence, module, driving, column, map.get(AgentToolNames.VALUE_KEY)) : null));
 		}
 		return true;
 	}
@@ -726,7 +731,7 @@ final class DraftReader {
 		}
 		Integer answeredBy = DraftCall.answeredBy(value);
 		if (target.type == AttributeType.association) {
-			return association(call, binding, value, answeredBy);
+			return association(call, binding, value, answeredBy, target.personal);
 		}
 		if (answeredBy != null) {
 			String variable = answerVariables.get(answeredBy);
@@ -783,9 +788,15 @@ final class DraftReader {
 	 * @param binding the association's binding; never {@code null}
 	 * @param value the bizId set, or an {@link DraftCall#answerOf(int)} value, or {@code null}
 	 * @param answeredBy the earlier call the value stands for, or {@code null}
+	 * @param personal whether the association, or its document's business key, is {@code personal} or stricter, which its
+	 * 			search text input then is
 	 * @return the slot, or {@code null} when it cannot be drafted (made unresolved)
 	 */
-	private @Nullable DraftSlot association(@Nonnull DraftCall call, @Nonnull String binding, @Nullable Object value, @Nullable Integer answeredBy) {
+	private @Nullable DraftSlot association(@Nonnull DraftCall call,
+												@Nonnull String binding,
+												@Nullable Object value,
+												@Nullable Integer answeredBy,
+												boolean personal) {
 		if (value == null) {
 			markUnresolved(call, binding + " is cleared: write a set of it to {el:null}, or leave it out");
 			return null;
@@ -823,7 +834,7 @@ final class DraftReader {
 		String variable = newVariable(binding + "Id");
 		DraftOp op = new DraftOp(DraftOp.FIND, sequence, call.module(), call.document(), conversation)
 						.attribute(DraftOp.BINDING, binding)
-						.slot(DraftOp.SEARCH, DraftSlot.typed(binding, TaskInputType.text, text, false))
+						.slot(DraftOp.SEARCH, DraftSlot.typed(binding, TaskInputType.text, text, personal))
 						.attribute(DraftOp.VARIABLE, variable);
 		add(op);
 		decide(fromShown ? LOOKUP_TEXT_DECISION : LOOKUP_DECISION,
@@ -918,7 +929,7 @@ final class DraftReader {
 					.attribute(DraftOp.BINDING, binding).attribute(DraftOp.VARIABLE, variable));
 		}
 		else if (! setByAgent.getOrDefault(frame, Set.of()).contains(binding)) {
-			candidateOutputs.putIfAbsent(binding, new Object[] {module, document, sequence});
+			candidateOutputs.putIfAbsent(binding, new Candidate(document, sequence));
 		}
 	}
 
@@ -1046,7 +1057,7 @@ final class DraftReader {
 					": a run asks it again, of whoever runs the task",
 				calls);
 		DraftCall rerun = new DraftCall(sequence, call.answered(), conversation, call.openedFrom(), question.module(), question.document(),
-										tool, question.arguments(), null, null, false, null, call.changes(), call.shown(), call.rows());
+										tool, question.arguments(), null, false, null, call.changes(), call.shown(), call.rows());
 		map(rerun, tool, frame);
 		if (AgentToolNames.RUN_TASK.equals(tool) || (surfacedModule(tool) != null)) {
 			decide(CALL_INPUTS_DECISION,
@@ -1074,7 +1085,8 @@ final class DraftReader {
 
 	/**
 	 * Maps a run of a file task, by {@code runTask} or by its surfaced tool: a {@code call} of the task, each input
-	 * given a candidate input of its value's type.
+	 * given a candidate input of its value's type, {@code personal} when the task's input is bound to an attribute
+	 * that is.
 	 *
 	 * @param call the call; never {@code null}
 	 * @param task the task's key; never {@code null}
@@ -1082,16 +1094,57 @@ final class DraftReader {
 	 */
 	private void callTask(@Nonnull DraftCall call, @Nonnull String task, @Nonnull Map<?, ?> inputs) {
 		int sequence = call.sequence();
+		Set<String> personal = personalInputs(task);
 		DraftOp op = add(new DraftOp(DraftOp.CALL_STATEMENT, sequence, null, null, null)).attribute(DraftOp.TASK, task);
 		for (Map.Entry<?, ?> input : inputs.entrySet()) {
 			String name = String.valueOf(input.getKey());
 			Object value = input.getValue();
-			op.slot(DraftOp.WITH + name, DraftSlot.typed(name, type(value), value, false));
+			op.slot(DraftOp.WITH + name, DraftSlot.typed(name, type(value), value, (personal != null) && personal.contains(name)));
 		}
 		decide(CALL_DECISION,
 				"The session ran " + task + ": the draft calls it with its inputs as inputs, typed from the values sent; check each " +
-					"against describeTask's",
+					"against describeTask's" +
+					((personal == null) ? "; the task's inputs could not be read, so none is marked personal: mark those that are" : ""),
 				List.of(Integer.valueOf(sequence)));
+	}
+
+	/**
+	 * Returns the names of a file task's inputs bound to an attribute that is {@code personal} or stricter.
+	 *
+	 * @param task the task's key, its module's name, a dot and its name; never {@code null}
+	 * @return the names, or {@code null} when the task or one of its bound inputs does not resolve
+	 */
+	private @Nullable Set<String> personalInputs(@Nonnull String task) {
+		int dot = task.indexOf('.');
+		if (dot <= 0) {
+			return null;
+		}
+		try {
+			Module module = customer.getModule(task.substring(0, dot));
+			TaskMetaData metaData = ProvidedRepositoryFactory.getNullSafe().getTask(customer, module, task.substring(dot + 1));
+			if (metaData == null) {
+				return null;
+			}
+			Set<String> result = new HashSet<>();
+			for (TaskInput input : metaData.getInputs()) {
+				String documentName = input.getDocument();
+				String binding = input.getAttribute();
+				if ((documentName != null) && (binding != null)) {
+					String moduleName = input.getModule();
+					Module documentModule = (moduleName == null) ? module : customer.getModule(moduleName);
+					Document document = documentModule.getDocument(customer, documentName);
+					Attribute attribute = Binder.getMetaDataForBinding(customer, documentModule, document, binding).getAttribute();
+					if ((attribute != null) && isPersonal(attribute.getSensitivity())) {
+						result.add(input.getName());
+					}
+				}
+			}
+			return result;
+		}
+		catch (@SuppressWarnings("unused") MetaDataException e) {
+			// the call's decision says none is marked
+			return null;
+		}
 	}
 
 	/**
@@ -1172,12 +1225,14 @@ final class DraftReader {
 				return null;
 			}
 			Document owner = target.getDocument();
-			Sensitivity sensitivity = attribute.getSensitivity();
-			return new Target(owner.getOwningModuleName(),
-								owner.getName(),
-								attribute.getName(),
-								attribute.getAttributeType(),
-								(sensitivity != null) && (sensitivity.ordinal() >= Sensitivity.personal.ordinal()));
+			String name = attribute.getName();
+			AttributeType type = attribute.getAttributeType();
+			boolean personal = isPersonal(attribute.getSensitivity());
+			if (type == AttributeType.association) {
+				// a lookup finds the record by its business key's text
+				personal = personal || isPersonal(owner.getRelatedDocument(customer, name).getBizKeySensitity());
+			}
+			return new Target(owner.getOwningModuleName(), owner.getName(), name, type, personal);
 		}
 		catch (@SuppressWarnings("unused") MetaDataException e) {
 			return null;
@@ -1191,34 +1246,64 @@ final class DraftReader {
 	 * @param document the attribute's document; never {@code null}
 	 * @param attribute the attribute; never {@code null}
 	 * @param type its type; never {@code null}
-	 * @param personal whether it is {@code personal} or stricter
+	 * @param personal whether it, or for an association its document's business key, is {@code personal} or stricter
 	 */
 	private record Target(@Nonnull String module, @Nonnull String document, @Nonnull String attribute, @Nonnull AttributeType type, boolean personal) {
 	}
 
 	/**
-	 * Returns the slot of a list {@code find}'s value: an input bound to the column's attribute of the list's document,
-	 * else of text.
+	 * Where the application worked out a value offered as an output.
 	 *
+	 * @param document the call's document, or {@code null}
+	 * @param sequence the call's sequence; never {@code null}
+	 */
+	private record Candidate(@Nullable String document, @Nonnull Integer sequence) {
+	}
+
+	/**
+	 * Returns the slot of a list {@code find}'s value: an input bound to the column's attribute of the list's document,
+	 * else of text, {@code personal} when the attribute the column's binding reaches is. A column that does not resolve
+	 * is a decision, as its text input cannot be marked from metadata.
+	 *
+	 * @param querySequence the {@code query} call's sequence; never {@code null}
 	 * @param module the list's module; never {@code null}
 	 * @param driving the list's document; never {@code null}
-	 * @param column the column; never {@code null}
+	 * @param column the column's binding; never {@code null}
 	 * @param value the session's value, or {@code null}
 	 * @return the slot; never {@code null}
 	 */
-	private @Nonnull DraftSlot slot(@Nonnull String module, @Nonnull String driving, @Nonnull String column, @Nullable Object value) {
+	private @Nonnull DraftSlot slot(@Nonnull Integer querySequence,
+									@Nonnull String module,
+									@Nonnull String driving,
+									@Nonnull String column,
+									@Nullable Object value) {
+		Attribute attribute;
 		try {
-			Document document = customer.getModule(module).getDocument(customer, driving);
-			Attribute attribute = document.getPolymorphicAttribute(customer, column);
-			if ((attribute != null) && (attribute.getAttributeType() != AttributeType.association)) {
-				Sensitivity sensitivity = attribute.getSensitivity();
-				return DraftSlot.bound(module, driving, column, value, (sensitivity != null) && (sensitivity.ordinal() >= Sensitivity.personal.ordinal()));
-			}
+			Module listModule = customer.getModule(module);
+			attribute = Binder.getMetaDataForBinding(customer, listModule, listModule.getDocument(customer, driving), column).getAttribute();
 		}
-		catch (@SuppressWarnings("unused") MetaDataException e) {
-			// not a document of the module: a text input
+		catch (MetaDataException e) {
+			decide(COLUMN_DECISION,
+					column + " is no binding of " + module + '.' + driving + " (" + e.getMessage() + "): the draft finds by it as a text " +
+						"input that is not marked personal; check the find, and mark the input if its values are",
+					List.of(querySequence));
+			return DraftSlot.typed(column, TaskInputType.text, value, false);
 		}
-		return DraftSlot.typed(column, TaskInputType.text, value, false);
+		boolean personal = (attribute != null) && isPersonal(attribute.getSensitivity());
+		if ((attribute != null) && (column.indexOf('.') < 0) && (attribute.getAttributeType() != AttributeType.association)) {
+			return DraftSlot.bound(module, driving, column, value, personal);
+		}
+		return DraftSlot.typed(column, TaskInputType.text, value, personal);
+	}
+
+	/**
+	 * Indicates whether a sensitivity is {@code personal} or stricter.
+	 *
+	 * @param sensitivity the sensitivity, or {@code null} for none
+	 * @return {@code true} if it is
+	 */
+	private static boolean isPersonal(@Nullable Sensitivity sensitivity) {
+		return (sensitivity != null) && (sensitivity.ordinal() >= Sensitivity.personal.ordinal());
 	}
 
 	/**
@@ -1263,7 +1348,7 @@ final class DraftReader {
 	 * @param calls the steps it rests on; never {@code null}
 	 */
 	void decide(@Nonnull String code, @Nonnull String message, @Nonnull List<Integer> calls) {
-		decisions.add(new DraftDecision(code, message, List.copyOf(calls)));
+		decisions.add(new DraftDecision(code, message, calls));
 	}
 
 	/**
@@ -1273,10 +1358,23 @@ final class DraftReader {
 	 * @return the name; never {@code null}
 	 */
 	@Nonnull String newVariable(@Nonnull String base) {
+		return unique(base, variables);
+	}
+
+	/**
+	 * Returns a name unique among others and never {@linkplain #reserved reserved}, and adds it to them: its
+	 * {@linkplain #nameStart start}, else that suffixed {@code 2}, {@code 3} and so on. The reader's variables and the
+	 * writer's inputs share the names taken, so neither takes the other's.
+	 *
+	 * @param base the name to start from, a binding's last part taken if it is dotted; never {@code null}
+	 * @param names the names taken, which it is added to; never {@code null}
+	 * @return the name; never {@code null}
+	 */
+	static @Nonnull String unique(@Nonnull String base, @Nonnull Set<String> names) {
 		String start = nameStart(base);
 		String result = start;
 		int suffix = 2;
-		while (! variables.add(result)) {
+		while (! names.add(result)) {
 			result = start + suffix++;
 		}
 		return result;

@@ -33,8 +33,6 @@ final class DraftFolder {
 	static final String FOR_EACH_DECISION = "forEach";
 	/** The decision {@value}: groups left unfolded. */
 	static final String NOT_FOLDED_DECISION = "notFolded";
-	/** The decision {@value}: a value the same in every folded group. */
-	static final String SAME_DECISION = "sameInEveryRow";
 
 	/** The customer whose metadata says what a grid is bound to. */
 	private final @Nonnull Customer customer;
@@ -64,14 +62,21 @@ final class DraftFolder {
 		List<DraftOp> result = new ArrayList<>(ops.size());
 		int i = 0;
 		while (i < ops.size()) {
-			List<List<DraftOp>> groups = groups(ops, i);
+			DraftOp op = ops.get(i);
+			String binding = op.attributes.get(DraftOp.BINDING);
+			DraftOp loop = null;
 			int length = 0;
-			for (List<DraftOp> group : groups) {
-				length += group.size();
+			if (binding != null) {
+				List<List<DraftOp>> groups = groups(ops, i, binding);
+				for (List<DraftOp> group : groups) {
+					length += group.size();
+				}
+				if (groups.size() >= 2) {
+					loop = loop(groups, binding, ops.subList(i + length, ops.size()));
+				}
 			}
-			DraftOp loop = (groups.size() < 2) ? null : loop(groups, ops.subList(i + length, ops.size()));
 			if (loop == null) {
-				result.add(ops.get(i));
+				result.add(op);
 				i++;
 			}
 			else {
@@ -88,13 +93,13 @@ final class DraftFolder {
 	 *
 	 * @param ops the statements; never {@code null}
 	 * @param start where the first group would start
+	 * @param binding the statement's grid; never {@code null}
 	 * @return the groups; empty unless the statement opens a row
 	 */
-	private @Nonnull List<List<DraftOp>> groups(@Nonnull List<DraftOp> ops, int start) {
+	private @Nonnull List<List<DraftOp>> groups(@Nonnull List<DraftOp> ops, int start, @Nonnull String binding) {
 		List<List<DraftOp>> result = new ArrayList<>();
 		DraftOp opener = ops.get(start);
-		String binding = opener.attributes.get(DraftOp.BINDING);
-		if ((binding == null) || (! (DraftOp.ADD.equals(opener.kind) || DraftOp.ZOOM_IN.equals(opener.kind)))) {
+		if (! (DraftOp.ADD.equals(opener.kind) || DraftOp.ZOOM_IN.equals(opener.kind))) {
 			return result;
 		}
 		String shape = null;
@@ -195,7 +200,11 @@ final class DraftFolder {
 			return -1;
 		}
 		int end = start + 1;
-		while ((end + 1 < size) && names(ops.get(end + 1), named) && (! DraftOp.ADD.equals(ops.get(end + 1).kind))) {
+		while (end + 1 < size) {
+			DraftOp following = ops.get(end + 1);
+			if ((! names(following, named)) || DraftOp.ADD.equals(following.kind)) {
+				break;
+			}
 			end++;
 		}
 		return end;
@@ -263,8 +272,9 @@ final class DraftFolder {
 		}
 		if (DraftOp.ADD.equals(op.kind)) {
 			String variable = op.attributes.get(DraftOp.VARIABLE);
-			boolean inline = (variable != null) && (i + 1 < ops.size()) && names(ops.get(i + 1), DraftReader.variable(variable)) &&
-								ops.get(i + 1).attributes.containsKey(DraftOp.GRID);
+			DraftOp next = (i + 1 < ops.size()) ? ops.get(i + 1) : null;
+			boolean inline = (variable != null) && (next != null) && names(next, DraftReader.variable(variable)) &&
+								next.attributes.containsKey(DraftOp.GRID);
 			return inline ? 0 : 1;
 		}
 		return 0;
@@ -341,13 +351,13 @@ final class DraftFolder {
 	 * and no later statement uses a variable a group defines.
 	 *
 	 * @param groups the groups, two or more, of one shape; never {@code null}
+	 * @param binding the grid; never {@code null}
 	 * @param later the statements after them; never {@code null}
 	 * @return the {@code forEach}, or {@code null} when they cannot be folded
 	 */
-	private @Nullable DraftOp loop(@Nonnull List<List<DraftOp>> groups, @Nonnull List<DraftOp> later) {
+	private @Nullable DraftOp loop(@Nonnull List<List<DraftOp>> groups, @Nonnull String binding, @Nonnull List<DraftOp> later) {
 		List<DraftOp> first = groups.get(0);
 		DraftOp opener = first.get(0);
-		String binding = Objects.requireNonNull(opener.attributes.get(DraftOp.BINDING));
 		List<DraftOp> all = new ArrayList<>();
 		for (List<DraftOp> group : groups) {
 			all.addAll(group);
@@ -356,23 +366,22 @@ final class DraftFolder {
 		if (usedLater(all, later)) {
 			return null;
 		}
-		if (! isCollection(opener.module, opener.document, binding)) {
+		String module = opener.module;
+		String document = opener.document;
+		if ((module == null) || (document == null) || (! isCollection(module, document, binding))) {
 			notFolded(opener, binding,
 						groups.size() + " rows of the same steps on " + binding + " are repeated one by one: " + binding +
-							" is not a collection of " + opener.document + ", which a collection input needs",
+							" is not a collection of " + document + ", which a collection input needs",
 						calls);
 			return null;
 		}
-		DraftSlot collection = DraftSlot.newCollection(Objects.requireNonNull(opener.module),
-													Objects.requireNonNull(opener.document),
-													binding,
-													reader.newVariable(singular(binding)));
+		DraftSlot collection = DraftSlot.newCollection(module, document, binding, reader.newVariable(singular(binding)));
 		for (int g = 0; g < groups.size(); g++) {
 			collection.items.add(new ArrayList<>());
 		}
 		List<String> same = new ArrayList<>();
 		columns(groups, collection, same);
-		DraftOp result = new DraftOp(DraftOp.FOR_EACH, opener.call, opener.module, opener.document, opener.conversation);
+		DraftOp result = new DraftOp(DraftOp.FOR_EACH, opener.call, module, document, opener.conversation);
 		result.slot(DraftOp.FOR_EACH, collection);
 		result.body.addAll(first);
 		result.calls.clear();
@@ -445,7 +454,9 @@ final class DraftFolder {
 			if ((slot != null) && (slot.kind == DraftSlot.Kind.INPUT)) {
 				List<Object> values = new ArrayList<>(groups.size());
 				for (List<DraftOp> group : groups) {
-					values.add(Objects.requireNonNull(group.get(i).wheres.get(w).value()).value);
+					// the groups have the first one's shape, so each term has an input value where its first has
+					DraftSlot value = group.get(i).wheres.get(w).value();
+					values.add((value == null) ? null : value.value);
 				}
 				DraftSlot column = column(collection, slot, values, same);
 				if (column != null) {
@@ -509,15 +520,12 @@ final class DraftFolder {
 	/**
 	 * Indicates whether a binding is a collection of a document.
 	 *
-	 * @param module the document's module, or {@code null}
-	 * @param document the document, or {@code null}
+	 * @param module the document's module; never {@code null}
+	 * @param document the document; never {@code null}
 	 * @param binding the binding; never {@code null}
 	 * @return {@code true} if it is
 	 */
-	private boolean isCollection(@Nullable String module, @Nullable String document, @Nonnull String binding) {
-		if ((module == null) || (document == null)) {
-			return false;
-		}
+	private boolean isCollection(@Nonnull String module, @Nonnull String document, @Nonnull String binding) {
 		try {
 			Attribute attribute = customer.getModule(module).getDocument(customer, document).getPolymorphicAttribute(customer, binding);
 			return (attribute != null) && (attribute.getAttributeType() == AttributeType.collection);

@@ -382,7 +382,7 @@ public class DefaultAgentService implements AgentService {
 			log(principal, tool, agentTool, arguments, result, System.currentTimeMillis() - started);
 		}
 		bindRunWait(principal, tool, arguments, result);
-		AgentSessionLog.record(principal, tool, arguments, reply, result);
+		AgentSessionLog.recordCall(principal, tool, arguments, reply, result);
 		return result;
 	}
 

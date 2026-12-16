@@ -3,6 +3,7 @@ package org.skyve.impl.web.service.agent;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.AGENT_USER;
@@ -133,6 +134,27 @@ class AgentDraftTaskH2Test extends AbstractSkyveTest {
 	}
 
 	/**
+	 * A {@code c} whose calls the log dropped past its bounds, while it keeps later calls, is refused {@code notFound}
+	 * saying the oldest calls are dropped, never blaming idle expiry: the log was busy, not idle.
+	 */
+	@Test
+	void aConversationTheLogDroppedIsRefusedNamingTheBounds() {
+		String conversation = client.conversation(AgentFixture.DOCUMENT_NAME);
+		String other = "o".repeat(36) + "-b1";
+		AgentPrincipal principal = client.principal();
+		long now = System.currentTimeMillis();
+		for (int i = 0; i < AgentSessionLog.MAX_ENTRIES; i++) {
+			AgentSessionLog.keep(principal, AgentToolNames.OBSERVE, args(other), null, new AgentAnswer(Map.of(), null, null), now);
+		}
+		AgentAnswer answer = DraftSessions.draftAnswer(client, conversation);
+		String message = String.valueOf(answer.message());
+
+		assertAll(() -> assertRefused(answer, AgentRefusal.NOT_FOUND),
+					() -> assertTrue(message.contains("keeps none of its calls (it keeps your last " + AgentSessionLog.MAX_ENTRIES + " calls"), message),
+					() -> assertFalse(message.contains("idle"), message));
+	}
+
+	/**
 	 * Another key's session is never drafted: alice's agent made a claim, and bob's agent (another token) asking for a
 	 * draft, of the latest or of alice's {@code c}, is refused {@code notFound}, while alice's own draft answers.
 	 */
@@ -197,7 +219,7 @@ class AgentDraftTaskH2Test extends AbstractSkyveTest {
 
 	/**
 	 * The span: the latest root and the conversations opened from it, with the calls naming no conversation just before
-	 * it; a given root; and a run's calls never choose it.
+	 * it; a given root; and a refused call never chooses it.
 	 */
 	@Test
 	@SuppressWarnings("static-method") // JUnit runs test methods on an instance
@@ -207,15 +229,14 @@ class AgentDraftTaskH2Test extends AbstractSkyveTest {
 										step(3, null, null, AgentToolNames.QUERY),
 										step(4, "B", null, AgentToolNames.OPEN),
 										step(5, "C", "B", AgentToolNames.SET),
-										run(6, "D"),
-										refused(7, "Z"));
+										refused(6, "Z"));
 
-		assertAll(() -> assertArrayEquals(new int[] {3, 4, 5}, sequences(AgentDrafts.span(steps, null)),
-											"B, what it opened, and the query before it: never a run's or a refused call's conversation"),
-					() -> assertArrayEquals(new int[] {1, 2}, sequences(AgentDrafts.span(steps, "A"))),
-					() -> assertArrayEquals(new int[] {5}, sequences(AgentDrafts.span(steps, "C"))),
-					() -> assertArrayEquals(new int[0], sequences(AgentDrafts.span(steps, "E"))),
-					() -> assertArrayEquals(new int[] {1, 3}, sequences(AgentDrafts.span(List.of(steps.get(0), steps.get(2), steps.get(5)), null)), "no conversation: the queries"));
+		assertAll(() -> assertArrayEquals(new int[] {3, 4, 5}, sequences(span(steps, null)),
+											"B, what it opened, and the query before it: never a refused call's conversation"),
+					() -> assertArrayEquals(new int[] {1, 2}, sequences(span(steps, "A"))),
+					() -> assertArrayEquals(new int[] {5}, sequences(span(steps, "C"))),
+					() -> assertArrayEquals(new int[0], sequences(span(steps, "E"))),
+					() -> assertArrayEquals(new int[] {1, 3}, sequences(span(List.of(steps.get(0), steps.get(2), steps.get(5)), null)), "no conversation: the queries"));
 	}
 
 	/**
@@ -258,7 +279,7 @@ class AgentDraftTaskH2Test extends AbstractSkyveTest {
 			AgentSessionLog.keep(principal, AgentToolNames.OBSERVE, args(conversation, "large", large), null,
 									new AgentAnswer(Map.of(), null, null), now);
 		}
-		List<DraftStep> steps = AgentSessionLog.steps(principal.key(), now);
+		List<DraftStep> steps = AgentSessionLog.kept(principal.key(), now).steps();
 		Map<String, Object> draft = DraftSessions.draft(client, null);
 		List<Map<String, Object>> unresolved = DraftSessions.unresolved(draft);
 		String reason = unresolved.isEmpty() ? "" : String.valueOf(unresolved.get(0).get(AgentToolNames.REASON_KEY));
@@ -342,17 +363,17 @@ class AgentDraftTaskH2Test extends AbstractSkyveTest {
 
 	/** Makes an answered call of a conversation, opened from another or none. */
 	private static DraftCall step(int sequence, String conversation, String openedFrom, String tool) {
-		return new DraftCall(sequence, true, conversation, openedFrom, null, null, tool, Map.of(), null, null, false, null, Map.of(), Map.of(), List.of());
+		return new DraftCall(sequence, true, conversation, openedFrom, null, null, tool, Map.of(), null, false, null, Map.of(), Map.of(), List.of());
 	}
 
-	/** Makes a run's call of a conversation. */
-	private static DraftCall run(int sequence, String conversation) {
-		return new DraftCall(sequence, true, conversation, null, null, null, AgentToolNames.OPEN, Map.of(), null, "run", false, null, Map.of(), Map.of(), List.of());
+	/** Returns the span of steps the log kept whole, of a root or of the latest. */
+	private static List<DraftStep> span(List<DraftStep> steps, String root) {
+		return AgentDrafts.span(new AgentSessionLog.Kept(steps, Map.of(), Map.of(), null, null), root);
 	}
 
 	/** Makes a refused call of a conversation the agent never worked in. */
 	private static DraftCall refused(int sequence, String conversation) {
-		return new DraftCall(sequence, true, conversation, null, null, null, AgentToolNames.SET, Map.of(), AgentRefusal.NOT_FOUND, null, false, null,
+		return new DraftCall(sequence, true, conversation, null, null, null, AgentToolNames.SET, Map.of(), AgentRefusal.NOT_FOUND, false, null,
 								Map.of(), Map.of(), List.of());
 	}
 

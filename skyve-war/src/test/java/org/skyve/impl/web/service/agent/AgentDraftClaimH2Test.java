@@ -18,6 +18,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.AfterEach;
@@ -36,6 +37,8 @@ import org.skyve.impl.metadata.repository.task.TaskStore;
 import org.skyve.impl.metadata.repository.task.TaskValidator;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
+import org.skyve.impl.web.service.agent.draft.DraftCall;
+import org.skyve.impl.web.service.agent.draft.DraftStep;
 import org.skyve.persistence.DocumentQuery;
 import org.skyve.persistence.Persistence;
 
@@ -178,6 +181,32 @@ class AgentDraftClaimH2Test extends AbstractSkyveTest {
 		assertAll(() -> assertEquals(1, replay.size(), replay::toString),
 					() -> assertTrue(replay.get(0).startsWith("A preview replay with the session's values would save the same "), replay::toString),
 					() -> assertEquals(1, claims().size(), "the replay saved nothing"));
+	}
+
+	/**
+	 * draftTask and its preview replays leave the session whole, however often it is asked: after 70 drafts, each
+	 * replayed, the draft is the same with nothing unresolved, and the agent's next set is kept as only what it
+	 * changed, as the log still holds what the agent saw.
+	 */
+	@Test
+	void draftsAndTheirReplaysLeaveTheSessionWhole() {
+		String conversation = c(DraftSessions.claimByHand(alice, FARES));
+		String first = DraftSessions.xml(DraftSessions.draft(alice, null));
+		for (int i = 2; i < 70; i++) {
+			DraftSessions.draft(alice, null);
+		}
+		Map<String, Object> last = DraftSessions.draft(alice, null);
+		alice.setOk(conversation, AgentFixture.referencePropertyName, "After");
+		List<DraftStep> steps = AgentSessionLog.kept(alice.principal().key(), System.currentTimeMillis()).steps();
+		DraftStep set = steps.get(steps.size() - 1);
+		List<String> replay = DraftSessions.decisions(last, AgentDrafts.REPLAY_DECISION);
+
+		assertAll(() -> assertEquals(first, DraftSessions.xml(last)),
+					() -> assertEquals(List.of(), DraftSessions.unresolved(last)),
+					() -> assertTrue(replay.get(0).startsWith("A preview replay with the session's values would save the same "), replay::toString),
+					() -> assertEquals(Set.of(AgentFixture.referencePropertyName), (set instanceof DraftCall call) ? call.changes().keySet() : null,
+										set::toString),
+					() -> assertEquals(1, claims().size(), "the replays saved nothing"));
 	}
 
 	/**

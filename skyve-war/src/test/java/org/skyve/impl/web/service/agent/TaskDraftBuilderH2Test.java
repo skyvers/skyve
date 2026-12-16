@@ -60,7 +60,7 @@ class TaskDraftBuilderH2Test extends AbstractSkyveTest {
 		steps.add(call(3, CLAIM, AgentFixture.DOCUMENT_NAME, AgentToolNames.FIND, map(AgentToolNames.BINDING_KEY, "category", AgentToolNames.TEXT_KEY, "Fares")));
 		steps.add(new DraftCall(4, false, CLAIM, null, KITCHEN_SINK, AgentFixture.DOCUMENT_NAME, AgentToolNames.SET,
 								map(AgentToolNames.CONVERSATION_KEY, CLAIM, AgentToolNames.BINDING_KEY, "category", AgentToolNames.VALUE_KEY, DraftCall.answerOf(3)),
-								null, null, false, null, Map.of(), Map.of("category", "Fares"), List.of()));
+								null, false, null, Map.of(), Map.of("category", "Fares"), List.of()));
 		steps.add(call(5, CLAIM, AgentFixture.DOCUMENT_NAME, AgentToolNames.SET, map(AgentToolNames.BINDING_KEY, "amount", AgentToolNames.VALUE_KEY, new BigDecimal("22.00"))));
 		steps.add(call(6, CLAIM, AgentFixture.DOCUMENT_NAME, AgentToolNames.OK, map()));
 		steps.add(call(7, GRID, AgentGridFixture.DOCUMENT_NAME, AgentToolNames.OPEN, map(AgentToolNames.MODULE_KEY, KITCHEN_SINK, AgentToolNames.DOCUMENT_KEY, AgentGridFixture.DOCUMENT_NAME)));
@@ -159,12 +159,29 @@ class TaskDraftBuilderH2Test extends AbstractSkyveTest {
 					() -> assertEquals(List.of(TaskProblem.UNRESOLVED), problems));
 	}
 
+	/**
+	 * The documentation names draftTask only for a draft it made, for a saver: a script's conversion, for none, says
+	 * only how many steps it was drafted from.
+	 */
+	@Test
+	void theDocumentationNamesDraftTaskOnlyForASaver() {
+		List<DraftStep> steps = List.of(call(1, CLAIM, AgentFixture.DOCUMENT_NAME, AgentToolNames.OPEN, map(AgentToolNames.MODULE_KEY, KITCHEN_SINK,
+																											AgentToolNames.DOCUMENT_KEY, AgentFixture.DOCUMENT_NAME)),
+										call(2, CLAIM, AgentFixture.DOCUMENT_NAME, AgentToolNames.OK, map()));
+
+		String bySaver = TaskDraftBuilder.build(c, u, null, steps).task().getDocumentation();
+		String byScript = TaskDraftBuilder.build(c, null, null, steps).task().getDocumentation();
+
+		assertAll(() -> assertEquals("Drafted by draftTask from 2 steps: review its decisions before it is saved.", bySaver),
+					() -> assertEquals("Drafted from 2 steps: review its decisions before it is saved.", byScript));
+	}
+
 	/** The builder refuses no steps, steps out of order, and steps that name no module. */
 	@Test
 	void theBuilderRefusesStepsItCannotDraftFrom() {
 		DraftCall first = call(1, CLAIM, AgentFixture.DOCUMENT_NAME, AgentToolNames.OK, map());
 		DraftCall second = call(2, CLAIM, AgentFixture.DOCUMENT_NAME, AgentToolNames.OK, map());
-		DraftCall moduleless = new DraftCall(1, false, null, null, null, null, AgentToolNames.QUERY, map(), null, null, false, null, Map.of(), Map.of(), List.of());
+		DraftCall moduleless = new DraftCall(1, false, null, null, null, null, AgentToolNames.QUERY, map(), null, false, null, Map.of(), Map.of(), List.of());
 
 		List<DraftStep> empty = List.of();
 		List<DraftStep> backwards = List.of(second, first);
@@ -188,7 +205,7 @@ class TaskDraftBuilderH2Test extends AbstractSkyveTest {
 		if (! AgentToolNames.OPEN.equals(tool)) {
 			withC.put(AgentToolNames.CONVERSATION_KEY, conversation);
 		}
-		return new DraftCall(sequence, false, conversation, null, module, document, tool, withC, null, null, false, null, Map.of(), Map.of(), List.of());
+		return new DraftCall(sequence, false, conversation, null, module, document, tool, withC, null, false, null, Map.of(), Map.of(), List.of());
 	}
 
 	/** Makes a map of names and values, in order. */

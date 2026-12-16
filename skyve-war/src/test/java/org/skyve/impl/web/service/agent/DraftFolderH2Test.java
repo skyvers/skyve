@@ -107,7 +107,7 @@ class DraftFolderH2Test extends AbstractSkyveTest {
 	void aRecordEachRowFindsIsFoundInTheLoop() {
 		List<DraftStep> steps = new ArrayList<>();
 		steps.add(new DraftCall(1, true, null, null, null, null, AgentToolNames.QUERY,
-								map(AgentToolNames.MODULE_KEY, KITCHEN_SINK, AgentToolNames.DOCUMENT_KEY, AgentFixtureCategory.DOCUMENT_NAME), null, null, false, null,
+								map(AgentToolNames.MODULE_KEY, KITCHEN_SINK, AgentToolNames.DOCUMENT_KEY, AgentFixtureCategory.DOCUMENT_NAME), null, false, null,
 								Map.of(), Map.of(), List.of(row("a", "A1"), row("b", "B1"))));
 		steps.add(open(2));
 		int sequence = 3;
@@ -116,7 +116,7 @@ class DraftFolderH2Test extends AbstractSkyveTest {
 			steps.add(grid(sequence++, AgentToolNames.SET, map(AgentToolNames.BINDING_KEY, "name", AgentToolNames.VALUE_KEY, bizId)));
 			steps.add(new DraftCall(sequence++, false, "c-" + bizId, null, KITCHEN_SINK, AgentFixtureCategory.DOCUMENT_NAME, AgentToolNames.OPEN,
 									map(AgentToolNames.MODULE_KEY, KITCHEN_SINK, AgentToolNames.DOCUMENT_KEY, AgentFixtureCategory.DOCUMENT_NAME, "bizId", bizId),
-									null, null, false, null, Map.of(), Map.of(), List.of()));
+									null, false, null, Map.of(), Map.of(), List.of()));
 			steps.add(grid(sequence++, AgentToolNames.ZOOM_OUT, map()));
 		}
 
@@ -194,7 +194,7 @@ class DraftFolderH2Test extends AbstractSkyveTest {
 		List<DraftStep> elsewhere = new ArrayList<>(List.of(open(1)));
 		elsewhere.addAll(zoomedRow(2, "name", "A"));
 		elsewhere.add(new DraftCall(5, false, "c-other", null, KITCHEN_SINK, AgentGridFixture.DOCUMENT_NAME, AgentToolNames.ADD,
-									map(AgentToolNames.CONVERSATION_KEY, "c-other", AgentToolNames.BINDING_KEY, ROWS), null, null, false, null,
+									map(AgentToolNames.CONVERSATION_KEY, "c-other", AgentToolNames.BINDING_KEY, ROWS), null, false, null,
 									Map.of(), Map.of(), List.of()));
 		List<DraftStep> usedLater = new ArrayList<>(List.of(open(1)));
 		usedLater.addAll(zoomedRow(2, "name", "A"));
@@ -239,14 +239,14 @@ class DraftFolderH2Test extends AbstractSkyveTest {
 	void anItemOfACollectionNotEndingInSIsAnItem() {
 		List<DraftStep> steps = new ArrayList<>();
 		steps.add(new DraftCall(1, false, "c-sink", null, KITCHEN_SINK, KitchenSink.DOCUMENT_NAME, AgentToolNames.OPEN,
-								map(AgentToolNames.MODULE_KEY, KITCHEN_SINK, AgentToolNames.DOCUMENT_KEY, KitchenSink.DOCUMENT_NAME), null, null, false, null,
+								map(AgentToolNames.MODULE_KEY, KITCHEN_SINK, AgentToolNames.DOCUMENT_KEY, KitchenSink.DOCUMENT_NAME), null, false, null,
 								Map.of(), Map.of(), List.of()));
 		int sequence = 2;
 		for (String text : List.of("one", "two")) {
 			steps.add(sink(sequence++, AgentToolNames.ADD, map(AgentToolNames.BINDING_KEY, KitchenSink.inlineGridPropertyName)));
 			steps.add(new DraftCall(sequence++, false, "c-sink", null, KITCHEN_SINK, "InlineGrid", AgentToolNames.SET,
 									map(AgentToolNames.CONVERSATION_KEY, "c-sink", AgentToolNames.BINDING_KEY, "constantDomain", AgentToolNames.VALUE_KEY, text),
-									null, null, false, null, Map.of(), Map.of(), List.of()));
+									null, false, null, Map.of(), Map.of(), List.of()));
 			steps.add(sink(sequence++, AgentToolNames.ZOOM_OUT, map()));
 		}
 
@@ -270,7 +270,7 @@ class DraftFolderH2Test extends AbstractSkyveTest {
 			steps.add(new DraftCall(sequence++, false, null, null, null, null, AgentToolNames.RUN_TASK,
 									map(AgentToolNames.TASK_KEY, "kitchensink.NewAgentFixture",
 										AgentToolNames.INPUTS_KEY, map("kind", "Travel", "amount", new BigDecimal("1.00"), "reference", day)),
-									null, null, false, null, Map.of(), Map.of(), List.of()));
+									null, false, null, Map.of(), Map.of(), List.of()));
 			steps.add(grid(sequence++, AgentToolNames.ZOOM_OUT, map()));
 		}
 
@@ -360,7 +360,7 @@ class DraftFolderH2Test extends AbstractSkyveTest {
 	/** Makes the unanswered {@code open} of a new grid fixture. */
 	private static DraftCall open(int sequence) {
 		return new DraftCall(sequence, false, GRID, null, KITCHEN_SINK, AgentGridFixture.DOCUMENT_NAME, AgentToolNames.OPEN,
-								map(AgentToolNames.MODULE_KEY, KITCHEN_SINK, AgentToolNames.DOCUMENT_KEY, AgentGridFixture.DOCUMENT_NAME), null, null, false, null,
+								map(AgentToolNames.MODULE_KEY, KITCHEN_SINK, AgentToolNames.DOCUMENT_KEY, AgentGridFixture.DOCUMENT_NAME), null, false, null,
 								Map.of(), Map.of(), List.of());
 	}
 
@@ -368,7 +368,7 @@ class DraftFolderH2Test extends AbstractSkyveTest {
 	private static DraftCall grid(int sequence, String tool, Map<String, Object> arguments) {
 		Map<String, Object> withC = new LinkedHashMap<>(arguments);
 		withC.put(AgentToolNames.CONVERSATION_KEY, GRID);
-		return new DraftCall(sequence, false, GRID, null, KITCHEN_SINK, AgentGridFixture.DOCUMENT_NAME, tool, withC, null, null, false, null,
+		return new DraftCall(sequence, false, GRID, null, KITCHEN_SINK, AgentGridFixture.DOCUMENT_NAME, tool, withC, null, false, null,
 								Map.of(), Map.of(), List.of());
 	}
 
@@ -376,7 +376,7 @@ class DraftFolderH2Test extends AbstractSkyveTest {
 	private static DraftCall rowSet(int sequence, String conversation, String binding, Object value) {
 		return new DraftCall(sequence, false, conversation, GRID, KITCHEN_SINK, AgentGridFixtureRow.DOCUMENT_NAME, AgentToolNames.SET,
 								map(AgentToolNames.CONVERSATION_KEY, conversation, AgentToolNames.BINDING_KEY, binding, AgentToolNames.VALUE_KEY, value),
-								null, null, false, null, Map.of(), Map.of(), List.of());
+								null, false, null, Map.of(), Map.of(), List.of());
 	}
 
 	/** Makes an unanswered call of a claim's conversation, of a module and document; an add adds to its category. */
@@ -384,14 +384,14 @@ class DraftFolderH2Test extends AbstractSkyveTest {
 		Map<String, Object> arguments = AgentToolNames.OPEN.equals(tool) ?
 											map(AgentToolNames.MODULE_KEY, KITCHEN_SINK, AgentToolNames.DOCUMENT_KEY, document) :
 											map(AgentToolNames.CONVERSATION_KEY, "c-claim", AgentToolNames.BINDING_KEY, "category");
-		return new DraftCall(sequence, false, "c-claim", null, module, document, tool, arguments, null, null, false, null, Map.of(), Map.of(), List.of());
+		return new DraftCall(sequence, false, "c-claim", null, module, document, tool, arguments, null, false, null, Map.of(), Map.of(), List.of());
 	}
 
 	/** Makes an unanswered call of the kitchen sink's conversation. */
 	private static DraftCall sink(int sequence, String tool, Map<String, Object> arguments) {
 		Map<String, Object> withC = new LinkedHashMap<>(arguments);
 		withC.put(AgentToolNames.CONVERSATION_KEY, "c-sink");
-		return new DraftCall(sequence, false, "c-sink", null, KITCHEN_SINK, KitchenSink.DOCUMENT_NAME, tool, withC, null, null, false, null,
+		return new DraftCall(sequence, false, "c-sink", null, KITCHEN_SINK, KitchenSink.DOCUMENT_NAME, tool, withC, null, false, null,
 								Map.of(), Map.of(), List.of());
 	}
 

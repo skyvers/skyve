@@ -34,8 +34,8 @@ import jakarta.annotation.Nullable;
  * are {@code personal} or stricter is read from the attribute's metadata ({@code module}, {@code document}, the
  * binding), for answered and unanswered calls alike: no component marks it.
  *
- * <p><b>Sequence.</b> The order the log recorded the calls, after each answered: a task run's own calls ({@code taskRun}
- * set) come before the {@code runTask} or {@code endTask} call that made them, which the builder keeps in their place.
+ * <p><b>Sequence.</b> The order the log recorded the calls, after each answered. A task run's own calls are not among
+ * them: the {@code runTask}, {@code endTask} or surfaced tool's call that made the run stands for them.
  *
  * <p>Never held here: a principal key, a token, {@code actedBy}, or a file's bytes. The maps and lists may hold
  * {@code null} values (a call that clears a field); whoever makes a {@code DraftCall} does not change them after.
@@ -55,7 +55,6 @@ import jakarta.annotation.Nullable;
  * @param arguments the call's arguments as sent, but for content: an {@code attach}'s file is its {@code fileName},
  * 			{@code contentType}, {@code size} and {@code sha256}, never its bytes; never {@code null}
  * @param refusal the refusal's code, or {@code null} for a call that answered
- * @param taskRun the id of the task run that made the call, or {@code null} for a call the agent made itself
  * @param personConfirmed whether the call carried a person's confirmation of a held call
  * @param answerCode the code of the person's answer to a question the call carried, or {@code null} for none
  * @param changes the values, encoded as the tools send them, by binding: every field of a frame the call entered, else
@@ -76,7 +75,6 @@ public record DraftCall(int sequence,
 						@Nonnull String tool,
 						@Nonnull Map<String, Object> arguments,
 						@Nullable String refusal,
-						@Nullable String taskRun,
 						boolean personConfirmed,
 						@Nullable String answerCode,
 						@Nonnull Map<String, Object> changes,

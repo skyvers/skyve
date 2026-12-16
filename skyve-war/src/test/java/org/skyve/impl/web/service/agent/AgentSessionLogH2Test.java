@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.AfterEach;
@@ -47,7 +48,8 @@ import modules.test.AbstractSkyveTest;
  * many and for how long. Another key's entries are never returned; the 501st entry drops the first, as does a call
  * past the key's character budget; an idle log is
  * gone once the conversations' idle time has passed (by the time passed in, never by waiting); a file's bytes are
- * never kept, only its name, type, size and hash; a run's calls are marked as the run's; a refused call keeps no value,
+ * never kept, only its name, type, size and hash; a run's calls take no place in the log, but feed the diffs of what
+ * the agent saw, and draftTask's replays leave nothing; a refused call keeps no value,
  * so a {@code secret} value an agent sent is never kept; an observation is kept as what changed; and keeping a call
  * never throws.
  */
@@ -90,9 +92,9 @@ class AgentSessionLogH2Test extends AbstractSkyveTest {
 		keep(principal, "mine");
 		keep(other, "theirs");
 
-		assertAll(() -> assertEquals(List.of("mine"), texts(AgentSessionLog.steps(principal.key(), NOW))),
-					() -> assertEquals(List.of("theirs"), texts(AgentSessionLog.steps(other.key(), NOW))),
-					() -> assertEquals(List.of(), AgentSessionLog.steps("nobody", NOW)));
+		assertAll(() -> assertEquals(List.of("mine"), texts(AgentSessionLog.kept(principal.key(), NOW).steps())),
+					() -> assertEquals(List.of("theirs"), texts(AgentSessionLog.kept(other.key(), NOW).steps())),
+					() -> assertEquals(List.of(), AgentSessionLog.kept("nobody", NOW).steps()));
 	}
 
 	/** A key keeps its last {@value AgentSessionLog#MAX_ENTRIES} calls: the 501st drops the first. */
@@ -101,7 +103,7 @@ class AgentSessionLogH2Test extends AbstractSkyveTest {
 		for (int i = 1; i <= AgentSessionLog.MAX_ENTRIES + 1; i++) {
 			keep(principal, "call" + i);
 		}
-		List<DraftStep> steps = AgentSessionLog.steps(principal.key(), NOW);
+		List<DraftStep> steps = AgentSessionLog.kept(principal.key(), NOW).steps();
 
 		assertAll(() -> assertEquals(AgentSessionLog.MAX_ENTRIES, steps.size()),
 					() -> assertEquals(2, steps.get(0).sequence(), "the first is dropped"),
@@ -119,7 +121,7 @@ class AgentSessionLogH2Test extends AbstractSkyveTest {
 		for (int i = 1; i <= calls; i++) {
 			keep(principal, i + "-" + "x".repeat(60_000));
 		}
-		List<DraftStep> steps = AgentSessionLog.steps(principal.key(), NOW);
+		List<DraftStep> steps = AgentSessionLog.kept(principal.key(), NOW).steps();
 		int size = steps.size();
 		long held = steps.stream().mapToLong(AgentSessionLog::characters).sum();
 		// the oldest kept holds as many characters as any dropped, or one more
@@ -143,8 +145,8 @@ class AgentSessionLogH2Test extends AbstractSkyveTest {
 		keep(principal, "idle");
 
 		String key = principal.key();
-		List<DraftStep> before = AgentSessionLog.steps(key, NOW + idle - 1);
-		List<DraftStep> after = AgentSessionLog.steps(key, NOW + idle);
+		List<DraftStep> before = AgentSessionLog.kept(key, NOW + idle - 1).steps();
+		List<DraftStep> after = AgentSessionLog.kept(key, NOW + idle).steps();
 
 		AgentConversationCacheConfig cache = Objects.requireNonNull(UtilImpl.AGENT_CONVERSATION_CACHE);
 
@@ -166,7 +168,7 @@ class AgentSessionLogH2Test extends AbstractSkyveTest {
 		arguments.put(AgentToolNames.BASE64_KEY, base64);
 		AgentSessionLog.keep(principal, AgentToolNames.ATTACH, arguments, null, new AgentAnswer(Map.of(), null, null), NOW);
 
-		DraftCall call = (DraftCall) AgentSessionLog.steps(principal.key(), NOW).get(0);
+		DraftCall call = (DraftCall) AgentSessionLog.kept(principal.key(), NOW).steps().get(0);
 		Map<String, Object> kept = call.arguments();
 		String hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
 
@@ -178,15 +180,60 @@ class AgentSessionLogH2Test extends AbstractSkyveTest {
 					() -> assertEquals(hash, kept.get(AgentContent.SHA256_KEY)));
 	}
 
-	/** A task run's own calls are marked as the run's; the agent's own are not. */
+	/**
+	 * A task run's own calls take no place in the log, however many: 600 of them, more than the log keeps, leave the
+	 * agent's earlier call kept, with nothing dropped.
+	 */
 	@Test
-	void aRunsCallsAreMarked() {
-		keep(principal.withTaskRun("run-1 kitchensink.MakeClaim"), "byTheRun");
-		keep(principal, "byTheAgent");
-		List<DraftStep> steps = AgentSessionLog.steps(principal.key(), NOW);
+	void aRunsCallsTakeNoPlaceInTheLog() {
+		keep(principal, "before");
+		AgentPrincipal run = principal.withTaskRun("run-1 kitchensink.MakeClaim");
+		for (int i = 0; i < 600; i++) {
+			keep(run, "byTheRun");
+		}
+		keep(principal, "after");
+		AgentSessionLog.Kept kept = AgentSessionLog.kept(principal.key(), NOW);
 
-		assertAll(() -> assertEquals("run-1 kitchensink.MakeClaim", ((DraftCall) steps.get(0)).taskRun()),
-					() -> assertNull(((DraftCall) steps.get(1)).taskRun()));
+		assertAll(() -> assertEquals(List.of("before", "after"), texts(kept.steps())),
+					() -> assertEquals(List.of(Integer.valueOf(1), Integer.valueOf(2)), sequences(kept.steps())),
+					() -> assertNull(kept.droppedAtHead()),
+					() -> assertNull(kept.droppedLoose()));
+	}
+
+	/**
+	 * A task run's observation still feeds the diffs of what the agent saw: after a run saw a field change, the agent's
+	 * next observation of the conversation shows no change the agent did not make.
+	 */
+	@Test
+	void aRunsObservationFeedsTheDiffs() {
+		String webId = "r".repeat(36) + "-b1";
+		Map<String, Object> arguments = Map.of(AgentToolNames.CONVERSATION_KEY, webId);
+		AgentSessionLog.keep(principal, AgentToolNames.OBSERVE, arguments, null, observation(webId, field("reference", "A")), NOW);
+		AgentSessionLog.keep(principal.withTaskRun("run-1 kitchensink.MakeClaim"), AgentToolNames.OBSERVE, arguments, null,
+								observation(webId, field("reference", "B")), NOW + 1);
+		AgentSessionLog.keep(principal, AgentToolNames.OBSERVE, arguments, null, observation(webId, field("reference", "B")), NOW + 2);
+		List<DraftStep> steps = AgentSessionLog.kept(principal.key(), NOW + 2).steps();
+
+		assertAll(() -> assertEquals(2, steps.size(), steps::toString),
+					() -> assertEquals(Map.of(), ((DraftCall) steps.get(1)).changes(), "the run saw B"));
+	}
+
+	/**
+	 * A call of draftTask's own preview replay leaves nothing: no entry, and no observation for the diffs, so a replay
+	 * cannot crowd out what the agent saw.
+	 */
+	@Test
+	void aReplaysCallsLeaveNothing() {
+		String webId = "p".repeat(36) + "-b1";
+		Map<String, Object> arguments = Map.of(AgentToolNames.CONVERSATION_KEY, webId);
+		AgentSessionLog.keep(principal, AgentToolNames.OBSERVE, arguments, null, observation(webId, field("reference", "A")), NOW);
+		AgentSessionLog.keep(principal.withTaskRun(DefaultTaskRunner.taskRun("draft:" + UUID.randomUUID(), "draft:kitchensink.MakeClaim")),
+								AgentToolNames.OBSERVE, arguments, null, observation(webId, field("reference", "B")), NOW + 1);
+		AgentSessionLog.keep(principal, AgentToolNames.OBSERVE, arguments, null, observation(webId, field("reference", "B")), NOW + 2);
+		List<DraftStep> steps = AgentSessionLog.kept(principal.key(), NOW + 2).steps();
+
+		assertAll(() -> assertEquals(2, steps.size(), steps::toString),
+					() -> assertEquals(Map.of("reference", "B"), ((DraftCall) steps.get(1)).changes(), "the replay's observation was not kept"));
 	}
 
 	/**
@@ -201,7 +248,7 @@ class AgentSessionLogH2Test extends AbstractSkyveTest {
 		String row = lineOf(added);
 		AgentAnswer refused = client.call(AgentToolNames.SET, args(c(added), AgentToolNames.GRID_KEY, AgentGridFixture.linesPropertyName, AgentToolNames.ROW_KEY, row,
 																	AgentToolNames.BINDING_KEY, "pin", AgentToolNames.VALUE_KEY, "4321-secret"));
-		List<DraftStep> steps = AgentSessionLog.steps(client.principal().key(), System.currentTimeMillis());
+		List<DraftStep> steps = AgentSessionLog.kept(client.principal().key(), System.currentTimeMillis()).steps();
 		DraftCall last = (DraftCall) steps.get(steps.size() - 1);
 
 		assertAll(() -> assertEquals(NOT_ON_VIEW, refused.code(), refused::message),
@@ -219,7 +266,7 @@ class AgentSessionLogH2Test extends AbstractSkyveTest {
 		AgentConversationClient client = new AgentConversationClient(u, agentUser(AGENT_USER, DEV));
 		String conversation = client.conversation(AgentFixture.DOCUMENT_NAME);
 		client.setOk(conversation, AgentFixture.amountPropertyName, DraftSessions.AMOUNT);
-		List<DraftStep> steps = AgentSessionLog.steps(client.principal().key(), System.currentTimeMillis());
+		List<DraftStep> steps = AgentSessionLog.kept(client.principal().key(), System.currentTimeMillis()).steps();
 		DraftCall open = (DraftCall) steps.get(0);
 		DraftCall set = (DraftCall) steps.get(1);
 
@@ -238,13 +285,17 @@ class AgentSessionLogH2Test extends AbstractSkyveTest {
 	void aCallTooLargeToKeepIsKeptAsUnresolved() {
 		Map<String, Object> arguments = Map.of(AgentToolNames.VALUE_KEY, "x".repeat(AgentSessionLog.MAX_ENTRY_CHARACTERS + 1));
 		AgentSessionLog.keep(principal, AgentToolNames.SET, arguments, null, new AgentAnswer(Map.of(), null, null), NOW);
-		DraftStep step = AgentSessionLog.steps(principal.key(), NOW).get(0);
+		DraftStep step = AgentSessionLog.kept(principal.key(), NOW).steps().get(0);
 
 		assertAll(() -> assertInstanceOf(DraftUnresolved.class, step),
 					() -> assertEquals(AgentToolNames.SET, ((DraftUnresolved) step).step()));
 	}
 
-	/** Keeping a call never throws, whatever the call holds: the call's answer stands, and the log goes on. */
+	/**
+	 * Keeping a call never throws, whatever the call holds: the call's answer stands, and the log goes on. An answered
+	 * call or a refused call it fails to keep is a step that says it could not keep the call, so that a draft names the
+	 * gap; a task run's call whose answer it fails to read leaves nothing, as a run's calls take no place in the log.
+	 */
 	@Test
 	void keepingACallNeverThrows() {
 		Map<String, Object> broken = new LinkedHashMap<>() {
@@ -254,11 +305,26 @@ class AgentSessionLogH2Test extends AbstractSkyveTest {
 			public Set<Map.Entry<String, Object>> entrySet() {
 				throw new IllegalStateException("broken");
 			}
-		};
 
-		assertDoesNotThrow(() -> AgentSessionLog.record(principal, AgentToolNames.SET, broken, null, new AgentAnswer(Map.of(), null, null)));
+			@Override
+			public Object get(Object key) {
+				throw new IllegalStateException("broken");
+			}
+		};
+		AgentPrincipal run = principal.withTaskRun("run-1 kitchensink.MakeClaim");
+
+		assertAll(() -> assertDoesNotThrow(() -> AgentSessionLog.recordCall(principal, AgentToolNames.SET, broken, null, new AgentAnswer(Map.of(), null, null))),
+					() -> assertDoesNotThrow(() -> AgentSessionLog.recordCall(principal, AgentToolNames.SET, broken, null,
+																				new AgentAnswer(null, NOT_ON_VIEW, "refused"))),
+					() -> assertDoesNotThrow(() -> AgentSessionLog.recordCall(run, AgentToolNames.OBSERVE, Map.of(), null, new AgentAnswer(broken, null, null))));
 		keep(principal, "after");
-		assertEquals(List.of("after"), texts(AgentSessionLog.steps(principal.key(), NOW)));
+		List<DraftStep> steps = AgentSessionLog.kept(principal.key(), NOW).steps();
+
+		assertAll(() -> assertEquals(3, steps.size(), steps::toString),
+					() -> assertTrue(steps.subList(0, 2).stream().allMatch(step -> (step instanceof DraftUnresolved unkept) &&
+																					unkept.reason().contains("could not keep this call")),
+										steps::toString),
+					() -> assertEquals(List.of("after"), texts(steps.subList(2, 3))));
 	}
 
 	/** A call with no answer keeps nothing: the gate always gives one, and nothing else is a call to keep. */
@@ -266,7 +332,7 @@ class AgentSessionLogH2Test extends AbstractSkyveTest {
 	void aCallWithNoAnswerKeepsNothing() {
 		AgentSessionLog.keep(principal, AgentToolNames.QUERY, Map.of(AgentToolNames.TEXT_KEY, "unanswered"), null, null, NOW);
 
-		assertEquals(List.of(), AgentSessionLog.steps(principal.key(), NOW));
+		assertEquals(List.of(), AgentSessionLog.kept(principal.key(), NOW).steps());
 	}
 
 	/** When the conversations never expire (an idle time of 0), neither do the logs. */
@@ -277,7 +343,7 @@ class AgentSessionLogH2Test extends AbstractSkyveTest {
 			UtilImpl.AGENT_CONVERSATION_CACHE = new AgentConversationCacheConfig(100, 0);
 			keep(principal, "kept");
 
-			assertEquals(List.of("kept"), texts(AgentSessionLog.steps(principal.key(), Long.MAX_VALUE)));
+			assertEquals(List.of("kept"), texts(AgentSessionLog.kept(principal.key(), Long.MAX_VALUE).steps()));
 		}
 		finally {
 			UtilImpl.AGENT_CONVERSATION_CACHE = original;
@@ -293,7 +359,7 @@ class AgentSessionLogH2Test extends AbstractSkyveTest {
 		List<Map<String, Object>> rows = List.of(Map.of("bizId", "a", "name", "x".repeat(AgentSessionLog.MAX_ENTRY_CHARACTERS)));
 		AgentSessionLog.keep(principal, AgentToolNames.QUERY, Map.of(AgentToolNames.TEXT_KEY, "wide"), null,
 								new AgentAnswer(Map.of(AgentToolNames.ROWS_KEY, rows), null, null), NOW);
-		DraftStep step = AgentSessionLog.steps(principal.key(), NOW).get(0);
+		DraftStep step = AgentSessionLog.kept(principal.key(), NOW).steps().get(0);
 
 		assertAll(() -> assertInstanceOf(DraftCall.class, step),
 					() -> assertEquals(List.of(), ((DraftCall) step).rows()),
@@ -312,9 +378,9 @@ class AgentSessionLogH2Test extends AbstractSkyveTest {
 		Map<String, Object> text = Map.of(AgentToolNames.BASE64_KEY, "abcde");
 		AgentAnswer answer = new AgentAnswer(Map.of(), null, null);
 
-		assertDoesNotThrow(() -> AgentSessionLog.record(principal, AgentToolNames.ATTACH, file, null, answer));
-		assertDoesNotThrow(() -> AgentSessionLog.record(principal, "kitchensink_EncodedNote", text, null, answer));
-		List<DraftStep> steps = AgentSessionLog.steps(principal.key(), System.currentTimeMillis());
+		assertDoesNotThrow(() -> AgentSessionLog.recordCall(principal, AgentToolNames.ATTACH, file, null, answer));
+		assertDoesNotThrow(() -> AgentSessionLog.recordCall(principal, "kitchensink_EncodedNote", text, null, answer));
+		List<DraftStep> steps = AgentSessionLog.kept(principal.key(), System.currentTimeMillis()).steps();
 		assertEquals(2, steps.size(), steps::toString);
 		DraftStep attach = steps.get(0);
 		DraftStep surfaced = steps.get(1);
@@ -347,48 +413,29 @@ class AgentSessionLogH2Test extends AbstractSkyveTest {
 	}
 
 	/**
-	 * A task run's own call too large to keep is the run's, as its other calls are: kept as an empty call with the run's
-	 * mark, never as an unresolved step of the agent's, so no span or draft holds it.
+	 * Dropping a {@value AgentToolNames#DRAFT_TASK} call notes nothing, as no span holds one: a span that starts with the
+	 * first call kept after it lost nothing, and has no gap.
 	 */
 	@Test
-	void aRunsCallTooLargeToKeepIsTheRunsAndNeverUnresolved() {
-		String y = "y".repeat(36) + "-b1";
-		AgentSessionLog.keep(principal.withTaskRun("run-1 kitchensink.MakeClaim"), AgentToolNames.OPEN,
-								Map.of(AgentToolNames.MODULE_KEY, AgentFixture.MODULE_NAME, AgentToolNames.DOCUMENT_KEY, AgentFixture.DOCUMENT_NAME),
-								null, observation(y, field("notes", "y".repeat(AgentSessionLog.MAX_ENTRY_CHARACTERS + 1))), NOW);
-		AgentSessionLog.Kept kept = AgentSessionLog.kept(principal.key(), NOW);
-		DraftStep step = kept.steps().get(0);
-
-		assertAll(() -> assertTrue((step instanceof DraftCall call) && "run-1 kitchensink.MakeClaim".equals(call.taskRun()) &&
-										call.arguments().isEmpty() && call.changes().isEmpty(), step::toString),
-					() -> assertEquals(List.of(), AgentDrafts.span(kept, null), "no span holds it"));
-	}
-
-	/**
-	 * Dropping a {@value AgentToolNames#DRAFT_TASK} call or a task run's own call notes nothing, as no span holds them:
-	 * a span that starts with the first call kept after them lost nothing, and has no gap.
-	 */
-	@Test
-	void droppingADraftTaskOrARunsCallLeavesNoGap() {
+	void droppingADraftTaskLeavesNoGap() {
 		String a = "a".repeat(36) + "-b1";
 		String b = "b".repeat(36) + "-b1";
 		AgentAnswer done = new AgentAnswer(Map.of(), null, null);
 		AgentSessionLog.keep(principal, AgentToolNames.OBSERVE, args(a), null, done, NOW);
 		AgentSessionLog.keep(principal, AgentToolNames.DRAFT_TASK, Map.of(), null, done, NOW);
-		keep(principal.withTaskRun("run-1 kitchensink.MakeClaim"), "byTheRun");
-		// three past the bound: the observe of A, the draftTask and the run's call are dropped
+		// two past the bound: the observe of A and the draftTask are dropped
 		for (int i = 0; i < AgentSessionLog.MAX_ENTRIES; i++) {
 			AgentSessionLog.keep(principal, AgentToolNames.OBSERVE, args(b), null, done, NOW);
 		}
 		AgentSessionLog.Kept kept = AgentSessionLog.kept(principal.key(), NOW);
 		List<DraftStep> span = AgentDrafts.span(kept, null);
 
-		assertAll(() -> assertEquals(4, kept.steps().get(0).sequence(), "the first three were dropped"),
+		assertAll(() -> assertEquals(3, kept.steps().get(0).sequence(), "the first two were dropped"),
 					() -> assertNull(kept.droppedAtHead()),
 					() -> assertNull(kept.droppedLoose()),
 					() -> assertEquals(Map.of(), kept.dropped(), "A is named by no kept call"),
 					() -> assertEquals(AgentSessionLog.MAX_ENTRIES, span.size()),
-					() -> assertEquals(4, span.get(0).sequence(), "no gap in front"));
+					() -> assertEquals(3, span.get(0).sequence(), "no gap in front"));
 	}
 
 	/**
@@ -407,7 +454,7 @@ class AgentSessionLogH2Test extends AbstractSkyveTest {
 		AgentAnswer refusal = new AgentAnswer(null, NOT_ON_VIEW, "refused");
 		AgentSessionLog.keep(principal, AgentToolNames.FIND, arguments, null, refusal, NOW);
 		AgentSessionLog.keep(principal, "kitchensink_SurfacedClaim", Map.of("name", "Fares", "code", "4321"), null, refusal, NOW + 1);
-		List<DraftStep> steps = AgentSessionLog.steps(principal.key(), NOW + 1);
+		List<DraftStep> steps = AgentSessionLog.kept(principal.key(), NOW + 1).steps();
 		DraftCall find = (DraftCall) steps.get(0);
 		DraftCall surfaced = (DraftCall) steps.get(1);
 
@@ -431,7 +478,7 @@ class AgentSessionLogH2Test extends AbstractSkyveTest {
 								observation(webId, field("reference", "R")), NOW + 1);
 		AgentSessionLog.keep(principal, AgentToolNames.OBSERVE, Map.of(AgentToolNames.CONVERSATION_KEY, webId), null,
 								observation(webId, field("reference", "R")), NOW + 2);
-		List<DraftStep> steps = AgentSessionLog.steps(principal.key(), NOW + 2);
+		List<DraftStep> steps = AgentSessionLog.kept(principal.key(), NOW + 2).steps();
 
 		assertAll(() -> assertInstanceOf(DraftUnresolved.class, steps.get(0), "too large to keep"),
 					() -> assertEquals(Map.of("reference", "R"), ((DraftCall) steps.get(1)).changes(), "the large one was not kept"),
@@ -451,8 +498,8 @@ class AgentSessionLogH2Test extends AbstractSkyveTest {
 		Map<String, Object> arguments = Map.of(AgentToolNames.VALUE_KEY, nested);
 		AgentAnswer answer = new AgentAnswer(Map.of(), null, null);
 
-		assertDoesNotThrow(() -> AgentSessionLog.record(principal, AgentToolNames.SET, arguments, null, answer));
-		List<DraftStep> steps = AgentSessionLog.steps(principal.key(), System.currentTimeMillis());
+		assertDoesNotThrow(() -> AgentSessionLog.recordCall(principal, AgentToolNames.SET, arguments, null, answer));
+		List<DraftStep> steps = AgentSessionLog.kept(principal.key(), System.currentTimeMillis()).steps();
 		assertAll(() -> assertEquals(1, steps.size()),
 					() -> assertInstanceOf(DraftUnresolved.class, steps.get(0)));
 	}

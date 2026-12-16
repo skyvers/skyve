@@ -2,6 +2,7 @@ package org.skyve.impl.web.service.agent;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.AGENT_USER;
 import static org.skyve.impl.web.service.agent.AgentFixtures.DEV;
@@ -11,14 +12,25 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.skyve.agent.AgentAnswer;
 import org.skyve.agent.AgentPrincipal;
+import org.skyve.agent.TaskEntry;
+import org.skyve.impl.metadata.repository.task.TaskConfirm;
+import org.skyve.impl.metadata.repository.task.TaskEffect;
+import org.skyve.impl.metadata.repository.task.TaskMetaData;
+import org.skyve.impl.metadata.repository.task.TaskProblem;
+import org.skyve.impl.metadata.repository.task.TaskStore;
+import org.skyve.impl.metadata.task.TaskStatement;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
+import org.skyve.impl.util.XMLMetaData;
+import org.skyve.impl.web.service.agent.TaskFailures.StepFailedException;
 import org.skyve.impl.web.service.agent.draft.DraftCall;
 import org.skyve.impl.web.service.agent.draft.DraftDecision;
 import org.skyve.impl.web.service.agent.draft.DraftStep;
@@ -32,8 +44,9 @@ import modules.test.AbstractSkyveTest;
 /**
  * The preview replay check of {@code draftTask} ({@link AgentDrafts#replay}) and the refusal of a session the builder
  * cannot draft, each outcome on its own: a draft with a file input, one the validator refuses, values that do not fit
- * its inputs, a replay that asks, one that fails, and one that changed nothing the session showed, are each said so;
- * a session with no module to draft in is refused {@code invalid}.
+ * its inputs, steps that run a server action, a replay that asks, one that fails, one that runs to its end without a
+ * commit, and one that changed nothing the session showed, are each said so; a session with no module to draft in is
+ * refused {@code invalid}; and a run that meets an {@code <unresolved>} step fails there.
  */
 @SuppressWarnings("java:S5960") // assertions are test-only
 class AgentDraftReplayH2Test extends AbstractSkyveTest {
@@ -92,6 +105,52 @@ class AgentDraftReplayH2Test extends AbstractSkyveTest {
 		assertTrue(message.startsWith("The draft was not replayed: the session's values do not fit its inputs ("), message);
 	}
 
+	/**
+	 * A draft whose steps run a server action is not replayed: setting the claim's flag runs its handler's MarkReviewed,
+	 * which a replay would run again, and which may save.
+	 */
+	@Test
+	void aDraftThatRunsAServerActionIsNotReplayed() {
+		String message = replay(claim(set(AgentFixture.flaggedPropertyName, Boolean.TRUE)));
+
+		assertTrue(message.startsWith("The draft was not replayed: its steps make a view's handlers run a server action"), message);
+	}
+
+	/**
+	 * A replay that runs to its end without reaching a commit is said so, never thrown: here a draft whose save was
+	 * taken out after it was built.
+	 */
+	@Test
+	void aReplayThatRunsToItsEndIsSaidSo() {
+		List<DraftStep> steps = claim();
+		TaskDraftBuilder.Built built = TaskDraftBuilder.draft(c, principal.user(), null, steps);
+		List<TaskStatement> statements = Objects.requireNonNull(built.draft().task().getSteps()).getStatements();
+		statements.remove(statements.size() - 1);
+
+		String message = replay(built, steps);
+
+		assertTrue(message.startsWith("The replay ran to its end without reaching a commit"), message);
+	}
+
+	/**
+	 * A run that meets an {@code <unresolved>} step fails there, with the code {@value TaskProblem#UNRESOLVED}: the
+	 * validator refuses one in every task, so this is the interpreter's own check, run on a task it never saw.
+	 */
+	@Test
+	void aRunFailsAtAnUnresolvedStep() {
+		TaskMetaData task = XMLMetaData.unmarshalTaskString("<task name=\"Unresolved\" effect=\"updates\" xmlns=\"http://www.skyve.org/xml/task\">" +
+																"<description>An unresolved step</description><steps><unresolved step=\"navigateLink\" reason=\"browser only: a link\"/></steps></task>");
+		TaskEntry entry = new TaskEntry("draft:kitchensink.Unresolved", KITCHEN_SINK, "Unresolved", "Unresolved", "An unresolved step",
+										TaskStore.saved, TaskEffect.updates, TaskConfirm.preview, task, null);
+		TaskCaller caller = new TaskCaller(principal.withTaskRun("unresolved kitchensink.Unresolved"), TaskCaller.Budget.current(),
+											System.currentTimeMillis());
+		TaskInterpreter interpreter = new TaskInterpreter(caller);
+		TaskInterpreter.Frame frame = new TaskInterpreter.Frame(entry, 0, "", Map.of(), Set.of());
+
+		StepFailedException failed = assertThrows(StepFailedException.class, () -> interpreter.run(frame));
+		assertEquals(TaskProblem.UNRESOLVED, failed.getCode());
+	}
+
 	/** A replay that asks a question before its first commit (a find several records match) is said so. */
 	@Test
 	void aReplayThatAsksIsSaidSo() {
@@ -140,8 +199,15 @@ class AgentDraftReplayH2Test extends AbstractSkyveTest {
 	 * replay decision's message.
 	 */
 	private String replay(List<DraftStep> steps) {
+		return replay(TaskDraftBuilder.draft(c, principal.user(), null, steps), steps);
+	}
+
+	/**
+	 * Replays a draft of steps as the principal, its user on the persistence as the gate puts it, and returns the
+	 * replay decision's message.
+	 */
+	private String replay(TaskDraftBuilder.Built built, List<DraftStep> steps) {
 		User agent = principal.user();
-		TaskDraftBuilder.Built built = TaskDraftBuilder.draft(c, agent, null, steps);
 		AbstractPersistence persistence = AbstractPersistence.get();
 		persistence.setUser(agent);
 		DraftDecision decision;
@@ -160,7 +226,7 @@ class AgentDraftReplayH2Test extends AbstractSkyveTest {
 	private static List<DraftStep> claim(DraftCall... middle) {
 		List<DraftStep> result = new ArrayList<>();
 		result.add(new DraftCall(1, false, CLAIM, null, KITCHEN_SINK, AgentFixture.DOCUMENT_NAME, AgentToolNames.OPEN,
-									map(AgentToolNames.MODULE_KEY, KITCHEN_SINK, AgentToolNames.DOCUMENT_KEY, AgentFixture.DOCUMENT_NAME), null, null, false, null,
+									map(AgentToolNames.MODULE_KEY, KITCHEN_SINK, AgentToolNames.DOCUMENT_KEY, AgentFixture.DOCUMENT_NAME), null, false, null,
 									Map.of(), Map.of(), List.of()));
 		result.add(renumber(set("kind", DraftSessions.TRAVEL), 2));
 		int sequence = 3;
@@ -180,13 +246,13 @@ class AgentDraftReplayH2Test extends AbstractSkyveTest {
 	private static DraftCall call(String tool, Map<String, Object> arguments) {
 		Map<String, Object> withC = new LinkedHashMap<>(arguments);
 		withC.put(AgentToolNames.CONVERSATION_KEY, CLAIM);
-		return new DraftCall(0, false, CLAIM, null, KITCHEN_SINK, AgentFixture.DOCUMENT_NAME, tool, withC, null, null, false, null, Map.of(), Map.of(), List.of());
+		return new DraftCall(0, false, CLAIM, null, KITCHEN_SINK, AgentFixture.DOCUMENT_NAME, tool, withC, null, false, null, Map.of(), Map.of(), List.of());
 	}
 
 	/** Returns a call with a sequence. */
 	private static DraftCall renumber(DraftCall call, int sequence) {
 		return new DraftCall(sequence, call.answered(), call.conversation(), call.openedFrom(), call.module(), call.document(), call.tool(), call.arguments(),
-								call.refusal(), call.taskRun(), call.personConfirmed(), call.answerCode(), call.changes(), call.shown(), call.rows());
+								call.refusal(), call.personConfirmed(), call.answerCode(), call.changes(), call.shown(), call.rows());
 	}
 
 	/** Makes a map of names and values, in order. */

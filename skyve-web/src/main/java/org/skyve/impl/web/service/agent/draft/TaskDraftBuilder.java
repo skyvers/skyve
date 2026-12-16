@@ -61,8 +61,14 @@ public final class TaskDraftBuilder {
 	 * 			items, each by column name; a content input's the file's name, type, size and hash only); never
 	 * 			{@code null}
 	 * @param personal the names of the inputs whose values are {@code personal} or stricter; never {@code null}
+	 * @param scan the scan of the task's steps, which says whether they make a view's handlers run a server action, or
+	 * 			call a task that cannot be scanned; never {@code null}
 	 */
-	public record Built(@Nonnull TaskDraft draft, @Nonnull String module, @Nonnull Map<String, Object> values, @Nonnull Set<String> personal) {
+	public record Built(@Nonnull TaskDraft draft,
+						@Nonnull String module,
+						@Nonnull Map<String, Object> values,
+						@Nonnull Set<String> personal,
+						@Nonnull TaskScan scan) {
 	}
 
 	/**
@@ -126,8 +132,9 @@ public final class TaskDraftBuilder {
 		List<String> inputNames = writer.inputNames();
 		task.setDescription(description(effect, documentName, inputNames));
 		int count = steps.size();
-		task.setDocumentation("Drafted by draftTask from " + count + " step" + ((count == 1) ? "" : "s") +
-								": review its decisions before it is saved.");
+		// a draft for no saver is a script's conversion, which draftTask did not make
+		task.setDocumentation("Drafted " + ((saver == null) ? "" : "by " + AgentToolNames.DRAFT_TASK + " ") + "from " + count + " step" +
+								((count == 1) ? "" : "s") + ": review its decisions before it is saved.");
 
 		List<DraftDecision> decisions = new ArrayList<>(reader.decisions);
 		confirm(task, reader.human, scan, ops, decisions);
@@ -148,8 +155,8 @@ public final class TaskDraftBuilder {
 			}
 		}
 		String xml = XMLMetaData.marshalTask(task, false);
-		TaskDraft draft = new TaskDraft(task, xml, List.copyOf(decisions), List.copyOf(reader.unresolved));
-		return new Built(draft, moduleName, writer.values, Set.copyOf(writer.personal));
+		TaskDraft draft = new TaskDraft(task, xml, decisions, reader.unresolved);
+		return new Built(draft, moduleName, writer.values, writer.personal, scan);
 	}
 
 	/**
@@ -182,7 +189,7 @@ public final class TaskDraftBuilder {
 	 */
 	private static @Nonnull String moduleOf(@Nonnull List<DraftStep> steps) {
 		for (DraftStep step : steps) {
-			if ((step instanceof DraftCall call) && (call.taskRun() == null) && (call.refusal() == null)) {
+			if ((step instanceof DraftCall call) && (call.refusal() == null)) {
 				String module = moduleOf(call);
 				if (module != null) {
 					return module;

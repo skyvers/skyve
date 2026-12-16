@@ -17,6 +17,7 @@ import org.skyve.impl.metadata.repository.task.TaskConfirm;
 import org.skyve.impl.metadata.repository.task.TaskInput;
 import org.skyve.impl.metadata.repository.task.TaskInputType;
 import org.skyve.impl.metadata.repository.task.TaskMetaData;
+import org.skyve.impl.metadata.repository.task.TaskScan;
 import org.skyve.impl.metadata.repository.task.TaskStore;
 import org.skyve.impl.metadata.repository.task.TaskValidator;
 import org.skyve.impl.web.service.agent.TaskFailures.CleanupFailedException;
@@ -45,22 +46,26 @@ import jakarta.annotation.Nullable;
  * <p>The span drafted is a conversation and those opened from it (by a list grid's {@code zoomIn} or {@code add},
  * {@value AgentToolNames#OPENED_FROM_KEY}), with the calls naming no conversation ({@code query}, {@code runTask})
  * made just before or among them: the conversation {@code c} names, else the root of the latest one the agent worked
- * in (up through the conversations it was opened from). A task run's own calls (its {@code runTask} stands for them)
- * never choose the span.
+ * in (up through the conversations it was opened from). A task run's own calls are not in the log (its
+ * {@code runTask} or surfaced tool's call stands for them).
  *
  * <p>The preview replay check (R5.2.6 step 3): a draft confirmed {@code preview}, with nothing unresolved, that the
- * validator passes as a {@code saved} task, and with no file among its inputs (the log keeps a file's hash, not its
- * bytes), is run in preview with the session's own input values, as the agent's own run, which stops before its first
- * commit; each value it would save is compared with what the session last showed for a record of the same document,
- * and the outcome is a {@value #REPLAY_DECISION} decision naming each binding that differs (never a value). The
- * replay's conversations are cancelled, and its calls are in the log as a run's, so a later draft drops them. Where it
- * cannot run, the decision says why.
+ * validator passes as a {@code saved} task, with no file among its inputs (the log keeps a file's hash, not its bytes),
+ * and whose steps make no view handler run a server action (as a {@code set}, {@code select} or {@code zoomOut} can,
+ * and which may save through application code; an {@code action} or a {@code call} commits, so a draft holding one is
+ * not confirmed {@code preview}), is run in preview with the session's own input values, as the agent's own run, which
+ * stops before its first commit; each value it would save is compared with what the session last showed for a record of
+ * the same document, and the outcome is a {@value #REPLAY_DECISION} decision naming each binding that differs (never a
+ * value). The replay's conversations are cancelled, and its calls leave nothing in the log, so drafting again drafts
+ * the same session. Where it cannot run, the decision says why.
  *
  * <p>Threading: stateless.
  */
 final class AgentDrafts {
 	/** The decision {@value}: the outcome of the preview replay check. */
 	static final String REPLAY_DECISION = "replay";
+	/** How the run id of a preview replay starts, which the session log keeps nothing of ({@link #isReplay}). */
+	private static final String REPLAY_RUN_PREFIX = "draft:";
 
 	/**
 	 * Prevents instances.
@@ -76,7 +81,7 @@ final class AgentDrafts {
 	 * @return the result, as {@value AgentToolNames#DRAFT_TASK}'s output schema gives it; never {@code null}
 	 * @throws AgentRefusal {@value AgentRefusal#BAD_REQUEST} for other arguments, or a {@code c} that is not a web id;
 	 * 			{@value AgentRefusal#NOT_FOUND} for a log with nothing to draft (empty, forgotten when idle, or with no
-	 * 			call of {@code c}); {@value AgentRefusal#INVALID} for calls the builder cannot draft from
+	 * 			call of {@code c} left); {@value AgentRefusal#INVALID} for calls the builder cannot draft from
 	 */
 	static @Nonnull Map<String, Object> draftTask(@Nonnull AgentPrincipal principal, @Nonnull Map<String, Object> arguments) {
 		AgentTools.refuseOtherArguments(arguments, AgentToolNames.CONVERSATION_KEY);
@@ -89,13 +94,10 @@ final class AgentDrafts {
 			}
 		}
 		long now = System.currentTimeMillis();
-		List<DraftStep> span = span(AgentSessionLog.kept(principal.key(), now), root);
+		AgentSessionLog.Kept kept = AgentSessionLog.kept(principal.key(), now);
+		List<DraftStep> span = span(kept, root);
 		if (span.isEmpty()) {
-			throw new AgentRefusal(AgentRefusal.NOT_FOUND,
-									(c == null) ?
-										"There is no session to draft from: the session log has none of your calls, or forgot them " +
-											"once they were idle as long as a conversation may be" :
-										"There is no session of that c to draft from: the session log has none of its calls");
+			throw new AgentRefusal(AgentRefusal.NOT_FOUND, nothingToDraft(c != null, kept.steps().isEmpty()));
 		}
 		User user = principal.user();
 		TaskDraftBuilder.Built built;
@@ -112,22 +114,38 @@ final class AgentDrafts {
 	}
 
 	/**
-	 * Returns the steps of the span drafted: the calls of the root conversation and of those opened from it, with the
-	 * steps naming no conversation that come just before the first of them or among them. With no root, the root is
-	 * that of the conversation of the latest call the agent itself worked in (neither refused nor a run's), up through
-	 * {@link DraftCall#openedFrom()}; with no such call, the span is the steps naming no conversation. The
-	 * {@value AgentToolNames#DRAFT_TASK} calls are left out.
+	 * Says why there is nothing to draft, naming only what can be known: a log with no call at all was never made or was
+	 * forgotten when idle; a log with calls has none of the span's left, as the oldest are dropped past its bounds.
 	 *
-	 * @param log the log, none of whose calls were dropped; never {@code null}
-	 * @param root the root conversation's key, or {@code null} for the latest
-	 * @return the steps, in order; empty when there is nothing to draft
+	 * @param named whether {@code c} named the conversation
+	 * @param empty whether the log keeps no call at all
+	 * @return the refusal's message; never {@code null}
 	 */
-	static @Nonnull List<DraftStep> span(@Nonnull List<DraftStep> log, @Nullable String root) {
-		return span(AgentSessionLog.Kept.of(log), root);
+	private static @Nonnull String nothingToDraft(boolean named, boolean empty) {
+		String what = named ? "There is no session of that c to draft from: " : "There is no session to draft from: ";
+		if (empty) {
+			return what + "the session log has none of your calls (it forgets them once they are idle as long as a conversation may be)";
+		}
+		return what + "the session log keeps none of " + (named ? "its" : "your session's") + " calls (it keeps your last " +
+				AgentSessionLog.MAX_ENTRIES + " calls and " + AgentSessionLog.MAX_KEY_CHARACTERS + " characters of text, the oldest dropped first)";
 	}
 
 	/**
-	 * Returns the steps of the span drafted, as {@link #span(List, String)} does, from what a log kept: a step the log
+	 * Returns whether a task run's id is that of a preview replay, whose calls the session log keeps nothing of.
+	 *
+	 * @param taskRun a run's {@code taskRun} ({@link AgentPrincipal#taskRun()}); never {@code null}
+	 * @return {@code true} for a replay's
+	 */
+	static boolean isReplay(@Nonnull String taskRun) {
+		return taskRun.startsWith(REPLAY_RUN_PREFIX);
+	}
+
+	/**
+	 * Returns the steps of the span drafted: the calls of the root conversation and of those opened from it, with the
+	 * steps naming no conversation that come just before the first of them or among them. With no root, the root is
+	 * that of the conversation of the latest call the agent itself worked in (not a refused call), up through
+	 * {@link DraftCall#openedFrom()}; with no such call, the span is the steps naming no conversation. The
+	 * {@value AgentToolNames#DRAFT_TASK} calls are left out. A step the log
 	 * kept as unresolved is taken by its own conversation ({@link AgentSessionLog.Kept#unresolvedIn()}), not by where it
 	 * lies, and if the log dropped calls the span would have held (a call of its conversations, or one naming none just
 	 * before its first step), the span starts with a {@link DraftUnresolved} that says so in their place, never with a
@@ -197,7 +215,7 @@ final class AgentDrafts {
 	}
 
 	/**
-	 * Returns the conversation of the latest call the agent itself worked in (neither refused nor a run's), noting each
+	 * Returns the conversation of the latest call the agent itself worked in (not a refused call), noting each
 	 * conversation's parent.
 	 *
 	 * @param steps the log; never {@code null}
@@ -207,7 +225,7 @@ final class AgentDrafts {
 	private static @Nullable String latest(@Nonnull List<DraftStep> steps, @Nonnull Map<String, String> parents) {
 		String result = null;
 		for (DraftStep step : steps) {
-			if ((step instanceof DraftCall call) && (call.taskRun() == null)) {
+			if (step instanceof DraftCall call) {
 				String conversation = call.conversation();
 				if (conversation != null) {
 					String parent = call.openedFrom();
@@ -303,7 +321,7 @@ final class AgentDrafts {
 	private static @Nonnull List<DraftStep> conversationless(@Nonnull List<DraftStep> steps, @Nonnull Map<Integer, String> unresolvedIn) {
 		List<DraftStep> result = new ArrayList<>();
 		for (DraftStep step : steps) {
-			if ((conversationOf(step, unresolvedIn) == null) && (! ((step instanceof DraftCall call) && (call.taskRun() != null)))) {
+			if (conversationOf(step, unresolvedIn) == null) {
 				result.add(step);
 			}
 		}
@@ -370,13 +388,18 @@ final class AgentDrafts {
 		catch (AgentRefusal e) {
 			return new DraftDecision(REPLAY_DECISION, "The draft was not replayed: the session's values do not fit its inputs (" + e.getMessage() + ')', List.of());
 		}
-		TaskCaller caller = new TaskCaller(principal.withTaskRun(DefaultTaskRunner.taskRun(UUID.randomUUID().toString(), key)), TaskCaller.Budget.current(), now);
+		TaskCaller caller = new TaskCaller(principal.withTaskRun(DefaultTaskRunner.taskRun(REPLAY_RUN_PREFIX + UUID.randomUUID(), key)),
+											TaskCaller.Budget.current(),
+											now);
 		TaskInterpreter interpreter = new TaskInterpreter(caller);
 		interpreter.confirmed(TaskConfirm.preview);
 		try {
 			interpreter.run(new Frame(entry, 0, "", variables, Set.of()));
-			// a preview stops before its first commit, which a draft confirmed preview has
-			throw new IllegalStateException("The replay of a draft confirmed preview ran to its end");
+			// a preview stops before its first commit, which a draft confirmed preview has: said loudly if it ever does not
+			return new DraftDecision(REPLAY_DECISION,
+										"The replay ran to its end without reaching a commit, which a draft confirmed preview always has: " +
+											"nothing was compared; run the task in preview to check what it would save",
+										List.of());
 		}
 		catch (RunWaitsException e) {
 			WaitKind kind = e.getWait().kind();
@@ -424,6 +447,13 @@ final class AgentDrafts {
 		if (! TaskValidator.validate(customer, customer.getModule(built.module()), task, TaskStore.saved).isEmpty()) {
 			return "it would not save as it is (see its problem decisions)";
 		}
+		// a handler's action runs before the first commit; an action or a call commits, so a draft confirmed preview holds
+		// none, but a call of a Java task, which cannot be scanned, is refused as well should one ever get here
+		TaskScan scan = built.scan();
+		if ((! scan.scanned()) || scan.handlerActions()) {
+			return "its steps make a view's handlers run a server action (a set, select or zoomOut does), or call a Java task, " +
+					"which a replay would run again and which may save; check it by a run in preview";
+		}
 		return null;
 	}
 
@@ -439,7 +469,7 @@ final class AgentDrafts {
 		Map<String, Map<String, Object>> result = new LinkedHashMap<>();
 		Map<String, DraftCall> previous = new LinkedHashMap<>();
 		for (DraftStep step : span) {
-			if ((step instanceof DraftCall call) && (call.refusal() == null) && (call.taskRun() == null)) {
+			if ((step instanceof DraftCall call) && (call.refusal() == null)) {
 				String conversation = call.conversation();
 				DraftCall before = (conversation == null) ? null : previous.put(conversation, call);
 				if (before != null) {

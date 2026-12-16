@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Supplier;
 
 import org.skyve.impl.metadata.repository.task.TaskInput;
 import org.skyve.impl.metadata.repository.task.TaskMetaData;
@@ -48,6 +49,13 @@ import jakarta.annotation.Nullable;
  * <p>Threading: one per build.
  */
 final class DraftWriter {
+	/** The statements with no attributes, by element. */
+	private static final Map<String, Supplier<TaskStatement>> SIMPLE = Map.<String, Supplier<TaskStatement>> of(DraftOp.SAVE, TaskSaveStatement::new,
+																												DraftOp.OK, TaskOkStatement::new,
+																												DraftOp.DELETE, TaskDeleteStatement::new,
+																												DraftOp.CANCEL, TaskCancelStatement::new,
+																												DraftOp.ZOOM_OUT, TaskZoomOutStatement::new);
+
 	/** The task's module. */
 	private final @Nonnull String module;
 	/** The names given so far: the variables', then the inputs'. */
@@ -202,27 +210,10 @@ final class DraftWriter {
 	 *
 	 * @param kind its element; never {@code null}
 	 * @return it; never {@code null}
-	 * @throws IllegalStateException for an element the reader does not make
+	 * @throws NullPointerException for an element the reader does not make
 	 */
 	private static @Nonnull TaskStatement simple(@Nonnull String kind) {
-		switch (kind) {
-			case DraftOp.SAVE -> {
-				return new TaskSaveStatement();
-			}
-			case DraftOp.OK -> {
-				return new TaskOkStatement();
-			}
-			case DraftOp.DELETE -> {
-				return new TaskDeleteStatement();
-			}
-			case DraftOp.CANCEL -> {
-				return new TaskCancelStatement();
-			}
-			case DraftOp.ZOOM_OUT -> {
-				return new TaskZoomOutStatement();
-			}
-			default -> throw new IllegalStateException("No statement is drafted as " + kind);
-		}
+		return Objects.requireNonNull(SIMPLE.get(kind), "No statement is drafted as " + kind).get();
 	}
 
 	/**
@@ -282,16 +273,17 @@ final class DraftWriter {
 	 */
 	private @Nonnull TaskForEachStatement forEach(@Nonnull DraftOp op) {
 		DraftSlot collection = Objects.requireNonNull(op.slots.get(DraftOp.FOR_EACH));
-		String name = unique(collection.name, names);
+		String name = DraftReader.unique(collection.name, names);
 		TaskInput input = new TaskInput();
 		input.setName(name);
 		input.setModule(module(collection.module));
 		input.setDocument(collection.document);
 		input.setAttribute(collection.attribute);
 		input.setRequired(Boolean.TRUE);
+		List<DraftSlot> columns = collection.columns;
 		Set<String> nested = new HashSet<>();
-		for (DraftSlot column : collection.columns) {
-			String columnName = unique(column.name, nested);
+		for (DraftSlot column : columns) {
+			String columnName = DraftReader.unique(column.name, nested);
 			columnNames.put(column, columnName);
 			TaskInput item = new TaskInput();
 			item.setName(columnName);
@@ -310,8 +302,9 @@ final class DraftWriter {
 		List<Map<String, Object>> items = new ArrayList<>(collection.items.size());
 		for (List<Object> item : collection.items) {
 			Map<String, Object> value = new LinkedHashMap<>();
-			for (int i = 0; i < collection.columns.size(); i++) {
-				value.put(columnNames.get(collection.columns.get(i)), item.get(i));
+			int i = 0;
+			for (DraftSlot column : columns) {
+				value.put(columnNames.get(column), item.get(i++));
 			}
 			items.add(value);
 		}
@@ -341,19 +334,16 @@ final class DraftWriter {
 	 * @return the expression; never {@code null}
 	 */
 	private @Nonnull String expression(@Nonnull DraftSlot slot) {
-		switch (slot.kind) {
-			case FIXED -> {
-				return slot.name;
-			}
-			case COLUMN -> {
-				DraftSlot collection = Objects.requireNonNull(slot.collection);
-				return DraftReader.variable(collection.variable + '.' + columnNames.get(Objects.requireNonNull(slot.column)));
-			}
-			case INPUT -> {
-				return DraftReader.variable(input(slot));
-			}
-			default -> throw new IllegalStateException("A collection is not a value");
+		DraftSlot.Kind kind = slot.kind;
+		if (kind == DraftSlot.Kind.FIXED) {
+			return slot.name;
 		}
+		if (kind == DraftSlot.Kind.COLUMN) {
+			DraftSlot collection = Objects.requireNonNull(slot.collection);
+			return DraftReader.variable(collection.variable + '.' + columnNames.get(Objects.requireNonNull(slot.column)));
+		}
+		// an input: a collection is only ever a forEach's, which forEach writes
+		return DraftReader.variable(input(slot));
 	}
 
 	/**
@@ -363,7 +353,7 @@ final class DraftWriter {
 	 * @return its name; never {@code null}
 	 */
 	private @Nonnull String input(@Nonnull DraftSlot slot) {
-		String result = unique(slot.name, names);
+		String result = DraftReader.unique(slot.name, names);
 		TaskInput input = new TaskInput();
 		input.setName(result);
 		String attribute = slot.attribute;
@@ -392,22 +382,5 @@ final class DraftWriter {
 	 */
 	private @Nullable String module(@Nullable String name) {
 		return module.equals(name) ? null : name;
-	}
-
-	/**
-	 * Returns a name not given yet and not reserved, and gives it.
-	 *
-	 * @param base the name to start from, a binding's last part taken if it is dotted; never {@code null}
-	 * @param given the names given so far, added to; never {@code null}
-	 * @return the name; never {@code null}
-	 */
-	private static @Nonnull String unique(@Nonnull String base, @Nonnull Set<String> given) {
-		String start = DraftReader.nameStart(base);
-		String result = start;
-		int suffix = 2;
-		while (! given.add(result)) {
-			result = start + suffix++;
-		}
-		return result;
 	}
 }
