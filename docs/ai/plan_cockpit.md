@@ -972,7 +972,8 @@ C2 sends a catch-up digest by email, not one email per message (decision 17).
 
 Outline only. It is designed with the agent plan's phase 2.
 
-- A provider is configured in the JSON configuration; the model is external.
+- A provider is configured in the JSON configuration; the model is external. Several models, the user's choice,
+  budgets and spend are in [plan_assistant_models.md](plan_assistant_models.md), accepted by Mike on 16 December 2026.
 - The panel's chat posts to a server endpoint that talks to the model, which calls Skyve's agent service in-process as
   the user (no more than the user's permissions).
 - Replies stream on a response of their own, not through the shared SSE queue, which drops when full.
