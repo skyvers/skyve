@@ -305,6 +305,14 @@ final class AgentSessionLog {
 		catch (RuntimeException e) {
 			sent = new Sent(null, couldNotKeep(e));
 		}
+		// best effort, so that a call whose step cannot be kept stays in its conversation's draft and out of any other's
+		String conversation;
+		try {
+			conversation = conversation(arguments, answer.result());
+		}
+		catch (@SuppressWarnings("unused") RuntimeException e) {
+			conversation = null;
+		}
 		synchronized (SESSIONS) {
 			Session session = SESSIONS.computeIfAbsent(principalKey, k -> new Session());
 			session.used = now;
@@ -314,7 +322,7 @@ final class AgentSessionLog {
 				entry = step(session, sequence, tool, arguments, sent, reply, answer);
 			}
 			catch (RuntimeException e) {
-				entry = unkept(sequence, null, tool, couldNotKeep(e));
+				entry = unkept(sequence, conversation, tool, couldNotKeep(e));
 			}
 			Deque<Entry> entries = session.entries;
 			entries.addLast(entry);
@@ -797,6 +805,22 @@ final class AgentSessionLog {
 				rows.add(Map.of(Bean.DOCUMENT_ID, made.get(0)));
 			}
 		}
+	}
+
+	/**
+	 * Returns the key of the conversation a call acted in, else of the one its answer names, as {@link #step} works it
+	 * out, for a call whose step could not be kept.
+	 *
+	 * @param arguments the call's arguments; never {@code null}
+	 * @param result the call's answer, or {@code null} for a refusal
+	 * @return the key, or {@code null} for neither
+	 */
+	private static @Nullable String conversation(@Nonnull Map<String, Object> arguments, @Nullable Map<String, Object> result) {
+		String acted = conversationKey(arguments.get(AgentToolNames.CONVERSATION_KEY));
+		if ((acted != null) || (result == null)) {
+			return acted;
+		}
+		return conversationKey(result.get(AgentToolNames.CONVERSATION_KEY));
 	}
 
 	/**

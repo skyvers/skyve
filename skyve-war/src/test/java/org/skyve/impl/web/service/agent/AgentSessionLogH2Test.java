@@ -327,6 +327,30 @@ class AgentSessionLogH2Test extends AbstractSkyveTest {
 					() -> assertEquals(List.of("after"), texts(steps.subList(2, 3))));
 	}
 
+	/**
+	 * A call whose step cannot be kept is still kept under the conversation it acted in, so that it stays in that
+	 * conversation's draft and out of any other's.
+	 */
+	@Test
+	void aCallThatCannotBeKeptStaysInItsConversation() {
+		String webId = "k".repeat(36) + "-b1";
+		Map<String, Object> unlisted = new LinkedHashMap<>() {
+			private static final long serialVersionUID = 1L;
+
+			@Override
+			public Set<Map.Entry<String, Object>> entrySet() {
+				throw new IllegalStateException("broken");
+			}
+		};
+		unlisted.put(AgentToolNames.CONVERSATION_KEY, webId);
+		AgentSessionLog.keep(principal, AgentToolNames.SET, unlisted, null, new AgentAnswer(null, NOT_ON_VIEW, "refused"), NOW);
+		AgentSessionLog.Kept kept = AgentSessionLog.kept(principal.key(), NOW);
+
+		assertAll(() -> assertTrue((kept.steps().get(0) instanceof DraftUnresolved unkept) && unkept.reason().contains("could not keep this call"),
+									kept.steps()::toString),
+					() -> assertEquals(Map.of(Integer.valueOf(1), AgentSessionLog.conversationKey(webId)), kept.unresolvedIn()));
+	}
+
 	/** A call with no answer keeps nothing: the gate always gives one, and nothing else is a call to keep. */
 	@Test
 	void aCallWithNoAnswerKeepsNothing() {

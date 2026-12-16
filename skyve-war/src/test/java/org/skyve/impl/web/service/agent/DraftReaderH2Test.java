@@ -15,6 +15,7 @@ import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 import org.skyve.agent.AgentAnswer;
+import org.skyve.domain.Bean;
 import org.skyve.impl.metadata.model.AbstractAttribute;
 import org.skyve.impl.metadata.model.document.DocumentImpl;
 import org.skyve.impl.metadata.repository.task.TaskConfirm;
@@ -309,6 +310,37 @@ class DraftReaderH2Test extends AbstractSkyveTest {
 		Set<String> personal = (never < 0) || (which < never) ? Set.of() : Set.of(inputs.substring(never + 8, which).split(", "));
 
 		assertEquals(Set.of("name", "category", "kind"), personal, inputs);
+	}
+
+	/**
+	 * A list column shows a record by its business key's text when it is an association or a dotted binding ending at
+	 * {@code bizKey}, so its input is marked personal when that document's business key is, as a lookup's text is (a
+	 * column named {@code biz...} itself never finds a row). Here the kitchen sink's category's business key is made so
+	 * for the test only.
+	 */
+	@Test
+	void aColumnShowingAPersonalBusinessKeyIsMarked() {
+		DocumentImpl category = (DocumentImpl) c.getModule(KITCHEN_SINK).getDocument(c, CATEGORY);
+		Sensitivity keyWas = category.getBizKeySensitity();
+		TaskDraft draft;
+		try {
+			category.setBizKeySensitity(Sensitivity.personal);
+			draft = build(query(1, map(AgentToolNames.MODULE_KEY, KITCHEN_SINK, AgentToolNames.DOCUMENT_KEY, AgentFixture.DOCUMENT_NAME),
+									row("a", "category", "Fares"), row("b", "category", "Meals")),
+							openRecord(2, CLAIM, AgentFixture.DOCUMENT_NAME, "a"),
+							query(3, map(AgentToolNames.MODULE_KEY, KITCHEN_SINK, AgentToolNames.DOCUMENT_KEY, AgentFixture.DOCUMENT_NAME),
+									row("c", "category." + Bean.BIZ_KEY, "Taxis"), row("d", "category." + Bean.BIZ_KEY, "Hotels")),
+							openRecord(4, "c-claim", AgentFixture.DOCUMENT_NAME, "c"));
+		}
+		finally {
+			category.setBizKeySensitity(keyWas);
+		}
+		String inputs = decision(draft, "inputs").message();
+		int never = inputs.indexOf("; never ");
+		int which = inputs.indexOf(", which hold personal data");
+		Set<String> personal = (never < 0) || (which < never) ? Set.of() : Set.of(inputs.substring(never + 8, which).split(", "));
+
+		assertEquals(Set.of("category", Bean.BIZ_KEY), personal, inputs);
 	}
 
 	/** An existing record opened by hand, from no list, is opened by its bizId as an input, and a decision says so. */

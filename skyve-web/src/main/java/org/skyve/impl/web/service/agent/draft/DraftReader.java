@@ -1225,14 +1225,7 @@ final class DraftReader {
 				return null;
 			}
 			Document owner = target.getDocument();
-			String name = attribute.getName();
-			AttributeType type = attribute.getAttributeType();
-			boolean personal = isPersonal(attribute.getSensitivity());
-			if (type == AttributeType.association) {
-				// a lookup finds the record by its business key's text
-				personal = personal || isPersonal(owner.getRelatedDocument(customer, name).getBizKeySensitity());
-			}
-			return new Target(owner.getOwningModuleName(), owner.getName(), name, type, personal);
+			return new Target(owner.getOwningModuleName(), owner.getName(), attribute.getName(), attribute.getAttributeType(), isPersonal(target, binding));
 		}
 		catch (@SuppressWarnings("unused") MetaDataException e) {
 			return null;
@@ -1262,8 +1255,9 @@ final class DraftReader {
 
 	/**
 	 * Returns the slot of a list {@code find}'s value: an input bound to the column's attribute of the list's document,
-	 * else of text, {@code personal} when the attribute the column's binding reaches is. A column that does not resolve
-	 * is a decision, as its text input cannot be marked from metadata.
+	 * else of text, {@code personal} when what the column's binding reaches holds personal data (see
+	 * {@link #isPersonal(TargetMetaData, String)}). A column that does not resolve is a decision, as its text input cannot be
+	 * marked from metadata.
 	 *
 	 * @param querySequence the {@code query} call's sequence; never {@code null}
 	 * @param module the list's module; never {@code null}
@@ -1278,9 +1272,12 @@ final class DraftReader {
 									@Nonnull String column,
 									@Nullable Object value) {
 		Attribute attribute;
+		boolean personal;
 		try {
 			Module listModule = customer.getModule(module);
-			attribute = Binder.getMetaDataForBinding(customer, listModule, listModule.getDocument(customer, driving), column).getAttribute();
+			TargetMetaData target = Binder.getMetaDataForBinding(customer, listModule, listModule.getDocument(customer, driving), column);
+			attribute = target.getAttribute();
+			personal = isPersonal(target, column);
 		}
 		catch (MetaDataException e) {
 			decide(COLUMN_DECISION,
@@ -1289,11 +1286,33 @@ final class DraftReader {
 					List.of(querySequence));
 			return DraftSlot.typed(column, TaskInputType.text, value, false);
 		}
-		boolean personal = (attribute != null) && isPersonal(attribute.getSensitivity());
 		if ((attribute != null) && (column.indexOf('.') < 0) && (attribute.getAttributeType() != AttributeType.association)) {
 			return DraftSlot.bound(module, driving, column, value, personal);
 		}
 		return DraftSlot.typed(column, TaskInputType.text, value, personal);
+	}
+
+	/**
+	 * Indicates whether what a binding reaches holds personal data: an attribute that is {@code personal} or stricter, an
+	 * association also when its document's business key is, as a lookup or a list column shows the record by that text,
+	 * and {@code bizKey} when the business key of the document it belongs to is.
+	 *
+	 * @param target the binding's metadata; never {@code null}
+	 * @param binding the binding; never {@code null}
+	 * @return {@code true} if it does
+	 * @throws MetaDataException if an association's document does not resolve
+	 */
+	private boolean isPersonal(@Nonnull TargetMetaData target, @Nonnull String binding) {
+		Document owner = target.getDocument();
+		Attribute attribute = target.getAttribute();
+		if (attribute == null) {
+			return Bean.BIZ_KEY.equals(binding.substring(binding.lastIndexOf('.') + 1)) && isPersonal(owner.getBizKeySensitity());
+		}
+		if (isPersonal(attribute.getSensitivity())) {
+			return true;
+		}
+		return (attribute.getAttributeType() == AttributeType.association) &&
+				isPersonal(owner.getRelatedDocument(customer, attribute.getName()).getBizKeySensitity());
 	}
 
 	/**
