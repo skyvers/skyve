@@ -21,6 +21,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -38,11 +40,14 @@ import org.skyve.impl.cockpit.InternalCockpit;
 import org.skyve.impl.mail.CaptureMailService;
 import org.skyve.impl.mail.MailServiceStaticSingleton;
 import org.skyve.impl.mail.NoOpMailService;
+import org.skyve.impl.mail.SMTPMailService;
 import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.repository.customer.CustomerModuleRoleMetaData;
 import org.skyve.impl.metadata.repository.customer.CustomerRoleMetaData;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.persistence.AbstractPersistence;
+import org.skyve.impl.util.AsyncExecutor;
+import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.util.XMLMetaData;
 import org.skyve.metadata.customer.CustomerRole;
 import org.skyve.metadata.module.Module.DocumentRef;
@@ -81,6 +86,8 @@ class StoredDefinitionCheckJobH2Test extends AbstractH2TestTruncate {
 	/** A role that no other test lists as a cockpit role. */
 	private static final String BASIC_USER = "admin.BasicUser";
 	private static final String KITCHEN_SINK = "kitchensink";
+	/** The longest wait on the async pool, a bound for a stuck pool. */
+	private static final long WAIT_SECONDS = 30;
 	private static final String NAME = "StoredClaim";
 	/** Steps that make, name and save a claim. */
 	private static final String STEPS = "<new document=\"AgentFixture\" /><set binding=\"reference\" expression=\"R-1\" /><save />";
@@ -419,6 +426,101 @@ class StoredDefinitionCheckJobH2Test extends AbstractH2TestTruncate {
 			assertTrue(logged.endsWith("\nNot told, as they cannot use the cockpit and could not be emailed: alice (no mail service is configured)"), logged);
 		}
 		finally {
+			MailServiceStaticSingleton.set(configured);
+		}
+	}
+
+	/**
+	 * An owner off the cockpit whose email is still pending on the mail thread when the check moves on counts as told:
+	 * the security log entry does not name them, and the email is sent once the mail thread is free.
+	 */
+	@Test
+	void anOwnerWhoseEmailIsStillPendingCountsAsTold() throws InterruptedException {
+		cockpitRoles.remove(AGENT_USER);
+		CaptureMailService mail = new CaptureMailService();
+		mail.install();
+		CountDownLatch releasePool = new CountDownLatch(1);
+		AsyncExecutor.start(1, 10);
+		try {
+			UserExtension alice = commit(withEmail(user("alice", AGENT_USER, DEV), "alice@example.com"));
+			signIn(alice);
+			breakXml(commit(task(STEPS)).getBizId());
+			holdThePool(releasePool);
+
+			check();
+			String logged = securityLogMessage();
+			releasePool.countDown();
+			AsyncExecutor.stop((int) WAIT_SECONDS);
+			List<Mail> sent = mail.getSent();
+
+			assertAll(() -> assertFalse(logged.contains("Not told"), logged),
+						() -> assertEquals(1, sent.size(), sent::toString),
+						() -> assertEquals(Set.of("alice@example.com"), sent.get(0).getRecipientEmailAddresses()));
+		}
+		finally {
+			releasePool.countDown();
+			AsyncExecutor.stop((int) WAIT_SECONDS);
+			mail.uninstall();
+		}
+	}
+
+	/**
+	 * An owner off the cockpit of a server whose SMTP server is {@code localhost}, the shipped {@code skyve.json}'s
+	 * marker of email not configured, is not emailed and counts as not told, as with no mail service.
+	 */
+	@Test
+	void anOwnerOfAServerWhoseSmtpServerIsLocalhostIsNamedInTheSecurityLog() {
+		cockpitRoles.remove(AGENT_USER);
+		MailService configured = MailServiceStaticSingleton.get();
+		String smtp = UtilImpl.SMTP;
+		MailServiceStaticSingleton.set(new SMTPMailService());
+		UtilImpl.SMTP = "localhost";
+		try {
+			UserExtension alice = commit(withEmail(user("alice", AGENT_USER, DEV), "alice@example.com"));
+			signIn(alice);
+			breakXml(commit(task(STEPS)).getBizId());
+
+			check();
+			String logged = securityLogMessage();
+
+			assertTrue(logged.endsWith("\nNot told, as they cannot use the cockpit and could not be emailed: alice (no mail service is configured)"), logged);
+		}
+		finally {
+			UtilImpl.SMTP = smtp;
+			MailServiceStaticSingleton.set(configured);
+		}
+	}
+
+	/**
+	 * A server sends no mail when its mail service is the no-op one, or SMTP with no server or {@code localhost}; SMTP
+	 * with a server, or another service whatever the SMTP setting, sends mail.
+	 */
+	@Test
+	void theMailIsUnconfiguredOnlyWithNoMailServiceOrNoSmtpServer() {
+		MailService configured = MailServiceStaticSingleton.get();
+		String smtp = UtilImpl.SMTP;
+		try {
+			MailServiceStaticSingleton.set(new SMTPMailService());
+			UtilImpl.SMTP = null;
+			boolean smtpNoServer = MailServiceStaticSingleton.isMailUnconfigured();
+			UtilImpl.SMTP = "localhost";
+			boolean smtpLocalhost = MailServiceStaticSingleton.isMailUnconfigured();
+			UtilImpl.SMTP = "smtp.example.com";
+			boolean smtpServer = MailServiceStaticSingleton.isMailUnconfigured();
+			MailServiceStaticSingleton.set(new NoOpMailService());
+			boolean noOp = MailServiceStaticSingleton.isMailUnconfigured();
+			MailServiceStaticSingleton.set(new CaptureMailService());
+			UtilImpl.SMTP = "localhost";
+			boolean otherService = MailServiceStaticSingleton.isMailUnconfigured();
+
+			assertAll(() -> assertTrue(smtpNoServer, "SMTP with no server"),
+						() -> assertTrue(smtpLocalhost, "SMTP to localhost"),
+						() -> assertFalse(smtpServer, "SMTP to a server"),
+						() -> assertTrue(noOp, "the no-op service"),
+						() -> assertFalse(otherService, "another service, whatever the SMTP setting"));
+		}
+		finally {
+			UtilImpl.SMTP = smtp;
 			MailServiceStaticSingleton.set(configured);
 		}
 	}
@@ -820,6 +922,20 @@ class StoredDefinitionCheckJobH2Test extends AbstractH2TestTruncate {
 	/** Something the job does that may fail. */
 	private interface JobRun {
 		void run() throws JobExecutionException;
+	}
+
+	/**
+	 * Queues a call that holds the async pool's only thread until the latch is counted down, so that an email handed
+	 * to the pool meanwhile is still pending; waits (at most {@value #WAIT_SECONDS} seconds, a bound for a stuck pool,
+	 * not a pause) until the pool's thread is held.
+	 */
+	private static void holdThePool(CountDownLatch release) throws InterruptedException {
+		CountDownLatch held = new CountDownLatch(1);
+		AsyncExecutor.callWithoutTransaction(null, () -> {
+			held.countDown();
+			return Boolean.valueOf(release.await(WAIT_SECONDS, TimeUnit.SECONDS));
+		});
+		assertTrue(held.await(WAIT_SECONDS, TimeUnit.SECONDS), "the pool's thread is held");
 	}
 
 	/** Runs the job as its scheduler does, then makes the super user the persistence user again and begins. */

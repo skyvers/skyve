@@ -1722,17 +1722,17 @@ an agent administrator can change a task file for one customer.
   (cockpit notifications) and the security log (emailed) only of the rows it changed, so a restart or a second node
   tells no one twice; an owner who cannot use the cockpit (`User.canUseCockpit()`) is emailed at their contact's
   address through Skyve's mail service, naming the tasks and "Agent Tasks", never the XML or the problems, and one who
-  is not emailed (no address, no mail service, or a send that was not handed off) is named in the security log entry
-  as not told, with the reason (at most 20 and a count); a send that fails later, on the mail thread, is logged by the
-  mail service, and the owner counts as told; a failure while telling one owner is logged at ERROR and the others are
-  still told; (4) every run and `describeTask`:
-  `AgentTasks.check` re-validates the row against the current metadata, so the startup mark is for people, and a row a
-  later deployment fixes runs again. A row whose XML cannot be read, whose module is gone, that a write past Skyve
-  left without a required column, or that is one of two enabled overrides of a task, is listed as an `UnreadableTask`
-  stand-in naming its problem, refused `taskInvalid`, never skipped; one whose first document is gone stays listed and
-  the validator reports it. The startup check marks such a row invalid with its problem and goes on to the next. An
-  export holds one customer's rows; a backup holds every customer's, and the goal validates each row against its own
-  customer.
+  is not emailed (no address, no mail service (`MailServiceStaticSingleton.isMailUnconfigured()`: the no-op service,
+  or SMTP with no server or `localhost`, the marker `SecurityUtil` also skips), or a send that was not handed off) is
+  named in the security log entry as not told, with the reason (at most 20 and a count); a send that fails later, on
+  the mail thread, is logged by the mail service, and the owner counts as told; a failure while telling one owner is
+  logged at ERROR and the others are still told; (4) every run and `describeTask`: `AgentTasks.check` re-validates the
+  row against the current metadata, so the startup mark is for people, and a row a later deployment fixes runs again.
+  A row whose XML cannot be read, whose module is gone, that a write past Skyve left without a required column, or
+  that is one of two enabled overrides of a task, is listed as an `UnreadableTask` stand-in naming its problem,
+  refused `taskInvalid`, never skipped; one whose first document is gone stays listed and the validator reports it.
+  The startup check marks such a row invalid with its problem and goes on to the next. An export holds one customer's
+  rows; a backup holds every customer's, and the goal validates each row against its own customer.
 - **Reading at scale** — a listing reads no XML for rows its query leaves out: the database half filters on
   namespace, enabled, module, effect, name or description text (its wildcards escaped) and the sharing predicate in
   its query, then reads the XML of a page of 50 rows at a time until the search's limit (`describeSystem`'s few tasks

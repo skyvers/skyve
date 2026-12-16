@@ -23,7 +23,6 @@ import org.skyve.domain.app.AppConstants;
 import org.skyve.domain.types.Timestamp;
 import org.skyve.impl.agent.StoredDefinitionStore.StoredRow;
 import org.skyve.impl.mail.MailServiceStaticSingleton;
-import org.skyve.impl.mail.NoOpMailService;
 import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.repository.customer.CustomerModuleRoleMetaData;
@@ -75,10 +74,11 @@ import jakarta.annotation.Nullable;
  * owner who cannot use the cockpit ({@link User#canUseCockpit()}) is emailed instead, at their contact's email
  * address, through Skyve's mail service: which of their tasks (module and name) are now invalid and that "Agent
  * Tasks" shows the problems, never the XML or the problem text. An owner who cannot use the cockpit and is not
- * emailed (no email address, no mail service configured, or a send that was not handed off) is named in the security
- * log entry as not told, with the reason; a send that fails later, on the mail thread, is logged by the mail service
- * and the owner counts as told. An owner who is gone, inactive, or whose roles cannot be read is told by no one, and
- * the row shows invalid in the Tasks list.
+ * emailed (no email address, no mail service configured, which includes SMTP to {@code localhost}, Skyve's marker of
+ * email not configured, or a send that was not handed off) is named in the security log entry as not told, with the
+ * reason; a send that fails later, on the mail thread, is logged by the mail service and the owner counts as told.
+ * An owner who is gone, inactive, or whose roles cannot be read is told by no one, and the row shows invalid in the
+ * Tasks list.
  *
  * <p>A customer whose admin module does not list {@code admin.Task} (its own copy of {@code admin.xml}) has no stored
  * tasks: it is logged at WARN and left. A customer's check that fails is logged, its writes rolled back, and the job
@@ -411,9 +411,9 @@ public class StoredDefinitionCheckJob implements Job {
 	 * Tells an owner of their rows newly invalid: by a cockpit notification of the rows when they can use the cockpit
 	 * (unless they are an agent administrator, whose notification of every row names them), else by an email naming
 	 * the tasks, at their contact's email address. An owner who cannot use the cockpit and has no email address, whose
-	 * customer has no mail service ({@link NoOpMailService}), or whose email was not handed off ({@link #handedOff}) is
-	 * added to the owners not told, with the reason. An owner who is gone, inactive, or whose roles cannot be read is
-	 * not told, and not named.
+	 * server sends no mail ({@link MailServiceStaticSingleton#isMailUnconfigured()}: the no-op service, or SMTP with no
+	 * server or {@code localhost}), or whose email was not handed off ({@link #handedOff}) is added to the owners not
+	 * told, with the reason. An owner who is gone, inactive, or whose roles cannot be read is not told, and not named.
 	 *
 	 * @param customer the customer; never {@code null}
 	 * @param ownerId the owner's user bizId; never {@code null}
@@ -447,7 +447,7 @@ public class StoredDefinitionCheckJob implements Job {
 			untold.add(ownerName + " (no email address)");
 			return;
 		}
-		if (MailServiceStaticSingleton.get() instanceof NoOpMailService) {
+		if (MailServiceStaticSingleton.isMailUnconfigured()) {
 			untold.add(ownerName + " (no mail service is configured)");
 			return;
 		}
@@ -463,9 +463,9 @@ public class StoredDefinitionCheckJob implements Job {
 	/**
 	 * Hands an email to Skyve's mail service ({@code sendMailAsync}), and returns whether it was handed off without
 	 * failing: the send has either gone (its future is done, and the outcome {@link DispatchStatus#SENT}) or is still
-	 * under way on a mail thread. A send that fails later, on that thread,
-	 * cannot be seen here: the mail service logs it at ERROR, and the email counts as handed off. A hand-off that throws
-	 * is left to the caller, which logs it at ERROR naming the owner.
+	 * under way on a mail thread. A send that fails later, on that thread, cannot be seen here: the mail service logs
+	 * it at ERROR, and the email counts as handed off. A hand-off that throws is left to the caller, which logs it at
+	 * ERROR naming the owner.
 	 *
 	 * @param mail the email; never {@code null}
 	 * @return {@code true} unless the send is done and was skipped or failed

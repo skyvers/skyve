@@ -35,12 +35,12 @@ import util.CapturingLoggerProvider;
 import util.CapturingLoggerProvider.Logged;
 
 /**
- * Tests how {@link AbstractHibernatePersistence} logs a save or delete that fails (decision 176): an expected refusal
- * (a {@link ValidationException}, a {@link UniqueConstraintViolationException} or a
- * {@link ReferentialConstraintViolationException}), an ordinary user's mistake, is logged at INFO with the bean's
- * document, the user's name and its message, and its stack trace at DEBUG, and nothing at ERROR; anything else, such
- * as a failure in the database, at ERROR with its stack trace, as before. What is thrown is the same either way. The logger is read through skyve-war's test SLF4J
- * provider ({@link CapturingLoggerProvider}).
+ * Tests how {@link AbstractHibernatePersistence} logs a save or delete that fails (decision 176): an expected
+ * refusal (a {@link ValidationException}, a {@link UniqueConstraintViolationException} or a {@link
+ * ReferentialConstraintViolationException}), an ordinary user's mistake, is logged at INFO with the bean's document,
+ * the user's name and its message, and its stack trace at DEBUG, and nothing at ERROR; anything else, such as a
+ * failure in the database, at ERROR with its stack trace, as before. What is thrown is the same either way. The
+ * logger is read through skyve-war's test SLF4J provider ({@link CapturingLoggerProvider}).
  */
 @SuppressWarnings("java:S5960") // assertions are test-only
 class RefusalLoggingH2Test extends AbstractSkyveTest {

@@ -3103,12 +3103,13 @@ A task can now be kept as data, in admin's new "Agent Tasks" list (`admin.Task`)
   log entries are: to the security notifications address (else the support address). An owner who cannot use the
   cockpit is emailed instead, at their contact's email address, with the module and name of each task now invalid and
   a pointer to "Agent Tasks" for the problems (never the definition or the problems themselves); one who is not
-  emailed (no email address, no mail service configured, or a send that failed at once) is named in the security log
-  entry as not told, with the reason. A send that fails later is logged by the mail service, and that owner counts as
-  told. A failure while telling one owner is logged at ERROR, and the others are still told. It tells only of what
-  changed, so a restart or a second server tells no one again. A row
-  the check cannot check (one a write past Skyve left without a module, say) is marked invalid with that as its
-  problem, and the check goes on to the others. A customer without `<agentRoles>` is not read.
+  emailed (no email address, no mail service configured: the no-op mail service, or SMTP with no server or with
+  `localhost`, the shipped `skyve.json`'s marker of email not configured, or a send that failed at once) is named in
+  the security log entry as not told, with the reason. A send that fails later is logged by the mail service, and that
+  owner counts as told. A failure while telling one owner is logged at ERROR, and the others are still told. It tells
+  only of what changed, so a restart or a second server tells no one again. A row the check cannot check (one a write
+  past Skyve left without a module, say) is marked invalid with that as its problem, and the check goes on to the
+  others. A customer without `<agentRoles>` is not read.
 - **The build.** "Export" on an agent task (agent administrators) downloads `<customer>-tasks.zip`, every stored
   task of the customer as task files: `<customer>/system/modules/<module>/tasks/<Name>.xml` and
   `<customer>/saved/<owner bizId>/modules/<module>/tasks/<Name>.xml`. The new goal validates such an export, its
