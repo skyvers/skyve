@@ -120,13 +120,14 @@ class AgentSessionLogH2Test extends AbstractSkyveTest {
 			keep(principal, i + "-" + "x".repeat(60_000));
 		}
 		List<DraftStep> steps = AgentSessionLog.steps(principal.key(), NOW);
+		int size = steps.size();
 		long held = steps.stream().mapToLong(AgentSessionLog::characters).sum();
 		// the oldest kept holds as many characters as any dropped, or one more
 		long oldest = AgentSessionLog.characters(steps.get(0));
 		List<Integer> sequences = steps.stream().map(DraftStep::sequence).toList();
-		List<Integer> newest = IntStream.rangeClosed(calls - steps.size() + 1, calls).boxed().toList();
+		List<Integer> newest = IntStream.rangeClosed(calls - size + 1, calls).boxed().toList();
 
-		assertAll(() -> assertTrue(steps.size() < calls, "some were dropped"),
+		assertAll(() -> assertTrue(size < calls, "some were dropped"),
 					() -> assertTrue(held <= AgentSessionLog.MAX_KEY_CHARACTERS, held + " characters held"),
 					() -> assertTrue(held + oldest > AgentSessionLog.MAX_KEY_CHARACTERS, "no more dropped than it takes"),
 					() -> assertEquals(newest, sequences, "the oldest dropped first"));
@@ -300,17 +301,94 @@ class AgentSessionLogH2Test extends AbstractSkyveTest {
 	}
 
 	/**
-	 * A file's base64 that does not decode (which the tools refuse, so no answered call has one) keeps nothing of the
-	 * call, and recording it does not throw: no size or hash is made up for it.
+	 * A file's base64 that does not decode (which the tools refuse, so no answered call has one) is kept as a step that
+	 * says so, never silently left out, and no size or hash is made up for it; a {@code base64} beside no
+	 * {@code fileName} is no file, and is kept as the text sent.
 	 */
 	@Test
-	void aFileThatIsNotBase64IsNotKept() {
-		Map<String, Object> arguments = Map.of(AgentToolNames.BINDING_KEY, "receipt", AgentContent.FILE_NAME_KEY, "receipt.pdf",
-												AgentToolNames.BASE64_KEY, "abcde"); // five characters: no whole bytes
+	void aFileThatIsNotBase64IsUnresolvedAndOtherBase64IsText() {
+		Map<String, Object> file = Map.of(AgentToolNames.BINDING_KEY, "receipt", AgentContent.FILE_NAME_KEY, "receipt.pdf",
+											AgentToolNames.BASE64_KEY, "abcde"); // five characters: no whole bytes
+		Map<String, Object> text = Map.of(AgentToolNames.BASE64_KEY, "abcde");
 		AgentAnswer answer = new AgentAnswer(Map.of(), null, null);
 
-		assertDoesNotThrow(() -> AgentSessionLog.record(principal, AgentToolNames.ATTACH, arguments, null, answer));
-		assertEquals(List.of(), AgentSessionLog.steps(principal.key(), System.currentTimeMillis()));
+		assertDoesNotThrow(() -> AgentSessionLog.record(principal, AgentToolNames.ATTACH, file, null, answer));
+		assertDoesNotThrow(() -> AgentSessionLog.record(principal, "kitchensink_EncodedNote", text, null, answer));
+		List<DraftStep> steps = AgentSessionLog.steps(principal.key(), System.currentTimeMillis());
+		assertEquals(2, steps.size(), steps::toString);
+		DraftStep attach = steps.get(0);
+		DraftStep surfaced = steps.get(1);
+		assertAll(() -> assertTrue((attach instanceof DraftUnresolved unresolved) && unresolved.reason().contains("not base64"), attach::toString),
+					() -> assertEquals(text, ((DraftCall) surfaced).arguments()));
+	}
+
+	/**
+	 * A step kept as unresolved belongs to its own conversation: an {@code open} too large to keep, of Y, made while X
+	 * was being worked in, is Y's, and is in Y's span and not in X's, wherever it lies.
+	 */
+	@Test
+	void anUnresolvedStepIsTakenByItsOwnConversation() {
+		String x = "x".repeat(36) + "-b1";
+		String y = "y".repeat(36) + "-b1";
+		AgentAnswer done = new AgentAnswer(Map.of(), null, null);
+		AgentSessionLog.keep(principal, AgentToolNames.SET, args(x, AgentToolNames.BINDING_KEY, "reference", AgentToolNames.VALUE_KEY, "A"), null, done, NOW);
+		AgentSessionLog.keep(principal, AgentToolNames.OPEN, Map.of(AgentToolNames.MODULE_KEY, AgentFixture.MODULE_NAME, AgentToolNames.DOCUMENT_KEY, AgentFixture.DOCUMENT_NAME),
+								null, observation(y, field("notes", "y".repeat(AgentSessionLog.MAX_ENTRY_CHARACTERS + 1))), NOW + 1);
+		AgentSessionLog.keep(principal, AgentToolNames.SET, args(x, AgentToolNames.BINDING_KEY, "reference", AgentToolNames.VALUE_KEY, "B"), null, done, NOW + 2);
+		AgentSessionLog.keep(principal, AgentToolNames.OBSERVE, args(y), null, done, NOW + 3);
+		AgentSessionLog.Kept kept = AgentSessionLog.kept(principal.key(), NOW + 3);
+		String xKey = AgentSessionLog.conversationKey(x);
+		String yKey = AgentSessionLog.conversationKey(y);
+
+		assertAll(() -> assertInstanceOf(DraftUnresolved.class, kept.steps().get(1), "too large to keep"),
+					() -> assertEquals(Map.of(Integer.valueOf(2), yKey), kept.unresolvedIn()),
+					() -> assertEquals(List.of(Integer.valueOf(1), Integer.valueOf(3)), sequences(AgentDrafts.span(kept, xKey)), "X's span"),
+					() -> assertEquals(List.of(Integer.valueOf(2), Integer.valueOf(4)), sequences(AgentDrafts.span(kept, yKey)), "Y's span"));
+	}
+
+	/**
+	 * A task run's own call too large to keep is the run's, as its other calls are: kept as an empty call with the run's
+	 * mark, never as an unresolved step of the agent's, so no span or draft holds it.
+	 */
+	@Test
+	void aRunsCallTooLargeToKeepIsTheRunsAndNeverUnresolved() {
+		String y = "y".repeat(36) + "-b1";
+		AgentSessionLog.keep(principal.withTaskRun("run-1 kitchensink.MakeClaim"), AgentToolNames.OPEN,
+								Map.of(AgentToolNames.MODULE_KEY, AgentFixture.MODULE_NAME, AgentToolNames.DOCUMENT_KEY, AgentFixture.DOCUMENT_NAME),
+								null, observation(y, field("notes", "y".repeat(AgentSessionLog.MAX_ENTRY_CHARACTERS + 1))), NOW);
+		AgentSessionLog.Kept kept = AgentSessionLog.kept(principal.key(), NOW);
+		DraftStep step = kept.steps().get(0);
+
+		assertAll(() -> assertTrue((step instanceof DraftCall call) && "run-1 kitchensink.MakeClaim".equals(call.taskRun()) &&
+										call.arguments().isEmpty() && call.changes().isEmpty(), step::toString),
+					() -> assertEquals(List.of(), AgentDrafts.span(kept, null), "no span holds it"));
+	}
+
+	/**
+	 * Dropping a {@value AgentToolNames#DRAFT_TASK} call or a task run's own call notes nothing, as no span holds them:
+	 * a span that starts with the first call kept after them lost nothing, and has no gap.
+	 */
+	@Test
+	void droppingADraftTaskOrARunsCallLeavesNoGap() {
+		String a = "a".repeat(36) + "-b1";
+		String b = "b".repeat(36) + "-b1";
+		AgentAnswer done = new AgentAnswer(Map.of(), null, null);
+		AgentSessionLog.keep(principal, AgentToolNames.OBSERVE, args(a), null, done, NOW);
+		AgentSessionLog.keep(principal, AgentToolNames.DRAFT_TASK, Map.of(), null, done, NOW);
+		keep(principal.withTaskRun("run-1 kitchensink.MakeClaim"), "byTheRun");
+		// three past the bound: the observe of A, the draftTask and the run's call are dropped
+		for (int i = 0; i < AgentSessionLog.MAX_ENTRIES; i++) {
+			AgentSessionLog.keep(principal, AgentToolNames.OBSERVE, args(b), null, done, NOW);
+		}
+		AgentSessionLog.Kept kept = AgentSessionLog.kept(principal.key(), NOW);
+		List<DraftStep> span = AgentDrafts.span(kept, null);
+
+		assertAll(() -> assertEquals(4, kept.steps().get(0).sequence(), "the first three were dropped"),
+					() -> assertNull(kept.droppedAtHead()),
+					() -> assertNull(kept.droppedLoose()),
+					() -> assertEquals(Map.of(), kept.dropped(), "A is named by no kept call"),
+					() -> assertEquals(AgentSessionLog.MAX_ENTRIES, span.size()),
+					() -> assertEquals(4, span.get(0).sequence(), "no gap in front"));
 	}
 
 	/**
@@ -402,6 +480,11 @@ class AgentSessionLogH2Test extends AbstractSkyveTest {
 	/** Makes an observation's field. */
 	private static Map<String, Object> field(String binding, Object value) {
 		return Map.of(AgentToolNames.BINDING_KEY, binding, AgentToolNames.VALUE_KEY, value);
+	}
+
+	/** Returns the steps' sequences. */
+	private static List<Integer> sequences(List<DraftStep> steps) {
+		return steps.stream().map(DraftStep::sequence).toList();
 	}
 
 	/** Returns the text argument of each call. */

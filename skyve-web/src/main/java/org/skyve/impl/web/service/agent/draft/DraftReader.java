@@ -76,6 +76,8 @@ final class DraftReader {
 	static final String CALL_DECISION = "call";
 	/** The decision {@value}: a run the session discarded. */
 	static final String DISCARDED_DECISION = "discardedRun";
+	/** The decision {@value}: a task run that asked a question, whose inputs the session log did not keep. */
+	static final String CALL_INPUTS_DECISION = "callInputs";
 	/**
 	 * The tools that only read, which a task has nothing to repeat for: every other tool has a statement, or is
 	 * unresolved.
@@ -1008,7 +1010,9 @@ final class DraftReader {
 	}
 
 	/**
-	 * Maps an {@code answer} the agent gave to a question a call of the conversation asked: the call it ran again.
+	 * Maps an {@code answer} the agent gave to a question a call of the conversation asked: the call it ran again. The
+	 * log keeps a call that asked a question as a refused call, without the values it sent; for a task run, those are
+	 * the inputs, so the {@code call} drafted has none of its own, which a decision says.
 	 *
 	 * @param call the {@code answer}; never {@code null}
 	 * @param frame its frame's key; never {@code null}
@@ -1021,13 +1025,20 @@ final class DraftReader {
 		}
 		String tool = question.tool();
 		int sequence = call.sequence();
+		List<Integer> calls = List.of(Integer.valueOf(question.sequence()), Integer.valueOf(sequence));
 		decide(QUESTION_DECISION,
 				"The " + tool + " asked a question that the agent answered " + call.arguments().get(AgentToolNames.CODE_KEY) +
 					": a run asks it again, of whoever runs the task",
-				List.of(Integer.valueOf(question.sequence()), Integer.valueOf(sequence)));
+				calls);
 		DraftCall rerun = new DraftCall(sequence, call.answered(), conversation, call.openedFrom(), question.module(), question.document(),
 										tool, question.arguments(), null, null, false, null, call.changes(), call.shown(), call.rows());
 		map(rerun, tool, frame);
+		if (AgentToolNames.RUN_TASK.equals(tool) || (surfacedModule(tool) != null)) {
+			decide(CALL_INPUTS_DECISION,
+					"The " + tool + " asked a question, so the session log kept none of the inputs sent to it: give the call each " +
+						"input describeTask lists, as the session sent it",
+					calls);
+		}
 	}
 
 	/**

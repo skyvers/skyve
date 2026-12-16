@@ -334,8 +334,8 @@ class AgentDraftPrototypesH2Test extends AbstractSkyveTest {
 	private static void inputShapes(List<TaskInput> handWritten, List<TaskInput> draft, Set<String> result) {
 		for (TaskInput hand : handWritten) {
 			String name = hand.getName();
+			String handShape = shape(hand);
 			for (TaskInput drafted : draft) {
-				String handShape = shape(hand);
 				String draftShape = shape(drafted);
 				if (name.equals(drafted.getName()) && (! handShape.equals(draftShape))) {
 					result.add("input differs: " + name + " " + handShape + " -> " + draftShape);

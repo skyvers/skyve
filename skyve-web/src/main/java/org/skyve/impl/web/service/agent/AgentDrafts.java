@@ -113,8 +113,7 @@ final class AgentDrafts {
 
 	/**
 	 * Returns the steps of the span drafted: the calls of the root conversation and of those opened from it, with the
-	 * steps naming no conversation that come just before the first of them or among them, and the calls too large to
-	 * keep just after the last. With no root, the root is that of the conversation of the latest call the agent itself
+	 * steps naming no conversation that come just before the first of them or among them. With no root, the root is that of the conversation of the latest call the agent itself
 	 * worked in (neither refused nor a run's), up through {@link DraftCall#openedFrom()}; with
 	 * no such call, the span is the steps naming no conversation. The {@value AgentToolNames#DRAFT_TASK} calls are left
 	 * out.
@@ -128,8 +127,9 @@ final class AgentDrafts {
 	}
 
 	/**
-	 * Returns the steps of the span drafted, as {@link #span(List, String)} does, from what a log kept: if the log
-	 * dropped calls the span would have held (a call of its conversations, or one naming none just before its first
+	 * Returns the steps of the span drafted, as {@link #span(List, String)} does, from what a log kept: a step the log
+	 * kept as unresolved is taken by its own conversation ({@link AgentSessionLog.Kept#unresolvedIn()}), not by where it
+	 * lies, and if the log dropped calls the span would have held (a call of its conversations, or one naming none just before its first
 	 * step), the span starts with a {@link DraftUnresolved} that says so in their place, never with a silent gap.
 	 *
 	 * @param kept what the log kept; never {@code null}
@@ -145,7 +145,7 @@ final class AgentDrafts {
 		String latest = latest(steps, parents);
 		String top = (root == null) ? root(latest, parents) : root;
 		if (top == null) {
-			return withGap(conversationless(steps), kept.droppedLoose());
+			return withGap(conversationless(steps, kept.unresolvedIn()), kept.droppedLoose());
 		}
 		return spanOf(steps, top, parents, kept);
 	}
@@ -246,8 +246,7 @@ final class AgentDrafts {
 
 	/**
 	 * Returns the steps of a root conversation and those opened from it, with the steps naming no conversation that
-	 * come just before the first of them or among them, and the calls too large to keep ({@link DraftUnresolved}) just
-	 * after the last.
+	 * come just before the first of them or among them.
 	 *
 	 * @param steps the log; never {@code null}
 	 * @param top the root's key; never {@code null}
@@ -259,11 +258,12 @@ final class AgentDrafts {
 													@Nonnull String top,
 													@Nonnull Map<String, String> parents,
 													@Nonnull AgentSessionLog.Kept kept) {
+		Map<Integer, String> unresolvedIn = kept.unresolvedIn();
 		Set<String> conversations = new HashSet<>();
 		int first = -1;
 		int last = -1;
 		for (int i = 0; i < steps.size(); i++) {
-			String conversation = conversationOf(steps.get(i));
+			String conversation = conversationOf(steps.get(i), unresolvedIn);
 			if ((conversation != null) && descends(conversation, top, parents)) {
 				conversations.add(conversation);
 				first = (first < 0) ? i : first;
@@ -274,13 +274,8 @@ final class AgentDrafts {
 			return List.of();
 		}
 		int start = first;
-		while ((start > 0) && (conversationOf(steps.get(start - 1)) == null)) {
+		while ((start > 0) && (conversationOf(steps.get(start - 1), unresolvedIn) == null)) {
 			start--;
-		}
-		// a call too large to keep names no conversation: one just after the span's last is its last act, never dropped
-		int size = steps.size();
-		while ((last + 1 < size) && (steps.get(last + 1) instanceof DraftUnresolved)) {
-			last++;
 		}
 		List<DraftStep> result = new ArrayList<>(last - start + 2);
 		DraftUnresolved gap = gap(kept, top, conversations, start == 0);
@@ -289,7 +284,7 @@ final class AgentDrafts {
 		}
 		for (int i = start; i <= last; i++) {
 			DraftStep step = steps.get(i);
-			String conversation = conversationOf(step);
+			String conversation = conversationOf(step, unresolvedIn);
 			if ((conversation == null) || conversations.contains(conversation)) {
 				result.add(step);
 			}
@@ -301,12 +296,13 @@ final class AgentDrafts {
 	 * Returns the steps naming no conversation, but a run's own.
 	 *
 	 * @param steps the log; never {@code null}
+	 * @param unresolvedIn the conversation of each step kept as unresolved, by sequence; never {@code null}
 	 * @return the steps; never {@code null}
 	 */
-	private static @Nonnull List<DraftStep> conversationless(@Nonnull List<DraftStep> steps) {
+	private static @Nonnull List<DraftStep> conversationless(@Nonnull List<DraftStep> steps, @Nonnull Map<Integer, String> unresolvedIn) {
 		List<DraftStep> result = new ArrayList<>();
 		for (DraftStep step : steps) {
-			if ((conversationOf(step) == null) && (! ((step instanceof DraftCall call) && (call.taskRun() != null)))) {
+			if ((conversationOf(step, unresolvedIn) == null) && (! ((step instanceof DraftCall call) && (call.taskRun() != null)))) {
 				result.add(step);
 			}
 		}
@@ -314,13 +310,14 @@ final class AgentDrafts {
 	}
 
 	/**
-	 * Returns a step's conversation.
+	 * Returns a step's conversation: a call's own, or the one the log kept beside a step it kept as unresolved.
 	 *
 	 * @param step the step; never {@code null}
-	 * @return its conversation's key, or {@code null} for none (and for a step that was too large to keep)
+	 * @param unresolvedIn the conversation of each step kept as unresolved, by sequence; never {@code null}
+	 * @return its conversation's key, or {@code null} for none
 	 */
-	private static @Nullable String conversationOf(@Nonnull DraftStep step) {
-		return (step instanceof DraftCall call) ? call.conversation() : null;
+	private static @Nullable String conversationOf(@Nonnull DraftStep step, @Nonnull Map<Integer, String> unresolvedIn) {
+		return (step instanceof DraftCall call) ? call.conversation() : unresolvedIn.get(Integer.valueOf(step.sequence()));
 	}
 
 	/**

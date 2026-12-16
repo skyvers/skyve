@@ -1748,22 +1748,25 @@ log, and the agent and the person refine the draft and save it as a stored task.
 
 - **The session log** — `AgentSessionLog` (skyve-web, package-private) keeps every call through the gate, after it
   answers (`DefaultAgentService.gate`; keeping one never throws), in node memory per principal key: at most 500 calls
-  and 4 Mi characters of text in them a key (the oldest dropped first), forgotten as a whole once the key has been idle as long as an agent conversation may be
-  (the conversation cache's time to idle, read each time), never persisted, never logged with a value, and read only
-  by the key that made it. A call is kept as a `DraftCall`: its sequence, conversation (the key, never the bizId part
-  of its web id) and the one it was opened from, the module and document it acted on, its tool and arguments, its
-  refusal, the task run that made it (`principal.taskRun()`), the person's confirmation or answer it carried, and what
-  its answer showed, diffed against the last observation kept for the conversation (every field of a frame it
-  entered, else the fields that changed), the text a lookup showed and the rows it offered or made. A file's bytes are
-  never kept: an `attach`'s base64 becomes its size and SHA-256. A refused call keeps only the arguments that are never
-  data (an allow-list: what it acted on and how, such as `c`, `binding`, `name`, `task`), and a refused surfaced task's
-  call none, so a value a tool refused (a `secret` field's) is never kept; the tools never show one. One call keeps at
-  most 64 Ki characters of text (its rows dropped first, else it is kept as a step that says it was too large), and
-  arguments nested at most 32 deep (else the same); the last observation of a conversation is kept for the diffs only
-  within the same 64 Ki characters. A span that lost calls to the key's bounds (a call of its conversations, or one
-  naming none just before its first) is drafted with an `<unresolved>` step in their place that says so.
-  Revoking a token does not clear its log: the token cannot read it, and it expires when idle. The log is node-local,
-  as the conversations are.
+  and 4 Mi characters of text in them a key (the oldest dropped first), forgotten as a whole once the key has been
+  idle as long as an agent conversation may be (the conversation cache's time to idle, read each time), never
+  persisted, never logged with a value, and read only by the key that made it. A call is kept as a `DraftCall`: its
+  sequence, conversation (the key, never the bizId part of its web id) and the one it was opened from, the module and
+  document it acted on, its tool and arguments, its refusal, the task run that made it (`principal.taskRun()`), the
+  person's confirmation or answer it carried, and what its answer showed, diffed against the last observation kept for
+  the conversation (every field of a frame it entered, else the fields that changed), the text a lookup showed and the
+  rows it offered or made. A file's bytes are never kept: an `attach`'s base64 (a `base64` beside a `fileName`)
+  becomes its size and SHA-256, worked out before the log's lock is taken; one that does not decode makes the call a
+  step that says so. A refused call keeps only the arguments that are never data (an allow-list: what it acted on and
+  how, such as `c`, `binding`, `name`, `task`), and a refused surfaced task's call none, so a value a tool refused (a
+  `secret` field's) is never kept; the tools never show one. One call keeps at most 64 Ki characters of text (its rows
+  dropped first, else it is kept as a step that says it was too large, with its conversation beside it, so that only
+  its conversation's span takes it), and arguments nested at most 32 deep (else the same); a task run's own call it
+  cannot keep is an empty call of the run, which no draft holds; the last observation of a conversation is kept for
+  the diffs only within the same 64 Ki characters. A span that lost calls to the key's bounds (a call of its
+  conversations, or one naming none just before its first; never a `draftTask` call or a run's own) is drafted with an
+  `<unresolved>` step in their place that says so. Revoking a token does not clear its log: the token cannot read it,
+  and it expires when idle. The log is node-local, as the conversations are.
 - **The builder** — `TaskDraftBuilder` (`org.skyve.impl.web.service.agent.draft`) turns steps into a task draft: the
   session log's answered calls for `draftTask`, or the unanswered calls the SAIL converter derives from a script. It
   drops refused calls, reads, overwritten sets, sets of what a field already showed, and a task run's own calls (its
@@ -1780,14 +1783,14 @@ log, and the agent and the person refine the draft and save it as a stored task.
   constant), a lookup's text, the columns that find a row, the outputs (the values the application worked out, offered
   as `<get>` and `<output>` to add), the confirmation, the validator's problems as a saved task. What it cannot carry
   is an `<unresolved step reason>` at its place, which every store's validator refuses.
-- **`draftTask`** — drafts the conversation `c` names (or the root of the latest one) and the conversations opened from
-  it, with the conversation-less calls just before and among them and the calls too large to keep just after them
-  (never a `draftTask` call itself), and answers `{xml, decisions, unresolved}`. An empty or forgotten log is refused
-  `notFound`, never answered an empty task. A draft confirmed `preview`, with nothing
-  unresolved, that validates as a saved task and takes no file, is replayed in preview with the session's own input
-  values as the agent's own run, which commits nothing; what it would save is compared with what the session last
-  showed of records of the same document, and the `replay` decision names each binding that differs (never a value),
-  or says why it was not replayed.
+- **`draftTask`** — drafts the conversation `c` names (or the root of the latest one) and the conversations opened
+  from it, with the conversation-less calls just before and among them (never a `draftTask` call itself) and the steps
+  the log kept as unresolved in them (by the conversation kept beside each), and answers
+  `{xml, decisions, unresolved}`. An empty or forgotten log is refused `notFound`, never answered an empty task. A
+  draft confirmed `preview`, with nothing unresolved, that validates as a saved task and takes no file, is replayed in
+  preview with the session's own input values as the agent's own run, which commits nothing; what it would save is
+  compared with what the session last showed of records of the same document, and the `replay` decision names each
+  binding that differs (never a value), or says why it was not replayed.
 - **Saving a draft** — there is no save path of its own: the agent saves the refined XML as an `admin.Task` through the
   conversation tools (open `admin.Task` new, set `module`, `name` and `xml`, save), under the rules of stored tasks
   above. The row is its user's own and private: a plain save may not share it or make it a `system` row, `Share` is held

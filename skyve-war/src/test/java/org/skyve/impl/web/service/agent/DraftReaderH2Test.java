@@ -80,6 +80,24 @@ class DraftReaderH2Test extends AbstractSkyveTest {
 	}
 
 	/**
+	 * A task run that asked a question the agent answered is drafted as the call, and, as the log kept none of the
+	 * inputs a call that asked a question sent, a decision says the call has none of them, never silently.
+	 */
+	@Test
+	void aTaskRunThatAskedAQuestionSaysItsInputsWereNotKept() {
+		DraftCall asked = new DraftCall(2, true, null, null, null, null, AgentToolNames.RUN_TASK, map(AgentToolNames.TASK_KEY, "kitchensink.NewAgentFixture"),
+										AgentAnswer.QUESTION_PENDING, null, false, null, Map.of(), Map.of(), List.of());
+		DraftCall answer = new DraftCall(3, true, null, null, null, null, AgentToolNames.ANSWER, map(AgentToolNames.ID_KEY, "q-1", AgentToolNames.CODE_KEY, "yes"),
+											null, null, false, null, Map.of(), Map.of(), List.of());
+		TaskDraft draft = build(open(1, CLAIM, AgentFixture.DOCUMENT_NAME), asked, answer);
+		String xml = draft.xml();
+
+		assertAll(() -> assertTrue(xml.contains("<call task=\"kitchensink.NewAgentFixture\""), xml),
+					() -> assertEquals(List.of(Integer.valueOf(2), Integer.valueOf(3)), decision(draft, "callInputs").calls()),
+					() -> assertTrue(decision(draft, "callInputs").message().contains("kept none of the inputs"), draft.decisions()::toString));
+	}
+
+	/**
 	 * A person's answer a call carried, and a person's confirmation, are decisions; the confirmation makes the task
 	 * confirmed {@code human}.
 	 */

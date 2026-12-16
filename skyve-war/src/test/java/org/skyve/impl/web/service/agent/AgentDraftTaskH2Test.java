@@ -231,9 +231,9 @@ class AgentDraftTaskH2Test extends AbstractSkyveTest {
 		List<DraftStep> steps = List.of(step(3, "B", null, AgentToolNames.OPEN),
 										step(4, "A", null, AgentToolNames.SET),
 										step(5, null, null, AgentToolNames.QUERY));
-		AgentSessionLog.Kept ofA = new AgentSessionLog.Kept(steps, Map.of("A", droppedA), droppedLoose, null);
-		AgentSessionLog.Kept atHead = new AgentSessionLog.Kept(steps, Map.of(), droppedLoose, droppedLoose);
-		AgentSessionLog.Kept loose = new AgentSessionLog.Kept(List.of(steps.get(2)), Map.of(), droppedLoose, droppedLoose);
+		AgentSessionLog.Kept ofA = new AgentSessionLog.Kept(steps, Map.of(), Map.of("A", droppedA), droppedLoose, null);
+		AgentSessionLog.Kept atHead = new AgentSessionLog.Kept(steps, Map.of(), Map.of(), droppedLoose, droppedLoose);
+		AgentSessionLog.Kept loose = new AgentSessionLog.Kept(List.of(steps.get(2)), Map.of(), Map.of(), droppedLoose, droppedLoose);
 
 		assertAll(() -> assertArrayEquals(new int[] {2, 4}, sequences(AgentDrafts.span(ofA, "A")), "A's dropped calls"),
 					() -> assertArrayEquals(new int[] {3}, sequences(AgentDrafts.span(ofA, "B")), "none of B's were dropped"),
@@ -271,7 +271,7 @@ class AgentDraftTaskH2Test extends AbstractSkyveTest {
 
 	/**
 	 * A call too large to keep, the session's last act, is in the span and is unresolved in the draft, never dropped:
-	 * it names no conversation, as the log could not keep it.
+	 * the log keeps its conversation beside it, as the step itself names none.
 	 */
 	@Test
 	void aCallTooLargeToKeepAfterTheLastIsUnresolvedInTheDraft() {
@@ -283,9 +283,10 @@ class AgentDraftTaskH2Test extends AbstractSkyveTest {
 								args(conversation, AgentToolNames.BINDING_KEY, AgentFixture.notesPropertyName,
 										AgentToolNames.VALUE_KEY, "x".repeat(AgentSessionLog.MAX_ENTRY_CHARACTERS + 1)),
 								null, new AgentAnswer(Map.of(), null, null), System.currentTimeMillis());
-		List<DraftStep> steps = AgentSessionLog.steps(principal.key(), System.currentTimeMillis());
+		AgentSessionLog.Kept kept = AgentSessionLog.kept(principal.key(), System.currentTimeMillis());
+		List<DraftStep> steps = kept.steps();
 		DraftStep last = steps.get(steps.size() - 1);
-		List<DraftStep> span = AgentDrafts.span(steps, null);
+		List<DraftStep> span = AgentDrafts.span(kept, null);
 		Map<String, Object> draft = DraftSessions.draft(client, null);
 		List<Map<String, Object>> unresolved = DraftSessions.unresolved(draft);
 

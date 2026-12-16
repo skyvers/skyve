@@ -41,19 +41,21 @@ import jakarta.annotation.Nullable;
  * that made it, the person's confirmation or answer it carried, and what its answer showed: every field of a frame it
  * entered, else the fields whose value its answer changed (diffed against the last observation kept for the
  * conversation), the text a lookup then showed, and the rows its answer offered or made. A file's bytes are never
- * kept: every {@value AgentToolNames#BASE64_KEY} in the arguments (an {@code attach}'s file, a content input of a
- * {@code runTask}) becomes its {@code size} and {@value #SHA256_KEY}. A refused call keeps only the arguments that are
- * never data ({@link #STRUCTURAL_KEYS}, at any depth), and a refused surfaced task's call none, so that a value the
- * tools refused (a {@code secret} field's, decision 73) is never kept; the tools never show a {@code secret} value, so
- * no answer brings one. Which values are {@code personal} or stricter is read
+ * kept: every {@value AgentToolNames#BASE64_KEY} beside a {@code fileName} in an answered call's arguments (an
+ * {@code attach}'s file, a content input of a {@code runTask}) becomes its {@code size} and {@value #SHA256_KEY},
+ * worked out before the log's lock is taken; one that does not decode makes the call a step that says so. A refused
+ * call keeps only the arguments that are never data ({@link #STRUCTURAL_KEYS}, at any depth), and a refused surfaced
+ * task's call none, so that a value the tools refused (a {@code secret} field's, decision 73) is never kept; the tools
+ * never show a {@code secret} value, so no answer brings one. Which values are {@code personal} or stricter is read
  * from metadata by the draft builder, which never makes one a constant.
  *
  * <p>Bounds: at most {@value #MAX_ENTRIES} calls a key and {@value #MAX_KEY_CHARACTERS} characters of text in them
  * all, the oldest dropped first (a draft whose span lost calls so is given a {@link DraftUnresolved} that says so, in
- * their place: {@link Kept}); at most {@value #MAX_ENTRY_CHARACTERS}
- * characters of text in one call (its arguments and what its answer showed), past which its rows are dropped and, if
- * that is not enough, the call is kept as a {@link DraftUnresolved} that says so, as is a call whose arguments nest
- * deeper than {@value #MAX_DEPTH}; the last observations of at most {@value #MAX_CONVERSATIONS} conversations a key,
+ * their place: {@link Kept}); at most {@value #MAX_ENTRY_CHARACTERS} characters of text in one call (its arguments
+ * and what its answer showed), past which its rows are dropped and, if that is not enough, the call is kept as a
+ * {@link DraftUnresolved} that says so, with its conversation beside it, as is a call whose arguments nest deeper than
+ * {@value #MAX_DEPTH} (a task run's own such call is kept as an empty call of the run, which no draft holds); the last
+ * observations of at most {@value #MAX_CONVERSATIONS} conversations a key,
  * for the diffs, each of at most {@value #MAX_ENTRY_CHARACTERS} characters (a larger one is not kept, so that the next
  * observation's every field counts as changed). There is no bound across keys but the idle expiry (decision D21). A
  * key's log is forgotten once it has been idle as long
@@ -124,6 +126,8 @@ final class AgentSessionLog {
 	 * <p>Threading: immutable once made; its maps and lists are copies.
 	 *
 	 * @param steps the calls kept, oldest first; never {@code null}
+	 * @param unresolvedIn the conversation of each step kept as unresolved (a call too large or too deep to keep) that
+	 * 			named one, by its sequence, so that a span takes only its own; never {@code null}
 	 * @param dropped for each conversation some of whose calls were dropped and that a kept call still names (as its own
 	 * 			or as the one it was opened from), a step standing for the last of them; never {@code null}
 	 * @param droppedLoose a step standing for the last dropped call that named no conversation, or {@code null} for none
@@ -131,6 +135,7 @@ final class AgentSessionLog {
 	 * 			span that starts with the first call kept would have started with it
 	 */
 	record Kept(@Nonnull List<DraftStep> steps,
+				@Nonnull Map<Integer, String> unresolvedIn,
 				@Nonnull Map<String, DraftUnresolved> dropped,
 				@Nullable DraftUnresolved droppedLoose,
 				@Nullable DraftUnresolved droppedAtHead) {
@@ -141,17 +146,29 @@ final class AgentSessionLog {
 		 * @return what is kept; never {@code null}
 		 */
 		static @Nonnull Kept of(@Nonnull List<DraftStep> steps) {
-			return new Kept(steps, Map.of(), null, null);
+			return new Kept(steps, Map.of(), Map.of(), null, null);
 		}
 	}
 
 	/**
-	 * One call a log keeps, with the characters of text it holds ({@link #characters(DraftStep)}).
+	 * One call a log keeps, with the characters of text it holds ({@link #characters(DraftStep)}) and its conversation,
+	 * which a step kept as unresolved does not carry itself.
 	 *
 	 * @param step the call; never {@code null}
 	 * @param characters its characters of text
+	 * @param conversation the key of the conversation the call acted in or answered, or {@code null} for none
 	 */
-	private record Entry(@Nonnull DraftStep step, long characters) {
+	private record Entry(@Nonnull DraftStep step, long characters, @Nullable String conversation) {
+	}
+
+	/**
+	 * What {@link #sent} worked out of a call's arguments before the log's lock is taken.
+	 *
+	 * @param copy the arguments copied, each file's base64 replaced by its size and SHA-256, for an answered call;
+	 * 			{@code null} for a refused call, or one the log cannot keep
+	 * @param unkept why the log cannot keep the call, or {@code null} if it can
+	 */
+	private record Sent(@Nullable Map<String, Object> copy, @Nullable String unkept) {
 	}
 
 	/**
@@ -260,16 +277,17 @@ final class AgentSessionLog {
 		if (answer == null) {
 			return;
 		}
+		// outside the lock, so that decoding and hashing a large file holds up no other key's call
+		Sent sent = sent(arguments, answer);
 		String principalKey = principal.key();
 		synchronized (SESSIONS) {
 			Session session = SESSIONS.computeIfAbsent(principalKey, k -> new Session());
 			session.used = now;
 			int sequence = ++session.sequence;
-			DraftStep step = step(session, sequence, principal.taskRun(), tool, arguments, reply, answer);
-			long characters = characters(step);
+			Entry entry = step(session, sequence, principal.taskRun(), tool, arguments, sent, reply, answer);
 			Deque<Entry> entries = session.entries;
-			entries.addLast(new Entry(step, characters));
-			session.characters += characters;
+			entries.addLast(entry);
+			session.characters += entry.characters();
 			boolean dropped = false;
 			// one call is within MAX_ENTRY_CHARACTERS, far below the key's bound, so the new call is never dropped
 			while ((entries.size() > MAX_ENTRIES) || (session.characters > MAX_KEY_CHARACTERS)) {
@@ -283,8 +301,34 @@ final class AgentSessionLog {
 	}
 
 	/**
+	 * Works out, before the log's lock is taken, whether the log can keep a call's arguments and, for an answered call,
+	 * copies them with each file's base64 decoded and hashed.
+	 *
+	 * @param arguments the call's arguments; never {@code null}
+	 * @param answer the call's answer or refusal; never {@code null}
+	 * @return what was worked out; never {@code null}
+	 */
+	private static @Nonnull Sent sent(@Nonnull Map<String, Object> arguments, @Nonnull AgentAnswer answer) {
+		// before anything recurses through the arguments
+		if (deeper(arguments, MAX_DEPTH)) {
+			return new Sent(null, "The call's arguments nested deeper than the session log keeps (" + MAX_DEPTH + " levels)");
+		}
+		if (answer.result() == null) {
+			// a refused call keeps only what is never data, and never decodes a file
+			return new Sent(null, null);
+		}
+		try {
+			return new Sent(copy(arguments), null);
+		}
+		catch (@SuppressWarnings("unused") IllegalArgumentException e) {
+			return new Sent(null, "A file the call sent was not base64: the session log keeps a file only as its size and SHA-256");
+		}
+	}
+
+	/**
 	 * Notes a call dropped from a log: the step a draft's span is given in place of it and the calls before it, under
-	 * its conversation, or as the last that named none.
+	 * its conversation, or as the last that named none. A {@value AgentToolNames#DRAFT_TASK} call and a task run's own
+	 * call are noted for nothing, as no span holds them.
 	 *
 	 * @param session the key's log; never {@code null}
 	 * @param entry the call dropped; never {@code null}
@@ -292,15 +336,11 @@ final class AgentSessionLog {
 	private static void drop(@Nonnull Session session, @Nonnull Entry entry) {
 		session.characters -= entry.characters();
 		DraftStep step = entry.step();
-		String conversation = null;
-		String tool;
-		if (step instanceof DraftCall call) {
-			conversation = call.conversation();
-			tool = call.tool();
+		String tool = (step instanceof DraftCall call) ? call.tool() : ((DraftUnresolved) step).step();
+		if (AgentToolNames.DRAFT_TASK.equals(tool) || ((step instanceof DraftCall call) && (call.taskRun() != null))) {
+			return;
 		}
-		else {
-			tool = ((DraftUnresolved) step).step();
-		}
+		String conversation = entry.conversation();
 		DraftUnresolved gap = new DraftUnresolved(step.sequence(),
 													tool,
 													"The session log dropped this call and the session's calls before it, to keep within its bounds (" +
@@ -325,8 +365,8 @@ final class AgentSessionLog {
 	private static void forgetDropped(@Nonnull Session session) {
 		Set<String> named = new HashSet<>();
 		for (Entry entry : session.entries) {
+			named.add(entry.conversation());
 			if (entry.step() instanceof DraftCall call) {
-				named.add(call.conversation());
 				named.add(call.openedFrom());
 			}
 		}
@@ -359,7 +399,18 @@ final class AgentSessionLog {
 			if (session == null) {
 				return Kept.of(List.of());
 			}
-			return new Kept(session.entries.stream().map(Entry::step).toList(),
+			List<DraftStep> steps = new ArrayList<>(session.entries.size());
+			Map<Integer, String> unresolvedIn = new HashMap<>();
+			for (Entry entry : session.entries) {
+				DraftStep step = entry.step();
+				steps.add(step);
+				String conversation = entry.conversation();
+				if ((step instanceof DraftUnresolved) && (conversation != null)) {
+					unresolvedIn.put(Integer.valueOf(step.sequence()), conversation);
+				}
+			}
+			return new Kept(List.copyOf(steps),
+							Map.copyOf(unresolvedIn),
 							Map.copyOf(session.dropped),
 							session.droppedLoose,
 							session.droppedAtHead);
@@ -406,25 +457,28 @@ final class AgentSessionLog {
 	 * @param taskRun the task run that made the call, or {@code null}
 	 * @param tool the tool; never {@code null}
 	 * @param arguments the call's arguments; never {@code null}
+	 * @param sent what {@link #sent} worked out of them; never {@code null}
 	 * @param reply the person's confirmation or answer the call carried, or {@code null}
 	 * @param answer the call's answer or refusal; never {@code null}
-	 * @return the call, or a step that says it was too large to keep; never {@code null}
+	 * @return the call, or a step that says why it could not be kept ({@link #unkept}); never {@code null}
 	 */
-	private static @Nonnull DraftStep step(@Nonnull Session session,
-											int sequence,
-											@Nullable String taskRun,
-											@Nonnull String tool,
-											@Nonnull Map<String, Object> arguments,
-											@Nullable DefaultAgentService.Reply reply,
-											@Nonnull AgentAnswer answer) {
-		if (deeper(arguments, MAX_DEPTH)) {
-			return new DraftUnresolved(sequence, tool, "The call's arguments nested deeper than the session log keeps (" + MAX_DEPTH + " levels)");
-		}
+	private static @Nonnull Entry step(@Nonnull Session session,
+										int sequence,
+										@Nullable String taskRun,
+										@Nonnull String tool,
+										@Nonnull Map<String, Object> arguments,
+										@Nonnull Sent sent,
+										@Nullable DefaultAgentService.Reply reply,
+										@Nonnull AgentAnswer answer) {
 		Map<String, Object> result = answer.result();
-		String refusal = (result == null) ? Objects.requireNonNullElse(answer.code(), AgentRefusal.INVALID) : null;
 		String acted = conversationKey(arguments.get(AgentToolNames.CONVERSATION_KEY));
 		String answered = (result == null) ? null : conversationKey(result.get(AgentToolNames.CONVERSATION_KEY));
 		String conversation = (acted == null) ? answered : acted;
+		String unkept = sent.unkept();
+		if (unkept != null) {
+			return unkept(sequence, conversation, taskRun, tool, unkept);
+		}
+		String refusal = (result == null) ? Objects.requireNonNullElse(answer.code(), AgentRefusal.INVALID) : null;
 		Frame frame = frame((conversation == null) ? null : session.seen.get(conversation), result, arguments);
 		String module = frame.module;
 		String document = frame.document;
@@ -441,34 +495,61 @@ final class AgentSessionLog {
 				added(tool, arguments, result, prior, seen, rows);
 			}
 		}
-		Map<String, Object> kept = (refusal == null) ? copy(arguments) : withoutValues(tool, arguments);
+		// an answered call's arguments were copied by sent, a refused call's are not
+		Map<String, Object> kept = (refusal == null) ? Objects.requireNonNull(sent.copy()) : withoutValues(tool, arguments);
 		long told = characters(kept) + characters(changes) + characters(shown);
 		if (told + characters(rows) > MAX_ENTRY_CHARACTERS) {
 			if (told > MAX_ENTRY_CHARACTERS) {
-				return new DraftUnresolved(sequence,
-											tool,
-											"The call carried more than " + MAX_ENTRY_CHARACTERS +
-												" characters of text, more than the session log keeps for one call");
+				return unkept(sequence,
+								conversation,
+								taskRun,
+								tool,
+								"The call carried more than " + MAX_ENTRY_CHARACTERS + " characters of text, more than the session log keeps for one call");
 			}
 			rows.clear();
 		}
 		String answerCode = answerCode(reply);
 		boolean personConfirmed = (reply != null) && (! reply.question());
-		return new DraftCall(sequence,
-								true,
-								conversation,
-								openedFrom,
-								module,
-								document,
-								tool,
-								kept,
-								refusal,
-								taskRun,
-								personConfirmed,
-								answerCode,
-								Collections.unmodifiableMap(changes),
-								Collections.unmodifiableMap(shown),
-								List.copyOf(rows));
+		DraftCall call = new DraftCall(sequence,
+										true,
+										conversation,
+										openedFrom,
+										module,
+										document,
+										tool,
+										kept,
+										refusal,
+										taskRun,
+										personConfirmed,
+										answerCode,
+										Collections.unmodifiableMap(changes),
+										Collections.unmodifiableMap(shown),
+										List.copyOf(rows));
+		return new Entry(call, characters(call), conversation);
+	}
+
+	/**
+	 * Makes the entry of a call the log cannot keep: the agent's own call is a {@link DraftUnresolved} that says why,
+	 * kept with its conversation; a task run's own call is a {@link DraftCall} with the run's mark and nothing else,
+	 * left out of every span and draft as the run's other calls are, as the run's call stands for them all.
+	 *
+	 * @param sequence the call's sequence
+	 * @param conversation the key of the conversation it acted in or answered, or {@code null}
+	 * @param taskRun the task run that made the call, or {@code null}
+	 * @param tool the tool; never {@code null}
+	 * @param reason why it could not be kept; never {@code null}
+	 * @return the entry; never {@code null}
+	 */
+	private static @Nonnull Entry unkept(int sequence,
+											@Nullable String conversation,
+											@Nullable String taskRun,
+											@Nonnull String tool,
+											@Nonnull String reason) {
+		DraftStep step = (taskRun == null) ?
+							new DraftUnresolved(sequence, tool, reason) :
+							new DraftCall(sequence, true, conversation, null, null, null, tool, Map.of(), null, taskRun, false, null,
+											Map.of(), Map.of(), List.of());
+		return new Entry(step, characters(step), conversation);
 	}
 
 	/**
@@ -703,17 +784,21 @@ final class AgentSessionLog {
 
 	/**
 	 * Copies arguments, every map and list in them copied too (a {@code null} value kept), with each file's base64
-	 * replaced by its size and SHA-256.
+	 * replaced by its size and SHA-256: a {@value AgentToolNames#BASE64_KEY} beside a
+	 * {@value AgentContent#FILE_NAME_KEY}, as an {@code attach} and a content input send a file. Any other
+	 * {@value AgentToolNames#BASE64_KEY} is text, kept as sent.
 	 *
 	 * @param arguments the arguments; never {@code null}
 	 * @return a new unmodifiable map; never {@code null}
+	 * @throws IllegalArgumentException if a file's base64 does not decode
 	 */
 	private static @Nonnull Map<String, Object> copy(@Nonnull Map<?, ?> arguments) {
 		Map<String, Object> result = new LinkedHashMap<>(arguments.size());
+		boolean file = arguments.containsKey(AgentContent.FILE_NAME_KEY);
 		for (Map.Entry<?, ?> entry : arguments.entrySet()) {
 			String name = String.valueOf(entry.getKey());
 			Object item = entry.getValue();
-			if (AgentToolNames.BASE64_KEY.equals(name) && (item instanceof String base64)) {
+			if (file && AgentToolNames.BASE64_KEY.equals(name) && (item instanceof String base64)) {
 				file(base64, result);
 			}
 			else {
@@ -745,12 +830,12 @@ final class AgentSessionLog {
 
 	/**
 	 * Puts a file's size and SHA-256 in place of its base64, which is never kept. The tools decode the base64 as this
-	 * does and refuse a call whose base64 does not decode, and a refused call never reaches here, so it always decodes.
+	 * does and refuse a call whose base64 does not decode, and a refused call never reaches here, so it decodes.
 	 *
 	 * @param base64 the file's base64; never {@code null}
 	 * @param result the map being copied, added to; never {@code null}
-	 * @throws IllegalArgumentException if the base64 does not decode, which {@link #record} catches, keeping nothing of
-	 * 			the call
+	 * @throws IllegalArgumentException if the base64 does not decode, which {@link #sent} turns into a step that says
+	 * 			so
 	 */
 	private static void file(@Nonnull String base64, @Nonnull Map<String, Object> result) {
 		byte[] bytes = Base64.getDecoder().decode(base64);
