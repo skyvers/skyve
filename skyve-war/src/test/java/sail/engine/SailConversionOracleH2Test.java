@@ -20,6 +20,7 @@ import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.HexFormat;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -32,6 +33,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.skyve.CORE;
+import org.skyve.domain.Bean;
 import org.skyve.impl.metadata.repository.task.TaskMetaData;
 import org.skyve.impl.metadata.repository.task.TaskProblem;
 import org.skyve.impl.metadata.repository.task.TaskStore;
@@ -224,42 +226,79 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 
 	/**
 	 * The named gaps of the task draft builder: a step the converter converts that the builder cannot carry, and so
-	 * writes as an {@code <unresolved>} element of its own, named by a pattern its reason starts with, with why. A gap
-	 * no name covers fails, and so does a name no draft meets.
+	 * writes as an {@code <unresolved>} element of its own, named by a pattern its reason starts with and the shape of
+	 * the call it leaves, with why and the most steps of both suites it may leave. A gap no name covers fails, and so
+	 * do a name no draft meets and a gap past its ceiling.
 	 */
 	enum DraftGap {
-		/** A list's row found by its text with no filter. */
+		/** A list's row found by its text with no filter: an open of a row of a query with no filter. */
 		LIST_ROW_BY_TEXT("The record opened was chosen from rows the draft cannot find again",
 							"a list's row found by text is the first row with the text in any column; a task's find names the column, " +
-								"which only a run's rows show, so with no filter to find it by the builder leaves the open to the person"),
+								"which only a run's rows show, so with no filter to find it by the builder leaves the open to the person",
+							64) {
+			@Override
+			boolean shapes(@Nonnull DraftCall call, @Nonnull Map<Integer, DraftCall> calls) {
+				if (! AgentToolNames.OPEN.equals(call.tool())) {
+					return false;
+				}
+				Integer answeredBy = DraftCall.answeredBy(call.arguments().get(Bean.DOCUMENT_ID));
+				DraftCall query = (answeredBy == null) ? null : calls.get(answeredBy);
+				return (query != null) && AgentToolNames.QUERY.equals(query.tool()) &&
+						(! (query.arguments().get(AgentToolNames.FILTER_KEY) instanceof List<?> terms) || terms.isEmpty());
+			}
+		},
 		/** The zoomed row removed from inside its zoom. */
 		ZOOMED_ROW_REMOVED("The remove of the zoomed row from inside its zoom has no task statement",
-							"a task removes a row from its grid by the row, not the zoomed record from inside its zoom");
+							"a task removes a row from its grid by the row, not the zoomed record from inside its zoom",
+							2) {
+			@Override
+			boolean shapes(@Nonnull DraftCall call, @Nonnull Map<Integer, DraftCall> calls) {
+				return AgentToolNames.REMOVE.equals(call.tool());
+			}
+		};
 
 		/** The pattern the reason starts with. */
 		private final @Nonnull Pattern words;
 		/** Why. */
 		private final @Nonnull String why;
+		/** The most steps of both suites the gap may leave, held at today's count. */
+		final int ceiling;
 
 		/**
 		 * @param words the pattern the reason starts with
 		 * @param why why
+		 * @param ceiling the most steps of both suites the gap may leave
 		 */
-		DraftGap(@Nonnull String words, @Nonnull String why) {
+		DraftGap(@Nonnull String words, @Nonnull String why, int ceiling) {
 			this.words = Pattern.compile(Pattern.quote(words));
 			this.why = why;
+			this.ceiling = ceiling;
 		}
 
 		/**
-		 * Returns the gap a reason is.
+		 * Returns whether a call has the gap's shape.
 		 *
-		 * @param reason the reason
+		 * @param call the call the builder left unresolved
+		 * @param calls the part's calls by their sequence
+		 * @return {@code true} if it has
+		 */
+		abstract boolean shapes(@Nonnull DraftCall call, @Nonnull Map<Integer, DraftCall> calls);
+
+		/**
+		 * Returns the gap an unresolved step is: its reason starts with the gap's words and its call has the gap's shape.
+		 *
+		 * @param step the unresolved step
+		 * @param calls the part's calls by their sequence
 		 * @return the gap, or {@code null} if no name covers it
 		 */
-		static @Nullable DraftGap of(@Nonnull String reason) {
-			for (DraftGap gap : values()) {
-				if (gap.words.matcher(reason).lookingAt()) {
-					return gap;
+		static @Nullable DraftGap of(@Nonnull DraftUnresolved step, @Nonnull Map<Integer, DraftCall> calls) {
+			DraftCall call = calls.get(Integer.valueOf(step.sequence()));
+			if (call != null) {
+				String reason = step.reason();
+				for (DraftGap gap : values()) {
+					if (gap.words.matcher(reason).lookingAt() && gap.shapes(call, calls)) {
+						return gap;
+					}
 				}
 			}
 			return null;
@@ -666,22 +705,21 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 						continue;
 					}
 					checks.add(() -> assertEquals(draft.task().getName(), XMLMetaData.unmarshalTaskString(draft.xml()).getName(), part + "'s XML is a task document"));
-					List<String> unresolved = new ArrayList<>();
-					for (DraftUnresolved step : draft.unresolved()) {
-						unresolved.add(step.step() + ": " + step.reason());
-					}
+					List<DraftUnresolved> unresolved = draft.unresolved();
+					List<DraftUnresolved> gaps = new ArrayList<>(unresolved);
 					for (SailStepReport line : conversion.report()) {
 						if (line.result() == SailStepReport.Result.CANNOT_CROSS) {
 							String expected = line.step() + ": " + line.reason();
-							checks.add(() -> assertTrue(unresolved.remove(expected), part + " " + line.text() + " is not unresolved in its draft"));
+							checks.add(() -> assertTrue(removeOne(gaps, expected), part + " " + line.text() + " is not unresolved in its draft"));
 						}
 					}
+					Map<Integer, DraftCall> calls = calls(conversion);
 					checks.add(() -> {
-						for (String gap : unresolved) {
-							assertNotNull(DraftGap.of(gap.substring(gap.indexOf(": ") + 2)), part + "'s draft leaves unresolved what no gap names: " + gap);
+						for (DraftUnresolved gap : gaps) {
+							assertNotNull(DraftGap.of(gap, calls), part + "'s draft leaves unresolved what no gap names: " + gap.step() + ": " + gap.reason());
 						}
 					});
-					if (! draft.unresolved().isEmpty()) {
+					if (! unresolved.isEmpty()) {
 						List<String> codes = problems(customer, Objects.requireNonNull(module), draft);
 						checks.add(() -> assertTrue(codes.contains(TaskProblem.UNRESOLVED), part + "'s draft holds an unresolved step, which the validator does not refuse: " + codes));
 					}
@@ -693,21 +731,23 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 	}
 
 	/**
-	 * Every named gap of the draft builder is met by some draft, so no name outlives its gap.
+	 * Every named gap of the draft builder is met by some draft, so no name outlives its gap, and leaves no more steps
+	 * of both suites than its ceiling.
 	 */
 	@Test
 	@SuppressWarnings("static-method")
-	void everyNamedDraftGapIsMet() {
-		Set<DraftGap> met = new TreeSet<>();
+	void everyNamedDraftGapIsMetWithinItsCeiling() {
+		Map<DraftGap, Integer> met = new EnumMap<>(DraftGap.class);
 		for (Ran ran : converted()) {
 			for (List<SailConversion> automation : ran.conversions()) {
 				for (SailConversion conversion : automation) {
 					TaskDraft draft = conversion.draft();
 					if (draft != null) {
+						Map<Integer, DraftCall> calls = calls(conversion);
 						for (DraftUnresolved step : draft.unresolved()) {
-							DraftGap gap = DraftGap.of(step.reason());
+							DraftGap gap = DraftGap.of(step, calls);
 							if (gap != null) {
-								met.add(gap);
+								met.merge(gap, Integer.valueOf(1), Integer::sum);
 							}
 						}
 					}
@@ -715,8 +755,46 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 			}
 		}
 		Set<DraftGap> stale = new TreeSet<>(List.of(DraftGap.values()));
-		stale.removeAll(met);
-		assertEquals(Set.of(), stale, "named draft gaps no draft meets");
+		stale.removeAll(met.keySet());
+		List<Executable> checks = new ArrayList<>();
+		checks.add(() -> assertEquals(Set.of(), stale, "named draft gaps no draft meets"));
+		met.forEach((gap, count) -> checks.add(() -> assertTrue(count.intValue() <= gap.ceiling,
+																gap.name() + " leaves " + count + " steps, at most " + gap.ceiling + " expected")));
+		assertAll(checks);
+	}
+
+	/**
+	 * Returns a part's calls by their sequence.
+	 *
+	 * @param conversion the part
+	 * @return the calls; never {@code null}
+	 */
+	private static @Nonnull Map<Integer, DraftCall> calls(@Nonnull SailConversion conversion) {
+		Map<Integer, DraftCall> result = new HashMap<>();
+		for (DraftStep step : conversion.steps()) {
+			if (step instanceof DraftCall call) {
+				result.put(Integer.valueOf(call.sequence()), call);
+			}
+		}
+		return result;
+	}
+
+	/**
+	 * Removes the first unresolved step a report line names.
+	 *
+	 * @param steps the unresolved steps
+	 * @param expected the line's step and reason, as {@code step: reason}
+	 * @return {@code true} if one was removed
+	 */
+	private static boolean removeOne(@Nonnull List<DraftUnresolved> steps, @Nonnull String expected) {
+		for (Iterator<DraftUnresolved> i = steps.iterator(); i.hasNext(); ) {
+			DraftUnresolved step = i.next();
+			if (expected.equals(step.step() + ": " + step.reason())) {
+				i.remove();
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**

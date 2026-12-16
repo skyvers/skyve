@@ -253,12 +253,14 @@ class SailTaskConverterH2Test extends AbstractH2Test {
 		TaskDraft whole = Objects.requireNonNull(parts.get(0).draft());
 		TaskDraft refused = Objects.requireNonNull(parts.get(1).draft());
 		List<String> problems = problems(customer, refused);
+		List<DraftUnresolved> unresolved = refused.unresolved();
+		String xml = refused.xml();
 		assertAll(() -> assertEquals("Test0", whole.task().getName()),
 					() -> assertEquals(List.of(), whole.unresolved()),
 					() -> assertEquals(List.of(), problems(customer, whole), whole.xml()),
-					() -> assertTrue(refused.unresolved().stream().map(u -> u.step() + ": " + u.reason()).toList().contains("navigateLink: browser only: a link"),
-										refused.unresolved().toString()),
-					() -> assertTrue(refused.xml().contains("<unresolved step=\"navigateLink\""), refused.xml()),
+					() -> assertTrue(unresolved.stream().map(u -> u.step() + ": " + u.reason()).toList().contains("navigateLink: browser only: a link"),
+										unresolved.toString()),
+					() -> assertTrue(xml.contains("<unresolved step=\"navigateLink\""), xml),
 					() -> assertTrue(problems.contains(TaskProblem.UNRESOLVED), problems.toString()),
 					() -> assertNull(parts.get(2).draft()));
 	}
@@ -275,10 +277,48 @@ class SailTaskConverterH2Test extends AbstractH2Test {
 										"<dataEnter binding=\"name\" value=\"Row A\" />",
 										"<remove />").get(0);
 		TaskDraft draft = Objects.requireNonNull(test.draft());
-		assertAll(() -> assertEquals(Result.CONVERTED, line(test, 4).result(), line(test, 4).text()),
+		SailStepReport remove = line(test, 4);
+		assertAll(() -> assertEquals(Result.CONVERTED, remove.result(), remove.text()),
 					() -> assertEquals(List.of("remove: The remove of the zoomed row from inside its zoom has no task statement: " +
 												"zoom out, then <remove binding row/> the row"),
 										draft.unresolved().stream().map(u -> u.step() + ": " + u.reason()).toList()));
+	}
+
+	/**
+	 * A set before the unresolved remove of a zoomed row is not overwritten by a set of the same binding after it: the
+	 * remove ends the run of sets, as any other boundary does, so the draft keeps both.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void aSetBeforeAZoomedRowsUnresolvedRemoveIsKept() {
+		SailConversion test = convert(NEW_FIXTURE,
+										"<dataGridNew binding=\"rows\" />",
+										"<dataEnter binding=\"name\" value=\"Row A\" />",
+										"<remove />",
+										"<dataEnter binding=\"name\" value=\"Parent\" />").get(0);
+		TaskDraft draft = Objects.requireNonNull(test.draft());
+		String xml = draft.xml();
+		assertEquals(2, xml.split("<set ", -1).length - 1, xml);
+	}
+
+	/**
+	 * A record opened by a bizId a capture took is opened by the variable of the capture's get, so the draft has no
+	 * unresolved step and validates.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void aRecordOpenedByACapturedBizIdOpensByTheGetsVariable() {
+		Customer customer = CORE.getUser().getCustomer();
+		SailConversion test = convert(NEW_FIXTURE,
+										"<captureValue binding=\"name\" variable=\"n\" />",
+										"<navigateEdit module=\"kitchensink\" document=\"AgentGridFixture\" bizId=\"{var:n}\" />").get(0);
+		TaskDraft draft = Objects.requireNonNull(test.draft());
+		String xml = draft.xml();
+		assertAll(() -> assertEquals(DraftCall.answerOf(2), calls(test, 3).get(0).arguments().get("bizId")),
+					() -> assertEquals(List.of(), draft.unresolved(), xml),
+					() -> assertTrue(xml.contains("<get binding=\"name\" variable=\"name\""), xml),
+					() -> assertTrue(xml.contains("<open document=\"AgentGridFixture\" bizId=\"{el:name}\""), xml),
+					() -> assertEquals(List.of(), problems(customer, draft), xml));
 	}
 
 	/**

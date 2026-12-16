@@ -4747,7 +4747,8 @@ confirmation, the name) and an `<unresolved>` step for each step that cannot
 cross, which the validator refuses until it is written or removed. The builder
 may leave a converted step unresolved too: a list's row found by its text with
 no filter (a task's `find` names the column), and the remove of a zoomed row
-from inside its zoom. There is no command line: the converter needs a loaded
+from inside its zoom. A record opened by a bizId a capture took is opened by the
+variable of the capture's `get`. There is no command line: the converter needs a loaded
 repository, so it runs inside Skyve.
 
 A step converts to exactly the calls the engine executor makes for it, with what
@@ -4818,7 +4819,9 @@ the run, which a task's confirm policy gives. Each step the converter refuses
 where the executor's step passed is named in its `Refusal` table, and each
 suite's counts are held to floors kept in the test. Every part's draft is a
 task document whose unresolved steps are the steps that cannot cross and the
-builder's named gaps (`DraftGap`), which the validator refuses; a fully
+builder's named gaps (`DraftGap`, each named by its reason and the shape of the
+call it leaves, and held to a ceiling of both suites' steps), which the
+validator refuses; a fully
 converted part's draft validates as a saved task; and no draft holds a bizId the
 run saw. `SailTaskConverterH2Test` pins each rule on a short script, including
 the rules the suites do not reach (a row of a record the task did not make,

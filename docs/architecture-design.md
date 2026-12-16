@@ -1827,12 +1827,14 @@ to use it, the table of steps and what cannot cross are in [sail.md](sail.md#con
 - **The draft** — `SailTaskConverter` hands each part's steps to `TaskDraftBuilder.build` (no saver, the task named
   from the part); a part whose calls name no module has none. The builder makes a literal bizId an input
   (`openedRecord`), each typed value a candidate input, and each step that cannot cross an `<unresolved>` step; it
-  also leaves unresolved a list row found by text with no filter and a zoomed row removed from inside its zoom.
+  also leaves unresolved a list row found by text with no filter and a zoomed row removed from inside its zoom, and
+  opens a record by a captured bizId by the variable of the capture's `get`.
 - **The oracle** — `SailConversionOracleH2Test` converts every member of the kitchen-sink and converters suites, runs
   each through the engine executor on H2 behind an endpoint that records its calls, and holds the converter's calls
   equal to the executor's for every step that passed, each `answerOf(n)` to a value the executor's call answered, and
   each step that carries nothing to reads only; the differences it allows, the refusals of steps the executor passed
-  and the builder's gaps are named in tables, each with its reason, and each suite's counts are held to floors. Every
+  and the builder's gaps are named in tables, each with its reason, each suite's counts are held to floors, and each
+  builder gap (named by its reason and the shape of its call) to a ceiling of both suites' steps. Every
   draft is a task document the validator refuses while it holds an `<unresolved>` step, a fully converted part's
   draft validates, and no draft holds a bizId the run saw.
 - **`<unresolved>` never runs** — `TaskWalker` refuses a draft's `<unresolved>` step in every store and on

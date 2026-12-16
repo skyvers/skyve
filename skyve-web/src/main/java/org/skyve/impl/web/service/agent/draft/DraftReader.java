@@ -353,7 +353,8 @@ final class DraftReader {
 
 	/**
 	 * Maps an {@code open}: {@code new} with no bizId; with one, {@code open} by a record a list {@code find} finds
-	 * when a {@code query} of the session offered it, else by an input the caller fills.
+	 * when a {@code query} of the session offered it, by the variable of a {@code get} that answered it, else by an
+	 * input the caller fills.
 	 *
 	 * @param call the call; never {@code null}
 	 */
@@ -371,11 +372,16 @@ final class DraftReader {
 		}
 		DraftCall query = queryOf(bizId);
 		String found = (query == null) ? null : finder(call, query, bizId);
+		Integer answeredBy = DraftCall.answeredBy(bizId);
+		String answer = ((query == null) && (answeredBy != null)) ? answerVariables.get(answeredBy) : null;
 		DraftSlot slot;
 		if (found != null) {
 			slot = DraftSlot.fixed(variable(found));
 		}
-		else if ((query != null) || (DraftCall.answeredBy(bizId) != null)) {
+		else if (answer != null) {
+			slot = DraftSlot.fixed(variable(answer));
+		}
+		else if ((query != null) || (answeredBy != null)) {
 			markUnresolved(call, "The record opened was chosen from rows the draft cannot find again: " +
 						"find it with <find document> and <where> terms, or take its bizId as an input");
 			return;
@@ -958,7 +964,10 @@ final class DraftReader {
 	private void row(@Nonnull DraftCall call, @Nonnull String tool) {
 		Map<String, Object> arguments = call.arguments();
 		Object row = arguments.get(AgentToolNames.ROW_KEY);
-		if (AgentToolNames.REMOVE.equals(tool) && ((row == null) || (arguments.get(AgentToolNames.BINDING_KEY) == null))) {
+		String binding = text(arguments.get(AgentToolNames.BINDING_KEY));
+		if (AgentToolNames.REMOVE.equals(tool) && ((row == null) || (binding == null))) {
+			// a set before the remove is no longer overwritten by a later one, as after any other boundary
+			pendingSets.remove(String.valueOf(call.conversation()));
 			markUnresolved(call, "The remove of the zoomed row from inside its zoom has no task statement: " +
 						"zoom out, then <remove binding row/> the row");
 			return;
@@ -972,7 +981,7 @@ final class DraftReader {
 				return;
 			}
 		}
-		DraftOp op = boundary(call, tool).attribute(DraftOp.BINDING, text(arguments.get(AgentToolNames.BINDING_KEY)));
+		DraftOp op = boundary(call, tool).attribute(DraftOp.BINDING, binding);
 		if (slot != null) {
 			op.slot(DraftOp.ROW, slot);
 		}

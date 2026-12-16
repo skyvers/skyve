@@ -57,14 +57,15 @@ public final class SailTaskConverter {
 	/**
 	 * Converts an automation, part by part.
 	 *
-	 * <p>Complexity: O(s) in the automation's steps, each reading the metadata of its view.
+	 * <p>Complexity: O(s) in the automation's steps, each reading the metadata of its view, plus the task draft
+	 * builder's pass over each part's steps.
 	 *
 	 * @param customer the customer whose metadata types the values and finds the documents and views; never
 	 * 			{@code null}
 	 * @param automation the automation, as {@code XMLMetaData.unmarshalSAILScenarioString} reads it; never
 	 * 			{@code null}
 	 * @return the parts: the automation's before steps if it has any, each interaction, then its after steps if it has
-	 * 			any; never {@code null}
+	 * 			any; each with its task draft, or none when no call of the part names a module; never {@code null}
 	 * @throws IllegalArgumentException if the thread's user is not of the customer
 	 */
 	public static @Nonnull List<SailConversion> convert(@Nonnull Customer customer, @Nonnull Automation automation) {
