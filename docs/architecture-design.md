@@ -1693,7 +1693,8 @@ an agent administrator can change a task file for one customer.
   them, so the view names it and keeps it. `Share` tests the target chosen against the rule itself, not against the
   list: a target the rule allows is accepted, one outside it refused. The engine accepts an agent's `set` of a combo
   only for a value the combo offers. So a new target past the first 100 cannot yet be chosen through the view, by a
-  person or by an agent; a row already shared with one keeps it (FOR-MIKE-3c 1). The catalogue (what agents list,
+  person or by an agent; a row already shared with one keeps it. This is a known limit, open for a choice of how to
+  reach such a target (a search beside "Shared With", say). The catalogue (what agents list,
   describe and run) shows a row to its owner, to the user, group members or role holders it is shared with, and to
   everyone of the customer for `customer`: an agent administrator's agent included, as for anyone else; a row whose
   module is gone, only to its owner and agent administrators. The catalogue reads by the sharing predicate, not the
@@ -1720,9 +1721,11 @@ an agent administrator can change a task file for one customer.
   errors' digest changed), marks an override whose file changed, and tells the owners, the agent administrators
   (cockpit notifications) and the security log (emailed) only of the rows it changed, so a restart or a second node
   tells no one twice; an owner who cannot use the cockpit (`User.canUseCockpit()`) is emailed at their contact's
-  address through Skyve's mail service, naming the tasks and "Agent Tasks", never the XML or the problems, and one
-  with no address is named in the security log entry as not told (at most 20 names and a count); a failure while
-  telling one owner is logged at ERROR and the others are still told; (4) every run and `describeTask`:
+  address through Skyve's mail service, naming the tasks and "Agent Tasks", never the XML or the problems, and one who
+  is not emailed (no address, no mail service, or a send that was not handed off) is named in the security log entry
+  as not told, with the reason (at most 20 and a count); a send that fails later, on the mail thread, is logged by the
+  mail service, and the owner counts as told; a failure while telling one owner is logged at ERROR and the others are
+  still told; (4) every run and `describeTask`:
   `AgentTasks.check` re-validates the row against the current metadata, so the startup mark is for people, and a row a
   later deployment fixes runs again. A row whose XML cannot be read, whose module is gone, that a write past Skyve
   left without a required column, or that is one of two enabled overrides of a task, is listed as an `UnreadableTask`

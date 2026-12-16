@@ -37,9 +37,9 @@ import util.CapturingLoggerProvider.Logged;
 /**
  * Tests how {@link AbstractHibernatePersistence} logs a save or delete that fails (decision 176): an expected refusal
  * (a {@link ValidationException}, a {@link UniqueConstraintViolationException} or a
- * {@link ReferentialConstraintViolationException}), an ordinary user's mistake, is logged at INFO with its message and
- * its stack trace at DEBUG, and nothing at ERROR; anything else, such as a failure in the database, at ERROR with its
- * stack trace, as before. What is thrown is the same either way. The logger is read through skyve-war's test SLF4J
+ * {@link ReferentialConstraintViolationException}), an ordinary user's mistake, is logged at INFO with the bean's
+ * document, the user's name and its message, and its stack trace at DEBUG, and nothing at ERROR; anything else, such
+ * as a failure in the database, at ERROR with its stack trace, as before. What is thrown is the same either way. The logger is read through skyve-war's test SLF4J
  * provider ({@link CapturingLoggerProvider}).
  */
 @SuppressWarnings("java:S5960") // assertions are test-only
@@ -59,7 +59,7 @@ class RefusalLoggingH2Test extends AbstractSkyveTest {
 
 		List<Logged> logged = capture(() -> thrown.add(assertThrows(ValidationException.class, () -> p.save(bean))));
 
-		assertRefusalLogged(logged, thrown.get(0), "ValidationException");
+		assertRefusalLogged(logged, thrown.get(0), "ValidationException on " + AllAttributesRequiredPersistent.MODULE_NAME + '.' + AllAttributesRequiredPersistent.DOCUMENT_NAME);
 	}
 
 	/**
@@ -73,7 +73,7 @@ class RefusalLoggingH2Test extends AbstractSkyveTest {
 
 		List<Logged> logged = capture(() -> thrown.add(assertThrows(UniqueConstraintViolationException.class, () -> p.save(second))));
 
-		assertRefusalLogged(logged, thrown.get(0), "UniqueConstraintViolationException");
+		assertRefusalLogged(logged, thrown.get(0), "UniqueConstraintViolationException on " + UniqueConstraintNonNullable.MODULE_NAME + '.' + UniqueConstraintNonNullable.DOCUMENT_NAME);
 	}
 
 	/**
@@ -87,7 +87,7 @@ class RefusalLoggingH2Test extends AbstractSkyveTest {
 
 		List<Logged> logged = capture(() -> thrown.add(assertThrows(ReferentialConstraintViolationException.class, () -> p.delete(referenced))));
 
-		assertRefusalLogged(logged, thrown.get(0), "ReferentialConstraintViolationException");
+		assertRefusalLogged(logged, thrown.get(0), "ReferentialConstraintViolationException on " + MappedExtensionSingleStrategy.MODULE_NAME + '.' + MappedExtensionSingleStrategy.DOCUMENT_NAME);
 	}
 
 	/**
@@ -164,13 +164,14 @@ class RefusalLoggingH2Test extends AbstractSkyveTest {
 	}
 
 	/**
-	 * Checks that a refusal was logged once at INFO, naming it and its message, with no stack trace, then its stack
-	 * trace at DEBUG, and nothing else.
+	 * Checks that a refusal was logged once at INFO, naming it, the bean's document, the user and its message, with no
+	 * stack trace, then its stack trace at DEBUG, and nothing else.
 	 */
-	private static void assertRefusalLogged(List<Logged> logged, Exception refusal, String simpleName) {
+	private void assertRefusalLogged(List<Logged> logged, Exception refusal, String simpleNameOnDocument) {
 		assertNotNull(refusal);
+		String start = "Refused with " + simpleNameOnDocument + " by " + u.getName() + ": ";
 		assertAll(() -> assertEquals(List.of(Level.INFO, Level.DEBUG), levels(logged), "nothing at ERROR"),
-					() -> assertTrue(String.valueOf(logged.get(0).message()).startsWith("Refused with " + simpleName + ": "), () -> logged.get(0).message()),
+					() -> assertTrue(String.valueOf(logged.get(0).message()).startsWith(start), () -> start + " | " + logged.get(0).message()),
 					() -> assertNull(logged.get(0).throwable(), "no stack trace at INFO"),
 					() -> assertNotNull(logged.get(1).throwable(), "the stack trace at DEBUG"));
 	}

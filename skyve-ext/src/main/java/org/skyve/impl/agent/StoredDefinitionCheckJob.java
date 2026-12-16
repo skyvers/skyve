@@ -7,6 +7,9 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.function.Function;
 
 import org.quartz.DisallowConcurrentExecution;
@@ -19,6 +22,8 @@ import org.skyve.domain.Bean;
 import org.skyve.domain.app.AppConstants;
 import org.skyve.domain.types.Timestamp;
 import org.skyve.impl.agent.StoredDefinitionStore.StoredRow;
+import org.skyve.impl.mail.MailServiceStaticSingleton;
+import org.skyve.impl.mail.NoOpMailService;
 import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.repository.customer.CustomerModuleRoleMetaData;
@@ -37,6 +42,8 @@ import org.skyve.metadata.user.DocumentPermissionScope;
 import org.skyve.metadata.user.User;
 import org.skyve.persistence.Persistence;
 import org.skyve.util.Mail;
+import org.skyve.util.MailDispatchOutcome;
+import org.skyve.util.MailDispatchOutcome.DispatchStatus;
 import org.skyve.util.OWASP;
 import org.skyve.util.SecurityUtil;
 import org.skyve.util.logging.SkyveLoggerFactory;
@@ -67,9 +74,11 @@ import jakarta.annotation.Nullable;
  * which Skyve emails to the security notifications address (else the support address) when email is configured. An
  * owner who cannot use the cockpit ({@link User#canUseCockpit()}) is emailed instead, at their contact's email
  * address, through Skyve's mail service: which of their tasks (module and name) are now invalid and that "Agent
- * Tasks" shows the problems, never the XML or the problem text. An owner who cannot use the cockpit and has no email
- * address is named in the security log entry as not told. An owner who is gone, inactive, or whose roles cannot be
- * read is told by no one, and the row shows invalid in the Tasks list.
+ * Tasks" shows the problems, never the XML or the problem text. An owner who cannot use the cockpit and is not
+ * emailed (no email address, no mail service configured, or a send that was not handed off) is named in the security
+ * log entry as not told, with the reason; a send that fails later, on the mail thread, is logged by the mail service
+ * and the owner counts as told. An owner who is gone, inactive, or whose roles cannot be read is told by no one, and
+ * the row shows invalid in the Tasks list.
  *
  * <p>A customer whose admin module does not list {@code admin.Task} (its own copy of {@code admin.xml}) has no stored
  * tasks: it is logged at WARN and left. A customer's check that fails is logged, its writes rolled back, and the job
@@ -370,10 +379,7 @@ public class StoredDefinitionCheckJob implements Job {
 		for (Map.Entry<String, List<Found>> owner : byOwner.entrySet()) {
 			String ownerId = owner.getKey();
 			try {
-				String untoldName = tellOwner(customer, ownerId, owner.getValue(), administratorIds.contains(ownerId));
-				if (untoldName != null) {
-					untold.add(untoldName);
-				}
+				tellOwner(customer, ownerId, owner.getValue(), administratorIds.contains(ownerId), untold);
 			}
 			catch (RuntimeException e) {
 				LOGGER.error("Owner {} of customer {} could not be told of their stored agent tasks newly invalid", ownerId, customerName, e);
@@ -388,36 +394,42 @@ public class StoredDefinitionCheckJob implements Job {
 	}
 
 	/**
-	 * Returns the security log's line naming the owners not told, as they cannot use the cockpit and have no email
-	 * address, escaped for the log's HTML email: at most {@value #MAX_LINES} names and a count of the rest, or nothing
-	 * when every owner was told.
+	 * Returns the security log's line naming the owners not told, as they cannot use the cockpit and could not be
+	 * emailed, each with the reason, escaped for the log's HTML email: at most {@value #MAX_LINES} of them and a count
+	 * of the rest, or nothing when every owner was told.
 	 *
-	 * @param untold the owners' user names; never {@code null}
+	 * @param untold the owners' user names, each with the reason in brackets; never {@code null}
 	 * @return the line, starting with a new line, or the empty string; never {@code null}
 	 */
 	static @Nonnull String notTold(@Nonnull List<String> untold) {
 		return untold.isEmpty() ?
 				"" :
-				"\nNot told, as they cannot use the cockpit and have no email address: " + OWASP.escapeHtml(text(untold).replace("\n", ", "));
+				"\nNot told, as they cannot use the cockpit and could not be emailed: " + OWASP.escapeHtml(text(untold).replace("\n", ", "));
 	}
 
 	/**
 	 * Tells an owner of their rows newly invalid: by a cockpit notification of the rows when they can use the cockpit
 	 * (unless they are an agent administrator, whose notification of every row names them), else by an email naming
-	 * the tasks, at their contact's email address. An owner who is gone, inactive, or whose roles cannot be read is not
-	 * told.
+	 * the tasks, at their contact's email address. An owner who cannot use the cockpit and has no email address, whose
+	 * customer has no mail service ({@link NoOpMailService}), or whose email was not handed off ({@link #handedOff}) is
+	 * added to the owners not told, with the reason. An owner who is gone, inactive, or whose roles cannot be read is
+	 * not told, and not named.
 	 *
 	 * @param customer the customer; never {@code null}
 	 * @param ownerId the owner's user bizId; never {@code null}
 	 * @param found the owner's rows newly invalid; never {@code null}
 	 * @param administrator whether the owner is an agent administrator, already notified of every row
-	 * @return the owner's user name when they cannot use the cockpit and have no email address, so were not told, else
-	 * 			{@code null}
+	 * @param untold the owners not told so far, each as their user name with the reason in brackets, which this adds
+	 * 			to; never {@code null}
 	 */
-	private static @Nullable String tellOwner(@Nonnull Customer customer, @Nonnull String ownerId, @Nonnull List<Found> found, boolean administrator) {
+	private static void tellOwner(@Nonnull Customer customer,
+									@Nonnull String ownerId,
+									@Nonnull List<Found> found,
+									boolean administrator,
+									@Nonnull List<String> untold) {
 		User owner = user(customer, ownerId);
 		if (owner == null) {
-			return null;
+			return;
 		}
 		if (owner.canUseCockpit()) {
 			if (! administrator) {
@@ -427,18 +439,49 @@ public class StoredDefinitionCheckJob implements Job {
 				}
 				EXT.getCockpit().notify(owner).title(OWNER_TITLE).text(text(lines)).send();
 			}
-			return null;
+			return;
 		}
+		String ownerName = owner.getName();
 		String email = email(ownerId);
 		if (email == null) {
-			return owner.getName();
+			untold.add(ownerName + " (no email address)");
+			return;
+		}
+		if (MailServiceStaticSingleton.get() instanceof NoOpMailService) {
+			untold.add(ownerName + " (no mail service is configured)");
+			return;
 		}
 		List<String> tasks = new ArrayList<>(found.size());
 		for (Found row : found) {
 			tasks.add(taskName(customer, row.module(), row.name()));
 		}
-		EXT.getMailService().sendMailAsync(new Mail().addTo(email).subject(OWNER_TITLE).body(ownerMail(tasks)).html());
-		return null;
+		if (! handedOff(new Mail().addTo(email).subject(OWNER_TITLE).body(ownerMail(tasks)).html())) {
+			untold.add(ownerName + " (the email was not sent)");
+		}
+	}
+
+	/**
+	 * Hands an email to Skyve's mail service ({@code sendMailAsync}), and returns whether it was handed off without
+	 * failing: the send has either gone (its future is done, and the outcome {@link DispatchStatus#SENT}) or is still
+	 * under way on a mail thread. A send that fails later, on that thread,
+	 * cannot be seen here: the mail service logs it at ERROR, and the email counts as handed off. A hand-off that throws
+	 * is left to the caller, which logs it at ERROR naming the owner.
+	 *
+	 * @param mail the email; never {@code null}
+	 * @return {@code true} unless the send is done and was skipped or failed
+	 */
+	private static boolean handedOff(@Nonnull Mail mail) {
+		CompletableFuture<MailDispatchOutcome> sending = EXT.getMailService().sendMailAsync(mail);
+		if (! sending.isDone()) {
+			return true;
+		}
+		try {
+			return DispatchStatus.SENT.equals(sending.join().getStatus());
+		}
+		catch (@SuppressWarnings("unused") CompletionException | CancellationException e) {
+			// the mail service logged the failure at ERROR
+			return false;
+		}
 	}
 
 	/**

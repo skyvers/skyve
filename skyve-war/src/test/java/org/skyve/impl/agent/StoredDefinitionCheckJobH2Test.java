@@ -36,6 +36,8 @@ import org.skyve.impl.agent.StoredDefinitionCheckJob.Found;
 import org.skyve.impl.cockpit.CockpitStaticSingleton;
 import org.skyve.impl.cockpit.InternalCockpit;
 import org.skyve.impl.mail.CaptureMailService;
+import org.skyve.impl.mail.MailServiceStaticSingleton;
+import org.skyve.impl.mail.NoOpMailService;
 import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.repository.customer.CustomerModuleRoleMetaData;
 import org.skyve.impl.metadata.repository.customer.CustomerRoleMetaData;
@@ -48,8 +50,12 @@ import org.skyve.metadata.user.User;
 import org.skyve.persistence.Persistence;
 import org.skyve.util.DataBuilder;
 import org.skyve.util.Mail;
+import org.skyve.util.MailDispatchOutcome;
+import org.skyve.util.MailService;
 import org.skyve.util.test.SkyveFixture.FixtureType;
 import org.slf4j.event.Level;
+
+import jakarta.annotation.Nonnull;
 
 import modules.admin.User.UserExtension;
 import modules.admin.domain.AdminDocument;
@@ -346,13 +352,74 @@ class StoredDefinitionCheckJobH2Test extends AbstractH2TestTruncate {
 
 			assertAll(() -> assertEquals(List.of(), mail.getSent(), "no email"),
 						() -> assertEquals(1, notifications(carol), "carol is told in the cockpit"),
-						() -> assertTrue(logged.endsWith("\nNot told, as they cannot use the cockpit and have no email address: alice"), logged));
+						() -> assertTrue(logged.endsWith("\nNot told, as they cannot use the cockpit and could not be emailed: alice (no email address)"), logged));
 		}
 		finally {
 			mail.uninstall();
 			if (added) {
 				cockpitRoles.remove(BASIC_USER);
 			}
+		}
+	}
+
+	/**
+	 * An owner off the cockpit whose email was not sent, as the send is done and failed, or threw on the mail thread,
+	 * counts as not told: the security log entry names them with the reason.
+	 */
+	@Test
+	void anOwnerWhoseEmailWasNotSentIsNamedInTheSecurityLog() {
+		cockpitRoles.remove(AGENT_USER);
+		CaptureMailService mail = new CaptureMailService() {
+			@Override
+			public @Nonnull MailDispatchOutcome dispatchMail(@Nonnull Mail sent) {
+				if (sent.getRecipientEmailAddresses().contains("carol@example.com")) {
+					throw new IllegalStateException("The relay is down");
+				}
+				return MailDispatchOutcome.failed("test", "Refused by the relay");
+			}
+		};
+		mail.install();
+		try {
+			UserExtension alice = commit(withEmail(user("alice", AGENT_USER, DEV), "alice@example.com"));
+			UserExtension carol = commit(withEmail(user("carol", AGENT_USER, DEV), "carol@example.com"));
+			signIn(alice);
+			breakXml(commit(task(STEPS)).getBizId());
+			signIn(carol);
+			breakXml(commit(task(STEPS)).getBizId());
+
+			check();
+			String logged = securityLogMessage();
+
+			assertAll(() -> assertTrue(logged.contains("\nNot told, as they cannot use the cockpit and could not be emailed: "), logged),
+						() -> assertTrue(logged.contains("alice (the email was not sent)"), "a send that failed: " + logged),
+						() -> assertTrue(logged.contains("carol (the email was not sent)"), "a send that threw: " + logged));
+		}
+		finally {
+			mail.uninstall();
+		}
+	}
+
+	/**
+	 * An owner off the cockpit of a server with no mail service ({@link NoOpMailService}) is not emailed and counts as
+	 * not told: the security log entry names them with the reason.
+	 */
+	@Test
+	void anOwnerOfAServerWithNoMailServiceIsNamedInTheSecurityLog() {
+		cockpitRoles.remove(AGENT_USER);
+		MailService configured = MailServiceStaticSingleton.get();
+		MailServiceStaticSingleton.set(new NoOpMailService());
+		try {
+			UserExtension alice = commit(withEmail(user("alice", AGENT_USER, DEV), "alice@example.com"));
+			signIn(alice);
+			breakXml(commit(task(STEPS)).getBizId());
+
+			check();
+			String logged = securityLogMessage();
+
+			assertTrue(logged.endsWith("\nNot told, as they cannot use the cockpit and could not be emailed: alice (no mail service is configured)"), logged);
+		}
+		finally {
+			MailServiceStaticSingleton.set(configured);
 		}
 	}
 
@@ -454,14 +521,14 @@ class StoredDefinitionCheckJobH2Test extends AbstractH2TestTruncate {
 	@Test
 	void theOwnersNotToldAreEscapedAndCapped() {
 		List<String> names = new ArrayList<>();
-		names.add("al&ice");
+		names.add("al&ice (no email address)");
 		for (int i = 1; i < StoredDefinitionCheckJob.MAX_LINES + 5; i++) {
 			names.add("user" + i);
 		}
 
 		String line = StoredDefinitionCheckJob.notTold(names);
 
-		assertAll(() -> assertTrue(line.startsWith("\nNot told, as they cannot use the cockpit and have no email address: al&amp;ice, user1, "), line),
+		assertAll(() -> assertTrue(line.startsWith("\nNot told, as they cannot use the cockpit and could not be emailed: al&amp;ice (no email address), user1, "), line),
 					() -> assertTrue(line.endsWith(", user19, ... and 5 more"), line),
 					() -> assertEquals("", StoredDefinitionCheckJob.notTold(List.of())));
 	}
