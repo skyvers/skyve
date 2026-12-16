@@ -1407,6 +1407,22 @@ class TaskValidatorH2Test extends AbstractH2Test {
 	}
 
 	/**
+	 * A surfaced task with no name is refused as having none, and its tool name, which it does not have, is not
+	 * checked.
+	 */
+	@Test
+	void aSurfacedTaskWithNoNameIsRefusedOnlyAsUnnamed() {
+		TaskMetaData task = new TaskMetaData();
+		task.setEffect(TaskEffect.reads);
+		task.setDescription("Built in code.");
+		task.setSurface(TaskSurface.tool);
+		TaskJava java = new TaskJava();
+		java.setClassName(FixtureTaskImplementation.class.getName());
+		task.setJava(java);
+		assertEquals(List.of("task@name [required]"), heads(validate(task)));
+	}
+
+	/**
 	 * A stored task's surface is refused as stored, not again for its name.
 	 */
 	@Test

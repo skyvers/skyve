@@ -8,6 +8,8 @@ import org.skyve.domain.messages.Message;
 import org.skyve.domain.messages.ValidationException;
 import org.skyve.impl.agent.StoredDefinitionStore;
 import org.skyve.impl.agent.StoredTasks;
+import org.skyve.impl.metadata.repository.task.TaskMetaData;
+import org.skyve.impl.util.XMLMetaData;
 import org.skyve.metadata.controller.AgentPolicy;
 import org.skyve.metadata.controller.ServerSideAction;
 import org.skyve.metadata.controller.ServerSideActionResult;
@@ -30,8 +32,10 @@ import modules.admin.domain.Task;
 /**
  * Makes the task the customer's {@code system} override of the file task of its module and name, which every user of
  * the customer then runs in place of the file (the resolver's order: an enabled {@code system} row, then the file). An
- * empty definition starts as the file's. The row records the digest of the file task it overrides, so that the startup
- * check can tell the administrators when the file changes under it; overriding again marks the file's change reviewed.
+ * empty definition starts as the file's, without its {@code surface}, which no stored task may declare: the override of
+ * a surfaced task is still what its tool runs, as the tool is the file's. The row records the digest of the file task
+ * it overrides, so that the startup check can tell the administrators when the file changes under it; overriding again
+ * marks the file's change reviewed.
  *
  * <p>Overriding a user's saved task copies its module, name and definition into a new {@code system} row that the
  * administrator owns, and leaves the saved task as it was, its owner's: an override is never owned by a user who does
@@ -79,7 +83,7 @@ public class Override implements ServerSideAction<Task> {
 			override.setXml(xml);
 		}
 		if ((xml == null) || xml.isBlank()) {
-			override.setXml(file);
+			override.setXml(withoutSurface(file));
 		}
 		override.setNamespace(Namespace.system);
 		override.setSharing(Sharing.none);
@@ -91,6 +95,23 @@ public class Override implements ServerSideAction<Task> {
 							"Agent task " + moduleName + '.' + name + " (" + result.getBizId() + ") overrides the file task",
 							false);
 		return new ServerSideActionResult<>(result);
+	}
+
+	/**
+	 * Returns a file task's text as an override starts from it: the file's, without its {@code surface} (a stored task
+	 * may not declare one; the file's tool runs the override all the same). A file that does not surface the task is
+	 * returned as it is.
+	 *
+	 * @param file the file task's text, as {@link StoredTasks#fileText} marshals it; never {@code null}
+	 * @return the text to start the override from; never {@code null}
+	 */
+	static @Nonnull String withoutSurface(@Nonnull String file) {
+		TaskMetaData task = XMLMetaData.unmarshalTaskString(file);
+		if (task.getSurface() == null) {
+			return file;
+		}
+		task.setSurface(null);
+		return XMLMetaData.marshalTask(task, false);
 	}
 
 	/**

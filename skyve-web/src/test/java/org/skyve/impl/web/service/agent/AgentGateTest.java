@@ -293,8 +293,8 @@ class AgentGateTest {
 
 	/**
 	 * Every fixed tool states its annotations, as decided one by one: what changes nothing is read-only and closed;
-	 * what only opens, zooms, adds or selects is additive; what may overwrite or remove in this application is
-	 * destructive; an action, an answer (which runs the call it answers) and a task run are open world; and
+	 * what only opens, zooms in or adds is additive; what may overwrite or remove in this application is destructive,
+	 * including selecting a row and zooming out, which run the view's handlers as setting does; an action, an answer (which runs the call it answers) and a task run are open world; and
 	 * {@value AgentToolNames#DRAFT_TASK}, which saves nothing, states all four hints false.
 	 */
 	@Test
@@ -305,10 +305,10 @@ class AgentGateTest {
 									"observe", "get", "find", "rows", "download")) {
 			expected.put(name, READ_ONLY);
 		}
-		for (String name : List.of("open", "zoomIn", "zoomOut", "add", "select")) {
+		for (String name : List.of("open", "zoomIn", "add")) {
 			expected.put(name, ADDITIVE);
 		}
-		for (String name : List.of("set", "save", "cancel", "delete", "remove", "ok", "attach")) {
+		for (String name : List.of("set", "select", "zoomOut", "save", "cancel", "delete", "remove", "ok", "attach")) {
 			expected.put(name, DESTRUCTIVE);
 		}
 		for (String name : List.of("action", "answer", "runTask", "endTask")) {

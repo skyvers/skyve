@@ -14,6 +14,7 @@ import org.skyve.agent.TaskEntry;
 import org.skyve.impl.metadata.repository.task.TaskEffect;
 import org.skyve.impl.metadata.repository.task.TaskMetaData;
 import org.skyve.impl.metadata.repository.task.TaskSurface;
+import org.skyve.impl.metadata.repository.task.TaskValidator;
 import org.skyve.metadata.user.User;
 
 import jakarta.annotation.Nonnull;
@@ -44,8 +45,10 @@ import jakarta.annotation.Nullable;
  * derive ({@link #annotations}).</li>
  * <li>The tool's name is the module's, {@value AgentToolNames#SURFACED_SEPARATOR}, then the task's: the validator
  * refuses a surfaced task whose name has an underscore or whose tool name is not a valid MCP name
- * ({@code surfaceName}), so {@code generateDomain} fails on it. Two surfaced tasks of one tool name, which only a task
- * past that check can make, fail the listing loudly.</li>
+ * ({@code surfaceName}), so {@code generateDomain} fails on it. A task past that check whose tool name is not valid
+ * fails the listing and every lookup of a surfaced name loudly; a call of a fixed tool does not list them. As the
+ * task's name has no underscore, the last one of a tool name parts the module from the task, so no two surfaced
+ * tasks make one name.</li>
  * </ul>
  *
  * <p>Threading: stateless; every listing and lookup reads the repository's cached task files and the catalogue.
@@ -90,7 +93,7 @@ final class SurfacedTasks {
 	 *
 	 * @param user the user; never {@code null}
 	 * @return a new list; never {@code null}
-	 * @throws IllegalStateException if two surfaced tasks make one tool name
+	 * @throws IllegalStateException if a surfaced task makes a tool name that is not valid
 	 */
 	static @Nonnull List<AgentTool> tools(@Nonnull User user) {
 		Map<String, TaskEntry> files = files(user);
@@ -112,7 +115,7 @@ final class SurfacedTasks {
 	 * @param user the user; never {@code null}
 	 * @param name the tool's name; never {@code null}
 	 * @return the tool, or {@code null} if no task file surfaced to the user makes that name
-	 * @throws IllegalStateException if two surfaced tasks make one tool name
+	 * @throws IllegalStateException if a surfaced task makes a tool name that is not valid
 	 */
 	static @Nullable AgentTool tool(@Nonnull User user, @Nonnull String name) {
 		TaskEntry file = files(user).get(name);
@@ -147,18 +150,21 @@ final class SurfacedTasks {
 	 *
 	 * @param user the user; never {@code null}
 	 * @return a new map; never {@code null}
-	 * @throws IllegalStateException if two surfaced tasks make one tool name
+	 * @throws IllegalStateException if a surfaced task makes a name that is not a valid MCP tool name (a task past a
+	 * 			skipped build check)
 	 */
 	private static @Nonnull Map<String, TaskEntry> files(@Nonnull User user) {
 		Map<String, TaskEntry> result = new LinkedHashMap<>();
 		for (TaskEntry file : FileTaskCatalogue.entries(user, null)) {
 			if (file.task().getSurface() == TaskSurface.tool) {
-				String name = file.module() + AgentToolNames.SURFACED_SEPARATOR + file.name();
-				TaskEntry other = result.put(name, file);
-				if (other != null) {
-					throw new IllegalStateException("The surfaced tasks " + other.key() + " and " + file.key() + " both make the tool " + name +
-														": a surfaced task's name may not have an underscore");
+				String moduleName = file.module();
+				String taskName = file.name();
+				String name = moduleName + AgentToolNames.SURFACED_SEPARATOR + taskName;
+				if (! TaskValidator.isValidToolName(moduleName, taskName)) {
+					throw new IllegalStateException("The surfaced task " + file.key() + " makes the tool name " + name +
+														", which is not a valid MCP tool name: its validation (surfaceName) was skipped");
 				}
+				result.put(name, file);
 			}
 		}
 		return result;

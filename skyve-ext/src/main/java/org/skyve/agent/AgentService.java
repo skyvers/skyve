@@ -50,12 +50,44 @@ public interface AgentService {
 	@Nullable AgentPrincipal authenticate(@Nonnull String token);
 
 	/**
-	 * Returns the tools the principal may call, in a fixed order.
+	 * Returns the tools the principal may call, in a fixed order: the fixed tools of the principal's scopes, then, for
+	 * the {@code write} scope, the task files surfaced as tools of their own that the task catalogue lists to the
+	 * principal's user. The list therefore changes with the user's roles and the customer's task overrides, not only
+	 * with the scopes, so a transport may cache it per principal for a short while only, and still checks each call.
+	 *
+	 * <p>Precondition: for a principal with the {@code write} scope, the thread's persistence is begun and its user is
+	 * the principal's user, as for {@link #call}: listing the surfaced tasks reads the customer's task overrides.
 	 *
 	 * @param principal the agent; never {@code null}
 	 * @return the tools whose scope the principal has; never {@code null}
+	 * @throws IllegalStateException if a surfaced task makes a tool name that is not valid (a task file past a skipped
+	 * 			build check)
 	 */
 	@Nonnull List<AgentTool> tools(@Nonnull AgentPrincipal principal);
+
+	/**
+	 * Returns the tool of a name that the principal may call, as {@link #tools} lists it, without listing the others:
+	 * a transport's check that a call names one of the principal's tools. A name the principal may not see is
+	 * {@code null}, exactly as a name no tool has.
+	 *
+	 * <p>Precondition: as {@link #tools}.
+	 *
+	 * <p>Complexity: this default lists the tools, O(t); Skyve's implementation looks the name up, reading the task
+	 * catalogue only for a surfaced task's name.
+	 *
+	 * @param principal the agent; never {@code null}
+	 * @param name the tool's name; never {@code null}
+	 * @return the tool, or {@code null} if the principal has none of that name
+	 * @throws IllegalStateException as {@link #tools}, for a surfaced task's name
+	 */
+	default @Nullable AgentTool tool(@Nonnull AgentPrincipal principal, @Nonnull String name) {
+		for (AgentTool tool : tools(principal)) {
+			if (tool.name().equals(name)) {
+				return tool;
+			}
+		}
+		return null;
+	}
 
 	/**
 	 * Returns what a transport tells an agent about this service before it calls a tool: that everything runs as the

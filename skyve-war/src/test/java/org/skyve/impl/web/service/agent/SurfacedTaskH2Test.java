@@ -360,6 +360,27 @@ class SurfacedTaskH2Test extends AbstractSkyveTest {
 	}
 
 	/**
+	 * An agent administrator's override with an empty definition starts as the surfaced task's file without its
+	 * {@code surface}, which no stored task may declare, so it is a valid override; the tool is still listed, and runs
+	 * it.
+	 */
+	@Test
+	void anOverrideFromTheFileDropsItsSurfaceAndRuns() throws Exception {
+		category(FARES, AgentFixtureCategory.Kind.travel, true, true);
+		String bizId = override(null);
+		String xml = CORE.getPersistence().newSQL("select xml from ADM_Task where bizId = :bizId").putParameter("bizId", bizId, false).scalarResult(String.class);
+
+		List<String> names = names(client.principal());
+		Map<String, Object> done = done(client.call(TOOL, claimArguments(FARES)));
+
+		assertAll(() -> assertFalse(String.valueOf(xml).contains("surface="), xml),
+					() -> assertTrue(String.valueOf(xml).contains("name=\"" + SURFACED + "\""), xml),
+					() -> assertTrue(names.contains(TOOL), names::toString),
+					() -> assertEquals(AgentToolNames.DONE_STATUS, done.get(AgentToolNames.STATUS_KEY)),
+					() -> assertEquals(1, count(AgentFixture.MODULE_NAME, AgentFixture.DOCUMENT_NAME)));
+	}
+
+	/**
 	 * An override that no longer validates, or whose XML cannot be read, is still listed under the tool's name, and a
 	 * call of it is refused {@code taskInvalid}; the file task never runs instead.
 	 */
@@ -487,8 +508,8 @@ class SurfacedTaskH2Test extends AbstractSkyveTest {
 	}
 
 	/**
-	 * Makes an agent administrator's override of the surfaced task with the Override action, from XML, commits it and
-	 * returns its bizId.
+	 * Makes an agent administrator's override of the surfaced task with the Override action, from XML ({@code null} to
+	 * start from the file), commits it and returns its bizId.
 	 */
 	private String override(String xml) throws Exception {
 		UserExtension administrator = agentUser(AGENT_USER, AGENT_ADMINISTRATOR, DEV);

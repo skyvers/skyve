@@ -227,6 +227,18 @@ public class DefaultAgentService implements AgentService {
 
 	/**
 	 * {@inheritDoc}
+	 *
+	 * @implNote Looks the name up ({@code AgentTools.tool(principal, name)}) and checks its scope, as the gate does, so
+	 * 			that a call of a fixed tool reads no task, and a surfaced task's name reads only its own.
+	 */
+	@Override
+	public @Nullable AgentTool tool(@Nonnull AgentPrincipal principal, @Nonnull String name) {
+		AgentTool result = AgentTools.tool(principal, name);
+		return ((result != null) && principal.scopes().contains(result.scope())) ? result : null;
+	}
+
+	/**
+	 * {@inheritDoc}
 	 */
 	@Override
 	public @Nonnull String instructions() {

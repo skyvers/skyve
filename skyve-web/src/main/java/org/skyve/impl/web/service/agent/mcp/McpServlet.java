@@ -760,7 +760,7 @@ public class McpServlet extends HttpServlet {
 														@Nonnull AgentPrincipal principal)
 	throws McpError {
 		String name = (params.get(NAME) instanceof String string) ? string : null;
-		// the principal's tools include the surfaced tasks', found through the task catalogue
+		// a surfaced task's name is looked up through the task catalogue, which reads the customer's overrides
 		begin(principal);
 		if ((name == null) || (! callable(service, principal, name))) {
 			throw new McpError(HttpServletResponse.SC_OK, McpError.INVALID_PARAMS, "Unknown tool", null);
@@ -1173,9 +1173,10 @@ public class McpServlet extends HttpServlet {
 	}
 
 	/**
-	 * Returns whether a principal may call a tool.
+	 * Returns whether a principal may call a tool: the one name, looked up ({@link AgentService#tool}), so that a call of
+	 * a fixed tool reads no task file and one bad surfaced task fails only the calls of surfaced names.
 	 *
-	 * <p>Complexity: O(t) time, where t is the number of tools.
+	 * <p>Complexity: the service's lookup of one name.
 	 *
 	 * @param service the agent service; never {@code null}
 	 * @param principal the authenticated agent; never {@code null}
@@ -1183,12 +1184,7 @@ public class McpServlet extends HttpServlet {
 	 * @return {@code true} if the tool is one of the principal's
 	 */
 	private static boolean callable(@Nonnull AgentService service, @Nonnull AgentPrincipal principal, @Nonnull String name) {
-		for (AgentTool tool : service.tools(principal)) {
-			if (tool.name().equals(name)) {
-				return true;
-			}
-		}
-		return false;
+		return service.tool(principal, name) != null;
 	}
 
 	/**

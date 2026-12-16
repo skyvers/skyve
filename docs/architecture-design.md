@@ -1477,8 +1477,11 @@ flowchart LR
   [The agent service](skyve-12-changes.md#the-agent-service)), then the request metadata headers
   (`MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name`, checked in `McpHeaders`), even for a notification.
   `tools/list` gives each tool's MCP annotations, hints that no check reads: a tool that changes nothing is read-only
-  and closed; one that opens, zooms, adds or selects is additive; one that may overwrite or remove in the application
-  is destructive; `action`, `answer`, `runTask` and `endTask` are destructive and open world; no tool that changes something is idempotent. A refusal is
+  and closed; one that opens, zooms in or adds is additive; one that may overwrite or remove in the application is
+  destructive, `select` and `zoomOut` included, as they run the view's handlers, which may set values and run server
+  actions as `set` does; `action`, `answer`, `runTask` and `endTask` are destructive and open world; no tool that
+  changes something is idempotent. A client may keep `tools/list` for up to 5 minutes (`ttlMs`), so its tools can lag
+  the user's roles and the customer's overrides by that long; every call is checked afresh. A refusal is
   a tool error whose JSON carries the code, the message and the detail's members. A held call is asked of the
   person through MCP's multi round-trip form elicitation when the request is of revision 2026-07-28 and declares form
   elicitation: `input_required` with one boolean field and the confirmation's id as `requestState`, its message naming
@@ -1554,7 +1557,10 @@ flowchart LR
   tool runs and describes; an override that is not valid is listed and refused `taskInvalid`. A stored task is never
   surfaced (the validator refuses `surface` in one), and a Java task may not call a surfaced tool. The validator
   refuses a surfaced task whose tool name is not a valid MCP name (`surfaceName`: at most 128 ASCII letters, digits
-  and underscores, with no underscore in the task's name); two surfaced tasks of one tool name fail the listing.
+  and underscores, with no underscore in the task's name); such a name that reaches `SurfacedTasks` anyway, or two
+  surfaced tasks of one tool name, fail the listing and every call of a surfaced name, loudly. A call looks up its one
+  name (`AgentService.tool`), so a fixed tool's call reads no task file. Override, started from a surfaced file, drops
+  `surface` from the copy, since a stored task may not carry it, and the tool runs the override.
 - **`DefaultTaskRunner`** (skyve-web; `EXT.getTaskRunner()`, installed by `SkyveContextListener`) — finds and checks
   the task, decodes the inputs (unknown, missing or over-long inputs are `badRequest` before any step runs), then runs
   it under a run id. Every call carries `taskRun` (the run id, then the task's key, at most 254 characters) on a derived

@@ -63,14 +63,15 @@ final class AgentTools {
 	/** The annotations of a tool that changes nothing and reads only this application. */
 	private static final AgentToolAnnotations READ_ONLY = new AgentToolAnnotations(Boolean.TRUE, null, null, Boolean.FALSE);
 	/**
-	 * The annotations of a conversation tool that only adds or moves: opens a record, zooms, adds a row or selects one,
-	 * none of which overwrites a value or removes a row, and none twice to no further effect.
+	 * The annotations of a conversation tool that only adds or moves: opens a record, zooms in or adds a row, none of
+	 * which overwrites a value or removes a row, and none twice to no further effect.
 	 */
 	private static final AgentToolAnnotations ADDITIVE = new AgentToolAnnotations(Boolean.FALSE, Boolean.FALSE, Boolean.FALSE, Boolean.FALSE);
 	/**
 	 * The annotations of a tool that may overwrite or remove what is there, in this application only: sets, saves,
-	 * deletes, removes a row, attaches a file or discards what was not saved; none is idempotent, as each, made again
-	 * after a list grid's record went back to the record below, acts on that record.
+	 * deletes, removes a row, attaches a file or discards what was not saved, or selects a row or zooms out, which run
+	 * the view's handlers and so may set values and run server actions as setting does; none is idempotent, as each,
+	 * made again after a list grid's record went back to the record below, acts on that record.
 	 */
 	private static final AgentToolAnnotations DESTRUCTIVE = new AgentToolAnnotations(Boolean.FALSE, Boolean.TRUE, Boolean.FALSE, Boolean.FALSE);
 	/**
@@ -875,7 +876,7 @@ final class AgentTools {
 								"disabled when the observation lists ZoomOut disabled.",
 							object(map(AgentToolNames.CONVERSATION_KEY, string()), AgentToolNames.CONVERSATION_KEY),
 							observation,
-							ADDITIVE));
+							DESTRUCTIVE));
 		result.add(write(AgentToolNames.ADD,
 							"Add a row",
 							"Adds a new row to a grid (by its binding, or a list grid's name) and zooms into it, unless " +
@@ -906,7 +907,7 @@ final class AgentTools {
 							object(map(AgentToolNames.CONVERSATION_KEY, string(), AgentToolNames.BINDING_KEY, string(), AgentToolNames.ROW_KEY, string()),
 									AgentToolNames.CONVERSATION_KEY, AgentToolNames.BINDING_KEY),
 							observation,
-							ADDITIVE));
+							DESTRUCTIVE));
 		result.add(write(AgentToolNames.ROWS,
 							"Read a grid's rows",
 							"Answers the observation with a page of a grid's rows (binding, or a list grid's name), " +

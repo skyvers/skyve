@@ -30,7 +30,7 @@ import org.skyve.metadata.user.User;
 
 /**
  * Tests what {@link SurfacedTasks} decides without a database: which names are a surfaced task's, the annotations of
- * each declared effect, that two surfaced tasks making one tool name fail the listing and the lookup loudly, and
+ * each declared effect, that a surfaced task whose tool name is not valid fails the listing and the lookup loudly, and
  * that a tool whose task is gone is not found.
  */
 @SuppressWarnings("static-method") // JUnit test methods are instance methods
@@ -77,11 +77,12 @@ class SurfacedTasksTest {
 	}
 
 	/**
-	 * Two surfaced tasks that make one tool name, {@code C} of module {@code a_b} and {@code b_C} of module {@code a}
-	 * (which only tasks past the validator's name check can be), fail the listing and the lookup loudly, naming both.
+	 * A surfaced task past the validator's name check whose tool name is not valid fails the listing and the lookup of
+	 * every surfaced name loudly, naming the task and its tool: {@code b_C} of module {@code a}, whose underscore would
+	 * make the name of {@code C} of module {@code a_b}, and {@code Bad$}, whose dollar MCP does not allow.
 	 */
 	@Test
-	void twoSurfacedTasksOfOneToolNameFailLoudly() {
+	void aSurfacedTaskWhoseToolNameIsNotValidFailsLoudly() {
 		ProvidedRepository repository = mock(ProvidedRepository.class);
 		Customer customer = mock(Customer.class);
 		Module ab = module(repository, customer, "a_b", "C");
@@ -94,10 +95,15 @@ class SurfacedTasksTest {
 		IllegalStateException listing = assertThrows(IllegalStateException.class, () -> SurfacedTasks.tools(user));
 		IllegalStateException lookup = assertThrows(IllegalStateException.class, () -> SurfacedTasks.tool(user, "a_b_C"));
 		String message = listing.getMessage();
-		assertAll(() -> assertTrue(message.contains("a_b.C"), message),
-					() -> assertTrue(message.contains("a.b_C"), message),
-					() -> assertTrue(message.contains("a_b_C"), message),
-					() -> assertEquals(message, lookup.getMessage()));
+
+		Module bad = module(repository, customer, "kitchensink", "Bad$");
+		when(customer.getModules()).thenReturn(List.of(bad));
+		String dollar = assertThrows(IllegalStateException.class, () -> SurfacedTasks.tools(user)).getMessage();
+
+		assertAll(() -> assertEquals("The surfaced task a.b_C makes the tool name a_b_C, which is not a valid MCP tool name: " +
+										"its validation (surfaceName) was skipped", message),
+					() -> assertEquals(message, lookup.getMessage()),
+					() -> assertTrue(dollar.contains("kitchensink.Bad$ makes the tool name kitchensink_Bad$"), dollar));
 	}
 
 	/**
