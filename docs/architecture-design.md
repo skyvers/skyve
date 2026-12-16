@@ -1747,8 +1747,8 @@ An agent that did something by hand asks `draftTask` for a task that does it aga
 log, and the agent and the person refine the draft and save it as a stored task.
 
 - **The session log** — `AgentSessionLog` (skyve-web, package-private) keeps every call through the gate, after it
-  answers (`DefaultAgentService.gate`; keeping one never throws), in node memory per principal key: at most 500 calls a
-  key (the oldest dropped), forgotten as a whole once the key has been idle as long as an agent conversation may be
+  answers (`DefaultAgentService.gate`; keeping one never throws), in node memory per principal key: at most 500 calls
+  and 4 Mi characters of text in them a key (the oldest dropped first), forgotten as a whole once the key has been idle as long as an agent conversation may be
   (the conversation cache's time to idle, read each time), never persisted, never logged with a value, and read only
   by the key that made it. A call is kept as a `DraftCall`: its sequence, conversation (the key, never the bizId part
   of its web id) and the one it was opened from, the module and document it acted on, its tool and arguments, its
@@ -1760,7 +1760,8 @@ log, and the agent and the person refine the draft and save it as a stored task.
   call none, so a value a tool refused (a `secret` field's) is never kept; the tools never show one. One call keeps at
   most 64 Ki characters of text (its rows dropped first, else it is kept as a step that says it was too large), and
   arguments nested at most 32 deep (else the same); the last observation of a conversation is kept for the diffs only
-  within the same 64 Ki characters.
+  within the same 64 Ki characters. A span that lost calls to the key's bounds (a call of its conversations, or one
+  naming none just before its first) is drafted with an `<unresolved>` step in their place that says so.
   Revoking a token does not clear its log: the token cannot read it, and it expires when idle. The log is node-local,
   as the conversations are.
 - **The builder** — `TaskDraftBuilder` (`org.skyve.impl.web.service.agent.draft`) turns steps into a task draft: the

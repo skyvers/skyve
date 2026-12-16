@@ -89,7 +89,7 @@ final class AgentDrafts {
 			}
 		}
 		long now = System.currentTimeMillis();
-		List<DraftStep> span = span(AgentSessionLog.steps(principal.key(), now), root);
+		List<DraftStep> span = span(AgentSessionLog.kept(principal.key(), now), root);
 		if (span.isEmpty()) {
 			throw new AgentRefusal(AgentRefusal.NOT_FOUND,
 									(c == null) ?
@@ -119,22 +119,80 @@ final class AgentDrafts {
 	 * no such call, the span is the steps naming no conversation. The {@value AgentToolNames#DRAFT_TASK} calls are left
 	 * out.
 	 *
-	 * @param log the log; never {@code null}
+	 * @param log the log, none of whose calls were dropped; never {@code null}
 	 * @param root the root conversation's key, or {@code null} for the latest
 	 * @return the steps, in order; empty when there is nothing to draft
 	 */
 	static @Nonnull List<DraftStep> span(@Nonnull List<DraftStep> log, @Nullable String root) {
+		return span(AgentSessionLog.Kept.of(log), root);
+	}
+
+	/**
+	 * Returns the steps of the span drafted, as {@link #span(List, String)} does, from what a log kept: if the log
+	 * dropped calls the span would have held (a call of its conversations, or one naming none just before its first
+	 * step), the span starts with a {@link DraftUnresolved} that says so in their place, never with a silent gap.
+	 *
+	 * @param kept what the log kept; never {@code null}
+	 * @param root the root conversation's key, or {@code null} for the latest
+	 * @return the steps, in order; empty when there is nothing to draft
+	 */
+	static @Nonnull List<DraftStep> span(@Nonnull AgentSessionLog.Kept kept, @Nullable String root) {
 		// a draftTask call names the conversation it drafted, and is no step of a session
-		List<DraftStep> steps = log.stream()
+		List<DraftStep> steps = kept.steps().stream()
 										.filter(step -> ! ((step instanceof DraftCall call) && AgentToolNames.DRAFT_TASK.equals(call.tool())))
 										.toList();
 		Map<String, String> parents = new HashMap<>();
 		String latest = latest(steps, parents);
 		String top = (root == null) ? root(latest, parents) : root;
 		if (top == null) {
-			return conversationless(steps);
+			return withGap(conversationless(steps), kept.droppedLoose());
 		}
-		return spanOf(steps, top, parents);
+		return spanOf(steps, top, parents, kept);
+	}
+
+	/**
+	 * Puts the step standing for dropped calls in front of a span that is not empty.
+	 *
+	 * @param span the span; never {@code null}
+	 * @param gap the step standing for the calls dropped, or {@code null} for none
+	 * @return the span, with the step first; never {@code null}
+	 */
+	private static @Nonnull List<DraftStep> withGap(@Nonnull List<DraftStep> span, @Nullable DraftUnresolved gap) {
+		if ((gap == null) || span.isEmpty()) {
+			return span;
+		}
+		List<DraftStep> result = new ArrayList<>(span.size() + 1);
+		result.add(gap);
+		result.addAll(span);
+		return result;
+	}
+
+	/**
+	 * Returns the step standing for the latest call a log dropped that a span would have held: a call of the root or
+	 * of a conversation of the span, or, for a span that starts with the first step kept, the last call dropped if it
+	 * named no conversation. Calls are dropped oldest first, so every one of them came before the span's first step.
+	 *
+	 * @param kept what the log kept; never {@code null}
+	 * @param top the root's key; never {@code null}
+	 * @param conversations the span's conversations; never {@code null}
+	 * @param fromHead whether the span starts with the first step kept
+	 * @return the step, or {@code null} for none
+	 */
+	private static @Nullable DraftUnresolved gap(@Nonnull AgentSessionLog.Kept kept,
+													@Nonnull String top,
+													@Nonnull Set<String> conversations,
+													boolean fromHead) {
+		DraftUnresolved result = fromHead ? kept.droppedAtHead() : null;
+		Map<String, DraftUnresolved> dropped = kept.dropped();
+		Set<String> named = new HashSet<>(conversations);
+		named.add(top);
+		for (String conversation : named) {
+			DraftUnresolved candidate = dropped.get(conversation);
+			if ((candidate != null) && ((result == null) || (candidate.sequence() > result.sequence()))) {
+				result = candidate;
+			}
+		}
+		return result;
 	}
 
 	/**
@@ -194,9 +252,13 @@ final class AgentDrafts {
 	 * @param steps the log; never {@code null}
 	 * @param top the root's key; never {@code null}
 	 * @param parents the conversation each was opened from ({@link #latest}); never {@code null}
-	 * @return the steps, in order; empty when the root has none
+	 * @param kept what the log kept, for the calls it dropped ({@link #gap}); never {@code null}
+	 * @return the steps, in order, after the step standing for any calls dropped; empty when the root has none
 	 */
-	private static @Nonnull List<DraftStep> spanOf(@Nonnull List<DraftStep> steps, @Nonnull String top, @Nonnull Map<String, String> parents) {
+	private static @Nonnull List<DraftStep> spanOf(@Nonnull List<DraftStep> steps,
+													@Nonnull String top,
+													@Nonnull Map<String, String> parents,
+													@Nonnull AgentSessionLog.Kept kept) {
 		Set<String> conversations = new HashSet<>();
 		int first = -1;
 		int last = -1;
@@ -220,7 +282,11 @@ final class AgentDrafts {
 		while ((last + 1 < size) && (steps.get(last + 1) instanceof DraftUnresolved)) {
 			last++;
 		}
-		List<DraftStep> result = new ArrayList<>(last - start + 1);
+		List<DraftStep> result = new ArrayList<>(last - start + 2);
+		DraftUnresolved gap = gap(kept, top, conversations, start == 0);
+		if (gap != null) {
+			result.add(gap);
+		}
 		for (int i = start; i <= last; i++) {
 			DraftStep step = steps.get(i);
 			String conversation = conversationOf(step);

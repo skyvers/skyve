@@ -8,6 +8,7 @@ import java.util.Base64;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -47,12 +48,15 @@ import jakarta.annotation.Nullable;
  * no answer brings one. Which values are {@code personal} or stricter is read
  * from metadata by the draft builder, which never makes one a constant.
  *
- * <p>Bounds: at most {@value #MAX_ENTRIES} calls a key, the oldest dropped; at most {@value #MAX_ENTRY_CHARACTERS}
+ * <p>Bounds: at most {@value #MAX_ENTRIES} calls a key and {@value #MAX_KEY_CHARACTERS} characters of text in them
+ * all, the oldest dropped first (a draft whose span lost calls so is given a {@link DraftUnresolved} that says so, in
+ * their place: {@link Kept}); at most {@value #MAX_ENTRY_CHARACTERS}
  * characters of text in one call (its arguments and what its answer showed), past which its rows are dropped and, if
  * that is not enough, the call is kept as a {@link DraftUnresolved} that says so, as is a call whose arguments nest
  * deeper than {@value #MAX_DEPTH}; the last observations of at most {@value #MAX_CONVERSATIONS} conversations a key,
  * for the diffs, each of at most {@value #MAX_ENTRY_CHARACTERS} characters (a larger one is not kept, so that the next
- * observation's every field counts as changed). There is no bound across keys but the idle expiry (decision D21). A key's log is forgotten once it has been idle as long
+ * observation's every field counts as changed). There is no bound across keys but the idle expiry (decision D21). A
+ * key's log is forgotten once it has been idle as long
  * as an agent conversation may be ({@link UtilImpl#AGENT_CONVERSATION_CACHE}'s time to idle), by the next call of any
  * key, so that no key's log outlives its conversations. Revoking a token does not clear its log: a revoked token cannot
  * call {@value AgentToolNames#DRAFT_TASK} again, and its log is forgotten when it is idle.
@@ -66,6 +70,11 @@ import jakarta.annotation.Nullable;
 final class AgentSessionLog {
 	/** The most calls a principal key's log keeps; the oldest is dropped for a newer one. */
 	static final int MAX_ENTRIES = 500;
+	/**
+	 * The most characters of text a principal key's calls keep in all, counted as one call's are against
+	 * {@link #MAX_ENTRY_CHARACTERS}; the oldest calls are dropped for a newer one (decision D28).
+	 */
+	static final int MAX_KEY_CHARACTERS = 4 * 1024 * 1024;
 	/**
 	 * The most characters of text one call keeps, in its arguments and what its answer showed: as much as an MCP
 	 * request without a file may carry, which a {@code set} of {@value AgentToolNames#MAX_SET_VALUES} values fits in.
@@ -109,11 +118,56 @@ final class AgentSessionLog {
 	private static final Map<String, Session> SESSIONS = new HashMap<>();
 
 	/**
+	 * What a principal key's log keeps, read in one go: its calls, and what it dropped of them that a draft's span may
+	 * have needed, each as the step a draft is given in place of the calls dropped.
+	 *
+	 * <p>Threading: immutable once made; its maps and lists are copies.
+	 *
+	 * @param steps the calls kept, oldest first; never {@code null}
+	 * @param dropped for each conversation some of whose calls were dropped and that a kept call still names (as its own
+	 * 			or as the one it was opened from), a step standing for the last of them; never {@code null}
+	 * @param droppedLoose a step standing for the last dropped call that named no conversation, or {@code null} for none
+	 * @param droppedAtHead a step standing for the last call dropped, if it named no conversation, else {@code null}: a
+	 * 			span that starts with the first call kept would have started with it
+	 */
+	record Kept(@Nonnull List<DraftStep> steps,
+				@Nonnull Map<String, DraftUnresolved> dropped,
+				@Nullable DraftUnresolved droppedLoose,
+				@Nullable DraftUnresolved droppedAtHead) {
+		/**
+		 * Makes what a log keeps from calls of which none were dropped.
+		 *
+		 * @param steps the calls, oldest first; never {@code null}
+		 * @return what is kept; never {@code null}
+		 */
+		static @Nonnull Kept of(@Nonnull List<DraftStep> steps) {
+			return new Kept(steps, Map.of(), null, null);
+		}
+	}
+
+	/**
+	 * One call a log keeps, with the characters of text it holds ({@link #characters(DraftStep)}).
+	 *
+	 * @param step the call; never {@code null}
+	 * @param characters its characters of text
+	 */
+	private record Entry(@Nonnull DraftStep step, long characters) {
+	}
+
+	/**
 	 * One principal key's log.
 	 */
 	private static final class Session {
 		/** The calls, oldest first. */
-		private final Deque<DraftStep> steps = new ArrayDeque<>();
+		private final Deque<Entry> entries = new ArrayDeque<>();
+		/** The characters of text the calls hold in all. */
+		private long characters;
+		/** What {@link Kept#dropped()} gives, by conversation. */
+		private final Map<String, DraftUnresolved> dropped = new HashMap<>();
+		/** What {@link Kept#droppedLoose()} gives, or {@code null}. */
+		private DraftUnresolved droppedLoose;
+		/** What {@link Kept#droppedAtHead()} gives, or {@code null}. */
+		private DraftUnresolved droppedAtHead;
 		/** The last observation of each conversation, least recently used first. */
 		private final Map<String, Seen> seen = new LinkedHashMap<>(16, 0.75f, true) {
 			private static final long serialVersionUID = 1L;
@@ -212,12 +266,71 @@ final class AgentSessionLog {
 			session.used = now;
 			int sequence = ++session.sequence;
 			DraftStep step = step(session, sequence, principal.taskRun(), tool, arguments, reply, answer);
-			Deque<DraftStep> steps = session.steps;
-			steps.addLast(step);
-			while (steps.size() > MAX_ENTRIES) {
-				steps.removeFirst();
+			long characters = characters(step);
+			Deque<Entry> entries = session.entries;
+			entries.addLast(new Entry(step, characters));
+			session.characters += characters;
+			boolean dropped = false;
+			// one call is within MAX_ENTRY_CHARACTERS, far below the key's bound, so the new call is never dropped
+			while ((entries.size() > MAX_ENTRIES) || (session.characters > MAX_KEY_CHARACTERS)) {
+				drop(session, entries.removeFirst());
+				dropped = true;
+			}
+			if (dropped) {
+				forgetDropped(session);
 			}
 		}
+	}
+
+	/**
+	 * Notes a call dropped from a log: the step a draft's span is given in place of it and the calls before it, under
+	 * its conversation, or as the last that named none.
+	 *
+	 * @param session the key's log; never {@code null}
+	 * @param entry the call dropped; never {@code null}
+	 */
+	private static void drop(@Nonnull Session session, @Nonnull Entry entry) {
+		session.characters -= entry.characters();
+		DraftStep step = entry.step();
+		String conversation = null;
+		String tool;
+		if (step instanceof DraftCall call) {
+			conversation = call.conversation();
+			tool = call.tool();
+		}
+		else {
+			tool = ((DraftUnresolved) step).step();
+		}
+		DraftUnresolved gap = new DraftUnresolved(step.sequence(),
+													tool,
+													"The session log dropped this call and the session's calls before it, to keep within its bounds (" +
+														MAX_ENTRIES + " calls and " + MAX_KEY_CHARACTERS +
+														" characters of text a key): write the steps they took");
+		if (conversation == null) {
+			session.droppedLoose = gap;
+			session.droppedAtHead = gap;
+		}
+		else {
+			session.dropped.put(conversation, gap);
+			session.droppedAtHead = null;
+		}
+	}
+
+	/**
+	 * Forgets the dropped calls of the conversations no kept call names, as its own or as the one it was opened from:
+	 * no span can hold them, as every span is made of kept calls.
+	 *
+	 * @param session the key's log; never {@code null}
+	 */
+	private static void forgetDropped(@Nonnull Session session) {
+		Set<String> named = new HashSet<>();
+		for (Entry entry : session.entries) {
+			if (entry.step() instanceof DraftCall call) {
+				named.add(call.conversation());
+				named.add(call.openedFrom());
+			}
+		}
+		session.dropped.keySet().retainAll(named);
 	}
 
 	/**
@@ -228,10 +341,28 @@ final class AgentSessionLog {
 	 * @return a copy of the calls; empty for a key with none, or whose log was forgotten; never {@code null}
 	 */
 	static @Nonnull List<DraftStep> steps(@Nonnull String principalKey, long now) {
+		return kept(principalKey, now).steps();
+	}
+
+	/**
+	 * Returns what a principal key's log keeps, if it is still kept: its calls and what it dropped of them that a span
+	 * may have needed; read only for the key that made it.
+	 *
+	 * @param principalKey the key; never {@code null}
+	 * @param now the time, in epoch milliseconds
+	 * @return a copy; with no calls for a key with none, or whose log was forgotten; never {@code null}
+	 */
+	static @Nonnull Kept kept(@Nonnull String principalKey, long now) {
 		forget(now);
 		synchronized (SESSIONS) {
 			Session session = SESSIONS.get(principalKey);
-			return (session == null) ? List.of() : List.copyOf(session.steps);
+			if (session == null) {
+				return Kept.of(List.of());
+			}
+			return new Kept(session.entries.stream().map(Entry::step).toList(),
+							Map.copyOf(session.dropped),
+							session.droppedLoose,
+							session.droppedAtHead);
 		}
 	}
 
@@ -709,6 +840,20 @@ final class AgentSessionLog {
 			}
 		}
 		return false;
+	}
+
+	/**
+	 * Counts the characters of text a kept call holds, as {@link #MAX_ENTRY_CHARACTERS} counts them: its arguments, the
+	 * values and text it showed and its rows; a step that could not be kept, its reason.
+	 *
+	 * @param step the call; never {@code null}
+	 * @return the count
+	 */
+	static long characters(@Nonnull DraftStep step) {
+		if (step instanceof DraftCall call) {
+			return characters(call.arguments()) + characters(call.changes()) + characters(call.shown()) + characters(call.rows());
+		}
+		return characters(((DraftUnresolved) step).reason());
 	}
 
 	/**

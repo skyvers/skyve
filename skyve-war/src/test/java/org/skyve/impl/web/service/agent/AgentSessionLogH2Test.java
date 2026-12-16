@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -43,7 +44,8 @@ import modules.test.AbstractSkyveTest;
 
 /**
  * The session log ({@link AgentSessionLog}, item 15 of 3c): what it keeps of each call through the gate, for whom, how
- * many and for how long. Another key's entries are never returned; the 501st entry drops the first; an idle log is
+ * many and for how long. Another key's entries are never returned; the 501st entry drops the first, as does a call
+ * past the key's character budget; an idle log is
  * gone once the conversations' idle time has passed (by the time passed in, never by waiting); a file's bytes are
  * never kept, only its name, type, size and hash; a run's calls are marked as the run's; a refused call keeps no value,
  * so a {@code secret} value an agent sent is never kept; an observation is kept as what changed; and keeping a call
@@ -105,6 +107,29 @@ class AgentSessionLogH2Test extends AbstractSkyveTest {
 					() -> assertEquals(2, steps.get(0).sequence(), "the first is dropped"),
 					() -> assertEquals("call2", texts(steps).get(0)),
 					() -> assertEquals(AgentSessionLog.MAX_ENTRIES + 1, steps.get(steps.size() - 1).sequence()));
+	}
+
+	/**
+	 * A key's calls hold at most {@value AgentSessionLog#MAX_KEY_CHARACTERS} characters of text in all: past it the
+	 * oldest are dropped first, and no more of them than it takes.
+	 */
+	@Test
+	void theKeysCharacterBudgetHoldsAndDropsTheOldestFirst() {
+		int calls = 100;
+		for (int i = 1; i <= calls; i++) {
+			keep(principal, i + "-" + "x".repeat(60_000));
+		}
+		List<DraftStep> steps = AgentSessionLog.steps(principal.key(), NOW);
+		long held = steps.stream().mapToLong(AgentSessionLog::characters).sum();
+		// the oldest kept holds as many characters as any dropped, or one more
+		long oldest = AgentSessionLog.characters(steps.get(0));
+		List<Integer> sequences = steps.stream().map(DraftStep::sequence).toList();
+		List<Integer> newest = IntStream.rangeClosed(calls - steps.size() + 1, calls).boxed().toList();
+
+		assertAll(() -> assertTrue(steps.size() < calls, "some were dropped"),
+					() -> assertTrue(held <= AgentSessionLog.MAX_KEY_CHARACTERS, held + " characters held"),
+					() -> assertTrue(held + oldest > AgentSessionLog.MAX_KEY_CHARACTERS, "no more dropped than it takes"),
+					() -> assertEquals(newest, sequences, "the oldest dropped first"));
 	}
 
 	/**

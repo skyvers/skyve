@@ -219,6 +219,57 @@ class AgentDraftTaskH2Test extends AbstractSkyveTest {
 	}
 
 	/**
+	 * A span the log dropped calls of starts with the step standing for the latest of them: a call of its root or its
+	 * conversations, or, for a span that starts with the first call kept, the last call dropped if it named no
+	 * conversation; calls dropped of other conversations are no gap of the span.
+	 */
+	@Test
+	@SuppressWarnings("static-method") // JUnit runs test methods on an instance
+	void aSpanStartsWithWhatStandsForTheCallsTheLogDroppedOfIt() {
+		DraftUnresolved droppedA = new DraftUnresolved(2, AgentToolNames.OPEN, "dropped A");
+		DraftUnresolved droppedLoose = new DraftUnresolved(1, AgentToolNames.QUERY, "dropped, no conversation");
+		List<DraftStep> steps = List.of(step(3, "B", null, AgentToolNames.OPEN),
+										step(4, "A", null, AgentToolNames.SET),
+										step(5, null, null, AgentToolNames.QUERY));
+		AgentSessionLog.Kept ofA = new AgentSessionLog.Kept(steps, Map.of("A", droppedA), droppedLoose, null);
+		AgentSessionLog.Kept atHead = new AgentSessionLog.Kept(steps, Map.of(), droppedLoose, droppedLoose);
+		AgentSessionLog.Kept loose = new AgentSessionLog.Kept(List.of(steps.get(2)), Map.of(), droppedLoose, droppedLoose);
+
+		assertAll(() -> assertArrayEquals(new int[] {2, 4}, sequences(AgentDrafts.span(ofA, "A")), "A's dropped calls"),
+					() -> assertArrayEquals(new int[] {3}, sequences(AgentDrafts.span(ofA, "B")), "none of B's were dropped"),
+					() -> assertArrayEquals(new int[] {1, 3}, sequences(AgentDrafts.span(atHead, "B")), "B starts the log"),
+					() -> assertArrayEquals(new int[] {4}, sequences(AgentDrafts.span(atHead, "A")), "A does not"),
+					() -> assertArrayEquals(new int[] {1, 5}, sequences(AgentDrafts.span(loose, null)), "no conversation"));
+	}
+
+	/**
+	 * A session whose first calls the log dropped to keep within its character budget drafts with an unresolved step
+	 * that says so in their place, never with a silent gap: here the open and the set, dropped for large calls after
+	 * them in the same conversation.
+	 */
+	@Test
+	void callsTheLogDroppedAreUnresolvedInTheDraft() {
+		String conversation = client.conversation(AgentFixture.DOCUMENT_NAME);
+		conversation = client.setOk(conversation, AgentFixture.referencePropertyName, "Before");
+		AgentPrincipal principal = client.principal();
+		String large = "x".repeat(AgentSessionLog.MAX_ENTRY_CHARACTERS - 1024);
+		long now = System.currentTimeMillis();
+		for (int i = AgentSessionLog.MAX_KEY_CHARACTERS / large.length(); i >= 0; i--) {
+			AgentSessionLog.keep(principal, AgentToolNames.OBSERVE, args(conversation, "large", large), null,
+									new AgentAnswer(Map.of(), null, null), now);
+		}
+		List<DraftStep> steps = AgentSessionLog.steps(principal.key(), now);
+		Map<String, Object> draft = DraftSessions.draft(client, null);
+		List<Map<String, Object>> unresolved = DraftSessions.unresolved(draft);
+		String reason = unresolved.isEmpty() ? "" : String.valueOf(unresolved.get(0).get(AgentToolNames.REASON_KEY));
+
+		assertAll(() -> assertTrue(steps.stream().noneMatch(step -> (step instanceof DraftCall call) && AgentToolNames.SET.equals(call.tool())),
+									"the set was dropped"),
+					() -> assertEquals(1, unresolved.size(), draft::toString),
+					() -> assertTrue(reason.contains("dropped"), reason));
+	}
+
+	/**
 	 * A call too large to keep, the session's last act, is in the span and is unresolved in the draft, never dropped:
 	 * it names no conversation, as the log could not keep it.
 	 */
