@@ -20,10 +20,14 @@ import jakarta.annotation.Nonnull;
  * @param holds what the steps can reach that a person must confirm, in the order first met; never {@code null}
  * @param scanned {@code true} when the steps were scanned; {@code false} for a Java task (or one calling a Java task),
  * 			whose class can reach anything
- * @param handlerActions {@code true} when a statement the steps (or a callee's) can reach makes a view's handlers run
- * 			a server action ({@code set}, {@code select}, {@code zoomOut} and the other statements that run a widget's
- * 			handlers), whatever its agent policy: the derived effect does not count an {@code allow} action reached
- * 			this way, though it can change and save what it likes, so a surfaced task's {@code readOnlyHint} reads this
+ * @param handlerActions {@code true} when a statement the steps (or a callee's) can reach may make a view's handlers
+ * 			run a server action, whatever its agent policy: a {@code set} (a cell's column widget's handlers too),
+ * 			{@code select}, {@code remove}, {@code zoomIn} or {@code add} whose widget's handlers run one (the handlers a
+ * 			{@code zoomOut} runs are counted at the {@code zoomIn} or {@code add} that opened its frame), and any of
+ * 			these, or a {@code zoomOut}, at a place whose record is not known (an {@code onFailure}). The derived
+ * 			effect does not count an {@code allow} action reached this way, though it can change and save what it
+ * 			likes, so a surfaced task's {@code readOnlyHint} reads this. Meaningful only when {@code scanned} is
+ * 			{@code true}: for a task that is not scanned, {@code false} means unknown, not none
  */
 public record TaskScan(@Nonnull TaskEffect effect,
 						@Nonnull List<String> confirms,
