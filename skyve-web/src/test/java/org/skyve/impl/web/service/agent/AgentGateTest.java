@@ -43,8 +43,8 @@ import org.skyve.metadata.user.User;
 /**
  * Tests the gate of {@link DefaultAgentService}: the persistence user must be the principal's, a tool must exist and
  * the principal must have its scope (the conversation tools {@code write}), a confirmation is only of a delete,
- * Skyve's messages answered as {@value AgentRefusal#INVALID}, what is logged of a conversation, and that what is not a refusal reaches the caller;
- * and each fixed tool's annotations, and that a surfaced task's name is no fixed tool's.
+ * Skyve's messages answered as {@value AgentRefusal#INVALID}, what is logged of a conversation, and that what is not
+ * a refusal reaches the caller; and each fixed tool's annotations, and that a surfaced task's name is no fixed tool's.
  * No database: the tools are called with arguments they refuse before they read anything, and a write principal's
  * listing reads a mock customer with no modules.
  */
@@ -294,8 +294,9 @@ class AgentGateTest {
 	/**
 	 * Every fixed tool states its annotations, as decided one by one: what changes nothing is read-only and closed;
 	 * what only opens, zooms in or adds is additive; what may overwrite or remove in this application is destructive,
-	 * including selecting a row and zooming out, which run the view's handlers as setting does; an action, an answer (which runs the call it answers) and a task run are open world; and
-	 * {@value AgentToolNames#DRAFT_TASK}, which saves nothing, states all four hints false.
+	 * including selecting a row and zooming out, which run the view's handlers as setting does; an action, an answer
+	 * (which runs the call it answers) and a task run are open world; and {@value AgentToolNames#DRAFT_TASK}, which
+	 * saves nothing, states all four hints false.
 	 */
 	@Test
 	void everyFixedToolHasItsAnnotations() {

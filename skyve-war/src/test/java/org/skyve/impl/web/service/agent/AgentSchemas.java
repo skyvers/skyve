@@ -143,11 +143,11 @@ public final class AgentSchemas {
 				List<?> list = assertInstanceOf(List.class, value, path);
 				Object minItems = schema.get("minItems");
 				if (minItems != null) {
-					assertTrue(list.size() >= ((Integer) minItems).intValue(), path + ": too few items");
+					assertTrue(list.size() >= ((Number) minItems).intValue(), path + ": too few items");
 				}
 				Object maxItems = schema.get("maxItems");
 				if (maxItems != null) {
-					assertTrue(list.size() <= ((Integer) maxItems).intValue(), path + ": too many items");
+					assertTrue(list.size() <= ((Number) maxItems).intValue(), path + ": too many items");
 				}
 				Map<?, ?> items = (Map<?, ?>) schema.get("items");
 				for (int i = 0; i < list.size(); i++) {

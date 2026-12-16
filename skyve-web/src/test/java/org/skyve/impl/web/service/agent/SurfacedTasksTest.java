@@ -10,6 +10,7 @@ import static org.mockito.Mockito.when;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 import org.junit.jupiter.api.AfterEach;
@@ -104,6 +105,30 @@ class SurfacedTasksTest {
 										"its validation (surfaceName) was skipped", message),
 					() -> assertEquals(message, lookup.getMessage()),
 					() -> assertTrue(dollar.contains("kitchensink.Bad$ makes the tool name kitchensink_Bad$"), dollar));
+	}
+
+	/**
+	 * The service's lookup of one name ({@link DefaultAgentService#tool}, what MCP's {@code tools/call} asks) reads no
+	 * task file for a fixed tool's name, so a surfaced task whose tool name is not valid fails only the listing and the
+	 * lookup of a surfaced name, not a fixed tool's call.
+	 */
+	@Test
+	void aSurfacedTaskWhoseToolNameIsNotValidFailsOnlyTheSurfacedNames() {
+		ProvidedRepository repository = mock(ProvidedRepository.class);
+		Customer customer = mock(Customer.class);
+		Module a = module(repository, customer, "a", "b_C");
+		when(customer.getModules()).thenReturn(List.of(a));
+		User user = mock(User.class);
+		when(user.getCustomer()).thenReturn(customer);
+		ProvidedRepositoryFactory.set(repository);
+		AgentPrincipal principal = new AgentPrincipal(user, "key", "agent test", Set.of(AgentScope.read, AgentScope.write));
+		DefaultAgentService service = new DefaultAgentService();
+
+		String observe = Optional.ofNullable(service.tool(principal, AgentToolNames.OBSERVE)).map(AgentTool::name).orElse(null);
+
+		assertAll(() -> assertEquals(AgentToolNames.OBSERVE, observe),
+					() -> assertThrows(IllegalStateException.class, () -> service.tool(principal, "a_b_C")),
+					() -> assertThrows(IllegalStateException.class, () -> service.tools(principal)));
 	}
 
 	/**

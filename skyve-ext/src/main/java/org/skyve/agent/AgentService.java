@@ -78,7 +78,8 @@ public interface AgentService {
 	 * @param principal the agent; never {@code null}
 	 * @param name the tool's name; never {@code null}
 	 * @return the tool, or {@code null} if the principal has none of that name
-	 * @throws IllegalStateException as {@link #tools}, for a surfaced task's name
+	 * @throws IllegalStateException as {@link #tools}: this default lists every tool, so for any name; Skyve's
+	 * 			implementation only for a surfaced task's name
 	 */
 	default @Nullable AgentTool tool(@Nonnull AgentPrincipal principal, @Nonnull String name) {
 		for (AgentTool tool : tools(principal)) {

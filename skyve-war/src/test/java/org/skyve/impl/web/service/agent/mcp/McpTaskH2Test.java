@@ -566,6 +566,23 @@ class McpTaskH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
+	 * A surfaced task whose tool name is not valid (a file past a skipped build check) fails {@code tools/list} loudly,
+	 * an internal error, while a fixed tool's call still answers, as {@code tools/call} looks up only the name it calls.
+	 */
+	@Test
+	void aSurfacedTaskWhoseToolNameIsNotValidFailsTheListingButNotAFixedToolsCall() throws Exception {
+		TaskMetaData bad = TaskFixtures.file(SURFACED_CLAIM);
+		bad.setName("Bad_Claim");
+		tasks.put("Bad_Claim", bad);
+
+		MockHttpServletResponse listing = writer.post(writer.modern("tools/list", Map.of()));
+		Map<String, Object> described = ok(writer, "describeSystem", Map.of());
+
+		assertAll(() -> McpClient.error(listing, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, McpError.INTERNAL_ERROR),
+					() -> assertFalse(described.isEmpty(), described::toString));
+	}
+
+	/**
 	 * A surfaced task's waits go through the transport as {@code runTask}'s do: a question is asked of the person
 	 * through the form and the retry of the surfaced tool's call with the choice resumes the run; a run confirmed
 	 * {@code human} is confirmed through the form; a preview answers {@code previewed} and {@code endTask} commits it;
