@@ -122,6 +122,6 @@ public final class SailTaskConverter {
 				capital = true;
 			}
 		}
-		return ((result.length() > 0) && Character.isLetter(result.charAt(0))) ? result.toString() : null;
+		return ((! result.isEmpty()) && Character.isLetter(result.charAt(0))) ? result.toString() : null;
 	}
 }

@@ -3,6 +3,7 @@ package sail.engine;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -677,7 +678,7 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 					}
 					checks.add(() -> {
 						for (String gap : unresolved) {
-							assertTrue(DraftGap.of(gap.substring(gap.indexOf(": ") + 2)) != null, part + "'s draft leaves unresolved what no gap names: " + gap);
+							assertNotNull(DraftGap.of(gap.substring(gap.indexOf(": ") + 2)), part + "'s draft leaves unresolved what no gap names: " + gap);
 						}
 					});
 					if (! draft.unresolved().isEmpty()) {
