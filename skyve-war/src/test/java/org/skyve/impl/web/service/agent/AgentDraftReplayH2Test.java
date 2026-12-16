@@ -285,8 +285,8 @@ class AgentDraftReplayH2Test extends AbstractSkyveTest {
 
 	/**
 	 * A cancel discards what the engine discards, so none of it is a record fewer: a list grid's record cancelled after
-	 * a row was filled under it discards the row too; a cancel in a zoomed row, the conversation's last call, discards
-	 * the whole conversation, its own record and earlier rows as well.
+	 * a row was filled under it discards the row too, but not a row filled before it was entered; a cancel in a zoomed
+	 * row, the conversation's last call, discards the whole conversation, its own record and earlier rows as well.
 	 */
 	@Test
 	@SuppressWarnings("static-method") // JUnit runs test methods on an instance
@@ -309,11 +309,14 @@ class AgentDraftReplayH2Test extends AbstractSkyveTest {
 
 		String listedMessage = AgentDrafts.compare(AgentDrafts.saved(listed), pending(pendingRow("Alpha", 1))).message();
 		String zoomedMessage = AgentDrafts.compare(AgentDrafts.saved(zoomed), List.of()).message();
+		String earlierMessage = AgentDrafts.compare(AgentDrafts.saved(listed), List.of()).message();
 
 		assertAll(() -> assertEquals("A preview replay with the session's values would save the same 2 values as the session showed", listedMessage,
 										"a list grid's record cancelled"),
 					() -> assertTrue(zoomedMessage.startsWith("The replay with the session's values stopped before its first commit, but changed no value"),
-										"a zoomed row cancelled: " + zoomedMessage));
+										"a zoomed row cancelled: " + zoomedMessage),
+					() -> assertEquals(notSaved("1 " + ROW + " fewer than the session wrote"), earlierMessage,
+										"a row filled before the cancelled record was entered"));
 	}
 
 	/**
