@@ -78,6 +78,16 @@ public final class TaskDraftBuilder {
 	}
 
 	/**
+	 * Indicates whether a tool only reads, so that a task has nothing to repeat for its call.
+	 *
+	 * @param tool the tool's name; never {@code null}
+	 * @return {@code true} if it does
+	 */
+	public static boolean onlyReads(@Nonnull String tool) {
+		return DraftReader.READ_TOOLS.contains(tool);
+	}
+
+	/**
 	 * Builds a draft.
 	 *
 	 * @param customer the customer whose metadata types the values and finds the documents; never {@code null}

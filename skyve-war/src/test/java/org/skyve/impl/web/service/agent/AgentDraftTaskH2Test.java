@@ -218,6 +218,32 @@ class AgentDraftTaskH2Test extends AbstractSkyveTest {
 	}
 
 	/**
+	 * A task run made before the conversation, naming none, is taken in as the draft's first step, and a decision names
+	 * it, as it may be earlier work on the same key; a read before it drafts nothing and is not named. A draft whose
+	 * conversation came first names nothing taken in.
+	 */
+	@Test
+	void aCallNamingNoConversationTakenInBeforeIsNamed() {
+		client.call(AgentToolNames.DESCRIBE_SYSTEM, Map.of());
+		Map<String, Object> inputs = Map.of("kind", "Travel", "amount", new BigDecimal("12.50"), "reference", "T-1");
+		result(client.call(AgentToolNames.RUN_TASK, Map.of(AgentToolNames.TASK_KEY, "kitchensink.NewAgentFixture", AgentToolNames.INPUTS_KEY, inputs)));
+		String conversation = client.conversation(AgentGridFixture.DOCUMENT_NAME);
+		conversation = client.setOk(conversation, AgentGridFixture.namePropertyName, "Week");
+		ok(client.call(AgentToolNames.SAVE, args(conversation)));
+		Map<String, Object> draft = DraftSessions.draft(client, null);
+		List<String> before = DraftSessions.decisions(draft, AgentDrafts.TAKEN_BEFORE_DECISION);
+		String xml = DraftSessions.xml(draft);
+		List<DraftStep> conversationFirst = List.of(step(1, "A", null, AgentToolNames.OPEN), step(2, null, null, AgentToolNames.RUN_TASK));
+		List<DraftStep> noConversation = List.of(step(1, null, null, AgentToolNames.RUN_TASK));
+
+		assertAll(() -> assertEquals(1, before.size(), draft::toString),
+					() -> assertTrue(before.get(0).contains("first call (2 " + AgentToolNames.RUN_TASK + "):"), before::toString),
+					() -> assertTrue(xml.contains("<call task=\"kitchensink.NewAgentFixture\">"), xml),
+					() -> assertNull(AgentDrafts.takenBefore(conversationFirst, Map.of()), "the conversation came first"),
+					() -> assertNull(AgentDrafts.takenBefore(noConversation, Map.of()), "no conversation: the span is those calls alone"));
+	}
+
+	/**
 	 * The span: the latest root and the conversations opened from it, with the calls naming no conversation just before
 	 * it; a given root; and a refused call never chooses it.
 	 */

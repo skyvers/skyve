@@ -1,7 +1,9 @@
 package org.skyve.impl.web.service.agent;
 
 import java.math.BigDecimal;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -64,6 +66,8 @@ import jakarta.annotation.Nullable;
 final class AgentDrafts {
 	/** The decision {@value}: the outcome of the preview replay check. */
 	static final String REPLAY_DECISION = "replay";
+	/** The decision {@value}: the calls naming no conversation taken in before the span's first that names one. */
+	static final String TAKEN_BEFORE_DECISION = "takenBefore";
 	/**
 	 * How a preview replay's run id and the key of the draft it runs start: the run id, so that the session log keeps
 	 * nothing of the replay ({@link #isReplay}); the key, so that the run's id and log lines name the draft as one,
@@ -114,6 +118,10 @@ final class AgentDrafts {
 		}
 		TaskDraft draft = built.draft();
 		List<DraftDecision> decisions = new ArrayList<>(draft.decisions());
+		DraftDecision before = takenBefore(span, kept.unresolvedIn());
+		if (before != null) {
+			decisions.add(before);
+		}
 		decisions.add(replay(principal, built, span, now));
 		return answer(draft, decisions);
 	}
@@ -334,6 +342,43 @@ final class AgentDrafts {
 	}
 
 	/**
+	 * Returns the decision naming the calls a span took in because they named no conversation and came just before its
+	 * first step that names one ({@link #span}), but for refused calls and those that only read, which draft nothing.
+	 * The log keeps no call's time, so such a call may be earlier work on the same key, as another run of the agent.
+	 *
+	 * @param span the span; never {@code null}
+	 * @param unresolvedIn the conversation of each step kept as unresolved, by sequence; never {@code null}
+	 * @return the decision, or {@code null} when there are none, or when no step of the span names a conversation (the
+	 * 			span is then those calls alone)
+	 */
+	static @Nullable DraftDecision takenBefore(@Nonnull List<DraftStep> span, @Nonnull Map<Integer, String> unresolvedIn) {
+		List<Integer> calls = new ArrayList<>();
+		List<String> named = new ArrayList<>();
+		for (DraftStep step : span) {
+			if (conversationOf(step, unresolvedIn) != null) {
+				if (calls.isEmpty()) {
+					return null;
+				}
+				return new DraftDecision(TAKEN_BEFORE_DECISION,
+											"The draft's first steps are calls that named no conversation and came just before the conversation's " +
+												"first call (" + String.join(", ", named) + "): the session log keeps no call's time, so one may be " +
+												"earlier work on the same key, such as another run of the agent; remove the steps of any that are " +
+												"not part of this task",
+											calls);
+			}
+			if ((step instanceof DraftCall call) && (call.refusal() == null)) {
+				String tool = call.tool();
+				if (! TaskDraftBuilder.onlyReads(tool)) {
+					int sequence = call.sequence();
+					calls.add(Integer.valueOf(sequence));
+					named.add(sequence + " " + tool);
+				}
+			}
+		}
+		return null;
+	}
+
+	/**
 	 * Returns a step's conversation: a call's own, or the one the log kept beside a step it kept as unresolved.
 	 *
 	 * @param step the step; never {@code null}
@@ -463,45 +508,94 @@ final class AgentDrafts {
 	}
 
 	/**
-	 * Returns what the session's last observation of each document's records showed: the values each call's answer
-	 * showed, kept for the frame the conversation's next call acted on (which is the answer's frame), the last call's
-	 * for its own.
+	 * Returns what the session showed of each record its conversations' frames showed, in the order each was first
+	 * shown: the values each call's answer showed, kept for the record of the frame the conversation's next call acted
+	 * on (which is the answer's frame), the last call's for its own. A conversation's frames are a stack of records: a
+	 * frame of the document of the record on top is that record; one of the document of a record under it returns to
+	 * that record (a {@code zoomOut}); any other enters a new record (an {@code add} or {@code zoomIn} that zooms), so
+	 * that each row added and filled is a record of its own, as a replay's rows are.
 	 *
 	 * @param span the steps drafted; never {@code null}
-	 * @return the values, by module and document, then by binding; never {@code null}
+	 * @return the records; never {@code null}
 	 */
-	static @Nonnull Map<String, Map<String, Object>> saved(@Nonnull List<DraftStep> span) {
-		Map<String, Map<String, Object>> result = new LinkedHashMap<>();
+	static @Nonnull List<ShownRecord> saved(@Nonnull List<DraftStep> span) {
+		List<ShownRecord> result = new ArrayList<>();
+		Map<String, Deque<ShownRecord>> frames = new HashMap<>();
 		Map<String, DraftCall> previous = new LinkedHashMap<>();
 		for (DraftStep step : span) {
 			if ((step instanceof DraftCall call) && (call.refusal() == null)) {
 				String conversation = call.conversation();
-				DraftCall before = (conversation == null) ? null : previous.put(conversation, call);
-				if (before != null) {
-					result.computeIfAbsent(call.module() + "." + call.document(), k -> new HashMap<>()).putAll(before.changes());
+				if (conversation != null) {
+					Deque<ShownRecord> stack = frames.computeIfAbsent(conversation, k -> new ArrayDeque<>());
+					ShownRecord shown = frameRecord(stack, call.module() + "." + call.document(), result);
+					DraftCall before = previous.put(conversation, call);
+					if (before != null) {
+						shown.values().putAll(before.changes());
+					}
 				}
 			}
 		}
-		for (DraftCall call : previous.values()) {
-			result.computeIfAbsent(call.module() + "." + call.document(), k -> new HashMap<>()).putAll(call.changes());
+		for (Map.Entry<String, DraftCall> last : previous.entrySet()) {
+			// the stack's top is the record of the last call's own frame
+			Deque<ShownRecord> stack = Objects.requireNonNull(frames.get(last.getKey()));
+			Objects.requireNonNull(stack.peek()).values().putAll(last.getValue().changes());
 		}
 		return result;
 	}
 
 	/**
-	 * Compares what a replay would save with what the session last showed: each value of a record the replay changes
-	 * that the session showed for a record of the same document.
+	 * Returns the record a conversation's frame shows, as {@link #saved} says, popping the records it returned from or
+	 * pushing the one it entered.
 	 *
-	 * @param saved what the session showed, by module and document ({@link #saved}); never {@code null}
+	 * @param stack the conversation's records, the current on top; never {@code null}
+	 * @param document the frame's module and document; never {@code null}
+	 * @param records receives a record entered; never {@code null}
+	 * @return the record; never {@code null}
+	 */
+	private static @Nonnull ShownRecord frameRecord(@Nonnull Deque<ShownRecord> stack, @Nonnull String document, @Nonnull List<ShownRecord> records) {
+		int depth = 0;
+		for (ShownRecord candidate : stack) {
+			if (candidate.document().equals(document)) {
+				for (int i = 0; i < depth; i++) {
+					stack.pop();
+				}
+				return candidate;
+			}
+			depth++;
+		}
+		ShownRecord result = new ShownRecord(document, new HashMap<>());
+		stack.push(result);
+		records.add(result);
+		return result;
+	}
+
+	/**
+	 * What the session showed of one record.
+	 *
+	 * @param document the record's module and document, as {@code <module>.<document>}; never {@code null}
+	 * @param values the values shown, by binding; never {@code null}
+	 */
+	record ShownRecord(@Nonnull String document, @Nonnull Map<String, Object> values) {
+	}
+
+	/**
+	 * Compares what a replay would save with what the session showed: each value of a record the replay changes with
+	 * the value a record of the same document showed, each record the session showed taken for one replayed record
+	 * only. A replayed record is taken for the first such record that showed all its compared values the same, else
+	 * for the first that showed any of them, whose different values are reported; so that rows added in a different
+	 * order still match, and a row no record showed is reported against the first left.
+	 *
+	 * @param saved what the session showed ({@link #saved}); never {@code null}
 	 * @param pending the replay's pending changes ({@link TaskCaller#pending()}); never {@code null}
 	 * @return the decision; never {@code null}
 	 */
-	static @Nonnull DraftDecision compare(@Nonnull Map<String, Map<String, Object>> saved, @Nonnull List<Map<String, Object>> pending) {
+	static @Nonnull DraftDecision compare(@Nonnull List<ShownRecord> saved, @Nonnull List<Map<String, Object>> pending) {
 		List<String> differ = new ArrayList<>();
+		List<ShownRecord> left = new ArrayList<>(saved);
 		int compared = 0;
 		for (Map<String, Object> conversation : pending) {
 			if (conversation.get(AgentToolNames.CHANGES_KEY) instanceof List<?> changes) {
-				compared += changes(saved, changes, differ);
+				compared += changes(left, changes, differ);
 			}
 		}
 		if (compared == 0) {
@@ -524,21 +618,42 @@ final class AgentDrafts {
 	}
 
 	/**
-	 * Compares one conversation's pending changes with what the session showed.
+	 * Compares one conversation's pending changes with what the session showed, as {@link #compare} says.
 	 *
-	 * @param saved what the session showed, by module and document ({@link #saved}); never {@code null}
+	 * @param left the records the session showed not yet taken for a replayed one; never {@code null}, and taken from
 	 * @param changes the conversation's pending changes, each a record's; never {@code null}
 	 * @param differ receives each binding that differs, with its document; never {@code null}
 	 * @return how many values were compared
 	 */
-	private static int changes(@Nonnull Map<String, Map<String, Object>> saved, @Nonnull List<?> changes, @Nonnull List<String> differ) {
+	private static int changes(@Nonnull List<ShownRecord> left, @Nonnull List<?> changes, @Nonnull List<String> differ) {
 		int result = 0;
 		for (Object change : changes) {
-			if (change instanceof Map<?, ?> bean) {
+			if ((change instanceof Map<?, ?> bean) && (bean.get(AgentToolNames.VALUES_KEY) instanceof List<?> values)) {
 				Object document = bean.get(AgentToolNames.DOCUMENT_KEY);
-				Map<String, Object> shown = saved.get(bean.get(AgentToolNames.MODULE_KEY) + "." + document);
-				if ((shown != null) && (bean.get(AgentToolNames.VALUES_KEY) instanceof List<?> values)) {
-					result += differ(document, shown, values, differ);
+				String key = bean.get(AgentToolNames.MODULE_KEY) + "." + document;
+				ShownRecord taken = null;
+				List<String> different = List.of();
+				int count = 0;
+				for (ShownRecord candidate : left) {
+					if (candidate.document().equals(key)) {
+						List<String> bindings = new ArrayList<>();
+						int n = differ(candidate.values(), values, bindings);
+						if ((n > 0) && ((taken == null) || bindings.isEmpty())) {
+							taken = candidate;
+							different = bindings;
+							count = n;
+							if (bindings.isEmpty()) {
+								break;
+							}
+						}
+					}
+				}
+				if (taken != null) {
+					left.remove(taken);
+					result += count;
+					for (String binding : different) {
+						differ.add(document + "." + binding);
+					}
 				}
 			}
 		}
@@ -546,21 +661,20 @@ final class AgentDrafts {
 	}
 
 	/**
-	 * Compares one record's changed values with what the session showed.
+	 * Compares one record's changed values with what the session showed of a record.
 	 *
-	 * @param document the record's document, for the bindings named
 	 * @param shown what the session showed, by binding; never {@code null}
 	 * @param values the record's changed values, each its binding, from and to; never {@code null}
-	 * @param differ receives each binding that differs, with its document; never {@code null}
+	 * @param differ receives each binding that differs; never {@code null}
 	 * @return how many values were compared
 	 */
-	private static int differ(@Nullable Object document, @Nonnull Map<String, Object> shown, @Nonnull List<?> values, @Nonnull List<String> differ) {
+	private static int differ(@Nonnull Map<String, Object> shown, @Nonnull List<?> values, @Nonnull List<String> differ) {
 		int result = 0;
 		for (Object item : values) {
 			if ((item instanceof Map<?, ?> value) && (value.get(AgentToolNames.BINDING_KEY) instanceof String binding) && shown.containsKey(binding)) {
 				result++;
 				if (! same(shown.get(binding), value.get(AgentToolNames.TO_KEY))) {
-					differ.add(document + "." + binding);
+					differ.add(binding);
 				}
 			}
 		}

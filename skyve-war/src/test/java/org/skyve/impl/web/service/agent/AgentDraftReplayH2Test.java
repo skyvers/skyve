@@ -5,9 +5,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.AGENT_USER;
+import static org.skyve.impl.web.service.agent.AgentConversationClient.args;
+import static org.skyve.impl.web.service.agent.AgentConversationClient.c;
+import static org.skyve.impl.web.service.agent.AgentConversationClient.ok;
 import static org.skyve.impl.web.service.agent.AgentFixtures.DEV;
 import static org.skyve.impl.web.service.agent.AgentFixtures.agentUser;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -39,6 +43,8 @@ import org.skyve.metadata.user.User;
 
 import modules.kitchensink.domain.AgentFixture;
 import modules.kitchensink.domain.AgentFixtureCategory;
+import modules.kitchensink.domain.AgentGridFixture;
+import modules.kitchensink.domain.AgentGridFixtureRow;
 import modules.test.AbstractSkyveTest;
 
 /**
@@ -52,6 +58,8 @@ import modules.test.AbstractSkyveTest;
 class AgentDraftReplayH2Test extends AbstractSkyveTest {
 	private static final String KITCHEN_SINK = AgentConversationClient.KITCHEN_SINK;
 	private static final String CLAIM = "c-claim";
+	private static final String GRID = "c-grid";
+	private static final String ROW = AgentGridFixtureRow.DOCUMENT_NAME;
 
 	private boolean originalAccessControl;
 	private boolean addedAgentRole;
@@ -180,6 +188,63 @@ class AgentDraftReplayH2Test extends AbstractSkyveTest {
 		assertTrue(message.startsWith("The replay with the session's values stopped before its first commit, but changed no value"), message);
 	}
 
+	/**
+	 * Rows added to a data grid, each zoomed into, filled and zoomed out of, fold into a {@code forEach} whose replay
+	 * saves each row as the session showed it: each replayed row is compared with its own row, not with the last row
+	 * the session showed.
+	 */
+	@Test
+	void foldedRowsAreComparedEachWithItsOwn() {
+		AgentConversationClient client = new AgentConversationClient(u, agentUser(AGENT_USER, DEV));
+		String conversation = client.conversation(AgentGridFixture.DOCUMENT_NAME);
+		conversation = client.setOk(conversation, AgentGridFixture.namePropertyName, "Week");
+		Map<String, BigDecimal> rows = new LinkedHashMap<>();
+		rows.put("Alpha", new BigDecimal("1"));
+		rows.put("Beta", new BigDecimal("2.5"));
+		rows.put("Gamma", new BigDecimal("4"));
+		for (Map.Entry<String, BigDecimal> row : rows.entrySet()) {
+			conversation = c(ok(client.call(AgentToolNames.ADD, args(conversation, AgentToolNames.BINDING_KEY, AgentGridFixture.rowsPropertyName))));
+			conversation = client.setOk(conversation, "name", row.getKey());
+			conversation = client.setOk(conversation, "amount", row.getValue());
+			conversation = c(ok(client.call(AgentToolNames.ZOOM_OUT, args(conversation))));
+		}
+		ok(client.call(AgentToolNames.SAVE, args(conversation)));
+		Map<String, Object> draft = DraftSessions.draft(client, null);
+		List<String> replay = DraftSessions.decisions(draft, AgentDrafts.REPLAY_DECISION);
+
+		assertAll(() -> assertEquals(1, DraftSessions.decisions(draft, "forEach").size(), draft::toString),
+					() -> assertEquals(1, replay.size(), replay::toString),
+					() -> assertTrue(replay.get(0).startsWith("A preview replay with the session's values would save the same "), replay::toString));
+	}
+
+	/**
+	 * Each replayed row is taken for the row the session showed with the same values, in whatever order the replay
+	 * lists them, and a row saved differently is still reported, once for each value that differs.
+	 */
+	@Test
+	@SuppressWarnings("static-method") // JUnit runs test methods on an instance
+	void aRowSavedDifferentlyIsReportedAndOrderDoesNotMatter() {
+		List<DraftStep> span = new ArrayList<>();
+		span.add(grid(1, AgentGridFixture.DOCUMENT_NAME, AgentToolNames.OPEN, Map.of(AgentGridFixture.namePropertyName, "Week")));
+		int sequence = 2;
+		for (String[] row : new String[][] {{"Alpha", "1"}, {"Beta", "2"}}) {
+			span.add(grid(sequence++, AgentGridFixture.DOCUMENT_NAME, AgentToolNames.ADD, Map.of()));
+			span.add(grid(sequence++, ROW, AgentToolNames.SET, Map.of("name", row[0])));
+			span.add(grid(sequence++, ROW, AgentToolNames.SET, Map.of("amount", new BigDecimal(row[1]))));
+			span.add(grid(sequence++, ROW, AgentToolNames.ZOOM_OUT, Map.of()));
+		}
+		span.add(grid(sequence, AgentGridFixture.DOCUMENT_NAME, AgentToolNames.SAVE, Map.of()));
+		List<AgentDrafts.ShownRecord> saved = AgentDrafts.saved(span);
+
+		String reordered = AgentDrafts.compare(saved, pending(pendingRow("Beta", 2), pendingRow("Alpha", 1))).message();
+		String different = AgentDrafts.compare(saved, pending(pendingRow("Alpha", 1), pendingRow("Beta", 3))).message();
+
+		assertAll(() -> assertEquals(3, saved.size(), saved::toString),
+					() -> assertEquals("A preview replay with the session's values would save the same 4 values as the session showed", reordered),
+					() -> assertTrue(different.startsWith("A preview replay with the session's values would save " + ROW + ".amount differently "),
+										different));
+	}
+
 	/** A session with no step that names a module cannot be drafted: it is refused {@code invalid}, saying why. */
 	@Test
 	void aSessionWithNoModuleIsRefusedInvalid() {
@@ -253,6 +318,25 @@ class AgentDraftReplayH2Test extends AbstractSkyveTest {
 	private static DraftCall renumber(DraftCall call, int sequence) {
 		return new DraftCall(sequence, call.answered(), call.conversation(), call.openedFrom(), call.module(), call.document(), call.tool(), call.arguments(),
 								call.refusal(), call.personConfirmed(), call.answerCode(), call.changes(), call.shown(), call.rows());
+	}
+
+	/** Makes an answered call of the grid fixture's conversation on a frame of a document, showing changes. */
+	private static DraftCall grid(int sequence, String document, String tool, Map<String, Object> changes) {
+		return new DraftCall(sequence, true, GRID, null, KITCHEN_SINK, document, tool, map(AgentToolNames.CONVERSATION_KEY, GRID), null, false, null,
+								changes, Map.of(), List.of());
+	}
+
+	/** Makes a replay's pending changes: one conversation's changed records. */
+	@SafeVarargs
+	private static List<Map<String, Object>> pending(Map<String, Object>... records) {
+		return List.of(map(AgentToolNames.CHANGES_KEY, List.of(records)));
+	}
+
+	/** Makes a replayed row's changes: its name and amount. */
+	private static Map<String, Object> pendingRow(String name, int amount) {
+		return map(AgentToolNames.MODULE_KEY, KITCHEN_SINK, AgentToolNames.DOCUMENT_KEY, ROW,
+					AgentToolNames.VALUES_KEY, List.of(map(AgentToolNames.BINDING_KEY, "name", AgentToolNames.TO_KEY, name),
+														map(AgentToolNames.BINDING_KEY, "amount", AgentToolNames.TO_KEY, Integer.valueOf(amount))));
 	}
 
 	/** Makes a map of names and values, in order. */
