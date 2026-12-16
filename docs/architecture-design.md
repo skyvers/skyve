@@ -1831,7 +1831,8 @@ to use it, the table of steps and what cannot cross are in [sail.md](sail.md#con
   opens a record by a captured bizId by the variable of the capture's `get`.
 - **The oracle** — `SailConversionOracleH2Test` converts every member of the kitchen-sink and converters suites, runs
   each through the engine executor on H2 behind an endpoint that records its calls, and holds the converter's calls
-  equal to the executor's for every step that passed, each `answerOf(n)` to a value the executor's call answered, and
+  equal to the executor's for every step that passed, each `answerOf(n)` to a value the executor's call answered (of
+  rows, the bizId of the first row with the text the converter shows, as the executor picks it), and
   each step that carries nothing to reads only; the differences it allows, the refusals of steps the executor passed
   and the builder's gaps are named in tables, each with its reason, each suite's counts are held to floors, and each
   builder gap (named by its reason and the shape of its call) to a ceiling of both suites' steps. Every

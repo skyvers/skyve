@@ -10,8 +10,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -19,7 +17,6 @@ import java.util.Deque;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.HexFormat;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -105,6 +102,8 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 														AgentToolNames.ADD,
 														AgentToolNames.ROWS,
 														AgentToolNames.GET);
+	/** The tools whose answer is rows, one of which an answer names by its bizId. */
+	private static final Set<String> ROW_ANSWERING = Set.of(AgentToolNames.FIND, AgentToolNames.QUERY, AgentToolNames.ROWS);
 	/**
 	 * The tools whose answer is the observation of a frame other than the one the call was made in: those that enter a
 	 * frame (the call names the parent) and those that leave one (the call names the frame left).
@@ -323,13 +322,15 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 	 * @param framed the calls whose module and document were compared with the executor's observation, at least
 	 * @param notCompared the converted steps whose executor step did not pass, at most: a converter that starts converting
 	 * 			a step the executor fails grows it
+	 * @param chosen the answered rows whose text the converter showed that were compared with the row the executor
+	 * 			chose, at least
 	 */
-	private record Floors(int compared, int carriedNothing, int refused, int framed, int notCompared) {}
+	private record Floors(int compared, int carriedNothing, int refused, int framed, int notCompared, int chosen) {}
 
 	/** The kitchen-sink suite's floors. */
-	private static final Floors KITCHEN_SINK_FLOORS = new Floors(446, 956, 105, 337, 56);
+	private static final Floors KITCHEN_SINK_FLOORS = new Floors(446, 956, 105, 337, 56, 24);
 	/** The converters suite's floors. */
-	private static final Floors CONVERTERS_FLOORS = new Floors(1174, 4632, 40, 1054, 0);
+	private static final Floors CONVERTERS_FLOORS = new Floors(1174, 4632, 40, 1054, 0, 40);
 
 	/**
 	 * A suite member converted and run.
@@ -362,6 +363,8 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 		private int refused;
 		/** The calls whose module and document were compared with the executor's observation. */
 		private int framed;
+		/** The answered rows whose text the converter showed that were compared with the row the executor chose. */
+		private int chosen;
 		/** How often each named refusal was met. */
 		private final Map<Refusal, Integer> refusals = new EnumMap<>(Refusal.class);
 		/** Each refusal of a step the executor passed that no name covers. */
@@ -547,13 +550,15 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 	 */
 	private static void assertCallsEqual(@Nonnull String suite, @Nonnull Comparison comparison) {
 		LOGGER.info("SAIL conversion oracle {}: {} steps compared, {} converted steps whose executor step did not pass, {} carry nothing, " +
-						"{} refusals of steps the executor passed, {} calls' module and document compared, named differences {}, named refusals {}",
+						"{} refusals of steps the executor passed, {} calls' module and document compared, {} chosen rows compared, " +
+						"named differences {}, named refusals {}",
 						suite,
 						Integer.valueOf(comparison.compared),
 						Integer.valueOf(comparison.notCompared),
 						Integer.valueOf(comparison.carriedNothing),
 						Integer.valueOf(comparison.refused),
 						Integer.valueOf(comparison.framed),
+						Integer.valueOf(comparison.chosen),
 						comparison.met,
 						comparison.refusals);
 		assertTrue(comparison.compared > 0, "no converted step was compared");
@@ -580,13 +585,15 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 	 * @param comparison the comparison
 	 */
 	private static void assertFloors(@Nonnull String suite, @Nonnull Floors floors, @Nonnull Comparison comparison) {
-		Floors found = new Floors(comparison.compared, comparison.carriedNothing, comparison.refused, comparison.framed, comparison.notCompared);
+		Floors found = new Floors(comparison.compared, comparison.carriedNothing, comparison.refused, comparison.framed, comparison.notCompared,
+									comparison.chosen);
 		String message = suite + " found " + found + " against " + floors;
 		assertAll(() -> assertTrue(found.compared() >= floors.compared(), message),
 					() -> assertTrue(found.carriedNothing() >= floors.carriedNothing(), message),
 					() -> assertTrue(found.refused() <= floors.refused(), message),
 					() -> assertTrue(found.framed() >= floors.framed(), message),
-					() -> assertTrue(found.notCompared() <= floors.notCompared(), message));
+					() -> assertTrue(found.notCompared() <= floors.notCompared(), message),
+					() -> assertTrue(found.chosen() >= floors.chosen(), message));
 	}
 
 	/**
@@ -676,9 +683,10 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 	@SuppressWarnings("unchecked")
 	private static @Nullable Object cellValue(@Nonnull SailConversion conversion, @Nonnull SailStepReport line) {
 		List<Integer> sequences = line.sequences();
-		assertEquals(1, sequences.size(), line.text());
+		String text = line.text();
+		assertEquals(1, sequences.size(), text);
 		DraftStep step = conversion.steps().get(sequences.get(0).intValue() - 1);
-		assertTrue(step instanceof DraftCall, line.text() + " is a call");
+		assertTrue(step instanceof DraftCall, text + " is a call");
 		List<Map<String, Object>> values = (List<Map<String, Object>>) ((DraftCall) step).arguments().get(AgentToolNames.VALUES_KEY);
 		return Objects.requireNonNull(values).get(0).get(AgentToolNames.VALUE_KEY);
 	}
@@ -998,8 +1006,10 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 					if (outcome == SailStepReport.Result.CARRIED_NOTHING) {
 						comparison.carriedNothing++;
 						for (RecordingEndpoint.Recorded call : theirs) {
-							if (! ("call".equals(call.kind()) && READS.contains(call.tool()))) {
-								comparison.writes.add(place + " carries nothing, but the executor's " + call.kind() + ' ' + call.tool() + " is not a read");
+							String kind = call.kind();
+							String tool = call.tool();
+							if (! ("call".equals(kind) && READS.contains(tool))) {
+								comparison.writes.add(place + " carries nothing, but the executor's " + kind + ' ' + tool + " is not a read");
 							}
 						}
 					}
@@ -1147,7 +1157,46 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 					return "the converter names " + module + '.' + document + ", the executor's observation " + observedModule + '.' + observedDocument;
 				}
 			}
-			return differ(ours.sequence(), "", mine, executor, comparison);
+			Map<String, String> shownAt = new HashMap<>();
+			String unplaced = shownAt(ours, mine, shownAt);
+			if (unplaced != null) {
+				return unplaced;
+			}
+			return differ(ours.sequence(), "", mine, executor, shownAt, comparison);
+		}
+
+		/**
+		 * Places the text that chose each answered value of a converter call at the value's path in its arguments: a
+		 * {@code bizId}, a grid's {@code row}, or a binding's {@code value}.
+		 *
+		 * @param ours the converter's call
+		 * @param arguments its arguments, its tokens substituted
+		 * @param shownAt the texts, by path, to fill
+		 * @return the difference, for a text that is at no answered value of a call that does not answer rows itself, or
+		 * 			{@code null} for none
+		 */
+		private @Nullable String shownAt(@Nonnull DraftCall ours, @Nonnull Map<String, Object> arguments, @Nonnull Map<String, String> shownAt) {
+			Object binding = arguments.get(AgentToolNames.BINDING_KEY);
+			String tool = ours.tool();
+			for (Map.Entry<String, String> entry : ours.shown().entrySet()) {
+				String key = entry.getKey();
+				String path = null;
+				if (Bean.DOCUMENT_ID.equals(key) && arguments.containsKey(Bean.DOCUMENT_ID)) {
+					path = "." + Bean.DOCUMENT_ID;
+				}
+				else if (key.equals(binding)) {
+					path = arguments.containsKey(AgentToolNames.ROW_KEY) ? "." + AgentToolNames.ROW_KEY : "." + AgentToolNames.VALUE_KEY;
+				}
+				if ((path == null) || (DraftCall.answeredBy(arguments.get(path.substring(1))) == null)) {
+					if (! ROW_ANSWERING.contains(tool)) {
+						return "the converter shows '" + entry.getValue() + "' for " + key + ", which names no answered value of its " + tool;
+					}
+				}
+				else {
+					shownAt.put(path, String.valueOf(substituted(entry.getValue())));
+				}
+			}
+			return null;
 		}
 
 		/**
@@ -1157,10 +1206,16 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 		 * @param path where in the arguments
 		 * @param ours the converter's value
 		 * @param theirs the executor's value
+		 * @param shownAt the text that chose each answered value, by path
 		 * @param comparison what the comparison found so far
 		 * @return the difference, or {@code null} for none
 		 */
-		private @Nullable String differ(int sequence, @Nonnull String path, @Nullable Object ours, @Nullable Object theirs, @Nonnull Comparison comparison) {
+		private @Nullable String differ(int sequence,
+											@Nonnull String path,
+											@Nullable Object ours,
+											@Nullable Object theirs,
+											@Nonnull Map<String, String> shownAt,
+											@Nonnull Comparison comparison) {
 			Integer answer = DraftCall.answeredBy(ours);
 			if (answer != null) {
 				if (answer.intValue() >= sequence) {
@@ -1174,8 +1229,10 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 				if (! ANSWERING.contains(tool)) {
 					return path + ": the answer of call " + answer + ", a " + tool + ", which answers no record, row or value";
 				}
-				return holds(source.answer().result(), theirs) ? null :
-						path + ": " + theirs + " is not in the answer of the executor's " + source.tool();
+				if (ROW_ANSWERING.contains(tool)) {
+					return chosen(path, source, theirs, shownAt.get(path), comparison);
+				}
+				return holds(source.answer().result(), theirs) ? null : path + ": " + theirs + " is not in the answer of the executor's " + tool;
 			}
 			if ((ours instanceof Map<?, ?> mine) && (theirs instanceof Map<?, ?> executor)) {
 				if (! mine.keySet().equals(executor.keySet())) {
@@ -1183,7 +1240,7 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 				}
 				for (Map.Entry<?, ?> entry : mine.entrySet()) {
 					Object key = entry.getKey();
-					String difference = differ(sequence, path + '.' + key, entry.getValue(), executor.get(key), comparison);
+					String difference = differ(sequence, path + '.' + key, entry.getValue(), executor.get(key), shownAt, comparison);
 					if (difference != null) {
 						return difference;
 					}
@@ -1196,7 +1253,7 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 					return path + ": the converter's " + mine + ", the executor's " + executor;
 				}
 				for (int i = 0; i < size; i++) {
-					String difference = differ(sequence, path + '[' + i + ']', mine.get(i), executor.get(i), comparison);
+					String difference = differ(sequence, path + '[' + i + ']', mine.get(i), executor.get(i), shownAt, comparison);
 					if (difference != null) {
 						return difference;
 					}
@@ -1204,6 +1261,43 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 				return null;
 			}
 			return Objects.equals(ours, theirs) ? null : path + ": the converter's " + ours + ", the executor's " + theirs;
+		}
+
+		/**
+		 * Compares the row the executor chose from an answer of rows with the converter's: the executor's value must be a
+		 * row's bizId, and when the converter showed the text that chose it, the first row containing that text, as the
+		 * executor picks it.
+		 *
+		 * @param path where in the arguments
+		 * @param source the executor call whose answer the converter's value names
+		 * @param theirs the executor's value
+		 * @param shown the text the converter showed for the value, or {@code null} for none (a row by position)
+		 * @param comparison what the comparison found so far
+		 * @return the difference, or {@code null} for none
+		 */
+		private static @Nullable String chosen(@Nonnull String path,
+												@Nonnull RecordingEndpoint.Recorded source,
+												@Nullable Object theirs,
+												@Nullable String shown,
+												@Nonnull Comparison comparison) {
+			String tool = source.tool();
+			List<Map<String, Object>> rows = rows(source);
+			String bizId = String.valueOf(theirs);
+			if (rows.stream().noneMatch(row -> bizId.equals(row.get(Bean.DOCUMENT_ID)))) {
+				return path + ": " + theirs + " is not the bizId of a row of the executor's " + tool;
+			}
+			if (shown == null) {
+				return null;
+			}
+			comparison.chosen++;
+			for (Map<String, Object> row : rows) {
+				if (contains(row, shown)) {
+					Object first = row.get(Bean.DOCUMENT_ID);
+					return bizId.equals(first) ? null :
+							path + ": the executor chose " + theirs + ", but the first row of its " + tool + " with the converter's text '" + shown + "' is " + first;
+				}
+			}
+			return path + ": no row of the executor's " + tool + " has the converter's text '" + shown + "'";
 		}
 
 		/**
@@ -1254,12 +1348,7 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 		Map<String, Object> result = new LinkedHashMap<>(arguments);
 		result.remove(AgentToolNames.BASE64_KEY);
 		result.put("size", Long.valueOf(bytes.length));
-		try {
-			result.put(AgentContent.SHA256_KEY, HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)));
-		}
-		catch (NoSuchAlgorithmException e) {
-			throw new IllegalStateException(e);
-		}
+		result.put(AgentContent.SHA256_KEY, AgentContent.sha256(bytes));
 		return result;
 	}
 
@@ -1276,6 +1365,57 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 		catch (Exception e) {
 			throw new IllegalStateException("No JSON round trip of " + value, e);
 		}
+	}
+
+	/**
+	 * Returns the rows an executor call answered: a {@code find}'s or {@code query}'s page, or the rows of the grid a
+	 * {@code rows} call read.
+	 *
+	 * @param call the call
+	 * @return the rows; never {@code null}
+	 */
+	@SuppressWarnings("unchecked")
+	private static @Nonnull List<Map<String, Object>> rows(@Nonnull RecordingEndpoint.Recorded call) {
+		Map<String, Object> page = call.answer().result();
+		if (page == null) {
+			return List.of();
+		}
+		if (page.get(AgentToolNames.GRIDS_KEY) instanceof List<?> grids) {
+			Object binding = call.arguments().get(AgentToolNames.BINDING_KEY);
+			for (Object grid : grids) {
+				if ((grid instanceof Map<?, ?> map) && (binding != null) &&
+						(binding.equals(map.get(AgentToolNames.BINDING_KEY)) || binding.equals(map.get(AgentToolNames.NAME_KEY)))) {
+					page = (Map<String, Object>) map;
+					break;
+				}
+			}
+		}
+		return (page.get(AgentToolNames.ROWS_KEY) instanceof List<?> rows) ? (List<Map<String, Object>>) rows : List.of();
+	}
+
+	/**
+	 * Indicates whether a row has some text in its description, its business key or one of its cells, as the
+	 * executor's {@code Observations.contains} reads it (an independent copy: the oracle checks the executor too).
+	 *
+	 * @param row the row
+	 * @param text the text
+	 * @return {@code true} if it has
+	 */
+	private static boolean contains(@Nonnull Map<String, Object> row, @Nonnull String text) {
+		for (String key : List.of(AgentToolNames.DESCRIPTION_KEY, Bean.BIZ_KEY)) {
+			Object description = row.get(key);
+			if ((description != null) && description.toString().contains(text)) {
+				return true;
+			}
+		}
+		if (row.get(AgentToolNames.VALUES_KEY) instanceof Map<?, ?> values) {
+			for (Object value : values.values()) {
+				if ((value != null) && value.toString().contains(text)) {
+					return true;
+				}
+			}
+		}
+		return false;
 	}
 
 	/**

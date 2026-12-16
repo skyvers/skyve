@@ -4811,8 +4811,10 @@ variant domain, a model's list); a step in a record another part opened.
 kitchen-sink and converters suites, runs each through the engine executor on H2
 with an endpoint that records its calls, and asserts that the converter's calls
 for each step it converts equal the executor's where the executor's step passed,
-with each `answerOf(n)` a value the executor's call answered, and that a step
-that carries nothing makes only reads in the run. The differences it allows are
+with each `answerOf(n)` a value the executor's call answered (of a `find`,
+`query` or `rows`, the bizId of one of its rows, and where the converter shows
+the text that chose the row, the first row with that text, as the executor
+picks it), and that a step that carries nothing makes only reads in the run. The differences it allows are
 named, each with its reason, in its `Difference` table, and each must be met: so
 far one, the executor's confirmation or answer as the person who stands in for
 the run, which a task's confirm policy gives. Each step the converter refuses

@@ -1,7 +1,5 @@
 package org.skyve.impl.web.service.agent;
 
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -9,7 +7,6 @@ import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.HexFormat;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -838,13 +835,7 @@ final class AgentSessionLog {
 	private static void file(@Nonnull String base64, @Nonnull Map<String, Object> result) {
 		byte[] bytes = Base64.getDecoder().decode(base64);
 		result.put(AgentContent.SIZE_KEY, Long.valueOf(bytes.length));
-		try {
-			result.put(AgentContent.SHA256_KEY, HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)));
-		}
-		catch (NoSuchAlgorithmException e) {
-			// every Java platform has SHA-256
-			throw new IllegalStateException(e);
-		}
+		result.put(AgentContent.SHA256_KEY, AgentContent.sha256(bytes));
 	}
 
 	/**
