@@ -4726,7 +4726,7 @@ fail the next run.
 ### Converting a script to a task
 
 skyve-sail's `org.skyve.sail.engine.SailTaskConverter` converts a parsed script
-to task drafts without running it (plan_agent_mcp_3.md, scope item 17):
+to task drafts without running it:
 `SailTaskConverter.convert(customer, automation)`, on a thread whose user is of
 the customer (it reads the customer's metadata, as the engine executor does),
 returns a `SailConversion` for each part of the automation: its before steps,
@@ -4753,13 +4753,17 @@ as shown, '1.23'"). The converter writes only task statements' calls
 |---|---|
 | `login`, `logout`, `switchMode`, the context steps, `navigateList`, a menu's list item, `tabSelect`, the checks (`testValue`, `testGridRows`, `testWidget`, `testMessage`, `testMenu`, `testScript`), `testSuccess`, `comment`, `pause`, `waitFor` | Carry nothing. A list view's `listGridFilter`, `listGridClearFilter` and `listGridSort` carry nothing too, and are folded into the `query` of the next finder of the list ("folded into the finder of ..."); `listGridSelect` and `listGridTool` on a list view change nothing a task reads. |
 | `navigateEdit`, a menu's edit item, a list view's `listGridNew` | `open` of a new record, or of the record a `bizId` names: a literal bizId is kept as an identity input, never a constant of the task. |
-| `dataEnter` | `set`, the value typed as the executor types it (a combo or radio's option from its constant domain, by label, code or position); into a lookup, a `find` with the text and a `set` of the record it answers; into an inline row's cell, a `set` of the cell. |
+| `dataEnter` | `set`, the value typed as the executor types it (a combo or radio's option from its constant domain, by label, code or position); into a lookup, a `find` with the text and a `set` of the record it answers; into an inline row's cell, a `set` of the cell (an option by label or code, as the engine's grid columns show a combo's options; not by position). |
 | `lookupDescriptionAutoComplete`, `lookupDescriptionPick rowContaining` | `find` and `set` of the record it answers. |
-| `lookupDescriptionNew`, `lookupDescriptionEdit`, `zoomIn`, `dataGridNew`, `dataGridZoom`, `dataGridEdit`, `dataGridRemove`, `dataGridSelect` | `add`, `zoomIn`, `remove` or `select` as the executor calls them; an inline grid's row edit makes no call. |
-| `action`, `save`, `ok`, `cancel`, `delete`, `zoomOut`, `remove` | The same tool, confirmed. |
+| `lookupDescriptionNew`, `lookupDescriptionEdit`, `zoomIn`, `dataGridNew`, `dataGridZoom`, `dataGridEdit`, `dataGridRemove`, `dataGridSelect` | `add`, `zoomIn`, `remove` or `select` as the executor calls them; an inline grid's row edit makes no call for a row the task added, and a `rows` read for a row, found by its text, of a record the task did not make. |
+| `action`, `save`, `ok`, `cancel`, `delete`, `zoomOut`, `remove` | The same tool; where the engine asks for a confirmation (`action`, `save`, `ok`, `delete`), it is confirmed. |
 | `upload` with a `binding` | `attach`, naming the classpath file by its name, type, size and SHA-256, never its bytes. |
 | a list view's `listGridZoom rowContaining` | `query` (the list's filter and sort, first page) and `open` of the record it answers. |
 | `captureValue` with no pattern, of a field that shows its value | `get`; a later value that is exactly its `{var:x}` (a text field's value, a `navigateEdit` bizId) is the `get`'s answer. |
+
+A list's filter and sort are folded by a finder in the same part only: the list
+view stays for the next interaction, and a finder there takes the filter, but
+the filter step's line in its own part's report still says no finder follows it.
 
 A value only a run would know is `DraftCall.answerOf(n)`, the answer of the
 part's call `n`, with the text that chose it in the call's `shown`: the record
@@ -4837,9 +4841,10 @@ meaning without a browser; see
 [The agent engine executor](#the-agent-engine-executor). Test each way it passes
 and fails in `SailEngineStepsH2Test` (skyve-war), and update the known
 differences of `KitchenSinkEngineH2Test` and `AdminSuiteEngineH2Test`, which fail
-when a step they name starts to pass. Then teach `SailStepMapper` (skyve-sail) the step: the calls the
-executor makes for it, or why it carries nothing or cannot cross. Its visitor
-has no default, so a new step does not compile until it does.
+when a step they name starts to pass. Then teach `SailStepMapper`
+(skyve-sail) the step: the calls the executor makes for it, or why it carries
+nothing or cannot cross. Its visitor has no default, so a new step does not
+compile until it does.
 
 **3. Harness (skyve-war tests).** `InterpretedWebDriverExecutor` does what is
 the same for both renderers: `substituteTokens` on values, checking columns

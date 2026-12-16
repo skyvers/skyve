@@ -1,8 +1,6 @@
 package org.skyve.sail.engine;
 
 import java.beans.Introspector;
-import java.io.IOException;
-import java.io.InputStream;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -14,7 +12,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
 
@@ -158,6 +155,7 @@ import org.skyve.metadata.view.model.list.ListModel;
 import org.skyve.sail.InterpretedWebDriverExecutor;
 import org.skyve.sail.SailViewRoles;
 import org.skyve.sail.call.AbstractSailCall;
+import org.skyve.sail.engine.EngineHelpers.MenuPath;
 import org.skyve.sail.engine.EngineStepResult.HoldAnswer;
 import org.skyve.sail.engine.EngineStepResult.HoldKind;
 import org.skyve.util.Binder.TargetMetaData;
@@ -284,15 +282,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 * changes.
 	 */
 	private static final Set<Class<? extends Step>> CHECKS = Set.of(TestValue.class, TestGridRows.class, TestWidget.class);
-	/** The steps that keep addressing the cells of an inline grid row, as in PrimeFaces' executor. */
-	private static final Set<Class<? extends Step>> KEEPS_INLINE_ROW = Set.of(DataEnter.class,
-																				TestValue.class,
-																				LookupDescriptionPick.class,
-																				LookupDescriptionAutoComplete.class,
-																				CaptureValue.class,
-																				Comment.class,
-																				TestSuccess.class,
-																				TestFailure.class);
+
 
 	/** The log of each step and failure. */
 	private static final Logger LOGGER = LoggerFactory.getLogger(SailEngineExecutor.class);
@@ -772,7 +762,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 * @param step the step about to run; never {@code null}
 	 */
 	private void startingStep(@Nonnull Step step) {
-		if ((inlineRow != null) && (! KEEPS_INLINE_ROW.contains(step.getClass()))) {
+		if ((inlineRow != null) && (! EngineHelpers.KEEPS_INLINE_ROW.contains(step.getClass()))) {
 			inlineRow = null;
 		}
 	}
@@ -1052,7 +1042,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	public void executeNavigateMenu(@Nonnull NavigateMenu menu) {
 		String moduleName = menu.getModuleName();
 		String itemName = menu.getItemName();
-		MenuPath path = menuItem(moduleName, itemName);
+		MenuPath path = EngineHelpers.menuItem(customer(), moduleName, itemName);
 		if (path == null) {
 			throw new IllegalStateException(String.format("<navigateMenu/> module %s has no menu item %s", moduleName, itemName));
 		}
@@ -1091,60 +1081,6 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 */
 	private static boolean isBrowserOnly(@Nonnull MenuItem item) {
 		return (item instanceof TreeItem) || (item instanceof MapItem) || (item instanceof CalendarItem) || (item instanceof LinkItem);
-	}
-
-	/**
-	 * A menu item, and the labels of the groups it is in, outermost first, joined as {@value AgentToolNames#DESCRIBE_SYSTEM} joins
-	 * them.
-	 *
-	 * @param item the item; never {@code null}
-	 * @param groups the groups' labels joined with {@code " / "}, or {@code null} at the top of the menu
-	 */
-	private record MenuPath(@Nonnull MenuItem item, @Nullable String groups) {}
-
-	/**
-	 * Finds a menu item by its path of names or localised names, separated by {@code /}, as the browser executors do.
-	 *
-	 * @param moduleName the module; never {@code null}
-	 * @param itemPath the item's path; never {@code null}
-	 * @return the item and its groups, or {@code null} if the module's menu has none on the path
-	 */
-	private static @Nullable MenuPath menuItem(@Nonnull String moduleName, @Nonnull String itemPath) {
-		List<MenuItem> items = customer().getModule(moduleName).getMenu().getItems();
-		MenuItem result = null;
-		String groups = null;
-		for (String part : itemPath.split("/")) {
-			String name = part.trim();
-			if (result instanceof MenuGroup group) {
-				items = group.getItems();
-				String label = group.getLocalisedName();
-				groups = (groups == null) ? label : groups + " / " + label;
-			}
-			else if (result != null) {
-				return null;
-			}
-			result = named(items, name);
-			if (result == null) {
-				return null;
-			}
-		}
-		return (result == null) ? null : new MenuPath(result, groups);
-	}
-
-	/**
-	 * Returns the first of some menu items with a name or localised name.
-	 *
-	 * @param items the items; never {@code null}
-	 * @param name the name; never {@code null}
-	 * @return the item, or {@code null} if none has the name
-	 */
-	private static @Nullable MenuItem named(@Nonnull List<MenuItem> items, @Nonnull String name) {
-		for (MenuItem candidate : items) {
-			if (name.equals(candidate.getName()) || name.equals(candidate.getLocalisedName())) {
-				return candidate;
-			}
-		}
-		return null;
 	}
 
 	/**
@@ -1261,7 +1197,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		boolean present = ! Boolean.FALSE.equals(test.getPresent());
 		// as in the browser, a module the metadata does not have fails (getModule throws), and so does an item
 		customer().getModule(moduleName);
-		MenuPath path = (itemName == null) ? null : menuItem(moduleName, itemName);
+		MenuPath path = (itemName == null) ? null : EngineHelpers.menuItem(customer(), moduleName, itemName);
 		if ((itemName != null) && (path == null)) {
 			throw new IllegalStateException(String.format("<testMenu/> module %s has no menu item %s", moduleName, itemName));
 		}
@@ -1456,8 +1392,8 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		EngineContext context = editContext(dataEnter);
 		EngineContext.Conversation conversation = conversation(context, dataEnter);
 		String binding = dataEnter.getBinding();
-		// SAIL XML turns a blank value into null, whatever the getter's annotation says
-		String text = Optional.ofNullable(dataEnter.getValue()).map(value -> substituteTokens(value).replace("\r\n", "\n")).orElse(null);
+		String value = dataEnter.getValue();
+		String text = (value == null) ? null : substituteTokens(value).replace("\r\n", "\n");
 		InlineRow row = inlineRow(context, conversation, binding);
 		Map<String, Object> field = (row == null) ?
 										Observations.entry(conversation.observation(), AgentToolNames.FIELDS_KEY, AgentToolNames.BINDING_KEY, binding) :
@@ -1561,7 +1497,8 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		List<Map<String, Object>> options = (field == null) ? null : options(field);
 		if ((match != Match.index) && (text != null)) {
 			if ((options == null) && (row != null)) {
-				// the engine's grid columns carry no options (engine-findings.md 10), so a cell's choices cannot be matched
+				// a column shows options when it is a combo or radio whose domain is not dynamic; with none, a cell's choices
+				// cannot be matched
 				throw new NotYetSupportedException(NOT_YET_SUPPORTED + "dataEnter by " + match + " in a grid cell");
 			}
 			if (options == null) {
@@ -1612,20 +1549,12 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 											@Nonnull String binding,
 											@Nonnull String value,
 											@Nonnull Match match) {
-		String key = (match == Match.code) ? AgentToolNames.CODE_KEY : AgentToolNames.DESCRIPTION_KEY;
-		String result = null;
-		int matches = 0;
-		for (Map<String, Object> option : options) {
-			if (value.equals(option.get(key))) {
-				result = (String) option.get(AgentToolNames.CODE_KEY);
-				matches++;
-			}
-		}
+		List<String> codes = EngineHelpers.optionCodes(options, value, match);
+		int matches = codes.size();
 		if (matches != 1) {
-			throw new IllegalStateException(String.format("[%s] has %s option with the %s '%s'",
-															binding, (matches == 0) ? "no" : "more than one", match, value));
+			throw new IllegalStateException(EngineHelpers.noSingleOption(binding, matches, value, match));
 		}
-		return Objects.requireNonNull(result);
+		return codes.get(0);
 	}
 
 	/**
@@ -1736,7 +1665,6 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		if (isNoneStrategy()) {
 			return;
 		}
-		// SAIL XML turns a blank value into null, whatever the getter's annotation says
 		String expected = substituteTokens(Objects.toString(test.getValue(), ""));
 		EngineContext context = editContext(test);
 		EngineContext.Conversation conversation = conversation(context, test);
@@ -1952,7 +1880,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		arguments.put(AgentToolNames.BINDING_KEY, binding);
 		arguments.put(AgentContent.FILE_NAME_KEY, fileName);
 		arguments.put(AgentContent.CONTENT_TYPE_KEY, (mimeType == null) ? UNKNOWN_MEDIA_TYPE : mimeType.toString());
-		arguments.put(AgentToolNames.BASE64_KEY, Base64.getEncoder().encodeToString(classpathFile(resource)));
+		arguments.put(AgentToolNames.BASE64_KEY, Base64.getEncoder().encodeToString(EngineHelpers.classpathFile(resource)));
 		AgentAnswer answer = call(AgentToolNames.ATTACH, arguments);
 		Map<String, Object> result = answer.result();
 		if ((result != null) && result.containsKey(AgentToolNames.FIELDS_KEY)) {
@@ -1970,26 +1898,6 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 				check((field != null) && (field.get(AgentToolNames.VALUE_KEY) != null),
 						() -> "<upload/> to [" + binding + "] finished but the field holds no file");
 			}
-		}
-	}
-
-	/**
-	 * Reads a classpath resource, the file an {@code <upload/>} names, from the test JVM's classpath as the browser
-	 * executors find it.
-	 *
-	 * @param resource the resource path; never {@code null}
-	 * @return the file's bytes; never {@code null}
-	 * @throws MetaDataException if it is not on the classpath or cannot be read
-	 */
-	private static @Nonnull byte[] classpathFile(@Nonnull String resource) {
-		try (InputStream in = Thread.currentThread().getContextClassLoader().getResourceAsStream(resource)) {
-			if (in == null) {
-				throw new MetaDataException("<upload /> file " + resource + " is not on the test classpath");
-			}
-			return in.readAllBytes();
-		}
-		catch (IOException e) {
-			throw new MetaDataException("<upload /> file " + resource + " cannot be read", e);
 		}
 	}
 
@@ -2676,15 +2584,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 												@Nullable String queryName,
 												@Nullable String documentName,
 												@Nullable String modelName) {
-		PushListContext list = context.getList();
-		if ((moduleName != null) || (queryName != null) || (documentName != null) || (modelName != null) || (list == null)) {
-			list = new PushListContext();
-			list.setModuleName((moduleName == null) ? Objects.requireNonNull(context.getModuleName(), "The context has no module") : moduleName);
-			list.setQueryName(queryName);
-			list.setDocumentName((documentName == null) && (queryName == null) ? context.getDocumentName() : documentName);
-			list.setModelName(modelName);
-		}
-		return newContext(list, new EngineContext());
+		return newContext(EngineHelpers.list(context, moduleName, queryName, documentName, modelName), new EngineContext());
 	}
 
 	/**
@@ -2779,7 +2679,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 * @return the read; never {@code null}
 	 */
 	private static @Nonnull ListRead listViewRead(@Nonnull EngineContext list) {
-		return new ListRead(AgentToolNames.QUERY, queryArguments(Objects.requireNonNull(list.getList())), AgentToolNames.START_KEY, null, documentOf(list));
+		return new ListRead(AgentToolNames.QUERY, EngineHelpers.queryArguments(customer(), Objects.requireNonNull(list.getList())), AgentToolNames.START_KEY, null, documentOf(list));
 	}
 
 	/**
@@ -2889,31 +2789,6 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 			}
 			start += rows.size();
 		}
-	}
-
-	/**
-	 * Starts the {@value AgentToolNames#QUERY} tool's arguments for a list: a list of a document's default query names the document
-	 * as its query (ContextualExecutor.newContext), and is passed as the document; a list of a model is passed as its
-	 * document and model, as the menu names it.
-	 *
-	 * @param push the list; never {@code null}
-	 * @return a new mutable map; never {@code null}
-	 */
-	private static @Nonnull Map<String, Object> queryArguments(@Nonnull PushListContext push) {
-		String moduleName = Objects.requireNonNull(push.getModuleName());
-		String modelName = push.getModelName();
-		Map<String, Object> result = new LinkedHashMap<>();
-		result.put(AgentToolNames.MODULE_KEY, moduleName);
-		if (modelName == null) {
-			String queryName = Objects.requireNonNull(push.getQueryName());
-			result.put((customer().getModule(moduleName).getMetaDataQuery(queryName) == null) ? AgentToolNames.DOCUMENT_KEY : AgentToolNames.QUERY, queryName);
-		}
-		else {
-			result.put(AgentToolNames.DOCUMENT_KEY, Objects.requireNonNull(push.getDocumentName()));
-			result.put(AgentToolNames.MODEL_KEY, modelName);
-		}
-		result.put(AgentToolNames.LIMIT_KEY, Integer.valueOf(AgentToolNames.MAX_QUERY_LIMIT));
-		return result;
 	}
 
 	/**
@@ -3328,7 +3203,7 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		String op = operator.name();
 		if (attribute == null) {
 			// an implicit attribute holds text
-			return List.of(filterTerm(column, op, text));
+			return List.of(EngineHelpers.filterTerm(column, op, text));
 		}
 		DomainType domainType = attribute.getDomainType();
 		Document owner = target.getDocument();
@@ -3339,34 +3214,21 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		if (domainType == DomainType.constant) {
 			value = DisplayText.optionCode(((DocumentImpl) Objects.requireNonNull(owner)).getDomainValues((CustomerImpl) customer, DomainType.constant, attribute, null, true), column, text);
 		}
-		else if (isText(attribute.getAttributeType())) {
+		else if (EngineHelpers.isText(attribute.getAttributeType())) {
 			value = text;
 		}
 		else {
 			value = Objects.requireNonNull(DisplayText.toFilterJson(customer, attribute, column, text));
 		}
 		if (! DisplayText.showsOnlyTheDay(customer, attribute)) {
-			return List.of(filterTerm(column, op, value));
+			return List.of(EngineHelpers.filterTerm(column, op, value));
 		}
 		return switch (operator) {
 			// the tools compare a date-time column with the whole day given as a date, one term for each operator
-			case equals, lessThan, greaterThan, notEquals -> List.of(filterTerm(column, op, LocalDateTime.parse((String) value).toLocalDate().toString()));
+			case equals, lessThan, greaterThan, notEquals -> List.of(EngineHelpers.filterTerm(column, op, LocalDateTime.parse((String) value).toLocalDate().toString()));
 			// contains and starts with: a step error, as a browser fails it for an operator its date filter does not take
 			default -> throw new IllegalArgumentException(String.format("[%s] is filtered by the day it shows, by equals, lessThan, greaterThan or notEquals, not %s",
 																		column, op));
-		};
-	}
-
-	/**
-	 * Indicates whether an attribute type holds text, which a list filter takes as it is written.
-	 *
-	 * @param type the type; never {@code null}
-	 * @return {@code true} for text, memo, markup, colour and id
-	 */
-	private static boolean isText(@Nonnull AttributeType type) {
-		return switch (type) {
-			case text, memo, markup, colour, id -> true;
-			default -> false;
 		};
 	}
 
@@ -3406,33 +3268,15 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 		List<Map<String, Object>> result = new ArrayList<>();
 		if (operator == FilterOperator.notEquals) {
 			for (Object code : codes) {
-				result.add(filterTerm(column, operator.name(), code));
+				result.add(EngineHelpers.filterTerm(column, operator.name(), code));
 			}
 		}
 		else if (codes.isEmpty()) {
-			result.add(filterTerm(column, FilterOp.NULL.code(), null));
-			result.add(filterTerm(column, FilterOp.NOT_NULL.code(), null));
+			result.add(EngineHelpers.filterTerm(column, FilterOp.NULL.code(), null));
+			result.add(EngineHelpers.filterTerm(column, FilterOp.NOT_NULL.code(), null));
 		}
 		else {
-			result.add(filterTerm(column, FilterOp.IN.code(), codes));
-		}
-		return result;
-	}
-
-	/**
-	 * Builds one filter term, as the agent tools take it.
-	 *
-	 * @param column the column's binding; never {@code null}
-	 * @param op the operator's code; never {@code null}
-	 * @param value the value, as the agent tools take it, or {@code null} for an operator that takes none
-	 * @return a new term; never {@code null}
-	 */
-	private static @Nonnull Map<String, Object> filterTerm(@Nonnull String column, @Nonnull String op, @Nullable Object value) {
-		Map<String, Object> result = new LinkedHashMap<>();
-		result.put(AgentToolNames.BINDING_KEY, column);
-		result.put(AgentToolNames.OP_KEY, op);
-		if (value != null) {
-			result.put(AgentToolNames.VALUE_KEY, value);
+			result.add(EngineHelpers.filterTerm(column, FilterOp.IN.code(), codes));
 		}
 		return result;
 	}

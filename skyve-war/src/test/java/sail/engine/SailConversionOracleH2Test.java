@@ -24,6 +24,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -63,10 +64,13 @@ import util.AbstractEngineSail;
  * H2 with an endpoint that records every call ({@link RecordingEndpoint}), and the converter's calls for each step it
  * converts equal the calls the executor made for it where the executor's step passed: the same tools with the same
  * arguments, a conversation label standing for the same engine conversation throughout, and each
- * {@code DraftCall.answerOf(n)} a value the executor's call {@code n} answered. Every other difference is one of
- * {@link Difference}'s, each with its reason, and each is met. The claims are split so that each fails on its own:
- * every step reported in script order; every step that cannot cross an unresolved step; the calls equal; the steps
- * that carry nothing only read; no call holding a bizId the run saw; every named difference met.
+ * {@code DraftCall.answerOf(n)} a value an earlier executor call {@code n} answered, and a call that stays in its frame
+ * naming the module and document the executor's observation of the frame names. Every other difference is one of
+ * {@link Difference}'s, and every step the converter refuses where the executor's step passed one of {@link Refusal}'s,
+ * each with its reason, and each is met; each suite's counts meet the floors kept here. The claims are split so that
+ * each fails on its own: every step reported in script order; every step that cannot cross an unresolved step; the
+ * calls equal; the steps that carry nothing only read; no call holding a bizId the run saw; every named difference and
+ * refusal met; every refusal named; the floors met.
  */
 class SailConversionOracleH2Test extends AbstractEngineSail {
 	/** The kitchen-sink suite. */
@@ -82,6 +86,8 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 													AgentToolNames.ROWS,
 													AgentToolNames.QUERY,
 													AgentToolNames.FIND);
+	/** Signs in as admin. */
+	private static final String LOGIN = "<login user=\"admin\" password=\"admin\" />";
 	/** An attach's SHA-256 argument in a draft. */
 	private static final String SHA256_KEY = "sha256";
 
@@ -91,6 +97,17 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 														AgentToolNames.ADD,
 														AgentToolNames.ROWS,
 														AgentToolNames.GET);
+	/**
+	 * The tools whose answer is the observation of a frame other than the one the call was made in: those that enter a
+	 * frame (the call names the parent) and those that leave one (the call names the frame left).
+	 */
+	private static final Set<String> FRAME_CHANGING = Set.of(AgentToolNames.ZOOM_IN,
+																AgentToolNames.ADD,
+																AgentToolNames.OK,
+																AgentToolNames.CANCEL,
+																AgentToolNames.DELETE,
+																AgentToolNames.ZOOM_OUT,
+																AgentToolNames.REMOVE);
 	/** The logger. */
 	private static final Logger LOGGER = LoggerFactory.getLogger(SailConversionOracleH2Test.class);
 
@@ -122,6 +139,100 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 	}
 
 	/**
+	 * The named refusals of steps the executor passed: a step the converter says cannot cross where the executor's step
+	 * passed is a difference too, so each is named here by a pattern its reason starts with, with why a task does not
+	 * make the step. A refusal no name covers fails, so the converter cannot start refusing more without saying so.
+	 */
+	enum Refusal {
+		/** A row by its position. */
+		ROW_BY_POSITION("row \\d+ of .+: a row by position is known only to a run$",
+						"a task finds a row by what it shows; which row is at a position is the run's order of its data"),
+		/** A step in a view a step that cannot cross opened. */
+		VIEW_NOT_FOLLOWED("the view is one the converter cannot follow: ",
+							"the step is in a view that a step that cannot cross opened, whose refusal covers it"),
+		/** A list grid on an edit view. */
+		LIST_GRID_ON_AN_EDIT_VIEW("(a list grid's (zoom|row selection)|clearing a list grid's selection) on an edit view: ",
+									"an edit view's list grid is a query whose name and rows only a run's observation gives"),
+		/** A declined confirmation. */
+		CONFIRM_DECLINED("confirm=\"false\": ",
+							"a declined confirmation is a click a task does not make; its confirm policy says whether it goes on"),
+		/** A read the task language has no statement for. */
+		NO_STATEMENT_READS("no statement reads a (grid's cell|view's title)",
+							"the task language has no statement that reads a grid's cell or a view's title"),
+		/** A path expected to fail. */
+		EXPECTED_TO_FAIL("(expected to fail: |testFailure marks a path expected to fail)",
+							"a script's failing path checks that the app refuses; a task is a path that succeeds"),
+		/** A variant domain's options. */
+		VARIANT_DOMAIN("\\[\\w+\\]'s options come from a variant domain",
+						"a variant domain's options depend on the record a run has"),
+		/** A fixture's generated values. */
+		TEST_DATA_ENTER("testDataEnter types ",
+						"a fixture's generated values are test data, not a task's values"),
+		/** A capture of what a widget shows, or part of it. */
+		CAPTURE_NOT_A_VALUE("a capture (of what a combo shows|with a pattern)",
+							"a task keeps a value it reads, not what a widget shows or a part of it"),
+		/** A variable a step that cannot cross keeps. */
+		KEPT_BY_A_REFUSED_STEP("\\{var:\\w+\\} is kept by ",
+								"a variable that a step that cannot cross keeps has no answer to name"),
+		/** A membership's members. */
+		MEMBERSHIP("a membership's members are bizIds",
+					"a membership's members are bizIds only a run's observation offers, and a draft holds no bizId (P18)"),
+		/** A token typed through a converter. */
+		TOKEN_THROUGH_A_CONVERTER("(the list's filter cannot be typed without running: )?a (filter )?value with a token typed through ",
+									"a token's value is known only to a run, and a converter or type makes it the value set");
+
+		/** The pattern the reason starts with. */
+		private final @Nonnull Pattern words;
+		/** Why. */
+		private final @Nonnull String why;
+
+		/**
+		 * @param words the pattern the reason starts with
+		 * @param why why
+		 */
+		Refusal(@Nonnull String words, @Nonnull String why) {
+			this.words = Pattern.compile(words);
+			this.why = why;
+		}
+
+		/**
+		 * Returns the refusal a reason is.
+		 *
+		 * @param reason the reason
+		 * @return the refusal, or {@code null} if no name covers it
+		 */
+		static @Nullable Refusal of(@Nonnull String reason) {
+			for (Refusal refusal : values()) {
+				if (refusal.words.matcher(reason).lookingAt()) {
+					return refusal;
+				}
+			}
+			return null;
+		}
+
+		@Override
+		public String toString() {
+			return name() + " (" + why + ")";
+		}
+	}
+
+	/**
+	 * What each suite's comparison is expected to find at least: a converter that compares fewer steps, carries fewer,
+	 * or refuses more of the steps the executor passed fails, and a suite that changes moves these with it.
+	 *
+	 * @param compared the converted steps compared, at least
+	 * @param carriedNothing the steps that carry nothing, at least
+	 * @param refused the refusals of steps the executor passed, at most
+	 * @param framed the calls whose module and document were compared with the executor's observation, at least
+	 */
+	private record Floors(int compared, int carriedNothing, int refused, int framed) {}
+
+	/** The kitchen-sink suite's floors. */
+	private static final Floors KITCHEN_SINK_FLOORS = new Floors(446, 956, 105, 337);
+	/** The converters suite's floors. */
+	private static final Floors CONVERTERS_FLOORS = new Floors(1174, 4632, 40, 1054);
+
+	/**
 	 * A suite member converted and run.
 	 *
 	 * @param name the member, as {@code suite member}
@@ -146,6 +257,16 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 		private int compared;
 		/** The converted steps whose executor step did not pass, so were not compared. */
 		private int notCompared;
+		/** The steps that carry nothing that the run reached. */
+		private int carriedNothing;
+		/** The steps that cannot cross whose executor step passed. */
+		private int refused;
+		/** The calls whose module and document were compared with the executor's observation. */
+		private int framed;
+		/** How often each named refusal was met. */
+		private final Map<Refusal, Integer> refusals = new EnumMap<>(Refusal.class);
+		/** Each refusal of a step the executor passed that no name covers. */
+		private final List<String> unnamedRefusals = new ArrayList<>();
 		/** How often each named difference was met. */
 		private final Map<Difference, Integer> met = new EnumMap<>(Difference.class);
 		/** Each difference no name covers. */
@@ -161,7 +282,24 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 		 * @param difference the difference
 		 */
 		void met(@Nonnull Difference difference) {
-			met.merge(difference, Integer.valueOf(1), (a, b) -> Integer.valueOf(a.intValue() + b.intValue()));
+			met.merge(difference, Integer.valueOf(1), Integer::sum);
+		}
+
+		/**
+		 * Counts a refusal of a step the executor passed, named or not.
+		 *
+		 * @param place the step's place
+		 * @param reason the refusal's reason
+		 */
+		void refused(@Nonnull String place, @Nonnull String reason) {
+			refused++;
+			Refusal refusal = Refusal.of(reason);
+			if (refusal == null) {
+				unnamedRefusals.add(place + ": " + reason);
+			}
+			else {
+				refusals.merge(refusal, Integer.valueOf(1), Integer::sum);
+			}
 		}
 	}
 
@@ -291,7 +429,7 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 	 */
 	@Test
 	void kitchenSinkCallsEqualTheExecutors() {
-		assertCallsEqual(compare(KITCHEN_SINK));
+		assertCallsEqual(KITCHEN_SINK, compare(KITCHEN_SINK));
 	}
 
 	/**
@@ -299,19 +437,78 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 	 */
 	@Test
 	void convertersCallsEqualTheExecutors() {
-		assertCallsEqual(compare(CONVERTERS));
+		assertCallsEqual(CONVERTERS, compare(CONVERTERS));
 	}
 
 	/**
 	 * Asserts a suite's comparison found no difference no name covers.
 	 *
+	 * @param suite the suite, for the log
 	 * @param comparison the comparison
 	 */
-	private static void assertCallsEqual(@Nonnull Comparison comparison) {
-		LOGGER.info("SAIL conversion oracle: {} steps compared, {} converted steps whose executor step did not pass, named {}",
-						Integer.valueOf(comparison.compared), Integer.valueOf(comparison.notCompared), comparison.met);
+	private static void assertCallsEqual(@Nonnull String suite, @Nonnull Comparison comparison) {
+		LOGGER.info("SAIL conversion oracle {}: {} steps compared, {} converted steps whose executor step did not pass, {} carry nothing, " +
+						"{} refusals of steps the executor passed, {} calls' module and document compared, named differences {}, named refusals {}",
+						suite,
+						Integer.valueOf(comparison.compared),
+						Integer.valueOf(comparison.notCompared),
+						Integer.valueOf(comparison.carriedNothing),
+						Integer.valueOf(comparison.refused),
+						Integer.valueOf(comparison.framed),
+						comparison.met,
+						comparison.refusals);
 		assertTrue(comparison.compared > 0, "no converted step was compared");
 		assertEquals(List.of(), comparison.unnamed, "differences no name covers");
+	}
+
+	/**
+	 * Each suite compares, carries and refuses as much as its floors say, so a converter that refuses more of what the
+	 * executor passes, or compares less, fails.
+	 */
+	@Test
+	void eachSuiteMeetsItsFloors() {
+		Comparison kitchenSink = compare(KITCHEN_SINK);
+		Comparison converters = compare(CONVERTERS);
+		assertAll(() -> assertFloors(KITCHEN_SINK, KITCHEN_SINK_FLOORS, kitchenSink),
+					() -> assertFloors(CONVERTERS, CONVERTERS_FLOORS, converters));
+	}
+
+	/**
+	 * Asserts a suite's comparison meets its floors.
+	 *
+	 * @param suite the suite
+	 * @param floors the floors
+	 * @param comparison the comparison
+	 */
+	private static void assertFloors(@Nonnull String suite, @Nonnull Floors floors, @Nonnull Comparison comparison) {
+		Floors found = new Floors(comparison.compared, comparison.carriedNothing, comparison.refused, comparison.framed);
+		String message = suite + " found " + found + " against " + floors;
+		assertAll(() -> assertTrue(found.compared() >= floors.compared(), message),
+					() -> assertTrue(found.carriedNothing() >= floors.carriedNothing(), message),
+					() -> assertTrue(found.refused() <= floors.refused(), message),
+					() -> assertTrue(found.framed() >= floors.framed(), message));
+	}
+
+	/**
+	 * Every step the converter says cannot cross where the executor's step passed is a named refusal.
+	 */
+	@Test
+	void everyRefusalOfAStepTheExecutorPassedIsNamed() {
+		List<String> unnamed = new ArrayList<>(compare(KITCHEN_SINK).unnamedRefusals);
+		unnamed.addAll(compare(CONVERTERS).unnamedRefusals);
+		assertEquals(List.of(), unnamed);
+	}
+
+	/**
+	 * Every named refusal is met by some step, so no name outlives its refusal.
+	 */
+	@Test
+	void everyNamedRefusalIsMet() {
+		Set<Refusal> met = new TreeSet<>(compare(KITCHEN_SINK).refusals.keySet());
+		met.addAll(compare(CONVERTERS).refusals.keySet());
+		Set<Refusal> stale = new TreeSet<>(List.of(Refusal.values()));
+		stale.removeAll(met);
+		assertEquals(Set.of(), stale, "named refusals no step meets");
 	}
 
 	/**
@@ -345,6 +542,44 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 		Set<Difference> stale = new TreeSet<>(List.of(Difference.values()));
 		stale.removeAll(met);
 		assertEquals(Set.of(), stale, "named differences no step meets");
+	}
+
+	/**
+	 * A combo's cell in an inline grid is chosen by its code or label: the engine's grid columns show a combo's options
+	 * as a field shows them, so the executor's steps pass (it would refuse a cell whose column shows none), and the
+	 * converter converts them to sets of the same codes.
+	 */
+	@Test
+	void aComboCellIsChosenByCodeOrLabelAsTheExecutorChoosesIt() {
+		String[] steps = {"<navigateEdit module=\"kitchensink\" document=\"ConditionsFixture\" />",
+							"<dataGridNew binding=\"inlineGrid1\" />",
+							"<dataEnter binding=\"choice\" value=\"one\" match=\"code\" />",
+							"<dataEnter binding=\"choice\" value=\"two\" match=\"label\" />"};
+		EngineRun run = engineString("a combo cell", automation(TestStrategy.Verify, LOGIN, String.join("", steps)));
+		String xml = automation(TestStrategy.Verify, steps);
+		Automation automation = XMLMetaData.unmarshalSAILScenarioString(xml).getAutomations().get(0);
+		SailConversion conversion = SailTaskConverter.convert(CORE.getUser().getCustomer(), automation).get(0);
+		List<SailStepReport> report = conversion.report();
+		assertAll(() -> assertEquals(5, run.steps(EngineStepResult.Outcome.PASSED).size(), run.table()),
+					() -> assertEquals("one", cellValue(conversion, report.get(2)), report.get(2).text()),
+					() -> assertEquals("two", cellValue(conversion, report.get(3)), report.get(3).text()));
+	}
+
+	/**
+	 * Returns the value of the one cell a converted step's set sets.
+	 *
+	 * @param conversion the part
+	 * @param line the step's line
+	 * @return the value
+	 */
+	@SuppressWarnings("unchecked")
+	private static @Nullable Object cellValue(@Nonnull SailConversion conversion, @Nonnull SailStepReport line) {
+		List<Integer> sequences = line.sequences();
+		assertEquals(1, sequences.size(), line.text());
+		DraftStep step = conversion.steps().get(sequences.get(0).intValue() - 1);
+		assertTrue(step instanceof DraftCall, line.text() + " is a call");
+		List<Map<String, Object>> values = (List<Map<String, Object>>) ((DraftCall) step).arguments().get(AgentToolNames.VALUES_KEY);
+		return Objects.requireNonNull(values).get(0).get(AgentToolNames.VALUE_KEY);
 	}
 
 	/**
@@ -473,7 +708,9 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 					}
 					List<RecordingEndpoint.Recorded> theirs = byStep.getOrDefault(index, List.of());
 					SailStepReport.Result outcome = line.result();
+					EngineStepResult.Outcome executed = results.get(index.intValue()).outcome();
 					if (outcome == SailStepReport.Result.CARRIED_NOTHING) {
+						comparison.carriedNothing++;
 						for (RecordingEndpoint.Recorded call : theirs) {
 							if (! ("call".equals(call.kind()) && READS.contains(call.tool()))) {
 								comparison.writes.add(step.where + ' ' + line.procedure() + " #" + line.number() + ' ' + line.step() +
@@ -482,7 +719,10 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 						}
 					}
 					else if (outcome == SailStepReport.Result.CONVERTED) {
-						step.compare(line, theirs, results.get(index.intValue()).outcome(), comparison);
+						step.compare(line, theirs, executed, comparison);
+					}
+					else if (executed == EngineStepResult.Outcome.PASSED) {
+						comparison.refused(step.where + ' ' + line.procedure() + " #" + line.number() + ' ' + line.step(), String.valueOf(line.reason()));
 					}
 				}
 			}
@@ -599,9 +839,9 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 			Object c = executor.remove(AgentToolNames.CONVERSATION_KEY);
 			mine.remove(AgentToolNames.CONVERSATION_KEY);
 			String label = ours.conversation();
-			if (c == null) {
-				Map<String, Object> answered = theirs.answer().result();
-				c = (answered == null) ? null : answered.get(AgentToolNames.CONVERSATION_KEY);
+			Map<String, Object> answered = theirs.answer().result();
+			if ((c == null) && (answered != null)) {
+				c = answered.get(AgentToolNames.CONVERSATION_KEY);
 			}
 			if ((label != null) && (c instanceof String engine)) {
 				String root = root(roots, engine);
@@ -610,21 +850,37 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 					return "the label " + label + " stands for two engine conversations";
 				}
 			}
-			return differ("", mine, executor, comparison);
+			String tool = ours.tool();
+			if ((answered != null) && answered.containsKey(AgentToolNames.FIELDS_KEY) && (! FRAME_CHANGING.contains(tool))) {
+				// a call that stays in its frame is answered with the frame's observation, which names its document
+				comparison.framed++;
+				String module = ours.module();
+				String document = ours.document();
+				Object observedModule = answered.get(AgentToolNames.MODULE_KEY);
+				Object observedDocument = answered.get(AgentToolNames.DOCUMENT_KEY);
+				if ((! Objects.equals(module, observedModule)) || (! Objects.equals(document, observedDocument))) {
+					return "the converter names " + module + '.' + document + ", the executor's observation " + observedModule + '.' + observedDocument;
+				}
+			}
+			return differ(ours.sequence(), "", mine, executor, comparison);
 		}
 
 		/**
 		 * Compares two argument values, an answer by the value the executor used.
 		 *
+		 * @param sequence the converter call's sequence, which an answer it uses must come before
 		 * @param path where in the arguments
 		 * @param ours the converter's value
 		 * @param theirs the executor's value
 		 * @param comparison what the comparison found so far
 		 * @return the difference, or {@code null} for none
 		 */
-		private @Nullable String differ(@Nonnull String path, @Nullable Object ours, @Nullable Object theirs, @Nonnull Comparison comparison) {
+		private @Nullable String differ(int sequence, @Nonnull String path, @Nullable Object ours, @Nullable Object theirs, @Nonnull Comparison comparison) {
 			Integer answer = DraftCall.answeredBy(ours);
 			if (answer != null) {
+				if (answer.intValue() >= sequence) {
+					return path + ": the answer of call " + answer + ", which is not an earlier call";
+				}
 				RecordingEndpoint.Recorded source = paired.get(answer);
 				if (source == null) {
 					return path + ": the answer of call " + answer + ", which no executor call was paired with";
@@ -642,7 +898,7 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 				}
 				for (Map.Entry<?, ?> entry : mine.entrySet()) {
 					Object key = entry.getKey();
-					String difference = differ(path + '.' + key, entry.getValue(), executor.get(key), comparison);
+					String difference = differ(sequence, path + '.' + key, entry.getValue(), executor.get(key), comparison);
 					if (difference != null) {
 						return difference;
 					}
@@ -655,7 +911,7 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 					return path + ": the converter's " + mine + ", the executor's " + executor;
 				}
 				for (int i = 0; i < size; i++) {
-					String difference = differ(path + '[' + i + ']', mine.get(i), executor.get(i), comparison);
+					String difference = differ(sequence, path + '[' + i + ']', mine.get(i), executor.get(i), comparison);
 					if (difference != null) {
 						return difference;
 					}

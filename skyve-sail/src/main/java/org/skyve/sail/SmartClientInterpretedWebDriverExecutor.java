@@ -332,10 +332,6 @@ public class SmartClientInterpretedWebDriverExecutor extends InterpretedWebDrive
 	 * everything else is typed. While a data grid row is being edited inline (after {@code dataGridEdit}
 	 * or {@code dataGridNew} on an inline grid), the binding is first tried as a column of that grid.
 	 */
-	@SuppressWarnings({
-		"null", // checks values the annotations say are non-null: SAIL XML turns a blank value into null
-		"java:S2589" // SAIL XML turns a blank value into null, though the getter says it is non-null
-	})
 	@Override
 	public void executeDataEnter(DataEnter dataEnter) {
 		Match match = dataEnter.getEffectiveMatch();

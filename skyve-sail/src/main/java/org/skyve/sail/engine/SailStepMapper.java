@@ -1,8 +1,6 @@
 package org.skyve.sail.engine;
 
 import java.beans.Introspector;
-import java.io.IOException;
-import java.io.InputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
@@ -15,7 +13,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
 
 import org.skyve.content.MimeType;
@@ -168,15 +165,8 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	static final String SHA256_KEY = "sha256";
 	/** The media type of a file whose name has no known type, as the executor sends it. */
 	private static final String UNKNOWN_MEDIA_TYPE = "application/octet-stream";
-	/** The steps that keep an inline row's edit, as the executor's {@code KEEPS_INLINE_ROW}. */
-	private static final Set<Class<? extends Step>> KEEPS_INLINE_ROW = Set.of(DataEnter.class,
-																				TestValue.class,
-																				LookupDescriptionPick.class,
-																				LookupDescriptionAutoComplete.class,
-																				CaptureValue.class,
-																				Comment.class,
-																				TestSuccess.class,
-																				TestFailure.class);
+	/** How a step that would fail as the script stands is said. */
+	private static final String SCRIPT_FAILS = "the step fails as the script stands: ";
 	/** Why a context step carries nothing. */
 	private static final String A_CONTEXT_STEP = "a context step: it names the view later steps address";
 	/** What a place is said to be when its step could not cross. */
@@ -528,7 +518,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 */
 	private void runStep(@Nonnull String procedure, int number, @Nonnull Step step) {
 		Inline row = inline;
-		if ((row != null) && (! KEEPS_INLINE_ROW.contains(step.getClass()))) {
+		if ((row != null) && (! EngineHelpers.KEEPS_INLINE_ROW.contains(step.getClass()))) {
 			inline = null;
 		}
 		String opCode = opCode(step);
@@ -543,9 +533,10 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 		catch (CannotCrossUnchecked e) {
 			reason = Objects.requireNonNull(e.getMessage());
 		}
-		catch (MetaDataException | IllegalStateException | IllegalArgumentException | UnsupportedOperationException e) {
-			// the executor's step would fail as the script stands (a menu item, view or binding the metadata does not have)
-			reason = "the step fails as the script stands: " + e.getMessage();
+		catch (MetaDataException e) {
+			// the repository refuses what the script names (a module, document, view, binding or upload file), so the
+			// executor's step would fail as the script stands; any other exception is the converter's fault and propagates
+			reason = SCRIPT_FAILS + e.getMessage();
 		}
 		if (reason != null) {
 			List<Pending> taken = pending.subList(mark, pending.size());
@@ -575,6 +566,11 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	/**
 	 * Says why a step that converted is a path expected to fail: the step after it is a {@code testFailure}, or it asks
 	 * not to be checked.
+	 *
+	 * <p>The step has already run on the converter's state, and {@link #runStep} takes back only its calls: what it did
+	 * to the contexts (a record marked created or saved, a frame pushed or popped, a row added, list steps folded into
+	 * its finder) stays. That matters only to a script that goes on after a step it expects to fail, whose later steps
+	 * are then converted as if the step had passed; a later use of an answer the step's calls gave cannot cross.
 	 *
 	 * @param step the step; never {@code null}
 	 * @return why it cannot cross, or {@code null}
@@ -1079,7 +1075,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	@Override
 	public void executePopContext(@Nonnull PopContext pop) {
 		if (peek() == null) {
-			throw new IllegalStateException("<popContext/> has no context to pop");
+			throw scriptFails("<popContext/> has no context to pop");
 		}
 		pop();
 		nothing(A_CONTEXT_STEP);
@@ -1272,10 +1268,11 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	public void executeNavigateMenu(@Nonnull NavigateMenu menu) {
 		String moduleName = menu.getModuleName();
 		String itemName = menu.getItemName();
-		MenuItem item = menuItem(moduleName, itemName);
-		if (item == null) {
-			throw new IllegalStateException(String.format("<navigateMenu/> module %s has no menu item %s", moduleName, itemName));
+		EngineHelpers.MenuPath path = EngineHelpers.menuItem(customer, moduleName, itemName);
+		if (path == null) {
+			throw scriptFails(String.format("<navigateMenu/> module %s has no menu item %s", moduleName, itemName));
 		}
+		MenuItem item = path.item();
 		if ((item instanceof TreeItem) || (item instanceof MapItem) || (item instanceof CalendarItem) || (item instanceof LinkItem)) {
 			String reason = "browser only: a menu's " + item.getClass().getSimpleName();
 			pushOpaque(moduleName, null, current().place() + " is " + reason);
@@ -1296,38 +1293,6 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 		}
 		EditItem editItem = (EditItem) item;
 		open(moduleName, Objects.requireNonNull(editItem.getDocumentName(), "The edit menu item has no document"), null);
-	}
-
-	/**
-	 * Finds a menu item by its path of names or labels, as the executor's {@code menuItem}.
-	 *
-	 * @param moduleName the module; never {@code null}
-	 * @param itemPath the item's path, {@code /}-separated; never {@code null}
-	 * @return the item, or {@code null} if the menu has none at the path
-	 */
-	private @Nullable MenuItem menuItem(@Nonnull String moduleName, @Nonnull String itemPath) {
-		List<MenuItem> items = customer.getModule(moduleName).getMenu().getItems();
-		MenuItem result = null;
-		for (String segment : itemPath.split("/")) {
-			String name = segment.trim();
-			if (result instanceof MenuGroup group) {
-				items = group.getItems();
-			}
-			else if (result != null) {
-				return null;
-			}
-			result = null;
-			for (MenuItem candidate : items) {
-				if (name.equals(candidate.getName()) || name.equals(candidate.getLocalisedName())) {
-					result = candidate;
-					break;
-				}
-			}
-			if (result == null) {
-				return null;
-			}
-		}
-		return result;
 	}
 
 	/**
@@ -1379,8 +1344,8 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 		ConversionContext context = editContext();
 		ConversionContext.Conversation conversation = conversation(context);
 		String binding = dataEnter.getBinding();
-		// an empty value reads as null (UtilImpl.processStringValue), whatever getValue's annotation says
-		String text = Optional.ofNullable(dataEnter.getValue()).map(value -> value.replace("\r\n", "\n")).orElse(null);
+		String value = dataEnter.getValue();
+		String text = (value == null) ? null : value.replace("\r\n", "\n");
 		Inline row = inlineFor(context, binding);
 		ViewWidgets view = widgets(context);
 		Kind kind = (row == null) ? view.fields.get(binding) : Objects.requireNonNull(view.grids.get(row.grid())).columns.get(binding);
@@ -1521,12 +1486,14 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 			if (hasTokens(text)) {
 				throw new CannotCross("an option chosen by a text with a token is known only to a run");
 			}
+			// a grid's combo or radio column shows its options as a field does (the engine's dataColumns), so a cell
+			// is chosen by label or code as the executor chooses it; a dynamic domain's are refused in options()
 			return option(options(context, grid, binding), binding, text, match);
 		}
 		if ((match != Match.index) && (text != null)) {
 			throw new CannotCross((row == null) ?
 									"match=\"" + match + "\" needs a combo or radio, and [" + binding + "] is neither" :
-									"dataEnter by " + match + " in a grid cell, which the engine's columns give no options for");
+									"dataEnter by " + match + " in a grid cell whose column shows no options");
 		}
 		if (kind == Kind.LOOKUP) {
 			throw new CannotCross("dataEnter into a lookup description in a grid cell, which the engine does not support");
@@ -1682,19 +1649,12 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 											@Nonnull String binding,
 											@Nonnull String value,
 											@Nonnull Match match) throws CannotCross {
-		String key = (match == Match.code) ? AgentToolNames.CODE_KEY : AgentToolNames.DESCRIPTION_KEY;
-		String result = null;
-		int matches = 0;
-		for (Map<String, Object> option : options) {
-			if (value.equals(option.get(key))) {
-				result = (String) option.get(AgentToolNames.CODE_KEY);
-				matches++;
-			}
-		}
+		List<String> codes = EngineHelpers.optionCodes(options, value, match);
+		int matches = codes.size();
 		if (matches != 1) {
-			throw new CannotCross(String.format("[%s] has %s option with the %s '%s'", binding, (matches == 0) ? "no" : "more than one", match, value));
+			throw new CannotCross(EngineHelpers.noSingleOption(binding, matches, value, match));
 		}
-		return Objects.requireNonNull(result);
+		return codes.get(0);
 	}
 
 	/**
@@ -1819,7 +1779,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 			String resource = upload.getFile();
 			String fileName = resource.substring(resource.lastIndexOf('/') + 1);
 			MimeType mimeType = MimeType.fromFileName(fileName);
-			byte[] bytes = classpathFile(resource);
+			byte[] bytes = EngineHelpers.classpathFile(resource);
 			Map<String, Object> arguments = conversationArguments(conversation);
 			arguments.put(AgentToolNames.BINDING_KEY, binding);
 			arguments.put(AgentContent.FILE_NAME_KEY, fileName);
@@ -1836,31 +1796,12 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	}
 
 	/**
-	 * Reads a classpath file, as the executor's {@code classpathFile}.
-	 *
-	 * @param resource the file's classpath name; never {@code null}
-	 * @return its bytes; never {@code null}
-	 * @throws CannotCross if it is not on the classpath or cannot be read
-	 */
-	private static @Nonnull byte[] classpathFile(@Nonnull String resource) throws CannotCross {
-		try (InputStream in = Thread.currentThread().getContextClassLoader().getResourceAsStream(resource)) {
-			if (in == null) {
-				throw new CannotCross("<upload/> file " + resource + " is not on the classpath");
-			}
-			return in.readAllBytes();
-		}
-		catch (IOException e) {
-			throw new CannotCross("<upload/> file " + resource + " cannot be read: " + e.getMessage());
-		}
-	}
-
-	/**
 	 * Returns the SHA-256 of bytes, as lower-case hexadecimal.
 	 *
 	 * @param bytes the bytes; never {@code null}
 	 * @return the digest; never {@code null}
 	 */
-	static @Nonnull String sha256(@Nonnull byte[] bytes) {
+	private static @Nonnull String sha256(@Nonnull byte[] bytes) {
 		try {
 			return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
 		}
@@ -2505,7 +2446,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 * @return the query's answer; never {@code null}
 	 */
 	private @Nonnull Answer query(@Nonnull ConversionContext list, @Nonnull ConversionContext.ListState state, @Nonnull String text) {
-		Map<String, Object> arguments = queryArguments(Objects.requireNonNull(list.getList()));
+		Map<String, Object> arguments = EngineHelpers.queryArguments(customer, Objects.requireNonNull(list.getList()));
 		EngineContext.ListCriteria criteria = state.criteria();
 		List<Map<String, Object>> terms = criteria.filterTerms();
 		if (! terms.isEmpty()) {
@@ -2571,38 +2512,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 													@Nullable String queryName,
 													@Nullable String documentName,
 													@Nullable String modelName) {
-		PushListContext list = context.getList();
-		if ((moduleName != null) || (queryName != null) || (documentName != null) || (modelName != null) || (list == null)) {
-			list = new PushListContext();
-			list.setModuleName((moduleName == null) ? Objects.requireNonNull(context.getModuleName(), "The context has no module") : moduleName);
-			list.setQueryName(queryName);
-			list.setDocumentName((documentName == null) && (queryName == null) ? context.getDocumentName() : documentName);
-			list.setModelName(modelName);
-		}
-		return newContext(list, new ConversionContext());
-	}
-
-	/**
-	 * Returns a list's query arguments, as the executor's {@code queryArguments}.
-	 *
-	 * @param push the list; never {@code null}
-	 * @return a new mutable map; never {@code null}
-	 */
-	private @Nonnull Map<String, Object> queryArguments(@Nonnull PushListContext push) {
-		String moduleName = Objects.requireNonNull(push.getModuleName());
-		String modelName = push.getModelName();
-		Map<String, Object> result = new LinkedHashMap<>();
-		result.put(AgentToolNames.MODULE_KEY, moduleName);
-		if (modelName == null) {
-			String queryName = Objects.requireNonNull(push.getQueryName());
-			result.put((customer.getModule(moduleName).getMetaDataQuery(queryName) == null) ? AgentToolNames.DOCUMENT_KEY : AgentToolNames.QUERY, queryName);
-		}
-		else {
-			result.put(AgentToolNames.DOCUMENT_KEY, Objects.requireNonNull(push.getDocumentName()));
-			result.put(AgentToolNames.MODEL_KEY, modelName);
-		}
-		result.put(AgentToolNames.LIMIT_KEY, Integer.valueOf(AgentToolNames.MAX_QUERY_LIMIT));
-		return result;
+		return newContext(EngineHelpers.list(context, moduleName, queryName, documentName, modelName), new ConversionContext());
 	}
 
 	/**
@@ -2613,11 +2523,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	@Override
 	public void executeListGridFilter(@Nonnull ListGridFilter filter) {
 		try {
-			String moduleName = filter.getModuleName();
-			String queryName = filter.getQueryName();
-			String documentName = filter.getDocumentName();
-			String modelName = filter.getModelName();
-			ConversionContext context = listState(moduleName, queryName, documentName, modelName);
+			ConversionContext context = listState();
 			if (context == null) {
 				return;
 			}
@@ -2676,7 +2582,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	@Override
 	public void executeListGridClearFilter(@Nonnull ListGridClearFilter clear) {
 		try {
-			ConversionContext context = listState(clear.getModuleName(), clear.getQueryName(), clear.getDocumentName(), clear.getModelName());
+			ConversionContext context = listState();
 			if (context == null) {
 				return;
 			}
@@ -2697,7 +2603,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	@Override
 	public void executeListGridSort(@Nonnull ListGridSort sort) {
 		try {
-			ConversionContext context = listState(sort.getModuleName(), sort.getQueryName(), sort.getDocumentName(), sort.getModelName());
+			ConversionContext context = listState();
 			if (context == null) {
 				return;
 			}
@@ -2736,17 +2642,10 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	/**
 	 * Returns the list view context a list step changes the filter or sort of, or says why the step carries nothing.
 	 *
-	 * @param moduleName the step's module, or {@code null}
-	 * @param queryName the step's query, or {@code null}
-	 * @param documentName the step's document, or {@code null}
-	 * @param modelName the step's model, or {@code null}
 	 * @return the list view's context, or {@code null} for a list grid on an edit view, whose step carries nothing
 	 * @throws CannotCross if there is no context the converter follows
 	 */
-	private @Nullable ConversionContext listState(@Nullable String moduleName,
-													@Nullable String queryName,
-													@Nullable String documentName,
-													@Nullable String modelName) throws CannotCross {
+	private @Nullable ConversionContext listState() throws CannotCross {
 		ConversionContext context = context(current().step);
 		if (context.getViewType() != ViewType.list) {
 			nothing("view state of a list grid on an edit view, whose finders cannot cross");
@@ -2766,7 +2665,11 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	}
 
 	/**
-	 * Types a list filter's terms, as the executor's {@code filterTerms}.
+	 * Types a list filter's terms, as the executor's {@code filterTerms}, which this does not share because it differs
+	 * where a run knows more than a conversion: a token in the value is kept only through a plain attribute (the
+	 * executor substitutes it first), a variant domain is refused (the executor reads its codes from the run's
+	 * descriptions), a model's list is refused (its columns are known only by running the model), and a value that
+	 * cannot be typed cannot cross rather than throwing {@code IllegalArgumentException}.
 	 *
 	 * @param push the list; may be {@code null}
 	 * @param column the column; never {@code null}
@@ -2789,7 +2692,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 		String op = operator.name();
 		if (attribute == null) {
 			// an implicit attribute holds text
-			return List.of(filterTerm(column, op, text));
+			return List.of(EngineHelpers.filterTerm(column, op, text));
 		}
 		DomainType domainType = attribute.getDomainType();
 		Document owner = target.getDocument();
@@ -2813,7 +2716,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 				throw new CannotCross(e.getMessage());
 			}
 		}
-		else if (isText(attribute.getAttributeType())) {
+		else if (EngineHelpers.isText(attribute.getAttributeType())) {
 			value = text;
 		}
 		else {
@@ -2825,43 +2728,12 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 			}
 		}
 		if (! DisplayText.showsOnlyTheDay(customer, attribute)) {
-			return List.of(filterTerm(column, op, value));
+			return List.of(EngineHelpers.filterTerm(column, op, value));
 		}
 		return switch (operator) {
-			case equals, lessThan, greaterThan, notEquals -> List.of(filterTerm(column, op, LocalDateTime.parse((String) value).toLocalDate().toString()));
+			case equals, lessThan, greaterThan, notEquals -> List.of(EngineHelpers.filterTerm(column, op, LocalDateTime.parse((String) value).toLocalDate().toString()));
 			default -> throw new CannotCross(String.format("[%s] is filtered by the day it shows, by equals, lessThan, greaterThan or notEquals, not %s", column, op));
 		};
-	}
-
-	/**
-	 * Indicates whether an attribute type is filtered by its text, as the executor's {@code isText}.
-	 *
-	 * @param type the type; never {@code null}
-	 * @return {@code true} for text
-	 */
-	private static boolean isText(@Nonnull AttributeType type) {
-		return switch (type) {
-			case text, memo, markup, colour, id -> true;
-			default -> false;
-		};
-	}
-
-	/**
-	 * Makes a filter term, as the executor's {@code filterTerm}.
-	 *
-	 * @param column the column; never {@code null}
-	 * @param op the operator, as the tools name it; never {@code null}
-	 * @param value the value, or {@code null} for none
-	 * @return a new map; never {@code null}
-	 */
-	private static @Nonnull Map<String, Object> filterTerm(@Nonnull String column, @Nonnull String op, @Nullable Object value) {
-		Map<String, Object> result = new LinkedHashMap<>();
-		result.put(AgentToolNames.BINDING_KEY, column);
-		result.put(AgentToolNames.OP_KEY, op);
-		if (value != null) {
-			result.put(AgentToolNames.VALUE_KEY, value);
-		}
-		return result;
 	}
 
 	// Lookups
@@ -3128,6 +3000,16 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	 */
 	private static @Nonnull CannotCrossUnchecked cannot(@Nonnull String reason) {
 		return new CannotCrossUnchecked(new CannotCross(reason));
+	}
+
+	/**
+	 * Makes the exception that says a step cannot cross because the executor's step would fail as the script stands.
+	 *
+	 * @param why what the script names that is not there; never {@code null}
+	 * @return the exception to throw; never {@code null}
+	 */
+	private static @Nonnull CannotCrossUnchecked scriptFails(@Nonnull String why) {
+		return cannot(SCRIPT_FAILS + why);
 	}
 
 	/**

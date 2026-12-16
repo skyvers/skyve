@@ -482,7 +482,7 @@ class SailTaskConverterH2Test extends AbstractH2Test {
 					() -> assertCannotCross(test, 14, "no statement reads a view's title"),
 					() -> assertCannotCross(test, 16, "a capture of an inline row's cell, which no statement reads"),
 					() -> assertEquals(Result.CONVERTED, line(test, 17).result(), line(test, 17).text()),
-					() -> assertCannotCross(test, 18, "<upload/> file no/such/file.txt is not on the classpath"),
+					() -> assertCannotCross(test, 18, "the step fails as the script stands: <upload /> file no/such/file.txt is not on the test classpath"),
 					() -> assertCannotCross(test, 19, "browser only: a link"),
 					() -> assertCannotCross(test, 20, "the view is one the converter cannot follow: Test 0 #19 is browser only: a link"));
 	}
@@ -582,6 +582,53 @@ class SailTaskConverterH2Test extends AbstractH2Test {
 	}
 
 	/**
+	 * Each call names the module and document of the frame it is made in, as the executor's observation of that frame
+	 * names them: a zoomed row's, an inline row's (its record's), a lookup's New and a list's zoom; the call that enters
+	 * a frame, and the one that leaves it, are made in the frame they leave.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void eachCallNamesTheDocumentOfItsFrame() {
+		SailConversion test = convert(NEW_FIXTURE,
+										"<dataGridNew binding=\"rows\" />",
+										"<dataEnter binding=\"name\" value=\"Row A\" />",
+										"<zoomOut />",
+										"<dataGridNew binding=\"lines\" />",
+										"<dataEnter binding=\"name\" value=\"Line 1\" />",
+										"<lookupDescriptionNew binding=\"category\" />",
+										"<dataEnter binding=\"name\" value=\"Tram\" />",
+										"<zoomOut />",
+										"<dataEnter binding=\"name\" value=\"Record\" />",
+										"<navigateList module=\"kitchensink\" document=\"AgentFixtureCategory\" />",
+										"<listGridZoom rowContaining=\"Taxi\" />",
+										"<dataEnter binding=\"name\" value=\"Bus\" />").get(0);
+		List<DraftCall> zoom = calls(test, 12);
+		assertAll(() -> assertFrame("AgentGridFixture", calls(test, 1).get(0)),
+					() -> assertFrame("AgentGridFixture", calls(test, 2).get(0)),
+					() -> assertFrame("AgentGridFixtureRow", calls(test, 3).get(0)),
+					() -> assertFrame("AgentGridFixtureRow", calls(test, 4).get(0)),
+					() -> assertFrame("AgentGridFixture", calls(test, 5).get(0)),
+					() -> assertFrame("AgentGridFixture", calls(test, 6).get(0)),
+					() -> assertFrame("AgentGridFixture", calls(test, 7).get(0)),
+					() -> assertFrame("AgentFixtureCategory", calls(test, 8).get(0)),
+					() -> assertFrame("AgentFixtureCategory", calls(test, 9).get(0)),
+					() -> assertFrame("AgentGridFixture", calls(test, 10).get(0)),
+					() -> assertFrame("AgentFixtureCategory", zoom.get(0)),
+					() -> assertFrame("AgentFixtureCategory", zoom.get(1)),
+					() -> assertFrame("AgentFixtureCategory", calls(test, 13).get(0)));
+	}
+
+	/**
+	 * Asserts that a call names a Kitchen Sink document.
+	 *
+	 * @param document the document
+	 * @param call the call
+	 */
+	private static void assertFrame(@Nonnull String document, @Nonnull DraftCall call) {
+		assertEquals("kitchensink." + document, call.module() + "." + call.document(), call.tool() + " " + call.arguments());
+	}
+
+	/**
 	 * An interaction's before steps are numbered with its steps, and its after steps are their own procedure, all in
 	 * the interaction's part.
 	 */
@@ -603,7 +650,7 @@ class SailTaskConverterH2Test extends AbstractH2Test {
 	}
 
 	/**
-	 * An option chosen by position in an inline row's cell cannot cross: the engine's columns give no options.
+	 * An option chosen by position in an inline row's cell cannot cross, as the executor refuses it.
 	 */
 	@Test
 	@SuppressWarnings("static-method")

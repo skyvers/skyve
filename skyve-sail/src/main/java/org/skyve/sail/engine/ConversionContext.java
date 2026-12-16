@@ -219,8 +219,8 @@ final class ConversionContext extends AutomationContext<GenerateListContext, Gen
 	}
 
 	/**
-	 * A conversation the converter's calls act in: the label its calls carry as their {@code c}, which part of the
-	 * script opened it, and, for one whose view the converter cannot follow, why.
+	 * A conversation the converter's calls act in: the label its calls carry as their {@code c}, and which part of the
+	 * script opened it.
 	 *
 	 * <p>Threading: not thread-safe.
 	 */

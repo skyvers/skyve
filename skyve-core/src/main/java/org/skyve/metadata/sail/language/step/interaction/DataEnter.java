@@ -79,9 +79,9 @@ public class DataEnter implements Step {
 
 	/**
 	 * Returns the value.
-	 * @return the result
+	 * @return the result, or {@code null} for a blank value, which {@link #setValue(String)} reads as null
 	 */
-	public @Nonnull String getValue() {
+	public @Nullable String getValue() {
 		return value;
 	}
 

@@ -423,9 +423,7 @@ public class PrimeFacesInlineWebDriverExecutor extends WebDriverExecutor<PrimeFa
 			
 			//replace newlines
 			String value = dataEnter.getValue();
-			@SuppressWarnings("null") // SAIL XML turns a blank value into null
-			boolean valuePresent = (value != null);
-			if (valuePresent) {
+			if (value != null) {
 				// never replace with a new line as chrome under test will trip the default button on the form 
 				// from the enter key as represented by \n
 				value = value.replace("\n", " ");
@@ -1163,9 +1161,8 @@ public class PrimeFacesInlineWebDriverExecutor extends WebDriverExecutor<PrimeFa
 	 */
 	private static @Nonnull String checkBoxValue(@Nonnull DataEnter dataEnter) {
 		String value = dataEnter.getValue();
-		@SuppressWarnings("null") // SAIL XML turns a blank value into null
 		boolean blank = (value == null);
-		if (blank) { // NOSONAR java:S2583 getValue() is @Nonnull, but SAIL XML (JAXB) turns a blank value into null
+		if (blank) {
 			return "null";
 		}
 		if (Boolean.TRUE.toString().equals(value)) {
