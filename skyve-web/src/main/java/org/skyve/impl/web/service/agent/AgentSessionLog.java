@@ -42,7 +42,7 @@ import jakarta.annotation.Nullable;
  * entered, else the fields whose value its answer changed (diffed against the last observation kept for the
  * conversation), the text a lookup then showed, and the rows its answer offered or made. A file's bytes are never
  * kept: every {@value AgentToolNames#BASE64_KEY} beside a {@code fileName} in an answered call's arguments (an
- * {@code attach}'s file, a content input of a {@code runTask}) becomes its {@code size} and {@value #SHA256_KEY},
+ * {@code attach}'s file, a content input of a {@code runTask}) becomes its {@code size} and {@value AgentContent#SHA256_KEY},
  * worked out before the log's lock is taken; one that does not decode makes the call a step that says so. A refused
  * call keeps only the arguments that are never data ({@link #STRUCTURAL_KEYS}, at any depth), and a refused surfaced
  * task's call none, so that a value the tools refused (a {@code secret} field's, decision 73) is never kept; the tools
@@ -86,8 +86,6 @@ final class AgentSessionLog {
 	static final int MAX_CONVERSATIONS = 2 * AgentConversations.MAX_PER_PRINCIPAL;
 	/** The most levels of maps and lists a call's arguments are kept with: an agent's call never needs more. */
 	static final int MAX_DEPTH = 32;
-	/** The argument {@value} of a file's SHA-256, in hex, kept in place of its base64 (with its {@code size}). */
-	static final String SHA256_KEY = "sha256";
 
 	/**
 	 * The arguments a refused call keeps, at any depth, as they are never data: what a call acted on and how, never what
@@ -841,7 +839,7 @@ final class AgentSessionLog {
 		byte[] bytes = Base64.getDecoder().decode(base64);
 		result.put(AgentContent.SIZE_KEY, Long.valueOf(bytes.length));
 		try {
-			result.put(SHA256_KEY, HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)));
+			result.put(AgentContent.SHA256_KEY, HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)));
 		}
 		catch (NoSuchAlgorithmException e) {
 			// every Java platform has SHA-256

@@ -3,6 +3,7 @@ package sail.engine;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -30,12 +31,18 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.skyve.CORE;
+import org.skyve.impl.metadata.repository.task.TaskMetaData;
+import org.skyve.impl.metadata.repository.task.TaskProblem;
+import org.skyve.impl.metadata.repository.task.TaskStore;
+import org.skyve.impl.metadata.repository.task.TaskValidator;
 import org.skyve.impl.sail.execution.RunState;
 import org.skyve.impl.util.XMLMetaData;
+import org.skyve.impl.web.service.agent.AgentContent;
 import org.skyve.impl.web.service.agent.AgentToolNames;
 import org.skyve.impl.web.service.agent.draft.DraftCall;
 import org.skyve.impl.web.service.agent.draft.DraftStep;
 import org.skyve.impl.web.service.agent.draft.DraftUnresolved;
+import org.skyve.impl.web.service.agent.draft.TaskDraft;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.sail.language.Automation;
 import org.skyve.metadata.sail.language.Automation.TestStrategy;
@@ -88,8 +95,6 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 													AgentToolNames.FIND);
 	/** Signs in as admin. */
 	private static final String LOGIN = "<login user=\"admin\" password=\"admin\" />";
-	/** An attach's SHA-256 argument in a draft. */
-	private static final String SHA256_KEY = "sha256";
 
 	/** The tools whose answer a draft can name with {@code DraftCall.answerOf(n)}: a record, a row or a value. */
 	private static final Set<String> ANSWERING = Set.of(AgentToolNames.FIND,
@@ -217,6 +222,58 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 	}
 
 	/**
+	 * The named gaps of the task draft builder: a step the converter converts that the builder cannot carry, and so
+	 * writes as an {@code <unresolved>} element of its own, named by a pattern its reason starts with, with why. A gap
+	 * no name covers fails, and so does a name no draft meets.
+	 */
+	enum DraftGap {
+		/** A list's row found by its text with no filter. */
+		LIST_ROW_BY_TEXT("The record opened was chosen from rows the draft cannot find again",
+							"a list's row found by text is the first row with the text in any column; a task's find names the column, " +
+								"which only a run's rows show, so with no filter to find it by the builder leaves the open to the person"),
+		/** The zoomed row removed from inside its zoom. */
+		ZOOMED_ROW_REMOVED("The remove of the zoomed row from inside its zoom has no task statement",
+							"a task removes a row from its grid by the row, not the zoomed record from inside its zoom");
+
+		/** The pattern the reason starts with. */
+		private final @Nonnull Pattern words;
+		/** Why. */
+		private final @Nonnull String why;
+
+		/**
+		 * @param words the pattern the reason starts with
+		 * @param why why
+		 */
+		DraftGap(@Nonnull String words, @Nonnull String why) {
+			this.words = Pattern.compile(Pattern.quote(words));
+			this.why = why;
+		}
+
+		/**
+		 * Returns the gap a reason is.
+		 *
+		 * @param reason the reason
+		 * @return the gap, or {@code null} if no name covers it
+		 */
+		static @Nullable DraftGap of(@Nonnull String reason) {
+			for (DraftGap gap : values()) {
+				if (gap.words.matcher(reason).lookingAt()) {
+					return gap;
+				}
+			}
+			return null;
+		}
+
+		@Override
+		public String toString() {
+			return name() + " (" + why + ")";
+		}
+	}
+
+	/** The fewest parts of both suites with no step that cannot cross whose drafts validate as saved tasks. */
+	private static final int VALIDATED_DRAFTS = 18;
+
+	/**
 	 * What each suite's comparison is expected to find at least: a converter that compares fewer steps, carries fewer,
 	 * or refuses more of the steps the executor passed fails, and a suite that changes moves these with it.
 	 *
@@ -224,13 +281,15 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 	 * @param carriedNothing the steps that carry nothing, at least
 	 * @param refused the refusals of steps the executor passed, at most
 	 * @param framed the calls whose module and document were compared with the executor's observation, at least
+	 * @param notCompared the converted steps whose executor step did not pass, at most: a converter that starts converting
+	 * 			a step the executor fails grows it
 	 */
-	private record Floors(int compared, int carriedNothing, int refused, int framed) {}
+	private record Floors(int compared, int carriedNothing, int refused, int framed, int notCompared) {}
 
 	/** The kitchen-sink suite's floors. */
-	private static final Floors KITCHEN_SINK_FLOORS = new Floors(446, 956, 105, 337);
+	private static final Floors KITCHEN_SINK_FLOORS = new Floors(446, 956, 105, 337, 56);
 	/** The converters suite's floors. */
-	private static final Floors CONVERTERS_FLOORS = new Floors(1174, 4632, 40, 1054);
+	private static final Floors CONVERTERS_FLOORS = new Floors(1174, 4632, 40, 1054, 0);
 
 	/**
 	 * A suite member converted and run.
@@ -481,12 +540,13 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 	 * @param comparison the comparison
 	 */
 	private static void assertFloors(@Nonnull String suite, @Nonnull Floors floors, @Nonnull Comparison comparison) {
-		Floors found = new Floors(comparison.compared, comparison.carriedNothing, comparison.refused, comparison.framed);
+		Floors found = new Floors(comparison.compared, comparison.carriedNothing, comparison.refused, comparison.framed, comparison.notCompared);
 		String message = suite + " found " + found + " against " + floors;
 		assertAll(() -> assertTrue(found.compared() >= floors.compared(), message),
 					() -> assertTrue(found.carriedNothing() >= floors.carriedNothing(), message),
 					() -> assertTrue(found.refused() <= floors.refused(), message),
-					() -> assertTrue(found.framed() >= floors.framed(), message));
+					() -> assertTrue(found.framed() >= floors.framed(), message),
+					() -> assertTrue(found.notCompared() <= floors.notCompared(), message));
 	}
 
 	/**
@@ -523,7 +583,8 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 	}
 
 	/**
-	 * No draft call holds a bizId the run saw: a record a run finds is an answer, never a constant (P18).
+	 * No draft call, and no part's draft XML, holds a bizId the run saw: a record a run finds is an answer, never a
+	 * constant (P18).
 	 */
 	@Test
 	void noCallHoldsABizIdTheRunSaw() {
@@ -580,6 +641,141 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 		assertTrue(step instanceof DraftCall, line.text() + " is a call");
 		List<Map<String, Object>> values = (List<Map<String, Object>>) ((DraftCall) step).arguments().get(AgentToolNames.VALUES_KEY);
 		return Objects.requireNonNull(values).get(0).get(AgentToolNames.VALUE_KEY);
+	}
+
+	/**
+	 * Every part with a call that names a module has a draft (and no other part has one), whose XML is a task document;
+	 * every step that cannot cross is one of the draft's unresolved steps, with its reason; every other unresolved step
+	 * is a named gap of the builder; and the validator refuses every draft that holds one, in every store's terms
+	 * (as a saved task here; the walker refuses it in each store).
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void everyPartsDraftIsATaskDocumentThatHoldsItsUnresolvedSteps() {
+		Customer customer = CORE.getUser().getCustomer();
+		List<Executable> checks = new ArrayList<>();
+		for (Ran ran : converted()) {
+			for (List<SailConversion> automation : ran.conversions()) {
+				for (SailConversion conversion : automation) {
+					String part = ran.name() + " part " + conversion.name();
+					TaskDraft draft = conversion.draft();
+					String module = moduleOf(conversion);
+					if (draft == null) {
+						checks.add(() -> assertNull(module, part + " names a module but has no draft"));
+						continue;
+					}
+					checks.add(() -> assertEquals(draft.task().getName(), XMLMetaData.unmarshalTaskString(draft.xml()).getName(), part + "'s XML is a task document"));
+					List<String> unresolved = new ArrayList<>();
+					for (DraftUnresolved step : draft.unresolved()) {
+						unresolved.add(step.step() + ": " + step.reason());
+					}
+					for (SailStepReport line : conversion.report()) {
+						if (line.result() == SailStepReport.Result.CANNOT_CROSS) {
+							String expected = line.step() + ": " + line.reason();
+							checks.add(() -> assertTrue(unresolved.remove(expected), part + " " + line.text() + " is not unresolved in its draft"));
+						}
+					}
+					checks.add(() -> {
+						for (String gap : unresolved) {
+							assertTrue(DraftGap.of(gap.substring(gap.indexOf(": ") + 2)) != null, part + "'s draft leaves unresolved what no gap names: " + gap);
+						}
+					});
+					if (! draft.unresolved().isEmpty()) {
+						List<String> codes = problems(customer, Objects.requireNonNull(module), draft);
+						checks.add(() -> assertTrue(codes.contains(TaskProblem.UNRESOLVED), part + "'s draft holds an unresolved step, which the validator does not refuse: " + codes));
+					}
+				}
+			}
+		}
+		assertFalse(checks.isEmpty(), "no part was drafted");
+		assertAll(checks);
+	}
+
+	/**
+	 * Every named gap of the draft builder is met by some draft, so no name outlives its gap.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void everyNamedDraftGapIsMet() {
+		Set<DraftGap> met = new TreeSet<>();
+		for (Ran ran : converted()) {
+			for (List<SailConversion> automation : ran.conversions()) {
+				for (SailConversion conversion : automation) {
+					TaskDraft draft = conversion.draft();
+					if (draft != null) {
+						for (DraftUnresolved step : draft.unresolved()) {
+							DraftGap gap = DraftGap.of(step.reason());
+							if (gap != null) {
+								met.add(gap);
+							}
+						}
+					}
+				}
+			}
+		}
+		Set<DraftGap> stale = new TreeSet<>(List.of(DraftGap.values()));
+		stale.removeAll(met);
+		assertEquals(Set.of(), stale, "named draft gaps no draft meets");
+	}
+
+	/**
+	 * A part with no step that cannot cross, whose draft the builder carried whole, validates as a saved task with no
+	 * problem; at least {@link #VALIDATED_DRAFTS} of the suites' parts do.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void aFullyConvertedPartsDraftValidates() {
+		Customer customer = CORE.getUser().getCustomer();
+		List<Executable> checks = new ArrayList<>();
+		int validated = 0;
+		for (Ran ran : converted()) {
+			for (List<SailConversion> automation : ran.conversions()) {
+				for (SailConversion conversion : automation) {
+					TaskDraft draft = conversion.draft();
+					if ((draft != null) && draft.unresolved().isEmpty() &&
+							conversion.report().stream().noneMatch(line -> line.result() == SailStepReport.Result.CANNOT_CROSS)) {
+						validated++;
+						String part = ran.name() + " part " + conversion.name();
+						List<String> codes = problems(customer, Objects.requireNonNull(moduleOf(conversion)), draft);
+						checks.add(() -> assertEquals(List.of(), codes, part + " validates\n" + draft.xml()));
+					}
+				}
+			}
+		}
+		int count = validated;
+		checks.add(() -> assertTrue(count >= VALIDATED_DRAFTS, count + " fully converted parts' drafts, at least " + VALIDATED_DRAFTS + " expected"));
+		assertAll(checks);
+	}
+
+	/**
+	 * Returns the module of a part's first call that names one, which is the draft's module.
+	 *
+	 * @param conversion the part
+	 * @return the module, or {@code null} if no call names one
+	 */
+	private static @Nullable String moduleOf(@Nonnull SailConversion conversion) {
+		for (DraftStep step : conversion.steps()) {
+			if (step instanceof DraftCall call) {
+				String module = call.module();
+				if (module != null) {
+					return module;
+				}
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Returns the codes of the problems the validator finds in a draft's task, read back from its XML, as a saved task.
+	 *
+	 * @param customer the customer
+	 * @param module the draft's module
+	 * @param draft the draft
+	 * @return the codes, in order
+	 */
+	private static @Nonnull List<String> problems(@Nonnull Customer customer, @Nonnull String module, @Nonnull TaskDraft draft) {
+		TaskMetaData task = XMLMetaData.unmarshalTaskString(draft.xml());
+		return TaskValidator.validate(customer, customer.getModule(module), task, TaskStore.saved).stream().map(TaskProblem::code).toList();
 	}
 
 	/**
@@ -700,8 +896,19 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 						literals(call.arguments(), bizIds, step.where + " call " + call.sequence(), comparison);
 					}
 				}
+				TaskDraft taskDraft = conversion.draft();
+				if (taskDraft != null) {
+					String xml = taskDraft.xml();
+					for (String bizId : bizIds) {
+						if (xml.contains(bizId)) {
+							comparison.literals.add(step.where + "'s draft holds the bizId " + bizId);
+						}
+					}
+				}
 				for (SailStepReport line : conversion.report()) {
-					Deque<Integer> indexes = at.get(line.procedure() + " #" + line.number());
+					String number = line.procedure() + " #" + line.number();
+					String place = step.where + ' ' + number + ' ' + line.step();
+					Deque<Integer> indexes = at.get(number);
 					Integer index = (indexes == null) ? null : indexes.poll();
 					if (index == null) {
 						continue;
@@ -713,8 +920,7 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 						comparison.carriedNothing++;
 						for (RecordingEndpoint.Recorded call : theirs) {
 							if (! ("call".equals(call.kind()) && READS.contains(call.tool()))) {
-								comparison.writes.add(step.where + ' ' + line.procedure() + " #" + line.number() + ' ' + line.step() +
-														" carries nothing, but the executor's " + call.kind() + ' ' + call.tool() + " is not a read");
+								comparison.writes.add(place + " carries nothing, but the executor's " + call.kind() + ' ' + call.tool() + " is not a read");
 							}
 						}
 					}
@@ -722,7 +928,7 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 						step.compare(line, theirs, executed, comparison);
 					}
 					else if (executed == EngineStepResult.Outcome.PASSED) {
-						comparison.refused(step.where + ' ' + line.procedure() + " #" + line.number() + ' ' + line.step(), String.valueOf(line.reason()));
+						comparison.refused(place, String.valueOf(line.reason()));
 					}
 				}
 			}
@@ -970,7 +1176,7 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 		result.remove(AgentToolNames.BASE64_KEY);
 		result.put("size", Long.valueOf(bytes.length));
 		try {
-			result.put(SHA256_KEY, HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)));
+			result.put(AgentContent.SHA256_KEY, HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)));
 		}
 		catch (NoSuchAlgorithmException e) {
 			throw new IllegalStateException(e);

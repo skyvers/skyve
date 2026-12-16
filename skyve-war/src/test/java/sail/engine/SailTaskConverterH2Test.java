@@ -2,6 +2,8 @@ package sail.engine;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
@@ -11,13 +13,20 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import org.junit.jupiter.api.Test;
 import org.skyve.CORE;
+import org.skyve.impl.metadata.repository.task.TaskMetaData;
+import org.skyve.impl.metadata.repository.task.TaskProblem;
+import org.skyve.impl.metadata.repository.task.TaskStore;
+import org.skyve.impl.metadata.repository.task.TaskValidator;
 import org.skyve.impl.util.XMLMetaData;
 import org.skyve.impl.web.service.agent.draft.DraftCall;
+import org.skyve.impl.web.service.agent.draft.DraftDecision;
 import org.skyve.impl.web.service.agent.draft.DraftStep;
 import org.skyve.impl.web.service.agent.draft.DraftUnresolved;
+import org.skyve.impl.web.service.agent.draft.TaskDraft;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.sail.language.Automation;
 import org.skyve.sail.engine.SailConversion;
@@ -204,14 +213,85 @@ class SailTaskConverterH2Test extends AbstractH2Test {
 	}
 
 	/**
-	 * A literal bizId is kept as written and said to be an identity input.
+	 * A literal bizId is kept as written in the call and said to be an input; the draft takes the record's bizId as an
+	 * input (the builder's openedRecord decision), and its XML never holds the literal.
 	 */
 	@Test
 	@SuppressWarnings("static-method")
-	void aLiteralBizIdIsAnIdentityInput() {
-		SailStepReport open = line(convert("<navigateEdit module=\"kitchensink\" document=\"AgentGridFixture\" bizId=\"abc\" />").get(0), 1);
+	void aLiteralBizIdIsAnInputOfTheDraft() {
+		String bizId = "5e1f0c2a-literal-bizid";
+		SailConversion test = convert("<navigateEdit module=\"kitchensink\" document=\"AgentGridFixture\" bizId=\"" + bizId + "\" />",
+										"<dataEnter binding=\"name\" value=\"Quokka\" />",
+										"<save />").get(0);
+		SailStepReport open = line(test, 1);
+		TaskDraft draft = Objects.requireNonNull(test.draft());
+		String xml = draft.xml();
+		List<String> decisions = draft.decisions().stream().map(DraftDecision::code).toList();
 		assertAll(() -> assertEquals(Result.CONVERTED, open.result(), open.text()),
-					() -> assertTrue(open.notes().toString().contains("identity input: the literal bizId 'abc'"), open.text()));
+					() -> assertEquals(bizId, calls(test, 1).get(0).arguments().get("bizId")),
+					() -> assertTrue(open.notes().toString().contains("input: the literal bizId '" + bizId + "' becomes the draft's input of the record's bizId (its openedRecord decision)"), open.text()),
+					() -> assertTrue(decisions.contains("openedRecord"), decisions.toString()),
+					() -> assertFalse(xml.contains(bizId), xml),
+					() -> assertFalse(xml.contains("Quokka"), xml),
+					() -> assertTrue(xml.contains("<open "), xml),
+					() -> assertTrue(xml.contains("<input "), xml));
+	}
+
+	/**
+	 * A part's draft is a task document: a part that converts whole validates as a saved task, and a part with a step
+	 * that cannot cross holds it as an {@code <unresolved>} step, which the validator refuses; a part whose calls name
+	 * no module has no draft; the task is named from the part.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void aPartsDraftValidatesUnlessItHoldsAnUnresolvedStep() {
+		Customer customer = CORE.getUser().getCustomer();
+		List<SailConversion> parts = convertInteractions(NEW_FIXTURE + "<dataEnter binding=\"name\" value=\"Quokka\" /><save />",
+															NEW_FIXTURE + "<dataEnter binding=\"name\" value=\"Quokka\" />" +
+																"<navigateLink href=\"?a=e&amp;m=kitchensink&amp;d=AgentGridFixture\" /><save />",
+															"<testSuccess />");
+		TaskDraft whole = Objects.requireNonNull(parts.get(0).draft());
+		TaskDraft refused = Objects.requireNonNull(parts.get(1).draft());
+		List<String> problems = problems(customer, refused);
+		assertAll(() -> assertEquals("Test0", whole.task().getName()),
+					() -> assertEquals(List.of(), whole.unresolved()),
+					() -> assertEquals(List.of(), problems(customer, whole), whole.xml()),
+					() -> assertTrue(refused.unresolved().stream().map(u -> u.step() + ": " + u.reason()).toList().contains("navigateLink: browser only: a link"),
+										refused.unresolved().toString()),
+					() -> assertTrue(refused.xml().contains("<unresolved step=\"navigateLink\""), refused.xml()),
+					() -> assertTrue(problems.contains(TaskProblem.UNRESOLVED), problems.toString()),
+					() -> assertNull(parts.get(2).draft()));
+	}
+
+	/**
+	 * The remove of a zoomed row from inside its zoom converts to the executor's remove, which no task statement makes,
+	 * so the draft leaves it unresolved, saying how to write it.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void aZoomedRowRemovedFromInsideItsZoomIsUnresolvedInTheDraft() {
+		SailConversion test = convert(NEW_FIXTURE,
+										"<dataGridNew binding=\"rows\" />",
+										"<dataEnter binding=\"name\" value=\"Row A\" />",
+										"<remove />").get(0);
+		TaskDraft draft = Objects.requireNonNull(test.draft());
+		assertAll(() -> assertEquals(Result.CONVERTED, line(test, 4).result(), line(test, 4).text()),
+					() -> assertEquals(List.of("remove: The remove of the zoomed row from inside its zoom has no task statement: " +
+												"zoom out, then <remove binding row/> the row"),
+										draft.unresolved().stream().map(u -> u.step() + ": " + u.reason()).toList()));
+	}
+
+	/**
+	 * Returns the codes of the problems the validator finds in a draft's task, read back from its XML, as a saved task
+	 * of the Kitchen Sink.
+	 *
+	 * @param customer the customer
+	 * @param draft the draft
+	 * @return the codes, in order
+	 */
+	private static @Nonnull List<String> problems(@Nonnull Customer customer, @Nonnull TaskDraft draft) {
+		TaskMetaData task = XMLMetaData.unmarshalTaskString(draft.xml());
+		return TaskValidator.validate(customer, customer.getModule("kitchensink"), task, TaskStore.saved).stream().map(TaskProblem::code).toList();
 	}
 
 	/**
@@ -307,7 +387,7 @@ class SailTaskConverterH2Test extends AbstractH2Test {
 					() -> assertEquals("folded into the finder of Test 0 #4", line(test, 3).reason(), line(test, 3).text()),
 					() -> assertEquals(query, zoom.get(0).arguments()),
 					() -> assertEquals(arguments("module", "kitchensink", "document", "AgentFixtureCategory", "bizId", DraftCall.answerOf(1)), zoom.get(1).arguments()),
-					() -> assertEquals(Map.of("AgentFixtureCategory", "Taxi"), zoom.get(1).shown()),
+					() -> assertEquals(Map.of("bizId", "Taxi"), zoom.get(1).shown()),
 					() -> assertTrue(String.valueOf(line(test, 6).reason()).startsWith("view state with no effect"), line(test, 6).text()),
 					() -> assertCannotCross(test, 7, "a row by position is known only to a run"));
 	}

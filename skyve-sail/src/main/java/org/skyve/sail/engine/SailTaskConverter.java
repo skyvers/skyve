@@ -1,12 +1,17 @@
 package org.skyve.sail.engine;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import org.skyve.CORE;
+import org.skyve.impl.web.service.agent.draft.DraftCall;
+import org.skyve.impl.web.service.agent.draft.DraftStep;
+import org.skyve.impl.web.service.agent.draft.TaskDraftBuilder;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.sail.language.Automation;
 
 import jakarta.annotation.Nonnull;
+import jakarta.annotation.Nullable;
 
 /**
  * Converts a SAIL script to task drafts, without running it (plan_agent_mcp_3.md, scope item 17; P20; research R5.4):
@@ -27,6 +32,11 @@ import jakarta.annotation.Nonnull;
  * candidate input. A value typed as display text is typed with the attribute's converter as the executor types it
  * ({@link DisplayText}), so a number typed with more places than its converter shows is the number as shown, as a
  * browser stores it; the report says so.
+ *
+ * <p>Each part's steps are then drafted ({@link TaskDraftBuilder}, with no saver, named from the part): the draft's XML is
+ * a task document holding an {@code <unresolved>} element for each step that cannot cross (and for any call the
+ * builder has no statement for), which the validator refuses until it is written or removed; a literal bizId a script
+ * opens becomes an input, and a typed value a candidate input bound to the attribute it sets.
  *
  * <p>The unit of a draft is a part of the script: an interaction with its before and after steps, or the automation's
  * before or after steps. The converter follows the contexts across the whole automation as the executor does, but a
@@ -64,6 +74,54 @@ public final class SailTaskConverter {
 			throw new IllegalArgumentException("The SAIL converter converts for customer " + customerName +
 												" on a thread whose user is of customer " + userCustomerName);
 		}
-		return new SailStepMapper(customer).convert(automation);
+		List<SailConversion> parts = new SailStepMapper(customer).convert(automation);
+		List<SailConversion> result = new ArrayList<>(parts.size());
+		for (SailConversion part : parts) {
+			String name = part.name();
+			List<DraftStep> steps = part.steps();
+			result.add(new SailConversion(name,
+											steps,
+											part.report(),
+											namesAModule(steps) ? TaskDraftBuilder.build(customer, null, taskName(name), steps) : null));
+		}
+		return result;
+	}
+
+	/**
+	 * Indicates whether a call of the steps names a module, which a task draft needs.
+	 *
+	 * @param steps the draft steps; never {@code null}
+	 * @return {@code true} if one does
+	 */
+	private static boolean namesAModule(@Nonnull List<DraftStep> steps) {
+		for (DraftStep step : steps) {
+			if ((step instanceof DraftCall call) && (call.module() != null)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Returns a task name made of a part's name: its words, each from a capital, with what is not a letter or digit
+	 * left out, so "Lookup values: zoom and delete" is {@code LookupValuesZoomAndDelete}.
+	 *
+	 * @param partName the part's name; never {@code null}
+	 * @return the name, or {@code null} for the builder to derive one when the part's name does not start with a letter
+	 */
+	static @Nullable String taskName(@Nonnull String partName) {
+		StringBuilder result = new StringBuilder(partName.length());
+		boolean capital = true;
+		for (int i = 0, l = partName.length(); i < l; i++) {
+			char c = partName.charAt(i);
+			if (Character.isLetterOrDigit(c) && (c < 128)) {
+				result.append(capital ? Character.toUpperCase(c) : c);
+				capital = false;
+			}
+			else {
+				capital = true;
+			}
+		}
+		return ((result.length() > 0) && Character.isLetter(result.charAt(0))) ? result.toString() : null;
 	}
 }

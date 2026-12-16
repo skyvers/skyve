@@ -1818,15 +1818,23 @@ to use it, the table of steps and what cannot cross are in [sail.md](sail.md#con
   reference to what they would have answered cannot cross too.
 - **Answers, not constants** — a value only a run knows (the record a `find` or a list's `query` answers, the row an
   `add` made, a value a `get` read) is `DraftCall.answerOf(n)` of the part's call `n`, with the text that chose it in
-  the call's `shown`. A literal bizId, `{run}` and a `{var:x}` the script is given are kept as written and reported as
-  inputs; a `testValue` after a save is reported as an output candidate. In a record the task's own call made, the
+  the call's `shown` (under the binding; a list's row under `bizId`). A literal bizId, `{run}` and a `{var:x}` the
+  script is given are kept as written in the calls and reported as inputs; a `testValue` after a save is reported as
+  an output candidate. In a record the task's own call made, the
   grid rows are the rows its `add`s made, so finding one needs no call.
-- **The report** — `SailConversion` per part: its draft steps, numbered from 1, and a `SailStepReport` line per step
-  in script order (result, reason, sequences, notes), with `text()` for people.
+- **The report** — `SailConversion` per part: its draft steps, numbered from 1, a `SailStepReport` line per step
+  in script order (result, reason, sequences, notes), with `text()` for people, and its task draft.
+- **The draft** — `SailTaskConverter` hands each part's steps to `TaskDraftBuilder.build` (no saver, the task named
+  from the part); a part whose calls name no module has none. The builder makes a literal bizId an input
+  (`openedRecord`), each typed value a candidate input, and each step that cannot cross an `<unresolved>` step; it
+  also leaves unresolved a list row found by text with no filter and a zoomed row removed from inside its zoom.
 - **The oracle** — `SailConversionOracleH2Test` converts every member of the kitchen-sink and converters suites, runs
   each through the engine executor on H2 behind an endpoint that records its calls, and holds the converter's calls
   equal to the executor's for every step that passed, each `answerOf(n)` to a value the executor's call answered, and
-  each step that carries nothing to reads only; the differences it allows are named in a table, each with its reason.
+  each step that carries nothing to reads only; the differences it allows, the refusals of steps the executor passed
+  and the builder's gaps are named in tables, each with its reason, and each suite's counts are held to floors. Every
+  draft is a task document the validator refuses while it holds an `<unresolved>` step, a fully converted part's
+  draft validates, and no draft holds a bizId the run saw.
 - **`<unresolved>` never runs** — `TaskWalker` refuses a draft's `<unresolved>` step in every store and on
   `generateDomain`'s validation, so a draft holding one is never saved as a task, and the interpreter's branch for it
   is unreachable (`AgentTasks.check` validates before every run, and a called task is checked as its caller is).

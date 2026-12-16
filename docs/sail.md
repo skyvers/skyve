@@ -4737,8 +4737,18 @@ a report of one line per step, at its place as the engine executor names it
 (`Interaction name #3`), in script order: `converted` with its calls,
 `carried nothing (reason)`, or `cannot cross (reason)`, with notes.
 `SailConversion.text()` is the plain report; the records are for tests and
-callers. There is no command line: the converter needs a loaded repository, so
-it runs inside Skyve.
+callers. Each part with a call that names a module also has its task draft
+(`SailConversion.draft()`), which the task draft builder (`TaskDraftBuilder`,
+the one `draftTask` uses, with no saver) makes of the part's steps and names
+after the part (`Lookup values: zoom and delete` is
+`LookupValuesZoomAndDelete`): its XML is a task document, with a decision for
+everything the builder cannot know (each typed value a candidate input, the
+confirmation, the name) and an `<unresolved>` step for each step that cannot
+cross, which the validator refuses until it is written or removed. The builder
+may leave a converted step unresolved too: a list's row found by its text with
+no filter (a task's `find` names the column), and the remove of a zoomed row
+from inside its zoom. There is no command line: the converter needs a loaded
+repository, so it runs inside Skyve.
 
 A step converts to exactly the calls the engine executor makes for it, with what
 the metadata tells in place of what an observation would (a field's widget, a
@@ -4752,7 +4762,7 @@ as shown, '1.23'"). The converter writes only task statements' calls
 | Step | Conversion |
 |---|---|
 | `login`, `logout`, `switchMode`, the context steps, `navigateList`, a menu's list item, `tabSelect`, the checks (`testValue`, `testGridRows`, `testWidget`, `testMessage`, `testMenu`, `testScript`), `testSuccess`, `comment`, `pause`, `waitFor` | Carry nothing. A list view's `listGridFilter`, `listGridClearFilter` and `listGridSort` carry nothing too, and are folded into the `query` of the next finder of the list ("folded into the finder of ..."); `listGridSelect` and `listGridTool` on a list view change nothing a task reads. |
-| `navigateEdit`, a menu's edit item, a list view's `listGridNew` | `open` of a new record, or of the record a `bizId` names: a literal bizId is kept as an identity input, never a constant of the task. |
+| `navigateEdit`, a menu's edit item, a list view's `listGridNew` | `open` of a new record, or of the record a `bizId` names: a literal bizId is kept in the call, and the draft takes the record's bizId as an input (the builder's `openedRecord` decision), never a constant of the task. |
 | `dataEnter` | `set`, the value typed as the executor types it (a combo or radio's option from its constant domain, by label, code or position); into a lookup, a `find` with the text and a `set` of the record it answers; into an inline row's cell, a `set` of the cell (an option by label or code, as the engine's grid columns show a combo's options; not by position). |
 | `lookupDescriptionAutoComplete`, `lookupDescriptionPick rowContaining` | `find` and `set` of the record it answers. |
 | `lookupDescriptionNew`, `lookupDescriptionEdit`, `zoomIn`, `dataGridNew`, `dataGridZoom`, `dataGridEdit`, `dataGridRemove`, `dataGridSelect` | `add`, `zoomIn`, `remove` or `select` as the executor calls them; an inline grid's row edit makes no call for a row the task added, and a `rows` read for a row, found by its text, of a record the task did not make. |
@@ -4766,7 +4776,9 @@ view stays for the next interaction, and a finder there takes the filter, but
 the filter step's line in its own part's report still says no finder follows it.
 
 A value only a run would know is `DraftCall.answerOf(n)`, the answer of the
-part's call `n`, with the text that chose it in the call's `shown`: the record
+part's call `n`, with the text that chose it in the call's `shown` (under the
+binding: a lookup's, or a grid's for its row; a list's row under `bizId`, the
+argument of the `open` it chose): the record
 a `find` or a list's `query` answers, the row an `add` made, the row a `rows`
 call answers (a row of a record the task did not make, found by its text), the
 value a `get` read. In a record the converter's own call made, a grid's rows are
@@ -4802,9 +4814,15 @@ with each `answerOf(n)` a value the executor's call answered, and that a step
 that carries nothing makes only reads in the run. The differences it allows are
 named, each with its reason, in its `Difference` table, and each must be met: so
 far one, the executor's confirmation or answer as the person who stands in for
-the run, which a task's confirm policy gives. `SailTaskConverterH2Test` pins each
-rule on a short script, including the rules the suites do not reach (a row of a
-record the task did not make, read with `rows`).
+the run, which a task's confirm policy gives. Each step the converter refuses
+where the executor's step passed is named in its `Refusal` table, and each
+suite's counts are held to floors kept in the test. Every part's draft is a
+task document whose unresolved steps are the steps that cannot cross and the
+builder's named gaps (`DraftGap`), which the validator refuses; a fully
+converted part's draft validates as a saved task; and no draft holds a bizId the
+run saw. `SailTaskConverterH2Test` pins each rule on a short script, including
+the rules the suites do not reach (a row of a record the task did not make,
+read with `rows`).
 
 ## Adding an Op-code
 

@@ -283,7 +283,6 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	 */
 	private static final Set<Class<? extends Step>> CHECKS = Set.of(TestValue.class, TestGridRows.class, TestWidget.class);
 
-
 	/** The log of each step and failure. */
 	private static final Logger LOGGER = LoggerFactory.getLogger(SailEngineExecutor.class);
 

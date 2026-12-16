@@ -161,8 +161,6 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	private static final String AFTER_AUTOMATION = "After Automation";
 	/** The suffix of the procedure name of an interaction's after steps, as the executor names it. */
 	private static final String AFTER = " (after)";
-	/** An attach's argument naming the SHA-256 of the file, in place of its bytes (the seam's draft model). */
-	static final String SHA256_KEY = "sha256";
 	/** The media type of a file whose name has no known type, as the executor sends it. */
 	private static final String UNKNOWN_MEDIA_TYPE = "application/octet-stream";
 	/** How a step that would fail as the script stands is said. */
@@ -173,6 +171,8 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 	private static final String WHICH_CANNOT_CROSS = ", which cannot cross";
 	/** Why a check carries nothing. */
 	private static final String A_CHECK = "a check: a task has outputs and fails loudly, it does not assert";
+	/** The code of the task draft builder's decision on a record opened by a literal bizId, which it makes an input. */
+	private static final String OPENED_RECORD = "openedRecord";
 	/** Why a row found by text is said. */
 	private static final String FOUND_BY_TEXT = "row found by text '%s': the first row that contains it in any column";
 
@@ -462,7 +462,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 											numbers,
 											List.copyOf(each.notes)));
 		}
-		conversions.add(new SailConversion(partName, steps, report));
+		conversions.add(new SailConversion(partName, steps, report, null));
 	}
 
 	/**
@@ -535,7 +535,9 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 		}
 		catch (MetaDataException e) {
 			// the repository refuses what the script names (a module, document, view, binding or upload file), so the
-			// executor's step would fail as the script stands; any other exception is the converter's fault and propagates
+			// executor's step would fail as the script stands; any other exception is the converter's fault and propagates,
+			// and so does the IllegalStateException of a list model whose driving document is not set
+			// (ContextualExecutor.newContext): that is a defect of the metadata, not of the script, so it fails loudly
 			reason = SCRIPT_FAILS + e.getMessage();
 		}
 		if (reason != null) {
@@ -1141,7 +1143,8 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 			else {
 				id = bizId;
 				if (! hasTokens(bizId)) {
-					note("identity input: the literal bizId '" + bizId + "' becomes an input, never a constant of the task");
+					note("input: the literal bizId '" + bizId + "' becomes the draft's input of the record's bizId (its " + OPENED_RECORD +
+							" decision), never a constant of the task");
 				}
 			}
 		}
@@ -1785,7 +1788,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 			arguments.put(AgentContent.FILE_NAME_KEY, fileName);
 			arguments.put(AgentContent.CONTENT_TYPE_KEY, (mimeType == null) ? UNKNOWN_MEDIA_TYPE : mimeType.toString());
 			arguments.put(AgentContent.SIZE_KEY, Long.valueOf(bytes.length));
-			arguments.put(SHA256_KEY, sha256(bytes));
+			arguments.put(AgentContent.SHA256_KEY, sha256(bytes));
 			call(context, conversation, AgentToolNames.ATTACH, arguments, Map.of());
 			conversation.saved(null);
 			note("the file " + resource + " is an example of a content input");
@@ -2403,7 +2406,7 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 			arguments.put(AgentToolNames.DOCUMENT_KEY, listDocument);
 			arguments.put(Bean.DOCUMENT_ID, found);
 			ConversionContext.Conversation conversation = newConversation();
-			call(conversation, listModule, listDocument, AgentToolNames.OPEN, arguments, Map.of(listName(list), row));
+			call(conversation, listModule, listDocument, AgentToolNames.OPEN, arguments, Map.of(Bean.DOCUMENT_ID, row));
 			pushFrame(conversation, listModule, listDocument, 0, true, false);
 		}
 		catch (CannotCross e) {
@@ -2457,25 +2460,13 @@ final class SailStepMapper extends ContextualExecutor<ConversionContext> {
 			arguments.put(AgentToolNames.SORT_KEY, List.of(sort));
 		}
 		arguments.put(AgentToolNames.START_KEY, Integer.valueOf(0));
-		Answer result = call(null, list.getModuleName(), list.getDocumentName(), AgentToolNames.QUERY, arguments, Map.of(listName(list), text));
+		Answer result = call(null, list.getModuleName(), list.getDocumentName(), AgentToolNames.QUERY, arguments, Map.of(Bean.DOCUMENT_ID, text));
 		String place = current().place();
 		for (String filter : state.places()) {
 			folded.put(filter, place);
 		}
 		note(String.format(FOUND_BY_TEXT, text));
 		return result;
-	}
-
-	/**
-	 * Returns the name of a list: its query, or its document.
-	 *
-	 * @param list the list's context; never {@code null}
-	 * @return the name; never {@code null}
-	 */
-	private static @Nonnull String listName(@Nonnull ConversionContext list) {
-		PushListContext push = Objects.requireNonNull(list.getList());
-		String queryName = push.getQueryName();
-		return (queryName == null) ? Objects.requireNonNull(push.getDocumentName()) : queryName;
 	}
 
 	/**

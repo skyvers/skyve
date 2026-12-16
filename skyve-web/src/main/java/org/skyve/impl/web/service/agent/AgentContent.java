@@ -48,6 +48,11 @@ public final class AgentContent {
 	public static final String CONTENT_TYPE_KEY = "contentType";
 	/** The key of a file's size in bytes. */
 	public static final String SIZE_KEY = "size";
+	/**
+	 * The key of a file's SHA-256, in lower-case hexadecimal, which a draft call holds in place of the file's bytes (the
+	 * session log's, and the SAIL converter's for an upload).
+	 */
+	public static final String SHA256_KEY = "sha256";
 	/** The key of a downloaded file's bytes in base64, which the MCP transport moves out of the structured content. */
 	public static final String DATA_KEY = "data";
 	/** The largest file {@code download} gives, in bytes (1 MiB); a larger one is refused {@value AgentRefusal#TOO_LARGE}. */

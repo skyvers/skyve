@@ -433,7 +433,7 @@ public class PrimeFacesInterpretedWebDriverExecutor extends InterpretedWebDriver
 	 * @param dataEnter	the step
 	 */
 	@SuppressWarnings({
-		"null", // checks values the annotations say are non-null: SAIL XML turns a blank value into null
+		"null", // the automation context is @Nullable before a navigation, which every dataEnter follows
 		"java:S3776" // one branch per widget kind, each a call or two, inside the loop over the binding's targets
 	})
 	@Override

@@ -949,7 +949,8 @@ final class DraftReader {
 	}
 
 	/**
-	 * Maps a {@code zoomIn}, {@code select} or {@code remove}, whose row, if any, is a row the task added.
+	 * Maps a {@code zoomIn}, {@code select} or {@code remove}, whose row, if any, is a row the task added. A
+	 * {@code remove} with no grid and row removes the zoomed row from inside its zoom, which no statement does.
 	 *
 	 * @param call the call; never {@code null}
 	 * @param tool its tool; never {@code null}
@@ -957,6 +958,11 @@ final class DraftReader {
 	private void row(@Nonnull DraftCall call, @Nonnull String tool) {
 		Map<String, Object> arguments = call.arguments();
 		Object row = arguments.get(AgentToolNames.ROW_KEY);
+		if (AgentToolNames.REMOVE.equals(tool) && ((row == null) || (arguments.get(AgentToolNames.BINDING_KEY) == null))) {
+			markUnresolved(call, "The remove of the zoomed row from inside its zoom has no task statement: " +
+						"zoom out, then <remove binding row/> the row");
+			return;
+		}
 		DraftSlot slot = null;
 		if (row != null) {
 			slot = rowSlot(row);

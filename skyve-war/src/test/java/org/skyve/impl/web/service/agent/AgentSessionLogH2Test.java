@@ -175,7 +175,7 @@ class AgentSessionLogH2Test extends AbstractSkyveTest {
 					() -> assertEquals("receipt.txt", kept.get(AgentContent.FILE_NAME_KEY)),
 					() -> assertEquals("text/plain", kept.get(AgentContent.CONTENT_TYPE_KEY)),
 					() -> assertEquals(Long.valueOf(bytes.length), kept.get(AgentContent.SIZE_KEY)),
-					() -> assertEquals(hash, kept.get(AgentSessionLog.SHA256_KEY)));
+					() -> assertEquals(hash, kept.get(AgentContent.SHA256_KEY)));
 	}
 
 	/** A task run's own calls are marked as the run's; the agent's own are not. */
