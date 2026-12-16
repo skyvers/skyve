@@ -273,6 +273,26 @@ class TaskH2Test extends AbstractH2TestTruncate {
 	 * whole-customer sharing, a {@code system} row or one whose namespace changed in the conversation, and a share by
 	 * someone who neither owns the task nor administers agent tasks, are refused. {@code Share} is held for a person when an agent runs it.
 	 */
+	/**
+	 * Changing the sharing in the view clears whom the task is shared with, as a target of one kind of sharing is no
+	 * target of another; a change of any other binding keeps it.
+	 */
+	@Test
+	void changingTheSharingClearsWhomItIsSharedWith() throws Exception {
+		Task task = task(NAME, "creates", "Shared.", STEPS);
+		task.setSharing(Sharing.user);
+		task.setSharedWith(A_BIZ_ID);
+		TaskBizlet bizlet = new TaskBizlet();
+
+		bizlet.preRerender(StoredDefinition.namePropertyName, task, null);
+		String kept = task.getSharedWith();
+		task.setSharing(Sharing.group);
+		bizlet.preRerender(StoredDefinition.sharingPropertyName, task, null);
+
+		assertAll(() -> assertEquals(A_BIZ_ID, kept),
+					() -> assertNull(task.getSharedWith()));
+	}
+
 	@Test
 	void sharingFollowsP16() throws Exception {
 		GroupExtension team = commit(group("Team"));

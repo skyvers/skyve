@@ -17,6 +17,7 @@ import org.skyve.metadata.model.document.Bizlet;
 import org.skyve.metadata.user.User;
 import org.skyve.util.OWASP;
 import org.skyve.util.Util;
+import org.skyve.web.WebContext;
 
 import modules.admin.StoredDefinition.StoredDefinitions;
 import modules.admin.domain.StoredDefinition;
@@ -147,5 +148,21 @@ public class TaskBizlet extends Bizlet<Task> {
 			return StoredDefinitions.shareTargets(bean, user);
 		}
 		return super.getDynamicDomainValues(attributeName, bean);
+	}
+
+	/**
+	 * Clears whom the task is shared with when its sharing changes in the view, as a target of one kind of sharing is no
+	 * target of another: Share would refuse it, and SmartClient would show it as its raw code beside the new choices.
+	 *
+	 * @param source the binding that changed
+	 * @param bean the task
+	 * @param webContext the web context
+	 */
+	@Override
+	public void preRerender(String source, Task bean, WebContext webContext) throws Exception {
+		if (StoredDefinition.sharingPropertyName.equals(source)) {
+			bean.setSharedWith(null);
+		}
+		super.preRerender(source, bean, webContext);
 	}
 }
