@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -27,6 +28,7 @@ import org.skyve.impl.web.service.agent.draft.TaskDraftBuilder;
 
 import modules.kitchensink.domain.AgentFixture;
 import modules.kitchensink.domain.AgentFixtureCategory;
+import modules.kitchensink.domain.AgentFrameFixtureNote;
 import modules.kitchensink.domain.AgentGridFixture;
 import modules.test.AbstractSkyveTest;
 
@@ -41,6 +43,7 @@ class DraftReaderH2Test extends AbstractSkyveTest {
 	private static final String KITCHEN_SINK = AgentConversationClient.KITCHEN_SINK;
 	private static final String CLAIM = "c-claim";
 	private static final String GRID = "c-grid";
+	private static final String NOTE = "c-note";
 	private static final String CATEGORY = AgentFixtureCategory.DOCUMENT_NAME;
 
 	/** The session's values of the last draft's inputs, by name. */
@@ -98,7 +101,7 @@ class DraftReaderH2Test extends AbstractSkyveTest {
 	void aFileAttachedIsAContentInput() {
 		TaskDraft draft = build(open(1, CLAIM, AgentFixture.DOCUMENT_NAME),
 								call(2, CLAIM, AgentFixture.DOCUMENT_NAME, AgentToolNames.ATTACH,
-										map(AgentToolNames.BINDING_KEY, "receipt", AgentContent.FILE_NAME_KEY, "receipt.pdf", AgentSessionLog.SIZE_KEY, Long.valueOf(3))),
+										map(AgentToolNames.BINDING_KEY, "receipt", AgentContent.FILE_NAME_KEY, "receipt.pdf", AgentContent.SIZE_KEY, Long.valueOf(3))),
 								call(3, CLAIM, AgentFixture.DOCUMENT_NAME, AgentToolNames.ATTACH, map(AgentContent.FILE_NAME_KEY, "nowhere.pdf")));
 		String xml = draft.xml();
 
@@ -437,6 +440,54 @@ class DraftReaderH2Test extends AbstractSkyveTest {
 
 		assertAll(() -> assertTrue(decision(draft, "problem").message().startsWith("As drafted, it would not save: "), draft.decisions()::toString),
 					() -> assertEquals(List.of("internalCode", "internalCode2"), draft.task().getInputs().stream().map(TaskInput::getName).toList()));
+	}
+
+	/**
+	 * A call of a surfaced task's tool is a {@code call} of the task with its arguments as inputs, as a {@code runTask}
+	 * is; a read is nothing to repeat; a tool the draft has no statement for is unresolved, never left out silently.
+	 */
+	@Test
+	void aSurfacedTasksCallIsACallAndAToolWithNoStatementIsUnresolved() {
+		List<DraftStep> steps = new ArrayList<>();
+		steps.add(runTask(1, map("kind", "Travel", "category", "Fares", "amount", new BigDecimal("12.50")), "kitchensink_SurfacedClaim"));
+		int sequence = 2;
+		for (String read : List.of(AgentToolNames.DESCRIBE_SYSTEM, AgentToolNames.DESCRIBE_DOCUMENT, AgentToolNames.SEARCH_METADATA,
+									AgentToolNames.OBSERVE, AgentToolNames.ROWS, AgentToolNames.DOWNLOAD, AgentToolNames.SEARCH_TASKS,
+									AgentToolNames.DESCRIBE_TASK, AgentToolNames.DRAFT_TASK)) {
+			steps.add(runTask(sequence++, map(), read));
+		}
+		steps.add(runTask(sequence, map(), "frobnicate"));
+		int unknown = sequence;
+		TaskDraft draft = build(steps.toArray(DraftStep[]::new));
+		String xml = draft.xml();
+		List<DraftUnresolved> unresolved = draft.unresolved();
+
+		assertAll(() -> assertTrue(xml.contains("<call task=\"kitchensink.SurfacedClaim\">"), xml),
+					() -> assertEquals(List.of("kind", "category", "amount"), draft.task().getInputs().stream().map(TaskInput::getName).toList(), xml),
+					() -> assertEquals(List.of(Integer.valueOf(1)), decision(draft, "call").calls()),
+					() -> assertEquals(List.of(Integer.valueOf(unknown)), sequences(unresolved), "only the tool with no statement"),
+					() -> assertTrue(unresolved.get(0).reason().startsWith("The frobnicate has no task statement"), unresolved::toString));
+	}
+
+	/**
+	 * A dotted binding's input and variable are named by its last part, as a property path is no name, made unique when
+	 * two meet: a note's fixture's category and the note's own category.
+	 */
+	@Test
+	void aDottedBindingNamesItsInputAndVariableByItsLastPart() {
+		String note = AgentFrameFixtureNote.DOCUMENT_NAME;
+		TaskDraft draft = build(open(1, NOTE, note),
+								call(2, NOTE, note, AgentToolNames.FIND, map(AgentToolNames.BINDING_KEY, "fixture.category", AgentToolNames.TEXT_KEY, "Fares")),
+								call(3, NOTE, note, AgentToolNames.SET, map(AgentToolNames.BINDING_KEY, "fixture.category", AgentToolNames.VALUE_KEY, "cat-1")),
+								call(4, NOTE, note, AgentToolNames.FIND, map(AgentToolNames.BINDING_KEY, "category", AgentToolNames.TEXT_KEY, "Meals")),
+								call(5, NOTE, note, AgentToolNames.SET, map(AgentToolNames.BINDING_KEY, "category", AgentToolNames.VALUE_KEY, "cat-2")));
+		String xml = draft.xml();
+
+		assertAll(() -> assertTrue(xml.contains("<find binding=\"fixture.category\" search=\"{el:category}\" variable=\"categoryId\"/>"), xml),
+					() -> assertTrue(xml.contains("<set binding=\"fixture.category\" expression=\"{el:categoryId}\"/>"), xml),
+					() -> assertTrue(xml.contains("<find binding=\"category\" search=\"{el:category2}\" variable=\"categoryId2\"/>"), xml),
+					() -> assertFalse(xml.contains("{el:fixture."), xml),
+					() -> assertEquals(List.of("Fares", "Meals"), List.of(values.get("category"), values.get("category2"))));
 	}
 
 	// helpers

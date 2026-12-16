@@ -294,8 +294,9 @@ class AgentDraftPrototypesH2Test extends AbstractSkyveTest {
 
 	/**
 	 * Finds the differences between a hand-written task and a draft: how each is confirmed, its effect, the inputs and
-	 * outputs of each by name, whether each has an {@code onFailure}, and the statements of each by element and the
-	 * binding, name or task it names (a {@code forEach}'s own, prefixed), counted, in any order.
+	 * outputs of each by name, the type and binding of each input both have, whether each has an {@code onFailure}, the
+	 * statements of each by element and the binding, name or task it names (a {@code forEach}'s own, prefixed), counted,
+	 * and the order of the statements both have.
 	 */
 	static Set<String> differences(TaskMetaData handWritten, TaskMetaData draft) {
 		Set<String> result = new TreeSet<>();
@@ -309,12 +310,53 @@ class AgentDraftPrototypesH2Test extends AbstractSkyveTest {
 		if (handEffect != draftEffect) {
 			result.add("effect: " + handEffect + " -> " + draftEffect);
 		}
-		compare("input", handWritten.getInputs().stream().map(TaskInput::getName).toList(), draft.getInputs().stream().map(TaskInput::getName).toList(), result);
+		List<TaskInput> handInputs = handWritten.getInputs();
+		List<TaskInput> draftInputs = draft.getInputs();
+		compare("input", handInputs.stream().map(TaskInput::getName).toList(), draftInputs.stream().map(TaskInput::getName).toList(), result);
 		compare("output", handWritten.getOutputs().stream().map(TaskOutput::getName).toList(), draft.getOutputs().stream().map(TaskOutput::getName).toList(), result);
-		compare("step", signatures(Objects.requireNonNull(handWritten.getSteps()).getStatements(), ""), signatures(Objects.requireNonNull(draft.getSteps()).getStatements(), ""), result);
+		inputShapes(handInputs, draftInputs, result);
+		List<String> handSteps = signatures(Objects.requireNonNull(handWritten.getSteps()).getStatements(), "");
+		List<String> draftSteps = signatures(Objects.requireNonNull(draft.getSteps()).getStatements(), "");
+		compare("step", handSteps, draftSteps, result);
+		List<String> handOrder = common(handSteps, draftSteps);
+		List<String> draftOrder = common(draftSteps, handSteps);
+		if (! handOrder.equals(draftOrder)) {
+			result.add("step order: " + handOrder + " -> " + draftOrder);
+		}
 		boolean handOnFailure = (handWritten.getOnFailure() != null);
 		if (handOnFailure != (draft.getOnFailure() != null)) {
 			result.add(handOnFailure ? "onFailure only hand-written" : "onFailure only drafted");
+		}
+		return result;
+	}
+
+	/** Adds each input both tasks have whose type or binding differs. */
+	private static void inputShapes(List<TaskInput> handWritten, List<TaskInput> draft, Set<String> result) {
+		for (TaskInput hand : handWritten) {
+			String name = hand.getName();
+			for (TaskInput drafted : draft) {
+				String handShape = shape(hand);
+				String draftShape = shape(drafted);
+				if (name.equals(drafted.getName()) && (! handShape.equals(draftShape))) {
+					result.add("input differs: " + name + " " + handShape + " -> " + draftShape);
+				}
+			}
+		}
+	}
+
+	/** Returns an input's type and binding. */
+	private static String shape(TaskInput input) {
+		return input.getType() + ":" + input.getDocument() + "." + input.getAttribute();
+	}
+
+	/** Returns the items of one list that the other has too, counted, in the first list's order. */
+	private static List<String> common(List<String> items, List<String> other) {
+		List<String> pool = new ArrayList<>(other);
+		List<String> result = new ArrayList<>();
+		for (String item : items) {
+			if (pool.remove(item)) {
+				result.add(item);
+			}
 		}
 		return result;
 	}

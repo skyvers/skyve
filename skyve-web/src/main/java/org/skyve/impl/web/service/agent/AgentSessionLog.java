@@ -1,6 +1,5 @@
 package org.skyve.impl.web.service.agent;
 
-import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayDeque;
@@ -42,15 +41,18 @@ import jakarta.annotation.Nullable;
  * entered, else the fields whose value its answer changed (diffed against the last observation kept for the
  * conversation), the text a lookup then showed, and the rows its answer offered or made. A file's bytes are never
  * kept: every {@value AgentToolNames#BASE64_KEY} in the arguments (an {@code attach}'s file, a content input of a
- * {@code runTask}) becomes its {@value #SIZE_KEY} and {@value #SHA256_KEY}. A refused call keeps its arguments with every
- * value removed, so that a value the tools refused (a {@code secret} field's, decision 73) is never kept; the tools
- * never show a {@code secret} value, so no answer brings one. Which values are {@code personal} or stricter is read
+ * {@code runTask}) becomes its {@code size} and {@value #SHA256_KEY}. A refused call keeps only the arguments that are
+ * never data ({@link #STRUCTURAL_KEYS}, at any depth), and a refused surfaced task's call none, so that a value the
+ * tools refused (a {@code secret} field's, decision 73) is never kept; the tools never show a {@code secret} value, so
+ * no answer brings one. Which values are {@code personal} or stricter is read
  * from metadata by the draft builder, which never makes one a constant.
  *
  * <p>Bounds: at most {@value #MAX_ENTRIES} calls a key, the oldest dropped; at most {@value #MAX_ENTRY_CHARACTERS}
  * characters of text in one call (its arguments and what its answer showed), past which its rows are dropped and, if
- * that is not enough, the call is kept as a {@link DraftUnresolved} that says so; the last observations of at most
- * {@value #MAX_CONVERSATIONS} conversations a key, for the diffs. A key's log is forgotten once it has been idle as long
+ * that is not enough, the call is kept as a {@link DraftUnresolved} that says so, as is a call whose arguments nest
+ * deeper than {@value #MAX_DEPTH}; the last observations of at most {@value #MAX_CONVERSATIONS} conversations a key,
+ * for the diffs, each of at most {@value #MAX_ENTRY_CHARACTERS} characters (a larger one is not kept, so that the next
+ * observation's every field counts as changed). There is no bound across keys but the idle expiry (decision D21). A key's log is forgotten once it has been idle as long
  * as an agent conversation may be ({@link UtilImpl#AGENT_CONVERSATION_CACHE}'s time to idle), by the next call of any
  * key, so that no key's log outlives its conversations. Revoking a token does not clear its log: a revoked token cannot
  * call {@value AgentToolNames#DRAFT_TASK} again, and its log is forgotten when it is idle.
@@ -71,10 +73,35 @@ final class AgentSessionLog {
 	static final int MAX_ENTRY_CHARACTERS = 64 * 1024;
 	/** The most conversations whose last observation a key's log keeps, for the diffs. */
 	static final int MAX_CONVERSATIONS = 2 * AgentConversations.MAX_PER_PRINCIPAL;
-	/** The argument {@value} of a file's size, in bytes, kept in place of its base64. */
-	static final String SIZE_KEY = "size";
-	/** The argument {@value} of a file's SHA-256, in hex, kept in place of its base64. */
+	/** The most levels of maps and lists a call's arguments are kept with: an agent's call never needs more. */
+	static final int MAX_DEPTH = 32;
+	/** The argument {@value} of a file's SHA-256, in hex, kept in place of its base64 (with its {@code size}). */
 	static final String SHA256_KEY = "sha256";
+
+	/**
+	 * The arguments a refused call keeps, at any depth, as they are never data: what a call acted on and how, never what
+	 * it sent. Every other argument is removed, so that no value a tool refused is kept, whatever its name.
+	 */
+	static final Set<String> STRUCTURAL_KEYS = Set.of(AgentToolNames.CONVERSATION_KEY,
+														AgentToolNames.MODULE_KEY,
+														AgentToolNames.DOCUMENT_KEY,
+														AgentToolNames.QUERY_KEY,
+														AgentToolNames.BINDING_KEY,
+														AgentToolNames.GRID_KEY,
+														AgentToolNames.ROW_KEY,
+														AgentToolNames.VALUES_KEY,
+														AgentToolNames.NAME_KEY,
+														AgentToolNames.OP_KEY,
+														AgentToolNames.DIRECTION_KEY,
+														AgentToolNames.ID_KEY,
+														AgentToolNames.CODE_KEY,
+														AgentToolNames.CONFIRMED_KEY,
+														AgentToolNames.TASK_KEY,
+														AgentToolNames.START_KEY,
+														AgentToolNames.LIMIT_KEY,
+														AgentToolNames.OFFSET_KEY,
+														AgentToolNames.RUN_KEY,
+														AgentToolNames.COMMIT_KEY);
 
 	/** The logger: one line for a call that could not be kept, never with a value. */
 	private static final Logger LOGGER = SkyveLoggerFactory.getLogger(AgentSessionLog.class);
@@ -259,6 +286,9 @@ final class AgentSessionLog {
 											@Nonnull Map<String, Object> arguments,
 											@Nullable DefaultAgentService.Reply reply,
 											@Nonnull AgentAnswer answer) {
+		if (deeper(arguments, MAX_DEPTH)) {
+			return new DraftUnresolved(sequence, tool, "The call's arguments nested deeper than the session log keeps (" + MAX_DEPTH + " levels)");
+		}
 		Map<String, Object> result = answer.result();
 		String refusal = (result == null) ? Objects.requireNonNullElse(answer.code(), AgentRefusal.INVALID) : null;
 		String acted = conversationKey(arguments.get(AgentToolNames.CONVERSATION_KEY));
@@ -280,7 +310,7 @@ final class AgentSessionLog {
 				added(tool, arguments, result, prior, seen, rows);
 			}
 		}
-		Map<String, Object> kept = (refusal == null) ? copy(arguments) : withoutValues(arguments);
+		Map<String, Object> kept = (refusal == null) ? copy(arguments) : withoutValues(tool, arguments);
 		long told = characters(kept) + characters(changes) + characters(shown);
 		if (told + characters(rows) > MAX_ENTRY_CHARACTERS) {
 			if (told > MAX_ENTRY_CHARACTERS) {
@@ -354,7 +384,8 @@ final class AgentSessionLog {
 			}
 		}
 		seen.frame = frame;
-		seen.fields = values;
+		// an observation too large to keep is not kept for the diffs: the next one's every field counts as changed
+		seen.fields = (characters(values) > MAX_ENTRY_CHARACTERS) ? Map.of() : values;
 		seen.gridRows = gridRows(result);
 		seen.module = text(result.get(AgentToolNames.MODULE_KEY));
 		seen.document = text(result.get(AgentToolNames.DOCUMENT_KEY));
@@ -582,21 +613,17 @@ final class AgentSessionLog {
 	}
 
 	/**
-	 * Puts a file's size and SHA-256 in place of its base64, which is never kept; nothing when the base64 cannot be
-	 * read (the call was refused for it).
+	 * Puts a file's size and SHA-256 in place of its base64, which is never kept. The tools decode the base64 as this
+	 * does and refuse a call whose base64 does not decode, and a refused call never reaches here, so it always decodes.
 	 *
 	 * @param base64 the file's base64; never {@code null}
 	 * @param result the map being copied, added to; never {@code null}
+	 * @throws IllegalArgumentException if the base64 does not decode, which {@link #record} catches, keeping nothing of
+	 * 			the call
 	 */
 	private static void file(@Nonnull String base64, @Nonnull Map<String, Object> result) {
-		byte[] bytes;
-		try {
-			bytes = Base64.getMimeDecoder().decode(base64.getBytes(StandardCharsets.US_ASCII));
-		}
-		catch (@SuppressWarnings("unused") IllegalArgumentException e) {
-			return;
-		}
-		result.put(SIZE_KEY, Long.valueOf(bytes.length));
+		byte[] bytes = Base64.getDecoder().decode(base64);
+		result.put(AgentContent.SIZE_KEY, Long.valueOf(bytes.length));
 		try {
 			result.put(SHA256_KEY, HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)));
 		}
@@ -607,9 +634,19 @@ final class AgentSessionLog {
 	}
 
 	/**
-	 * Copies a refused call's arguments with every value removed: each {@value AgentToolNames#VALUE_KEY},
-	 * {@value AgentToolNames#MEMBERS_KEY} and {@value AgentToolNames#BASE64_KEY}, at any depth, and a task run's
-	 * {@value AgentToolNames#INPUTS_KEY}; bindings, names and the conversation are kept.
+	 * Copies a refused call's arguments keeping only those that are never data ({@link #STRUCTURAL_KEYS}, at any depth);
+	 * a surfaced task's arguments are all its inputs, so none of them is kept.
+	 *
+	 * @param tool the tool called; never {@code null}
+	 * @param arguments the arguments; never {@code null}
+	 * @return a new unmodifiable map; never {@code null}
+	 */
+	private static @Nonnull Map<String, Object> withoutValues(@Nonnull String tool, @Nonnull Map<?, ?> arguments) {
+		return SurfacedTasks.isSurfaced(tool) ? Map.of() : withoutValues(arguments);
+	}
+
+	/**
+	 * Copies arguments keeping only the {@link #STRUCTURAL_KEYS}, at any depth.
 	 *
 	 * @param arguments the arguments; never {@code null}
 	 * @return a new unmodifiable map; never {@code null}
@@ -618,10 +655,7 @@ final class AgentSessionLog {
 		Map<String, Object> result = new LinkedHashMap<>(arguments.size());
 		for (Map.Entry<?, ?> entry : arguments.entrySet()) {
 			String name = String.valueOf(entry.getKey());
-			if ((! AgentToolNames.VALUE_KEY.equals(name)) &&
-					(! AgentToolNames.MEMBERS_KEY.equals(name)) &&
-					(! AgentToolNames.BASE64_KEY.equals(name)) &&
-					(! AgentToolNames.INPUTS_KEY.equals(name))) {
+			if (STRUCTURAL_KEYS.contains(name)) {
 				result.put(name, valueless(entry.getValue()));
 			}
 		}
@@ -646,6 +680,35 @@ final class AgentSessionLog {
 			return Collections.unmodifiableList(result);
 		}
 		return value;
+	}
+
+	/**
+	 * Indicates whether a value nests maps and lists deeper than some levels, looking no deeper than that.
+	 *
+	 * @param value the value, or {@code null}
+	 * @param levels the levels allowed below the value
+	 * @return {@code true} if it nests deeper
+	 */
+	private static boolean deeper(@Nullable Object value, int levels) {
+		Iterable<?> items = null;
+		if (value instanceof Map<?, ?> map) {
+			items = map.values();
+		}
+		else if (value instanceof List<?> list) {
+			items = list;
+		}
+		if (items == null) {
+			return false;
+		}
+		if (levels == 0) {
+			return true;
+		}
+		for (Object item : items) {
+			if (deeper(item, levels - 1)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**

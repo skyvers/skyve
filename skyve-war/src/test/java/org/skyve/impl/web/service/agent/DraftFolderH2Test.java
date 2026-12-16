@@ -163,19 +163,23 @@ class DraftFolderH2Test extends AbstractSkyveTest {
 					() -> assertTrue(inputs.contains("never lines"), inputs));
 	}
 
-	/** Rows of different steps are repeated one by one, and a decision says so. */
+	/** Rows of different steps are repeated one by one, and one decision says so, however many rows there are. */
 	@Test
 	void rowsOfDifferentStepsDoNotFold() {
 		List<DraftStep> steps = new ArrayList<>();
 		steps.add(open(1));
 		steps.addAll(zoomedRow(2, "name", "Mon"));
 		steps.addAll(zoomedRow(5, "amount", BigDecimal.ONE));
+		steps.addAll(zoomedRow(8, "name", "Tue"));
+		steps.addAll(zoomedRow(11, "amount", BigDecimal.TEN));
 
 		TaskDraft draft = draft(steps);
 		String xml = draft.xml();
+		String made = draft.decisions().toString();
 
 		assertAll(() -> assertFalse(xml.contains("<forEach"), xml),
-					() -> assertTrue(message(draft, "notFolded").contains("are not all the same steps"), draft.decisions()::toString));
+					() -> assertTrue(message(draft, "notFolded").contains("are not all the same steps"), made),
+					() -> assertEquals(1, decisions(draft, "notFolded"), made));
 	}
 
 	/**

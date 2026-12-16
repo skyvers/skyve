@@ -397,12 +397,12 @@ final class DraftWriter {
 	/**
 	 * Returns a name not given yet and not reserved, and gives it.
 	 *
-	 * @param base the name to start from; never {@code null}
+	 * @param base the name to start from, a binding's last part taken if it is dotted; never {@code null}
 	 * @param given the names given so far, added to; never {@code null}
 	 * @return the name; never {@code null}
 	 */
 	private static @Nonnull String unique(@Nonnull String base, @Nonnull Set<String> given) {
-		String start = DraftReader.reserved(base) ? base + "Value" : base;
+		String start = DraftReader.nameStart(base);
 		String result = start;
 		int suffix = 2;
 		while (! given.add(result)) {

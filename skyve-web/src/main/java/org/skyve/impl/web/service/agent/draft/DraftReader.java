@@ -76,6 +76,19 @@ final class DraftReader {
 	static final String CALL_DECISION = "call";
 	/** The decision {@value}: a run the session discarded. */
 	static final String DISCARDED_DECISION = "discardedRun";
+	/**
+	 * The tools that only read, which a task has nothing to repeat for: every other tool has a statement, or is
+	 * unresolved.
+	 */
+	static final Set<String> READ_TOOLS = Set.of(AgentToolNames.DESCRIBE_SYSTEM,
+													AgentToolNames.DESCRIBE_DOCUMENT,
+													AgentToolNames.SEARCH_METADATA,
+													AgentToolNames.OBSERVE,
+													AgentToolNames.ROWS,
+													AgentToolNames.DOWNLOAD,
+													AgentToolNames.SEARCH_TASKS,
+													AgentToolNames.DESCRIBE_TASK,
+													AgentToolNames.DRAFT_TASK);
 
 	/** The shortest text taken as one the application showed and the agent copied. */
 	private static final int MIN_ECHOED = 4;
@@ -239,14 +252,15 @@ final class DraftReader {
 	 * @param frame its frame's key in {@link #known}; never {@code null}
 	 */
 	private void map(@Nonnull DraftCall call, @Nonnull String tool, @Nonnull String frame) {
+		Map<String, Object> arguments = call.arguments();
 		switch (tool) {
 			case AgentToolNames.OPEN -> open(call);
 			case AgentToolNames.SET -> set(call, frame);
 			case AgentToolNames.ATTACH -> attach(call);
-			case AgentToolNames.FIND -> finds.put(call.conversation() + "#" + call.arguments().get(AgentToolNames.BINDING_KEY), call);
+			case AgentToolNames.FIND -> finds.put(call.conversation() + "#" + arguments.get(AgentToolNames.BINDING_KEY), call);
 			case AgentToolNames.GET -> get(call, frame);
 			case AgentToolNames.QUERY -> query(call);
-			case AgentToolNames.ACTION -> confirmable(call, DraftOp.ACTION).attribute(DraftOp.NAME, text(call.arguments().get(AgentToolNames.NAME_KEY)));
+			case AgentToolNames.ACTION -> confirmable(call, DraftOp.ACTION).attribute(DraftOp.NAME, text(arguments.get(AgentToolNames.NAME_KEY)));
 			case AgentToolNames.SAVE -> confirmable(call, DraftOp.SAVE);
 			case AgentToolNames.OK -> confirmable(call, DraftOp.OK);
 			case AgentToolNames.DELETE -> confirmable(call, DraftOp.DELETE);
@@ -257,10 +271,38 @@ final class DraftReader {
 			case AgentToolNames.ANSWER -> answer(call, frame);
 			case AgentToolNames.RUN_TASK -> runTask(call);
 			case AgentToolNames.END_TASK -> endTask(call);
-			default -> {
-				// a read, or a tool a task has no statement for: nothing to repeat
-			}
+			default -> other(call, tool);
 		}
+	}
+
+	/**
+	 * Maps a call of a tool with no case of its own: a surfaced task's is a {@code call} of the task, a read is nothing
+	 * to repeat, and any other is unresolved.
+	 *
+	 * @param call the call; never {@code null}
+	 * @param tool its tool; never {@code null}
+	 */
+	private void other(@Nonnull DraftCall call, @Nonnull String tool) {
+		String module = surfacedModule(tool);
+		if (module != null) {
+			int separator = tool.lastIndexOf(AgentToolNames.SURFACED_SEPARATOR);
+			callTask(call, module + '.' + tool.substring(separator + 1), call.arguments());
+		}
+		else if (! READ_TOOLS.contains(tool)) {
+			markUnresolved(call, "The " + tool + " has no task statement: write the steps it took, or leave it out");
+		}
+	}
+
+	/**
+	 * Returns the module of a surfaced task's tool, named {@code <module>_<Name>}, the task's name having no
+	 * {@value AgentToolNames#SURFACED_SEPARATOR}.
+	 *
+	 * @param tool the tool's name; never {@code null}
+	 * @return the module's name, or {@code null} when the tool is not a surfaced task's
+	 */
+	static @Nullable String surfacedModule(@Nonnull String tool) {
+		int separator = tool.lastIndexOf(AgentToolNames.SURFACED_SEPARATOR);
+		return (separator > 0) ? tool.substring(0, separator) : null;
 	}
 
 	/**
@@ -622,8 +664,9 @@ final class DraftReader {
 		setByAgent.computeIfAbsent(frame, k -> new HashSet<>()).add(binding);
 		candidateOutputs.remove(binding);
 		Target target = target(call, grid, binding);
+		String document = call.document();
 		if (target == null) {
-			markUnresolved(call, binding + " is not an attribute of " + call.document());
+			markUnresolved(call, binding + " is not an attribute of " + document);
 			return;
 		}
 		DraftSlot row = null;
@@ -640,7 +683,7 @@ final class DraftReader {
 			return;
 		}
 		String conversation = call.conversation();
-		DraftOp op = new DraftOp(DraftOp.SET, call.sequence(), call.module(), call.document(), conversation)
+		DraftOp op = new DraftOp(DraftOp.SET, call.sequence(), call.module(), document, conversation)
 						.attribute(DraftOp.GRID, grid).attribute(DraftOp.BINDING, binding).slot(DraftOp.EXPRESSION, slot);
 		if (row != null) {
 			op.slot(DraftOp.ROW, row);
@@ -858,14 +901,16 @@ final class DraftReader {
 			return;
 		}
 		Integer sequence = Integer.valueOf(call.sequence());
+		String module = call.module();
+		String document = call.document();
 		if (referenced.contains(sequence)) {
 			String variable = newVariable(binding);
 			answerVariables.put(sequence, variable);
-			add(new DraftOp(DraftOp.GET, sequence.intValue(), call.module(), call.document(), call.conversation())
+			add(new DraftOp(DraftOp.GET, sequence.intValue(), module, document, call.conversation())
 					.attribute(DraftOp.BINDING, binding).attribute(DraftOp.VARIABLE, variable));
 		}
 		else if (! setByAgent.getOrDefault(frame, Set.of()).contains(binding)) {
-			candidateOutputs.putIfAbsent(binding, new Object[] {call.module(), call.document(), sequence});
+			candidateOutputs.putIfAbsent(binding, new Object[] {module, document, sequence});
 		}
 	}
 
@@ -998,14 +1043,24 @@ final class DraftReader {
 			markUnresolved(call, "A run of a saved task: a saved task may not call one, so do its steps here");
 			return;
 		}
+		callTask(call, task, (arguments.get(AgentToolNames.INPUTS_KEY) instanceof Map<?, ?> inputs) ? inputs : Map.of());
+	}
+
+	/**
+	 * Maps a run of a file task, by {@code runTask} or by its surfaced tool: a {@code call} of the task, each input
+	 * given a candidate input of its value's type.
+	 *
+	 * @param call the call; never {@code null}
+	 * @param task the task's key; never {@code null}
+	 * @param inputs the inputs sent, by name; never {@code null}
+	 */
+	private void callTask(@Nonnull DraftCall call, @Nonnull String task, @Nonnull Map<?, ?> inputs) {
 		int sequence = call.sequence();
 		DraftOp op = add(new DraftOp(DraftOp.CALL_STATEMENT, sequence, null, null, null)).attribute(DraftOp.TASK, task);
-		if (arguments.get(AgentToolNames.INPUTS_KEY) instanceof Map<?, ?> inputs) {
-			for (Map.Entry<?, ?> input : inputs.entrySet()) {
-				String name = String.valueOf(input.getKey());
-				Object value = input.getValue();
-				op.slot(DraftOp.WITH + name, DraftSlot.typed(name, type(value), value, false));
-			}
+		for (Map.Entry<?, ?> input : inputs.entrySet()) {
+			String name = String.valueOf(input.getKey());
+			Object value = input.getValue();
+			op.slot(DraftOp.WITH + name, DraftSlot.typed(name, type(value), value, false));
 		}
 		decide(CALL_DECISION,
 				"The session ran " + task + ": the draft calls it with its inputs as inputs, typed from the values sent; check each " +
@@ -1188,17 +1243,29 @@ final class DraftReader {
 	/**
 	 * Returns a new variable's name, unique among the draft's variables and never {@linkplain #reserved reserved}.
 	 *
-	 * @param base the name to start from; never {@code null}
+	 * @param base the name to start from, a binding's last part taken if it is dotted; never {@code null}
 	 * @return the name; never {@code null}
 	 */
 	@Nonnull String newVariable(@Nonnull String base) {
-		String start = reserved(base) ? base + "Value" : base;
+		String start = nameStart(base);
 		String result = start;
 		int suffix = 2;
 		while (! variables.add(result)) {
 			result = start + suffix++;
 		}
 		return result;
+	}
+
+	/**
+	 * Returns where an input's or variable's name starts: a binding's last part, as a dotted binding is a property path
+	 * and no name, and that suffixed {@code Value} if it is {@linkplain #reserved reserved}.
+	 *
+	 * @param base the name or binding to start from; never {@code null}
+	 * @return the start; never {@code null}
+	 */
+	static @Nonnull String nameStart(@Nonnull String base) {
+		String result = base.substring(base.lastIndexOf('.') + 1);
+		return reserved(result) ? result + "Value" : result;
 	}
 
 	/**

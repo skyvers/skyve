@@ -162,7 +162,9 @@ final class AgentTools {
 										"A wait ends after " + TaskRuns.WAIT_MINUTES + " minutes and a preview after " +
 										TaskRuns.PREVIEW_MINUTES + ", or sooner if one of the run's records is closed " +
 										"(taskEnded); a token has at most " + TaskRuns.MAX_RUNS + " task runs at once, " +
-										"and endTask with commit false ends one that waits. When your user wants " +
+										"and endTask with commit false ends one that waits. A tool named " +
+										"<module>_<Task> is a task of its own: call it with the task's inputs as its " +
+										"arguments, and it answers, waits, previews and fails as runTask does. When your user wants " +
 										"something you did by hand done again, call draftTask after it, show them " +
 										"its decisions, and refine the XML with them: replace each unresolved element, " +
 										"settle each decision, then save it as an admin Task through the conversation " +

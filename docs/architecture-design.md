@@ -1755,15 +1755,19 @@ log, and the agent and the person refine the draft and save it as a stored task.
   refusal, the task run that made it (`principal.taskRun()`), the person's confirmation or answer it carried, and what
   its answer showed, diffed against the last observation kept for the conversation (every field of a frame it
   entered, else the fields that changed), the text a lookup showed and the rows it offered or made. A file's bytes are
-  never kept: an `attach`'s base64 becomes its size and SHA-256. A refused call keeps its arguments with every value
-  removed, so a value a tool refused (a `secret` field's) is never kept; the tools never show one. One call keeps at
-  most 64 Ki characters of text (its rows dropped first, else it is kept as a step that says it was too large).
+  never kept: an `attach`'s base64 becomes its size and SHA-256. A refused call keeps only the arguments that are never
+  data (an allow-list: what it acted on and how, such as `c`, `binding`, `name`, `task`), and a refused surfaced task's
+  call none, so a value a tool refused (a `secret` field's) is never kept; the tools never show one. One call keeps at
+  most 64 Ki characters of text (its rows dropped first, else it is kept as a step that says it was too large), and
+  arguments nested at most 32 deep (else the same); the last observation of a conversation is kept for the diffs only
+  within the same 64 Ki characters.
   Revoking a token does not clear its log: the token cannot read it, and it expires when idle. The log is node-local,
   as the conversations are.
 - **The builder** — `TaskDraftBuilder` (`org.skyve.impl.web.service.agent.draft`) turns steps into a task draft: the
   session log's answered calls for `draftTask`, or the unanswered calls the SAIL converter derives from a script. It
   drops refused calls, reads, overwritten sets, sets of what a field already showed, and a task run's own calls (its
-  `runTask` is a `<call>`); maps each call to statements; and never writes a value: each value typed is an input
+  `runTask`, or its surfaced `<module>_<Task>` tool's call, is a `<call>`); maps each call to statements, and makes any
+  other call it has no statement for `<unresolved>`; and never writes a value: each value typed is an input
   bound to the attribute it set, a record is found through `find` by the text that chose it, a record opened from a
   query's rows is a list `find` with `<where>` terms, a value the application showed and the agent copied is a `get`,
   and the saver's own identity is `{USERID}`, `{CONTACTID}`, `{DATAGROUPID}` or `{USERNAME}`. Consecutive rows of
@@ -1776,9 +1780,9 @@ log, and the agent and the person refine the draft and save it as a stored task.
   as `<get>` and `<output>` to add), the confirmation, the validator's problems as a saved task. What it cannot carry
   is an `<unresolved step reason>` at its place, which every store's validator refuses.
 - **`draftTask`** — drafts the conversation `c` names (or the root of the latest one) and the conversations opened from
-  it, with the conversation-less calls just before and among them (never a `draftTask` call itself), and answers
-  `{xml, decisions, unresolved}`. An
-  empty or forgotten log is refused `notFound`, never answered an empty task. A draft confirmed `preview`, with nothing
+  it, with the conversation-less calls just before and among them and the calls too large to keep just after them
+  (never a `draftTask` call itself), and answers `{xml, decisions, unresolved}`. An empty or forgotten log is refused
+  `notFound`, never answered an empty task. A draft confirmed `preview`, with nothing
   unresolved, that validates as a saved task and takes no file, is replayed in preview with the session's own input
   values as the agent's own run, which commits nothing; what it would save is compared with what the session last
   showed of records of the same document, and the `replay` decision names each binding that differs (never a value),

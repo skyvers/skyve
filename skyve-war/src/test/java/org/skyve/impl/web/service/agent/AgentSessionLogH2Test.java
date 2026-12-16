@@ -148,7 +148,7 @@ class AgentSessionLogH2Test extends AbstractSkyveTest {
 					() -> assertFalse(call.toString().contains(base64), call::toString),
 					() -> assertEquals("receipt.txt", kept.get(AgentContent.FILE_NAME_KEY)),
 					() -> assertEquals("text/plain", kept.get(AgentContent.CONTENT_TYPE_KEY)),
-					() -> assertEquals(Long.valueOf(bytes.length), kept.get(AgentSessionLog.SIZE_KEY)),
+					() -> assertEquals(Long.valueOf(bytes.length), kept.get(AgentContent.SIZE_KEY)),
 					() -> assertEquals(hash, kept.get(AgentSessionLog.SHA256_KEY)));
 	}
 
@@ -274,15 +274,84 @@ class AgentSessionLogH2Test extends AbstractSkyveTest {
 					() -> assertEquals(List.of("wide"), texts(List.of(step))));
 	}
 
-	/** A file's base64 that is not base64 is dropped, and no size or hash is made up for it. */
+	/**
+	 * A file's base64 that does not decode (which the tools refuse, so no answered call has one) keeps nothing of the
+	 * call, and recording it does not throw: no size or hash is made up for it.
+	 */
 	@Test
-	void aFileThatIsNotBase64KeepsNoSizeOrHash() {
+	void aFileThatIsNotBase64IsNotKept() {
 		Map<String, Object> arguments = Map.of(AgentToolNames.BINDING_KEY, "receipt", AgentContent.FILE_NAME_KEY, "receipt.pdf",
 												AgentToolNames.BASE64_KEY, "abcde"); // five characters: no whole bytes
-		AgentSessionLog.keep(principal, AgentToolNames.ATTACH, arguments, null, new AgentAnswer(Map.of(), null, null), NOW);
-		Map<String, Object> kept = ((DraftCall) AgentSessionLog.steps(principal.key(), NOW).get(0)).arguments();
+		AgentAnswer answer = new AgentAnswer(Map.of(), null, null);
 
-		assertEquals(Map.of(AgentToolNames.BINDING_KEY, "receipt", AgentContent.FILE_NAME_KEY, "receipt.pdf"), kept);
+		assertDoesNotThrow(() -> AgentSessionLog.record(principal, AgentToolNames.ATTACH, arguments, null, answer));
+		assertEquals(List.of(), AgentSessionLog.steps(principal.key(), System.currentTimeMillis()));
+	}
+
+	/**
+	 * A refused call keeps only the arguments that are never data, at any depth: not a search's text, not an argument
+	 * the log does not know (a task input sent by name), not a value inside a set's values; a refused surfaced task's
+	 * call keeps none of its arguments, whatever their names.
+	 */
+	@Test
+	void aRefusedCallKeepsOnlyWhatIsNeverData() {
+		Map<String, Object> arguments = new LinkedHashMap<>();
+		arguments.put(AgentToolNames.CONVERSATION_KEY, "c-1");
+		arguments.put(AgentToolNames.BINDING_KEY, "category");
+		arguments.put(AgentToolNames.TEXT_KEY, "searched");
+		arguments.put("pin", "4321");
+		arguments.put(AgentToolNames.VALUES_KEY, List.of(Map.of(AgentToolNames.BINDING_KEY, "kind", AgentToolNames.VALUE_KEY, "sent")));
+		AgentAnswer refusal = new AgentAnswer(null, NOT_ON_VIEW, "refused");
+		AgentSessionLog.keep(principal, AgentToolNames.FIND, arguments, null, refusal, NOW);
+		AgentSessionLog.keep(principal, "kitchensink_SurfacedClaim", Map.of("name", "Fares", "code", "4321"), null, refusal, NOW + 1);
+		List<DraftStep> steps = AgentSessionLog.steps(principal.key(), NOW + 1);
+		DraftCall find = (DraftCall) steps.get(0);
+		DraftCall surfaced = (DraftCall) steps.get(1);
+
+		assertAll(() -> assertEquals(Map.of(AgentToolNames.CONVERSATION_KEY, "c-1", AgentToolNames.BINDING_KEY, "category",
+											AgentToolNames.VALUES_KEY, List.of(Map.of(AgentToolNames.BINDING_KEY, "kind"))),
+										find.arguments()),
+					() -> assertEquals(Map.of(), surfaced.arguments()),
+					() -> assertEquals(List.of(NOT_ON_VIEW, NOT_ON_VIEW), List.of(find.refusal(), surfaced.refusal())));
+	}
+
+	/**
+	 * The last observation of a conversation is kept for the diffs only within the bound of one call: past it, the
+	 * next observation's every field counts as changed, though it changed nothing.
+	 */
+	@Test
+	void anObservationTooLargeToKeepIsNotKeptForTheDiffs() {
+		String webId = "k".repeat(36) + "-b1";
+		AgentSessionLog.keep(principal, AgentToolNames.OBSERVE, Map.of(AgentToolNames.CONVERSATION_KEY, webId), null,
+								observation(webId, field("notes", "x".repeat(AgentSessionLog.MAX_ENTRY_CHARACTERS + 1)), field("reference", "R")), NOW);
+		AgentSessionLog.keep(principal, AgentToolNames.OBSERVE, Map.of(AgentToolNames.CONVERSATION_KEY, webId), null,
+								observation(webId, field("reference", "R")), NOW + 1);
+		AgentSessionLog.keep(principal, AgentToolNames.OBSERVE, Map.of(AgentToolNames.CONVERSATION_KEY, webId), null,
+								observation(webId, field("reference", "R")), NOW + 2);
+		List<DraftStep> steps = AgentSessionLog.steps(principal.key(), NOW + 2);
+
+		assertAll(() -> assertInstanceOf(DraftUnresolved.class, steps.get(0), "too large to keep"),
+					() -> assertEquals(Map.of("reference", "R"), ((DraftCall) steps.get(1)).changes(), "the large one was not kept"),
+					() -> assertEquals(Map.of(), ((DraftCall) steps.get(2)).changes(), "the small one was"));
+	}
+
+	/**
+	 * A call whose arguments nest deeper than the log keeps is kept as a step that says so, and keeping it does not
+	 * throw, however deep it nests (here deep enough to overflow a recursive copy).
+	 */
+	@Test
+	void argumentsNestedTooDeepAreKeptAsUnresolved() {
+		Object nested = "bottom";
+		for (int i = 0; i < 100_000; i++) {
+			nested = List.of(nested);
+		}
+		Map<String, Object> arguments = Map.of(AgentToolNames.VALUE_KEY, nested);
+		AgentAnswer answer = new AgentAnswer(Map.of(), null, null);
+
+		assertDoesNotThrow(() -> AgentSessionLog.record(principal, AgentToolNames.SET, arguments, null, answer));
+		List<DraftStep> steps = AgentSessionLog.steps(principal.key(), System.currentTimeMillis());
+		assertAll(() -> assertEquals(1, steps.size()),
+					() -> assertInstanceOf(DraftUnresolved.class, steps.get(0)));
 	}
 
 	// helpers
@@ -291,6 +360,23 @@ class AgentSessionLogH2Test extends AbstractSkyveTest {
 	private static void keep(AgentPrincipal principal, String text) {
 		AgentSessionLog.keep(principal, AgentToolNames.QUERY, Map.of(AgentToolNames.TEXT_KEY, text), null,
 								new AgentAnswer(Map.of(AgentToolNames.ROWS_KEY, List.of()), null, null), NOW);
+	}
+
+	/** Makes an observation of a claim's frame in a conversation, by its web id, of the fields given. */
+	@SafeVarargs
+	private static AgentAnswer observation(String webId, Map<String, Object>... fields) {
+		Map<String, Object> result = new LinkedHashMap<>();
+		result.put(AgentToolNames.CONVERSATION_KEY, webId);
+		result.put(AgentToolNames.MODULE_KEY, AgentFixture.MODULE_NAME);
+		result.put(AgentToolNames.DOCUMENT_KEY, AgentFixture.DOCUMENT_NAME);
+		result.put("bizId", "b1");
+		result.put(AgentToolNames.FIELDS_KEY, List.of(fields));
+		return new AgentAnswer(result, null, null);
+	}
+
+	/** Makes an observation's field. */
+	private static Map<String, Object> field(String binding, Object value) {
+		return Map.of(AgentToolNames.BINDING_KEY, binding, AgentToolNames.VALUE_KEY, value);
 	}
 
 	/** Returns the text argument of each call. */

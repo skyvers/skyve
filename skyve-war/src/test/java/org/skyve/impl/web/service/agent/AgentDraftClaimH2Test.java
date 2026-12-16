@@ -130,10 +130,9 @@ class AgentDraftClaimH2Test extends AbstractSkyveTest {
 		DraftSessions.claimByHand(alice, FARES);
 		Map<String, Object> draft = DraftSessions.draft(alice, null);
 		List<String> outputs = DraftSessions.decisions(draft, "output");
+		String tax = outputs.stream().filter(line -> line.startsWith("amountTax ")).findFirst().orElse("");
 
-		assertAll(() -> assertTrue(outputs.stream().anyMatch(line -> line.startsWith("amountTax ")), outputs::toString),
-					() -> assertTrue(outputs.stream().anyMatch(line -> line.contains("<output name=\"amountTax\" document=\"AgentFixture\" attribute=\"amountTax\"/>")),
-										outputs::toString),
+		assertAll(() -> assertTrue(tax.contains("<output name=\"amountTax\" document=\"AgentFixture\" attribute=\"amountTax\"/>"), outputs::toString),
 					() -> assertNull(inputOrNull(DraftSessions.task(draft), "amountTax"), "the tax is not an input"));
 	}
 
@@ -237,6 +236,52 @@ class AgentDraftClaimH2Test extends AbstractSkyveTest {
 		assertAll(() -> assertEquals(AgentAnswer.HUMAN_CONFIRMATION_REQUIRED, asked.code(), asked::message),
 					() -> assertNotNull(confirmation),
 					() -> assertEquals(Sharing.none, retrieveTask(taskId).getSharing(), "nothing is shared before the person confirms"));
+	}
+
+	/**
+	 * A plain save of a drafted task that shares it is refused naming {@code Share}, as 3b refuses any plain save that
+	 * changes the sharing: nothing is shared.
+	 */
+	@Test
+	void aPlainSaveThatSharesADraftedTaskIsRefusedNamingShare() {
+		DraftSessions.claimByHand(alice, FARES);
+		String xml = DraftSessions.xml(DraftSessions.draft(alice, null));
+		String taskId = bizId(AgentConversationClient.ok(DraftSessions.saveTask(alice, xml)));
+		UserExtension bob = agentUser(AGENT_USER, DEV);
+
+		String conversation = c(AgentConversationClient.ok(alice.call(AgentToolNames.OPEN, AgentConversationClient.open(Task.MODULE_NAME, Task.DOCUMENT_NAME, taskId))));
+		conversation = alice.setOk(conversation, StoredDefinition.sharingPropertyName, "user");
+		conversation = alice.setOk(conversation, StoredDefinition.sharedWithPropertyName, bob.getBizId());
+		AgentAnswer save = alice.call(AgentToolNames.SAVE, args(conversation));
+		String message = String.valueOf(save.message());
+
+		assertAll(() -> assertNotNull(save.code(), "refused"),
+					() -> assertTrue(message.contains("Share"), message),
+					() -> assertEquals(Sharing.none, retrieveTask(taskId).getSharing(), "nothing is shared"));
+	}
+
+	/**
+	 * Once a person shared a drafted task, its agent's change of the task's XML is refused naming {@code Share}, and the
+	 * stored definition is unchanged.
+	 */
+	@Test
+	void anAgentsChangeOfASharedDraftedTasksXmlIsRefusedNamingShare() {
+		DraftSessions.claimByHand(alice, FARES);
+		String xml = DraftSessions.xml(DraftSessions.draft(alice, null));
+		String taskId = bizId(AgentConversationClient.ok(DraftSessions.saveTask(alice, xml)));
+		shareAsAPerson(taskId, agentUser(AGENT_USER, DEV));
+		String stored = retrieveTask(taskId).getXml();
+		String changed = xml.replace("</description>", " Changed by the agent.</description>");
+
+		String conversation = c(AgentConversationClient.ok(alice.call(AgentToolNames.OPEN, AgentConversationClient.open(Task.MODULE_NAME, Task.DOCUMENT_NAME, taskId))));
+		conversation = alice.setOk(conversation, StoredDefinition.xmlPropertyName, changed);
+		AgentAnswer save = alice.call(AgentToolNames.SAVE, args(conversation));
+		String message = String.valueOf(save.message());
+
+		assertAll(() -> assertTrue(xml.contains("</description>"), xml),
+					() -> assertNotNull(save.code(), "refused"),
+					() -> assertTrue(message.contains("Share"), message),
+					() -> assertEquals(stored, retrieveTask(taskId).getXml(), "the stored definition is unchanged"));
 	}
 
 	/**

@@ -22,6 +22,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.skyve.agent.AgentAnswer;
+import org.skyve.agent.AgentPrincipal;
 import org.skyve.impl.metadata.repository.task.TaskInput;
 import org.skyve.impl.metadata.repository.task.TaskMetaData;
 import org.skyve.impl.metadata.repository.task.TaskStore;
@@ -32,6 +33,7 @@ import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.web.service.agent.draft.DraftCall;
 import org.skyve.impl.web.service.agent.draft.DraftStep;
+import org.skyve.impl.web.service.agent.draft.DraftUnresolved;
 
 import modules.kitchensink.domain.AgentFixture;
 import modules.kitchensink.domain.AgentGridFixture;
@@ -130,6 +132,22 @@ class AgentDraftTaskH2Test extends AbstractSkyveTest {
 		assertRefused(DraftSessions.draftAnswer(client, null), AgentRefusal.NOT_FOUND);
 	}
 
+	/**
+	 * Another key's session is never drafted: alice's agent made a claim, and bob's agent (another token) asking for a
+	 * draft, of the latest or of alice's {@code c}, is refused {@code notFound}, while alice's own draft answers.
+	 */
+	@Test
+	void anotherKeysSessionIsNeverDrafted() {
+		String conversation = client.conversation(AgentFixture.DOCUMENT_NAME);
+		conversation = client.setOk(conversation, AgentFixture.referencePropertyName, "Alice's");
+		AgentConversationClient bob = new AgentConversationClient(u, agentUser(AGENT_USER, DEV));
+		String ofAlice = conversation;
+
+		assertAll(() -> assertRefused(DraftSessions.draftAnswer(bob, null), AgentRefusal.NOT_FOUND),
+					() -> assertRefused(DraftSessions.draftAnswer(bob, ofAlice), AgentRefusal.NOT_FOUND),
+					() -> assertTrue(DraftSessions.xml(DraftSessions.draft(client, null)).contains("binding=\"reference\"")));
+	}
+
 	/** A {@code c} that is not one is refused {@code badRequest}; one the log has no call of, {@code notFound}. */
 	@Test
 	void aConversationTheLogHasNoneOfIsRefused() {
@@ -189,13 +207,41 @@ class AgentDraftTaskH2Test extends AbstractSkyveTest {
 										step(3, null, null, AgentToolNames.QUERY),
 										step(4, "B", null, AgentToolNames.OPEN),
 										step(5, "C", "B", AgentToolNames.SET),
-										run(6, "D"));
+										run(6, "D"),
+										refused(7, "Z"));
 
-		assertAll(() -> assertArrayEquals(new int[] {3, 4, 5}, sequences(AgentDrafts.span(steps, null)), "B, what it opened, and the query before it"),
+		assertAll(() -> assertArrayEquals(new int[] {3, 4, 5}, sequences(AgentDrafts.span(steps, null)),
+											"B, what it opened, and the query before it: never a run's or a refused call's conversation"),
 					() -> assertArrayEquals(new int[] {1, 2}, sequences(AgentDrafts.span(steps, "A"))),
 					() -> assertArrayEquals(new int[] {5}, sequences(AgentDrafts.span(steps, "C"))),
 					() -> assertArrayEquals(new int[0], sequences(AgentDrafts.span(steps, "E"))),
 					() -> assertArrayEquals(new int[] {1, 3}, sequences(AgentDrafts.span(List.of(steps.get(0), steps.get(2), steps.get(5)), null)), "no conversation: the queries"));
+	}
+
+	/**
+	 * A call too large to keep, the session's last act, is in the span and is unresolved in the draft, never dropped:
+	 * it names no conversation, as the log could not keep it.
+	 */
+	@Test
+	void aCallTooLargeToKeepAfterTheLastIsUnresolvedInTheDraft() {
+		String conversation = client.conversation(AgentFixture.DOCUMENT_NAME);
+		conversation = client.setOk(conversation, AgentFixture.referencePropertyName, "Before");
+		// as the gate keeps a set of a memo past the log's bound, which the view then accepted
+		AgentPrincipal principal = client.principal();
+		AgentSessionLog.keep(principal, AgentToolNames.SET,
+								args(conversation, AgentToolNames.BINDING_KEY, AgentFixture.notesPropertyName,
+										AgentToolNames.VALUE_KEY, "x".repeat(AgentSessionLog.MAX_ENTRY_CHARACTERS + 1)),
+								null, new AgentAnswer(Map.of(), null, null), System.currentTimeMillis());
+		List<DraftStep> steps = AgentSessionLog.steps(principal.key(), System.currentTimeMillis());
+		DraftStep last = steps.get(steps.size() - 1);
+		List<DraftStep> span = AgentDrafts.span(steps, null);
+		Map<String, Object> draft = DraftSessions.draft(client, null);
+		List<Map<String, Object>> unresolved = DraftSessions.unresolved(draft);
+
+		assertAll(() -> assertTrue(last instanceof DraftUnresolved, "the log kept it as too large"),
+					() -> assertEquals(last, span.get(span.size() - 1), "the span ends with it"),
+					() -> assertEquals(1, unresolved.size(), draft::toString),
+					() -> assertEquals(AgentToolNames.SET, unresolved.get(0).get("step"), draft::toString));
 	}
 
 	// helpers
@@ -250,6 +296,12 @@ class AgentDraftTaskH2Test extends AbstractSkyveTest {
 	/** Makes a run's call of a conversation. */
 	private static DraftCall run(int sequence, String conversation) {
 		return new DraftCall(sequence, true, conversation, null, null, null, AgentToolNames.OPEN, Map.of(), null, "run", false, null, Map.of(), Map.of(), List.of());
+	}
+
+	/** Makes a refused call of a conversation the agent never worked in. */
+	private static DraftCall refused(int sequence, String conversation) {
+		return new DraftCall(sequence, true, conversation, null, null, null, AgentToolNames.SET, Map.of(), AgentRefusal.NOT_FOUND, null, false, null,
+								Map.of(), Map.of(), List.of());
 	}
 
 	/** Returns the steps' sequences. */

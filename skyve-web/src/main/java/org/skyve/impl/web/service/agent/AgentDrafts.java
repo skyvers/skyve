@@ -113,8 +113,9 @@ final class AgentDrafts {
 
 	/**
 	 * Returns the steps of the span drafted: the calls of the root conversation and of those opened from it, with the
-	 * steps naming no conversation that come just before the first of them or among them. With no root, the root is
-	 * that of the conversation of the latest call that is not a run's, up through {@link DraftCall#openedFrom()}; with
+	 * steps naming no conversation that come just before the first of them or among them, and the calls too large to
+	 * keep just after the last. With no root, the root is that of the conversation of the latest call the agent itself
+	 * worked in (neither refused nor a run's), up through {@link DraftCall#openedFrom()}; with
 	 * no such call, the span is the steps naming no conversation. The {@value AgentToolNames#DRAFT_TASK} calls are left
 	 * out.
 	 *
@@ -137,7 +138,8 @@ final class AgentDrafts {
 	}
 
 	/**
-	 * Returns the conversation of the latest call that is not a run's, noting each conversation's parent.
+	 * Returns the conversation of the latest call the agent itself worked in (neither refused nor a run's), noting each
+	 * conversation's parent.
 	 *
 	 * @param steps the log; never {@code null}
 	 * @param parents filled with the conversation each was opened from, by conversation; never {@code null}
@@ -153,7 +155,10 @@ final class AgentDrafts {
 					if (parent != null) {
 						parents.put(conversation, parent);
 					}
-					result = conversation;
+					// a refused call may name a conversation the agent never worked in (a stale or mistyped c)
+					if (call.refusal() == null) {
+						result = conversation;
+					}
 				}
 			}
 		}
@@ -183,7 +188,8 @@ final class AgentDrafts {
 
 	/**
 	 * Returns the steps of a root conversation and those opened from it, with the steps naming no conversation that
-	 * come just before the first of them or among them.
+	 * come just before the first of them or among them, and the calls too large to keep ({@link DraftUnresolved}) just
+	 * after the last.
 	 *
 	 * @param steps the log; never {@code null}
 	 * @param top the root's key; never {@code null}
@@ -208,6 +214,11 @@ final class AgentDrafts {
 		int start = first;
 		while ((start > 0) && (conversationOf(steps.get(start - 1)) == null)) {
 			start--;
+		}
+		// a call too large to keep names no conversation: one just after the span's last is its last act, never dropped
+		int size = steps.size();
+		while ((last + 1 < size) && (steps.get(last + 1) instanceof DraftUnresolved)) {
+			last++;
 		}
 		List<DraftStep> result = new ArrayList<>(last - start + 1);
 		for (int i = start; i <= last; i++) {

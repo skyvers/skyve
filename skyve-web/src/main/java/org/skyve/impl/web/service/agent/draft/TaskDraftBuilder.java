@@ -132,11 +132,7 @@ public final class TaskDraftBuilder {
 		List<DraftDecision> decisions = new ArrayList<>(reader.decisions);
 		confirm(task, reader.human, scan, ops, decisions);
 		inputs(inputNames, writer.personal, decisions);
-		decisions.add(new DraftDecision(DraftReader.NAME_DECISION,
-										"The task is called " + taskName + " in module " + moduleName +
-											": rename it, and edit its description, before it is saved (a saved task's name is a letter then " +
-											"letters, digits and underscores, unique among your tasks of the module)",
-										List.of()));
+		decisions.add(nameDecision(taskName, moduleName, name == null));
 		if (documentName != null) {
 			decisions.add(new DraftDecision(ON_FAILURE_DECISION,
 											"Should a step fail, the records the run opened are closed, and what it saved stays saved: add " +
@@ -197,16 +193,21 @@ public final class TaskDraftBuilder {
 	}
 
 	/**
-	 * Returns the module a call names: its own, else the module of the file task a {@code runTask} ran.
+	 * Returns the module a call names: its own, else the module of the surfaced task's tool it called, else the module of
+	 * the file task a {@code runTask} ran.
 	 *
 	 * @param call the call; never {@code null}
 	 * @return the module's name, or {@code null} when the call names none
 	 */
 	private static @Nullable String moduleOf(@Nonnull DraftCall call) {
 		String result = call.module();
+		String tool = call.tool();
+		if (result == null) {
+			result = DraftReader.surfacedModule(tool);
+		}
 		if (result == null) {
 			String task = DraftReader.text(call.arguments().get(AgentToolNames.TASK_KEY));
-			if ((task != null) && AgentToolNames.RUN_TASK.equals(call.tool())) {
+			if ((task != null) && AgentToolNames.RUN_TASK.equals(tool)) {
 				int dot = task.indexOf('.');
 				if ((dot > 0) && (task.indexOf(':') < 0)) {
 					result = task.substring(0, dot);
@@ -264,8 +265,26 @@ public final class TaskDraftBuilder {
 	}
 
 	/**
+	 * Returns the decision on the task's name: one the builder derived is to be renamed, and either's description edited.
+	 *
+	 * @param taskName the task's name; never {@code null}
+	 * @param moduleName its module; never {@code null}
+	 * @param derived whether the builder derived the name
+	 * @return the decision; never {@code null}
+	 */
+	private static @Nonnull DraftDecision nameDecision(@Nonnull String taskName, @Nonnull String moduleName, boolean derived) {
+		return new DraftDecision(DraftReader.NAME_DECISION,
+									"The task is called " + taskName + " in module " + moduleName +
+										(derived ?
+											": rename it, and edit its description, before it is saved (a saved task's name is a letter then " +
+												"letters, digits and underscores, unique among your tasks of the module)" :
+											": edit its description before it is saved"),
+									List.of());
+	}
+
+	/**
 	 * Returns a task's description from its effect, document and inputs, such as
-	 * {@code Creates a AgentFixture from kind, amount.}.
+	 * {@code Creates AgentFixture from kind, amount.}.
 	 *
 	 * @param effect the effect; never {@code null}
 	 * @param document the document, or {@code null}

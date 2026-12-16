@@ -2,9 +2,11 @@ package org.skyve.impl.web.service.agent.draft;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 import org.skyve.metadata.MetaDataException;
 import org.skyve.metadata.customer.Customer;
@@ -38,6 +40,8 @@ final class DraftFolder {
 	private final @Nonnull Customer customer;
 	/** The reader, for its decisions and variable names. */
 	private final @Nonnull DraftReader reader;
+	/** The grids, by conversation and binding, already named in a {@value #NOT_FOLDED_DECISION} decision. */
+	private final @Nonnull Set<String> notFolded = new HashSet<>();
 
 	/**
 	 * Creates a folder.
@@ -103,10 +107,10 @@ final class DraftFolder {
 				shape = groupShape;
 			}
 			else if (! shape.equals(groupShape)) {
-				reader.decide(NOT_FOLDED_DECISION,
-								"The rows added to or opened on " + binding + " are not all the same steps, so the draft repeats them " +
-									"one by one: write an <if> in a <forEach>, or a collection input for each kind of row",
-								DraftReader.calls(ops.subList(start, end + 1)));
+				notFolded(opener, binding,
+							"The rows added to or opened on " + binding + " are not all the same steps, so the draft repeats them " +
+								"one by one: write an <if> in a <forEach>, or a collection input for each kind of row",
+							DraftReader.calls(ops.subList(start, end + 1)));
 				break;
 			}
 			result.add(group);
@@ -136,6 +140,21 @@ final class DraftFolder {
 			return -1;
 		}
 		return end(ops, at);
+	}
+
+	/**
+	 * Makes a {@value #NOT_FOLDED_DECISION} decision, once for each grid of a conversation, as each of its rows' openers
+	 * looks for groups again.
+	 *
+	 * @param opener a row's opener; never {@code null}
+	 * @param binding the grid's binding; never {@code null}
+	 * @param message the decision's message; never {@code null}
+	 * @param calls the calls it rests on; never {@code null}
+	 */
+	private void notFolded(@Nonnull DraftOp opener, @Nonnull String binding, @Nonnull String message, @Nonnull List<Integer> calls) {
+		if (notFolded.add(opener.conversation + "#" + binding)) {
+			reader.decide(NOT_FOLDED_DECISION, message, calls);
+		}
 	}
 
 	/**
@@ -338,10 +357,10 @@ final class DraftFolder {
 			return null;
 		}
 		if (! isCollection(opener.module, opener.document, binding)) {
-			reader.decide(NOT_FOLDED_DECISION,
-							groups.size() + " rows of the same steps on " + binding + " are repeated one by one: " + binding +
-								" is not a collection of " + opener.document + ", which a collection input needs",
-							calls);
+			notFolded(opener, binding,
+						groups.size() + " rows of the same steps on " + binding + " are repeated one by one: " + binding +
+							" is not a collection of " + opener.document + ", which a collection input needs",
+						calls);
 			return null;
 		}
 		DraftSlot collection = DraftSlot.newCollection(Objects.requireNonNull(opener.module),
