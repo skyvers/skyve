@@ -245,6 +245,8 @@ final class TaskWalker implements TaskStatementVisitor {
 	private final @Nonnull Set<TaskHold> holds = new LinkedHashSet<>();
 	/** Whether everything the steps reach was scanned: {@code false} once a {@code call} reaches a Java task. */
 	private boolean scanned = true;
+	/** Whether a statement reached so far makes a view's handlers run a server action, whatever its policy. */
+	private boolean handlerActions = false;
 	/** Whether the walk is in the task's {@code onFailure}, where nothing waits. */
 	private boolean cleanup = false;
 	/** Whether the task's steps, or a task they call, ask ({@code ask}), which an {@code onFailure} may not reach. */
@@ -336,7 +338,7 @@ final class TaskWalker implements TaskStatementVisitor {
 	 * @return the derived effect, the confirm texts and the holds; never {@code null}
 	 */
 	@Nonnull TaskScan scan() {
-		return new TaskScan(effect, List.copyOf(confirms), List.copyOf(holds), scanned);
+		return new TaskScan(effect, List.copyOf(confirms), List.copyOf(holds), scanned, handlerActions);
 	}
 
 	/**
@@ -1199,6 +1201,7 @@ final class TaskWalker implements TaskStatementVisitor {
 				confirms.addAll(calleeScan.confirms());
 				holds.addAll(calleeScan.holds());
 				scanned = scanned && calleeScan.scanned();
+				handlerActions = handlerActions || calleeScan.handlerActions();
 				calleeCycles.addAll(walker.cycles);
 				calleeTooDeep.addAll(walker.tooDeep);
 				if (walker.asks) {
@@ -1806,6 +1809,7 @@ final class TaskWalker implements TaskStatementVisitor {
 				problem(at, TaskProblem.ACTION, binding + HANDLER_RUNS + unsupported + ", which agents cannot run");
 			}
 			for (String className : widgets.serverActions(binding, selecting)) {
+				handlerActions = true;
 				ActionMetaData metaDataAction;
 				try {
 					metaDataAction = repository().getMetaDataAction(customer, document, className);

@@ -13,8 +13,11 @@ import org.skyve.agent.AgentToolAnnotations;
 import org.skyve.agent.TaskEntry;
 import org.skyve.impl.metadata.repository.task.TaskEffect;
 import org.skyve.impl.metadata.repository.task.TaskMetaData;
+import org.skyve.impl.metadata.repository.task.TaskScan;
 import org.skyve.impl.metadata.repository.task.TaskSurface;
 import org.skyve.impl.metadata.repository.task.TaskValidator;
+import org.skyve.metadata.customer.Customer;
+import org.skyve.metadata.module.Module;
 import org.skyve.metadata.user.User;
 
 import jakarta.annotation.Nonnull;
@@ -42,7 +45,9 @@ import jakarta.annotation.Nullable;
  * validator, and would cost every listing its size. Both are drawn leniently, as no listing validates a task: a task
  * that is not valid allows anything for an input it cannot draw, and its call is refused.</li>
  * <li>The annotations follow the task's declared effect, which the validator holds at least the effect its steps
- * derive ({@link #annotations}).</li>
+ * derive ({@link #annotations(TaskEffect)}); but a task declared {@code reads} whose steps make a view's handlers run a
+ * server action is annotated as {@code updates} ({@link #annotations(User, TaskEntry)}), as such an action of
+ * {@code allow} policy is not in the derived effect.</li>
  * <li>The tool's name is the module's, {@value AgentToolNames#SURFACED_SEPARATOR}, then the task's: the validator
  * refuses a surfaced task whose name has an underscore or whose tool name is not a valid MCP name
  * ({@code surfaceName}), so {@code generateDomain} fails on it. A task past that check whose tool name is not valid
@@ -196,7 +201,33 @@ final class SurfacedTasks {
 		}
 		String description = task.getDescription() + " Runs the task " + key + " in one call, as runTask with it would: the " +
 								"arguments are its inputs, and it answers, waits, previews and fails as runTask does.";
-		return AgentTools.surfaced(name, entry.title(), description, inputs, outputs, annotations(entry.effect()));
+		return AgentTools.surfaced(name, entry.title(), description, inputs, outputs, annotations(user, entry));
+	}
+
+	/**
+	 * Returns the annotations of a surfaced task as the user's catalogue resolves it: those of its declared effect
+	 * ({@link #annotations(TaskEffect)}), except that a task declared {@code reads} whose steps make a view's handlers
+	 * run a server action ({@link TaskScan#handlerActions()}) has those of {@code updates}, as the derived effect does
+	 * not count such an action of {@code allow} policy, which can change and save what it likes. A Java task cannot be
+	 * scanned: its deployer's declared effect stands.
+	 *
+	 * <p>Complexity: O(1) for any effect but {@code reads}; for {@code reads}, the scan's, O(s) in the task's statements
+	 * and its callees', without instantiating Java actions.
+	 *
+	 * @param user the user; never {@code null}
+	 * @param entry the task as the catalogue found it for the user; never {@code null}
+	 * @return the annotations; never {@code null}
+	 */
+	private static @Nonnull AgentToolAnnotations annotations(@Nonnull User user, @Nonnull TaskEntry entry) {
+		TaskEffect effect = entry.effect();
+		if (effect == TaskEffect.reads) {
+			Customer customer = user.getCustomer();
+			Module module = customer.getModule(entry.module());
+			if (TaskValidator.scan(customer, module, entry.task(), false).handlerActions()) {
+				effect = TaskEffect.updates;
+			}
+		}
+		return annotations(effect);
 	}
 
 	/**
@@ -247,10 +278,10 @@ final class SurfacedTasks {
 	 */
 	static @Nonnull AgentToolAnnotations annotations(@Nonnull TaskEffect effect) {
 		return switch (effect) {
-			case reads -> new AgentToolAnnotations(Boolean.TRUE, null, null, Boolean.FALSE);
-			case creates -> new AgentToolAnnotations(Boolean.FALSE, Boolean.FALSE, Boolean.FALSE, Boolean.FALSE);
-			case updates, deletes -> new AgentToolAnnotations(Boolean.FALSE, Boolean.TRUE, Boolean.FALSE, Boolean.FALSE);
-			case external -> new AgentToolAnnotations(Boolean.FALSE, Boolean.TRUE, Boolean.FALSE, Boolean.TRUE);
+			case reads -> AgentTools.READ_ONLY;
+			case creates -> AgentTools.ADDITIVE;
+			case updates, deletes -> AgentTools.DESTRUCTIVE;
+			case external -> AgentTools.OPEN_WORLD;
 		};
 	}
 }

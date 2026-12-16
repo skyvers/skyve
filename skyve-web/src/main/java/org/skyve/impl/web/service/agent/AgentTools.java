@@ -60,26 +60,32 @@ import jakarta.annotation.Nullable;
  * schemas are unmodifiable all the way down.
  */
 final class AgentTools {
-	/** The annotations of a tool that changes nothing and reads only this application. */
-	private static final AgentToolAnnotations READ_ONLY = new AgentToolAnnotations(Boolean.TRUE, null, null, Boolean.FALSE);
+	/**
+	 * The annotations of a tool that changes nothing and reads only this application; also of a surfaced task whose
+	 * effect is {@code reads} and whose steps run no view handler's server action ({@link SurfacedTasks#annotations}).
+	 */
+	static final AgentToolAnnotations READ_ONLY = new AgentToolAnnotations(Boolean.TRUE, null, null, Boolean.FALSE);
 	/**
 	 * The annotations of a conversation tool that only adds or moves: opens a record, zooms in or adds a row, none of
-	 * which overwrites a value or removes a row, and none twice to no further effect.
+	 * which overwrites a value or removes a row, and none twice to no further effect; also
+	 * {@value AgentToolNames#DRAFT_TASK}, which saves nothing, and a surfaced task whose effect is {@code creates}.
 	 */
-	private static final AgentToolAnnotations ADDITIVE = new AgentToolAnnotations(Boolean.FALSE, Boolean.FALSE, Boolean.FALSE, Boolean.FALSE);
+	static final AgentToolAnnotations ADDITIVE = new AgentToolAnnotations(Boolean.FALSE, Boolean.FALSE, Boolean.FALSE, Boolean.FALSE);
 	/**
 	 * The annotations of a tool that may overwrite or remove what is there, in this application only: sets, saves,
 	 * deletes, removes a row, attaches a file or discards what was not saved, or selects a row or zooms out, which run
 	 * the view's handlers and so may set values and run server actions as setting does; none is idempotent, as each,
-	 * made again after a list grid's record went back to the record below, acts on that record.
+	 * made again after a list grid's record went back to the record below, acts on that record. Also a surfaced task
+	 * whose effect is {@code updates} or {@code deletes}, or {@code reads} with steps that run a view handler's server
+	 * action.
 	 */
-	private static final AgentToolAnnotations DESTRUCTIVE = new AgentToolAnnotations(Boolean.FALSE, Boolean.TRUE, Boolean.FALSE, Boolean.FALSE);
+	static final AgentToolAnnotations DESTRUCTIVE = new AgentToolAnnotations(Boolean.FALSE, Boolean.TRUE, Boolean.FALSE, Boolean.FALSE);
 	/**
 	 * The annotations of a tool whose effect is what it runs, which may reach past this application: an action (a
 	 * task's effect is {@code external} for an action whose policy is {@code human}), the call an answer runs again,
-	 * and a task run.
+	 * and a task run; also a surfaced task whose effect is {@code external}.
 	 */
-	private static final AgentToolAnnotations OPEN_WORLD = new AgentToolAnnotations(Boolean.FALSE, Boolean.TRUE, Boolean.FALSE, Boolean.TRUE);
+	static final AgentToolAnnotations OPEN_WORLD = new AgentToolAnnotations(Boolean.FALSE, Boolean.TRUE, Boolean.FALSE, Boolean.TRUE);
 	/**
 	 * What a filter's {@code notEquals} lists, which an agent would not assume: the {@value AgentToolNames#QUERY} and
 	 * {@value AgentToolNames#ROWS} descriptions and the filter's operator say it.
@@ -649,7 +655,7 @@ final class AgentTools {
 													AgentToolNames.UNRESOLVED_KEY, array(unresolved)),
 												AgentToolNames.XML_KEY, AgentToolNames.DECISIONS_KEY, AgentToolNames.UNRESOLVED_KEY)),
 								AgentScope.write,
-								new AgentToolAnnotations(Boolean.FALSE, Boolean.FALSE, Boolean.FALSE, Boolean.FALSE));
+								ADDITIVE);
 	}
 
 	/**
@@ -1022,7 +1028,7 @@ final class AgentTools {
 							object(map(AgentToolNames.BINDING_KEY, string(), AgentContent.FILE_NAME_KEY, string(), AgentContent.CONTENT_TYPE_KEY, string(),
 											AgentContent.SIZE_KEY, JsonSchemas.integer()),
 									AgentToolNames.BINDING_KEY, AgentContent.FILE_NAME_KEY, AgentContent.CONTENT_TYPE_KEY, AgentContent.SIZE_KEY),
-									READ_ONLY));
+							READ_ONLY));
 	}
 
 	/**

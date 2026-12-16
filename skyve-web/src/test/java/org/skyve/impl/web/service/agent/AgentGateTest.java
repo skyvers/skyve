@@ -373,10 +373,11 @@ class AgentGateTest {
 		AgentAnswer read = service.call(reader, "kitchensink_SurfacedClaim", arguments);
 		AgentAnswer written = service.call(writer, "kitchensink_SurfacedClaim", arguments);
 		AgentAnswer unknown = service.call(writer, "deleteEverything", arguments);
+		String writtenMessage = written.message();
 		assertAll(() -> assertRefused(AgentRefusal.NOT_FOUND, read),
 					() -> assertRefused(AgentRefusal.NOT_FOUND, written),
-					() -> assertEquals(unknown.message().replace("deleteEverything", "kitchensink_SurfacedClaim"), written.message()),
-					() -> assertEquals(written.message(), read.message()));
+					() -> assertEquals(unknown.message().replace("deleteEverything", "kitchensink_SurfacedClaim"), writtenMessage),
+					() -> assertEquals(writtenMessage, read.message()));
 	}
 
 	/**

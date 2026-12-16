@@ -1551,14 +1551,16 @@ flowchart LR
   `<module>_<Name>`, listed after the fixed tools to a `write` principal whose user the catalogue's `find` gives the
   task's key to (no copy of its rules), so anyone else, a `read` token included, finds no such tool (`notFound`). Its
   input schema is `describeTask`'s inputs and its output schema `runTask`'s with the task's outputs, each output also
-  allowing `null`, both without `x-skyve`; its annotations follow the declared effect. A call runs the task exactly as
+  allowing `null`, both without `x-skyve`; its annotations follow the declared effect, except that a task declared
+  `reads` whose steps make a view's handlers run a server action (`TaskScan.handlerActions`, which the derived effect
+  does not count for an `allow` action) is annotated as `updates`, never read-only. A call runs the task exactly as
   `runTask` with its key would (`TaskRunner.run`), so its waits, preview, `endTask`, `answer` and audit `taskRun` are
   `runTask`'s, and a reply sent with the tool's name reaches the run. A customer's override of the file is what the
   tool runs and describes; an override that is not valid is listed and refused `taskInvalid`. A stored task is never
   surfaced (the validator refuses `surface` in one), and a Java task may not call a surfaced tool. The validator
   refuses a surfaced task whose tool name is not a valid MCP name (`surfaceName`: at most 128 ASCII letters, digits
-  and underscores, with no underscore in the task's name); such a name that reaches `SurfacedTasks` anyway, or two
-  surfaced tasks of one tool name, fail the listing and every call of a surfaced name, loudly. A call looks up its one
+  and underscores, with no underscore in the task's name, so no two surfaced tasks make one name); such a name that
+  reaches `SurfacedTasks` anyway fails the listing and every call of a surfaced name, loudly. A call looks up its one
   name (`AgentService.tool`), so a fixed tool's call reads no task file. Override, started from a surfaced file, drops
   `surface` from the copy, since a stored task may not carry it, and the tool runs the override.
 - **`DefaultTaskRunner`** (skyve-web; `EXT.getTaskRunner()`, installed by `SkyveContextListener`) — finds and checks
