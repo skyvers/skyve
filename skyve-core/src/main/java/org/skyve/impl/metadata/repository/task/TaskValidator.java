@@ -108,11 +108,12 @@ public final class TaskValidator {
 														@Nonnull TaskMetaData task,
 														@Nonnull TaskStore store) {
 		List<TaskProblem> result = new ArrayList<>();
-		required(TASK, "name", task::getName, result);
+		String name = required(TASK, "name", task::getName, result);
 		boolean stored = (store != TaskStore.file);
 		TaskStatements steps = task.getSteps();
 		TaskJava java = task.getJava();
 		implementation(task, steps, java, stored, result);
+		surfacedToolName(module, task, name, stored, result);
 		roles(module, task, result);
 		Set<String> names = new HashSet<>();
 		inputs(customer, module, task.getInputs(), "inputs", null, names, result);
@@ -1014,5 +1015,57 @@ public final class TaskValidator {
 	 */
 	private static @Nonnull String key(@Nonnull Module module, @Nonnull TaskMetaData task) {
 		return module.getName() + '.' + task.getName();
+	}
+
+	/**
+	 * Checks that a surfaced file task makes a valid MCP tool name, {@code <module>_<Name>} (P7 (c),
+	 * {@link #isValidToolName}). A stored task is never surfaced, which {@link #implementation} checks, and a task with
+	 * no name is reported as such already, so neither is checked here.
+	 *
+	 * @param module the task's module; never {@code null}
+	 * @param task the task; never {@code null}
+	 * @param name the task's name, or {@code null} when it has none
+	 * @param stored whether the task is stored
+	 * @param result the problems found so far, added to; never {@code null}
+	 */
+	private static void surfacedToolName(@Nonnull Module module,
+											@Nonnull TaskMetaData task,
+											@Nullable String name,
+											boolean stored,
+											@Nonnull List<TaskProblem> result) {
+		if (stored || (name == null) || (task.getSurface() == null)) {
+			return;
+		}
+		String moduleName = module.getName();
+		if (! isValidToolName(moduleName, name)) {
+			result.add(new TaskProblem(TASK + "@surface",
+										TaskProblem.SURFACE_NAME,
+										"The surfaced task's tool name " + moduleName + '_' + name + " is not valid: at most 128 ASCII letters, " +
+											"digits and underscores, with no underscore in the task's name"));
+		}
+	}
+
+	/**
+	 * Indicates whether a surfaced task makes a valid MCP tool name, {@code <module>_<Name>}: at most 128 characters,
+	 * each an ASCII letter, digit or underscore (within what the MCP revisions 2025-11-25 and 2026-07-28 say a tool name
+	 * should use: letters, digits, underscore, hyphen and dot), with no underscore in the task's name, so that the last
+	 * underscore of a tool name parts its module from its task and no two surfaced tasks make one name. The agent service
+	 * applies the same rule when it lists the surfaced tasks, so that a task past a skipped build check fails loudly.
+	 *
+	 * <p>Complexity: O(n) time in the tool name's length.
+	 *
+	 * @param moduleName the task's module's name; never {@code null}
+	 * @param taskName the task's name; never {@code null}
+	 * @return {@code true} if the tool name is valid
+	 */
+	public static boolean isValidToolName(@Nonnull String moduleName, @Nonnull String taskName) {
+		String toolName = moduleName + '_' + taskName;
+		int length = toolName.length();
+		boolean result = (taskName.indexOf('_') < 0) && (length <= 128);
+		for (int i = 0; result && (i < length); i++) {
+			char c = toolName.charAt(i);
+			result = ((c >= 'a') && (c <= 'z')) || ((c >= 'A') && (c <= 'Z')) || ((c >= '0') && (c <= '9')) || (c == '_');
+		}
+		return result;
 	}
 }

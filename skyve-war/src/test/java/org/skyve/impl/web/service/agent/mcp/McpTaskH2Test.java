@@ -14,6 +14,9 @@ import static org.skyve.impl.web.service.agent.mcp.McpClient.result;
 import static org.skyve.impl.web.service.agent.mcp.McpClient.user;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -24,6 +27,7 @@ import java.util.Objects;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.skyve.CORE;
 import org.skyve.EXT;
 import org.skyve.agent.AgentAnswer;
@@ -38,6 +42,7 @@ import org.skyve.impl.agent.AgentTokens;
 import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.metadata.repository.task.TaskMetaData;
+import org.skyve.impl.metadata.repository.task.TaskSurface;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.util.XMLMetaData;
@@ -50,6 +55,7 @@ import org.skyve.persistence.Persistence;
 import org.skyve.util.JSON;
 import org.springframework.mock.web.MockHttpServletResponse;
 
+import jakarta.servlet.http.HttpServletResponse;
 import modules.admin.User.UserExtension;
 import modules.admin.domain.Task;
 import modules.kitchensink.domain.AgentFixture;
@@ -80,6 +86,13 @@ class McpTaskH2Test extends AbstractH2TestTruncate {
 	private static final String ASK_APPROVAL = "AskApproval";
 	private static final String HUMAN_GRID_ACTIONS = "HumanGridActions";
 	private static final String ANSWER = "answer";
+	private static final String SURFACED_CLAIM = "SurfacedClaim";
+	/** The surfaced claim task's tool. */
+	private static final String SURFACED_TOOL = KITCHEN_SINK + '_' + SURFACED_CLAIM;
+	private static final String ANNOTATIONS = "annotations";
+	private static final String READ_ONLY_HINT = "readOnlyHint";
+	/** Where {@link #theToolListsSizesAreRecorded} writes the sizes, under the module's {@code target}. */
+	private static final Path SIZES = Path.of("target", "agent-tool-list-sizes.txt");
 	/** The client capabilities of a client that can ask its person through a form. */
 	private static final Map<String, Object> FORM_ELICITATION = Map.of("elicitation", Map.of("form", Map.of()));
 	/** The person's yes to a form. */
@@ -488,6 +501,214 @@ class McpTaskH2Test extends AbstractH2TestTruncate {
 					() -> assertTrue(innerIds.stream().noneMatch(received::contains), () -> innerIds + " in " + received),
 					() -> assertEquals(Boolean.FALSE, done.get("isError"), done.toString()),
 					() -> assertFalse(exists(bizId), "deleted after the yes"));
+	}
+
+	/**
+	 * Every tool either token lists carries its annotations, in both revisions served: a read tool says it is read-only
+	 * and closed, and states no destructive or idempotent hint, which mean something only for a tool that is not
+	 * read-only; the surfaced claim task's are those of its {@code creates} effect.
+	 */
+	@Test
+	void everyListedToolCarriesItsAnnotations() throws Exception {
+		tasks.put(SURFACED_CLAIM, TaskFixtures.file(SURFACED_CLAIM));
+		List<Map<String, Object>> read = tools(reader);
+		List<Map<String, Object>> write = tools(writer);
+		List<Map<String, Object>> legacy = list(result(writer.post(writer.legacy("tools/list", Map.of()))), "tools");
+
+		List<Executable> checks = new ArrayList<>();
+		for (List<Map<String, Object>> listed : List.of(read, write, legacy)) {
+			for (Map<String, Object> tool : listed) {
+				Object name = tool.get("name");
+				Map<?, ?> annotations = (Map<?, ?>) tool.get(ANNOTATIONS);
+				checks.add(() -> assertTrue((annotations != null) && annotations.containsKey(READ_ONLY_HINT), name + ": " + annotations));
+				if ((annotations != null) && Boolean.TRUE.equals(annotations.get(READ_ONLY_HINT))) {
+					checks.add(() -> assertEquals(Map.of(READ_ONLY_HINT, Boolean.TRUE, "openWorldHint", Boolean.FALSE), annotations, String.valueOf(name)));
+				}
+			}
+		}
+		checks.add(() -> assertEquals(6, read.size(), names(read)::toString));
+		checks.add(() -> assertEquals(Map.of(READ_ONLY_HINT, Boolean.FALSE, "destructiveHint", Boolean.FALSE, "idempotentHint", Boolean.FALSE,
+												"openWorldHint", Boolean.FALSE),
+										tool(write, SURFACED_TOOL).get(ANNOTATIONS)));
+		checks.add(() -> assertEquals(names(write), names(legacy)));
+		assertAll(checks);
+	}
+
+	/**
+	 * A surfaced task is listed to a write token after {@code draftTask}, with its contract's typed input schema
+	 * without {@code x-skyve}, and runs in one call: the claim is saved and its tax is the output, the structured
+	 * content holding to the tool's output schema as listed. A read token is not listed it, and its call is an unknown
+	 * tool.
+	 */
+	@Test
+	void aSurfacedTaskIsListedAndRunsInOneCall() throws Exception {
+		tasks.put(SURFACED_CLAIM, TaskFixtures.file(SURFACED_CLAIM));
+		List<Map<String, Object>> write = tools(writer);
+		List<String> writeNames = names(write);
+		List<String> readNames = names(tools(reader));
+		Map<String, Object> listed = tool(write, SURFACED_TOOL);
+		outputSchemas.put(SURFACED_TOOL, map(listed, "outputSchema"));
+
+		Map<String, Object> ran = ok(writer, SURFACED_TOOL, Map.of("kind", "Travel", "category", "Fares", "amount", "22.00"));
+		MockHttpServletResponse unknown = reader.post(reader.call(SURFACED_TOOL, Map.of("kind", "Travel", "category", "Fares", "amount", "22.00")));
+
+		Map<?, ?> outputs = (Map<?, ?>) ran.get("outputs");
+		Map<String, Object> input = map(listed, "inputSchema");
+		int size = writeNames.size();
+		assertAll(() -> assertEquals(List.of(DRAFT_TASK, SURFACED_TOOL), writeNames.subList(size - 2, size), writeNames::toString),
+					() -> assertFalse(readNames.contains(SURFACED_TOOL), readNames::toString),
+					() -> assertEquals(List.of("kind", "category", "amount"), input.get("required"), input::toString),
+					() -> assertFalse(JSON.marshall(listed).contains("x-skyve"), listed::toString),
+					() -> assertEquals("done", ran.get("status")),
+					() -> assertEquals(0, new BigDecimal("2.00").compareTo(new BigDecimal(String.valueOf(outputs.get("tax")))), ran.toString()),
+					() -> assertEquals(1, allClaims()),
+					() -> assertEquals("Unknown tool", McpClient.error(unknown, HttpServletResponse.SC_OK, McpError.INVALID_PARAMS).get("message")));
+	}
+
+	/**
+	 * A surfaced task whose tool name is not valid (a file past a skipped build check) fails {@code tools/list} loudly,
+	 * an internal error, while a fixed tool's call still answers, as {@code tools/call} looks up only the name it calls.
+	 */
+	@Test
+	void aSurfacedTaskWhoseToolNameIsNotValidFailsTheListingButNotAFixedToolsCall() throws Exception {
+		TaskMetaData bad = TaskFixtures.file(SURFACED_CLAIM);
+		bad.setName("Bad_Claim");
+		tasks.put("Bad_Claim", bad);
+
+		MockHttpServletResponse listing = writer.post(writer.modern("tools/list", Map.of()));
+		Map<String, Object> described = ok(writer, "describeSystem", Map.of());
+
+		assertAll(() -> McpClient.error(listing, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, McpError.INTERNAL_ERROR),
+					() -> assertFalse(described.isEmpty(), described::toString));
+	}
+
+	/**
+	 * A surfaced task's waits go through the transport as {@code runTask}'s do: a question is asked of the person
+	 * through the form and the retry of the surfaced tool's call with the choice resumes the run; a run confirmed
+	 * {@code human} is confirmed through the form; a preview answers {@code previewed} and {@code endTask} commits it;
+	 * and a retry whose {@code requestState} is no wait the runner keeps, whether it accepts or answers nothing, is
+	 * refused {@code confirmationExpired} and runs nothing.
+	 */
+	@Test
+	void aSurfacedTasksWaitsGoThroughTheTransport() throws Exception {
+		tasks.put(ASK_APPROVAL, surfaced(ASK_APPROVAL));
+		tasks.put(HUMAN_GRID_ACTIONS, surfaced(HUMAN_GRID_ACTIONS));
+		tasks.put(PREVIEW_CLAIM, surfaced(PREVIEW_CLAIM));
+		McpClient person = new McpClient(superUser).token(issue(user("surfacedForm", AGENT_USER, DEV), AgentTokens.WRITE_SCOPE)).capabilities(FORM_ELICITATION);
+		String askTool = KITCHEN_SINK + '_' + ASK_APPROVAL;
+		String humanTool = KITCHEN_SINK + '_' + HUMAN_GRID_ACTIONS;
+		String previewTool = KITCHEN_SINK + '_' + PREVIEW_CLAIM;
+		for (Map<String, Object> tool : tools(person)) {
+			outputSchemas.put((String) tool.get("name"), map(tool, "outputSchema"));
+		}
+		Map<String, Object> claim = Map.of("kind", "Travel", "category", "Fares", "amount", "22.00");
+		Map<String, Object> grid = Map.of("gridName", "Surfaced over MCP", "names", List.of(Map.of("name", "A")));
+
+		Map<String, Object> expired = refusal(result(person.post(person.retry(askTool, claim, "no-such-wait", ACCEPT))));
+		Map<String, Object> unanswered = refusal(result(person.post(person.retry(askTool, claim, "no-such-wait", null))));
+		int claimsAfterExpired = allClaims();
+		Map<String, Object> asked = result(person.post(person.call(askTool, claim)));
+		Map<String, Object> answered = map(result(person.post(person.retry(askTool, claim, asked.get("requestState"),
+																			Map.of(ANSWER, Map.of("action", "accept", "content", Map.of(ANSWER, "approve")))))),
+											"structuredContent");
+		Map<String, Object> askedToConfirm = result(person.post(person.call(humanTool, grid)));
+		Map<String, Object> confirmed = map(result(person.post(person.retry(humanTool, grid, askedToConfirm.get("requestState"), ACCEPT))),
+											"structuredContent");
+		Map<String, Object> previewed = ok(person, previewTool, Map.of("kind", "Travel", "category", "Fares", "amount", "22.00", "gridName", "Previewed"));
+		Map<String, Object> committed = ok(person, END_TASK, Map.of("run", previewed.get("run"), "commit", Boolean.TRUE));
+
+		assertAll(() -> assertEquals("confirmationExpired", expired.get("code"), expired.toString()),
+					() -> assertEquals("confirmationExpired", unanswered.get("code"), "a retry that answers nothing is not made again: " + unanswered),
+					() -> assertEquals(0, claimsAfterExpired, "an expired retry runs nothing"),
+					() -> assertEquals("input_required", asked.get("resultType"), asked.toString()),
+					() -> assertEquals("done", answered.get("status"), answered.toString()),
+					() -> assertEquals(Map.of("choice", "approve"), answered.get("outputs")),
+					() -> AgentSchemas.assertValid(answered, outputSchemas.get(askTool), askTool),
+					() -> assertEquals("input_required", askedToConfirm.get("resultType"), askedToConfirm.toString()),
+					() -> assertEquals("done", confirmed.get("status"), confirmed.toString()),
+					() -> assertEquals(List.of("Surfaced over MCP"), grids("Surfaced over MCP")),
+					() -> assertEquals("previewed", previewed.get("status")),
+					() -> assertEquals("done", committed.get("status")),
+					() -> assertEquals(List.of("Previewed"), grids("Previewed")));
+	}
+
+	/**
+	 * Records the size of {@code tools/list}, in characters of its tools as JSON, for a read and a write token: before
+	 * this stream (the seam's 28 tools, without annotations or surfaced tasks), with annotations, and with the surfaced
+	 * claim task too, and the response's whole body; the numbers are written to {@value #SIZES} under {@code target}.
+	 */
+	@Test
+	void theToolListsSizesAreRecorded() throws Exception {
+		tasks.put(SURFACED_CLAIM, TaskFixtures.file(SURFACED_CLAIM));
+		List<Map<String, Object>> read = tools(reader);
+		MockHttpServletResponse writeResponse = writer.post(writer.modern("tools/list", Map.of()));
+		List<Map<String, Object>> write = list(result(writeResponse), "tools");
+		int readBefore = size(read, false, false);
+		int readAfter = size(read, true, false);
+		int writeBefore = size(write, false, false);
+		int writeAnnotated = size(write, true, false);
+		int writeAfter = size(write, true, true);
+		int surfaced = writeAfter - writeAnnotated;
+		int writeBody = McpClient.text(writeResponse).length();
+		String sizes = "tools/list sizes in characters of the tools as JSON\n" +
+						"read token, before (6 tools, no annotations): " + readBefore + '\n' +
+						"read token, after (6 tools, annotated): " + readAfter + '\n' +
+						"write token, before (28 tools, no annotations): " + writeBefore + '\n' +
+						"write token, annotated (28 tools): " + writeAnnotated + '\n' +
+						"write token, after (28 tools annotated + " + SURFACED_TOOL + "): " + writeAfter + '\n' +
+						"the surfaced tool alone: " + surfaced + '\n' +
+						"write token, after, whole response body: " + writeBody + '\n';
+		Files.createDirectories(SIZES.getParent());
+		Files.writeString(SIZES, sizes, StandardCharsets.UTF_8);
+
+		assertAll(() -> assertEquals(6, read.size()),
+					() -> assertEquals(29, write.size()),
+					() -> assertTrue(readBefore < readAfter, sizes),
+					() -> assertTrue(writeBefore < writeAnnotated, sizes),
+					() -> assertTrue(writeAnnotated < writeAfter, sizes),
+					() -> assertTrue(writeAfter < writeBody, sizes),
+					() -> assertTrue(Files.readString(SIZES, StandardCharsets.UTF_8).contains("write token, after"), sizes));
+	}
+
+	/**
+	 * Returns the characters of tools as JSON, with or without their annotations and the surfaced tasks' tools.
+	 */
+	private static int size(List<Map<String, Object>> tools, boolean annotations, boolean surfaced) {
+		List<Map<String, Object>> kept = new ArrayList<>(tools.size());
+		for (Map<String, Object> tool : tools) {
+			if (surfaced || (! ((String) tool.get("name")).contains("_"))) {
+				Map<String, Object> copy = new LinkedHashMap<>(tool);
+				if (! annotations) {
+					copy.remove(ANNOTATIONS);
+				}
+				kept.add(copy);
+			}
+		}
+		return JSON.marshall(Map.of("tools", kept)).length();
+	}
+
+	/**
+	 * Returns a kitchen sink task file surfaced as a tool.
+	 */
+	private static TaskMetaData surfaced(String name) throws Exception {
+		TaskMetaData result = TaskFixtures.file(name);
+		result.setSurface(TaskSurface.tool);
+		return result;
+	}
+
+	/**
+	 * Returns a listed tool of a name, which must be listed.
+	 */
+	private static Map<String, Object> tool(List<Map<String, Object>> tools, String name) {
+		return tools.stream().filter(tool -> name.equals(tool.get("name"))).findFirst().orElseThrow(() -> new AssertionError(name + " is not listed"));
+	}
+
+	/**
+	 * Returns a map in a map, which must be there.
+	 */
+	@SuppressWarnings("unchecked")
+	private static Map<String, Object> map(Map<String, Object> map, String key) {
+		return (Map<String, Object>) Objects.requireNonNull(map.get(key), () -> key + " in " + map);
 	}
 
 	/**

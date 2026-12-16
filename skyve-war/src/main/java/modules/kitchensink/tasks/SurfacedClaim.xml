@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task xmlns="http://www.skyve.org/xml/task" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.skyve.org/xml/task ../../../schemas/task.xsd"
+	name="SurfacedClaim" effect="creates" surface="tool">
+	<documentation>
+		Fixture: a task surfaced as an MCP tool of its own, kitchensink_SurfacedClaim (P7 (c)), listed to a write token
+		of a user with the dev role. A new claim of a kind, its category found by a search (2 to 20 categories found
+		ask which one, so a call of the tool can wait for an answer), its amount including tax set, its tax read into
+		an output, then saved and closed with ok. Its inputs are a bound enum, a typed text and a bound decimal; its
+		output a bound decimal.
+	</documentation>
+	<description>Makes an expense claim of an amount in a category, and answers its tax.</description>
+	<examples>
+		<example>Claim 22.00 for travel in the Fares category.</example>
+	</examples>
+	<inputs>
+		<input name="kind" document="AgentFixture" attribute="kind" required="true"/>
+		<input name="category" type="text" required="true" label="Category" help="The category's name, or a part of it."/>
+		<input name="amount" document="AgentFixture" attribute="amount" required="true"/>
+	</inputs>
+	<outputs>
+		<output name="tax" document="AgentFixture" attribute="amountTax"/>
+	</outputs>
+	<roles>
+		<role name="dev"/>
+	</roles>
+	<steps>
+		<new document="AgentFixture"/>
+		<set binding="kind" expression="{el:kind}"/>
+		<find binding="category" search="{el:category}" variable="categoryId"/>
+		<set binding="category" expression="{el:categoryId}"/>
+		<set binding="amount" expression="{el:amount}"/>
+		<get binding="amountTax" variable="tax"/>
+		<ok/>
+	</steps>
+	<onFailure>
+		<cancel/>
+	</onFailure>
+</task>

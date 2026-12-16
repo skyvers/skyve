@@ -21,6 +21,7 @@ import org.skyve.agent.AgentRateLimitException;
 import org.skyve.agent.AgentScope;
 import org.skyve.agent.AgentService;
 import org.skyve.agent.AgentTool;
+import org.skyve.agent.AgentToolAnnotations;
 import org.skyve.content.MimeType;
 import org.skyve.domain.messages.SecurityException;
 import org.skyve.impl.bind.gate.ExpressionGate;
@@ -131,8 +132,10 @@ public class McpServlet extends HttpServlet {
 
 	/**
 	 * How long, in milliseconds, a client may keep a {@code server/discover}, {@code tools/list} or resources result
-	 * before it fetches it again (MCP's {@code ttlMs} caching hint): each changes only with a new version of the
-	 * application.
+	 * before it fetches it again (MCP's {@code ttlMs} caching hint): {@code server/discover} and the resources change only
+	 * with a new version of the application; {@code tools/list} also with the token's user's roles and the customer's
+	 * overrides of a surfaced task, so a client may list a surfaced task's tool for this long after it is gone (its call
+	 * is then refused as unknown) or not yet list one that has come.
 	 */
 	static final long CACHE_MILLIS = 5L * 60L * 1000L;
 
@@ -658,14 +661,18 @@ public class McpServlet extends HttpServlet {
 	}
 
 	/**
-	 * Answers {@code tools/list}: the tools the principal may call, in the service's order, with MCP's caching hints.
-	 * The tools follow the token's scopes, so its cache scope is private: a cache must not share it with another token.
+	 * Answers {@code tools/list}: the tools the principal may call, in the service's order, each with its annotations
+	 * (the hints it states, which every protocol revision the server speaks has: 2025-03-26 on), with MCP's caching
+	 * hints, in a transaction of the principal's user, as the surfaced tasks' tools are found through the task
+	 * catalogue. The tools follow the token's scopes and its user's roles, so its cache scope is private: a cache must
+	 * not share it with another token.
 	 *
 	 * @param service the agent service; must not be {@code null}
 	 * @param principal the authenticated agent; must not be {@code null}
 	 * @return a new mutable result; never {@code null}
 	 */
 	private static @Nonnull Map<String, Object> toolsList(@Nonnull AgentService service, @Nonnull AgentPrincipal principal) {
+		begin(principal);
 		List<AgentTool> tools = service.tools(principal);
 		List<Map<String, Object>> list = new ArrayList<>(tools.size());
 		for (AgentTool tool : tools) {
@@ -675,6 +682,10 @@ public class McpServlet extends HttpServlet {
 			each.put("description", tool.description());
 			each.put("inputSchema", tool.inputSchema());
 			each.put("outputSchema", tool.outputSchema());
+			AgentToolAnnotations annotations = tool.annotations();
+			if (annotations != null) {
+				each.put("annotations", annotations(annotations));
+			}
 			list.add(each);
 		}
 		Map<String, Object> result = new LinkedHashMap<>();
@@ -682,6 +693,35 @@ public class McpServlet extends HttpServlet {
 		result.put(TTL_MS, Long.valueOf(CACHE_MILLIS));
 		result.put(CACHE_SCOPE, CACHE_SCOPE_PRIVATE);
 		return result;
+	}
+
+	/**
+	 * Returns a tool's annotations as {@code tools/list} writes them: each hint the tool states, in the protocol's
+	 * order, and none it leaves to the protocol's default.
+	 *
+	 * @param annotations the tool's annotations; must not be {@code null}
+	 * @return a new map; never {@code null}
+	 */
+	private static @Nonnull Map<String, Object> annotations(@Nonnull AgentToolAnnotations annotations) {
+		Map<String, Object> result = new LinkedHashMap<>(8);
+		putHint(result, "readOnlyHint", annotations.readOnlyHint());
+		putHint(result, "destructiveHint", annotations.destructiveHint());
+		putHint(result, "idempotentHint", annotations.idempotentHint());
+		putHint(result, "openWorldHint", annotations.openWorldHint());
+		return result;
+	}
+
+	/**
+	 * Puts an annotation's hint when the tool states it.
+	 *
+	 * @param annotations the annotations being written; must not be {@code null}
+	 * @param name the hint's name; must not be {@code null}
+	 * @param hint the hint, or {@code null} when the tool does not state it
+	 */
+	private static void putHint(@Nonnull Map<String, Object> annotations, @Nonnull String name, @Nullable Boolean hint) {
+		if (hint != null) {
+			annotations.put(name, hint);
+		}
 	}
 
 	/**
@@ -720,6 +760,8 @@ public class McpServlet extends HttpServlet {
 														@Nonnull AgentPrincipal principal)
 	throws McpError {
 		String name = (params.get(NAME) instanceof String string) ? string : null;
+		// a surfaced task's name is looked up through the task catalogue, which reads the customer's overrides
+		begin(principal);
 		if ((name == null) || (! callable(service, principal, name))) {
 			throw new McpError(HttpServletResponse.SC_OK, McpError.INVALID_PARAMS, "Unknown tool", null);
 		}
@@ -740,7 +782,6 @@ public class McpServlet extends HttpServlet {
 
 		AgentAnswer answer;
 		if ((requestState != null) && (questionAnswer != null)) {
-			begin(principal);
 			String chosen = questionAnswer.code();
 			// a task run's question declined fails the run, which may have saved, so the agent hears the run's answer
 			boolean conversation = (DefaultTaskRunner.runOf(principal.key(), requestState) == null);
@@ -756,14 +797,12 @@ public class McpServlet extends HttpServlet {
 			answer = declined(principal, name, requestState);
 		}
 		else if ((requestState != null) && (personsAnswer == PersonsAnswer.CONFIRMED)) {
-			begin(principal);
 			answer = service.confirm(principal, requestState, name, argumentMap);
 		}
 		else if (requestState != null) {
 			answer = unanswered(service, principal, name, argumentMap, requestState);
 		}
 		else {
-			begin(principal);
 			answer = service.call(principal, name, argumentMap);
 		}
 
@@ -804,9 +843,10 @@ public class McpServlet extends HttpServlet {
 	/**
 	 * Answers a retry that carries a {@code requestState} but answers nothing the server asked. A task run's wait is
 	 * asked again, as the run answered it, and nothing runs: making the call afresh would start the task again and
-	 * commit its earlier statements twice (review 3b correctness 1). A {@value AgentToolNames#RUN_TASK} retry whose wait
-	 * the run store no longer keeps is refused {@value AgentRefusal#CONFIRMATION_EXPIRED}, for the same reason. Any
-	 * other call is made again, so that a held conversation call asks the person again.
+	 * commit its earlier statements twice (review 3b correctness 1). A retry of {@value AgentToolNames#RUN_TASK} or of a
+	 * surfaced task's tool (a name with {@value AgentToolNames#SURFACED_SEPARATOR}) whose wait the run store no longer
+	 * keeps is refused {@value AgentRefusal#CONFIRMATION_EXPIRED}, for the same reason. Any other call is made again, so
+	 * that a held conversation call asks the person again.
 	 *
 	 * @param service the agent service; must not be {@code null}
 	 * @param principal the authenticated agent; must not be {@code null}
@@ -825,12 +865,11 @@ public class McpServlet extends HttpServlet {
 			LOGGER.info("MCP tools/call {}: the retry answers nothing, so the task run's wait is asked again", name);
 			return asked;
 		}
-		if (AgentToolNames.RUN_TASK.equals(name)) {
+		if (AgentToolNames.RUN_TASK.equals(name) || name.contains(AgentToolNames.SURFACED_SEPARATOR)) {
 			return new AgentAnswer(null,
 									AgentRefusal.CONFIRMATION_EXPIRED,
 									"The task run's wait this retry carries has expired, was answered or ended, and the retry answers nothing, so the task was not run again: run it afresh");
 		}
-		begin(principal);
 		return service.call(principal, name, arguments);
 	}
 
@@ -1134,9 +1173,10 @@ public class McpServlet extends HttpServlet {
 	}
 
 	/**
-	 * Returns whether a principal may call a tool.
+	 * Returns whether a principal may call a tool: the one name, looked up ({@link AgentService#tool}), so that a call of
+	 * a fixed tool reads no task file and one bad surfaced task fails only the calls of surfaced names.
 	 *
-	 * <p>Complexity: O(t) time, where t is the number of tools.
+	 * <p>Complexity: the service's lookup of one name.
 	 *
 	 * @param service the agent service; never {@code null}
 	 * @param principal the authenticated agent; never {@code null}
@@ -1144,12 +1184,7 @@ public class McpServlet extends HttpServlet {
 	 * @return {@code true} if the tool is one of the principal's
 	 */
 	private static boolean callable(@Nonnull AgentService service, @Nonnull AgentPrincipal principal, @Nonnull String name) {
-		for (AgentTool tool : service.tools(principal)) {
-			if (tool.name().equals(name)) {
-				return true;
-			}
-		}
-		return false;
+		return service.tool(principal, name) != null;
 	}
 
 	/**

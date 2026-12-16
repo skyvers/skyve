@@ -1366,6 +1366,73 @@ class TaskValidatorH2Test extends AbstractH2Test {
 					() -> assertEquals(TaskEffect.creates, withoutJava.effect()));
 	}
 
+	// ======== surfaced tool names ========
+
+	/**
+	 * A surfaced task's tool name, the module's name, an underscore, then the task's, is valid at most 128 characters
+	 * long, of ASCII letters, digits and underscores only, the task's name having no underscore (MCP's tool name rule,
+	 * the same in 2025-11-25 and 2026-07-28, without the hyphen and dot): each other name is refused
+	 * {@value TaskProblem#SURFACE_NAME}, and a task that is not surfaced is not checked.
+	 */
+	@Test
+	void aSurfacedTasksToolNameMustBeAValidMcpName() {
+		// "kitchensink_" is 12 characters
+		String longest = "S" + "x".repeat(115);
+		String tooLong = longest + "x";
+		TaskMetaData notSurfaced = task("Not_Surfaced$", "effect=\"reads\"", "", null,
+										"<java className=\"" + FixtureTaskImplementation.class.getName() + "\" />", null);
+		assertAll(() -> assertEquals(List.of(), heads(validate(surfaced("Surfaced1"))), "letters and digits"),
+					() -> assertEquals(List.of(), heads(validate(surfaced(longest))), "128 characters"),
+					() -> assertEquals(List.of("task@surface [surfaceName]"), heads(validate(surfaced(tooLong))), "129 characters"),
+					() -> assertEquals(List.of("task@surface [surfaceName]"), heads(validate(surfaced("Surfaced_Claim"))), "an underscore"),
+					() -> assertEquals(List.of("task@surface [surfaceName]"), heads(validate(surfaced("Surfaced$"))), "a dollar"),
+					() -> assertEquals(List.of("task@surface [surfaceName]"), heads(validate(surfaced("Surfaced-Claim"))), "a hyphen"),
+					() -> assertEquals(List.of("task@surface [surfaceName]"), heads(validate(surfaced("Surfac\u00e9d"))), "not ASCII"),
+					() -> assertEquals(List.of(), heads(validate(notSurfaced)), "not surfaced"));
+	}
+
+	/**
+	 * The module's name is part of the tool name: one with an underscore is valid (the task's name may not have one),
+	 * and one with a character MCP does not allow makes every surfaced task of the module refused.
+	 */
+	@Test
+	void aSurfacedTasksModuleNameIsPartOfItsToolName() {
+		Module underscored = spy(kitchenSink);
+		doReturn("kitchen_sink").when(underscored).getName();
+		Module dollar = spy(kitchenSink);
+		doReturn("kitchen$sink").when(dollar).getName();
+		TaskMetaData task = surfaced("Surfaced");
+		assertAll(() -> assertEquals(List.of(), heads(TaskValidator.validate(c, underscored, task, TaskStore.file))),
+					() -> assertEquals(List.of("task@surface [surfaceName]"), heads(TaskValidator.validate(c, dollar, task, TaskStore.file))));
+	}
+
+	/**
+	 * A surfaced task with no name is refused as having none, and its tool name, which it does not have, is not
+	 * checked.
+	 */
+	@Test
+	void aSurfacedTaskWithNoNameIsRefusedOnlyAsUnnamed() {
+		TaskMetaData task = new TaskMetaData();
+		task.setEffect(TaskEffect.reads);
+		task.setDescription("Built in code.");
+		task.setSurface(TaskSurface.tool);
+		TaskJava java = new TaskJava();
+		java.setClassName(FixtureTaskImplementation.class.getName());
+		task.setJava(java);
+		assertEquals(List.of("task@name [required]"), heads(validate(task)));
+	}
+
+	/**
+	 * A stored task's surface is refused as stored, not again for its name.
+	 */
+	@Test
+	void aStoredSurfacedTaskIsRefusedOnlyAsStored() {
+		assertEquals(List.of("task@surface [storedSurface]"),
+						heads(TaskValidator.validate(c, kitchenSink,
+														task("Stored_Surfaced", "effect=\"creates\" surface=\"tool\"", "", NEW_GRID + "<cancel />"),
+														TaskStore.system)));
+	}
+
 	// ======== stored tasks (P18) ========
 
 	@Test
@@ -1875,6 +1942,16 @@ class TaskValidatorH2Test extends AbstractH2Test {
 	 */
 	private static @Nonnull TaskMetaData steps(@Nonnull String effect, @Nonnull String steps, @Nonnull String attributes) {
 		return task("Steps", "effect=\"" + effect + '"' + attributes, "", steps);
+	}
+
+	/**
+	 * Makes a surfaced Java task.
+	 *
+	 * @param name its name
+	 * @return the task
+	 */
+	private static @Nonnull TaskMetaData surfaced(@Nonnull String name) {
+		return task(name, "effect=\"reads\" surface=\"tool\"", "", null, "<java className=\"" + FixtureTaskImplementation.class.getName() + "\" />", null);
 	}
 
 	/**

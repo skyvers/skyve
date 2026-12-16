@@ -14,6 +14,7 @@ import static org.mockito.Mockito.when;
 
 import java.lang.reflect.Field;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -22,28 +23,45 @@ import java.util.Set;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.skyve.agent.AgentAnswer;
 import org.skyve.agent.AgentPrincipal;
 import org.skyve.agent.AgentScope;
 import org.skyve.agent.AgentTool;
+import org.skyve.agent.AgentToolAnnotations;
 import org.skyve.domain.messages.ConversationEndedException;
 import org.skyve.domain.messages.Message;
 import org.skyve.domain.messages.SecurityException;
 import org.skyve.domain.messages.ValidationException;
 import org.skyve.impl.agent.TaskRunnerStaticSingleton;
+import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.persistence.AbstractPersistence;
+import org.skyve.metadata.customer.Customer;
+import org.skyve.metadata.repository.ProvidedRepository;
 import org.skyve.metadata.user.User;
 
 /**
  * Tests the gate of {@link DefaultAgentService}: the persistence user must be the principal's, a tool must exist and
  * the principal must have its scope (the conversation tools {@code write}), a confirmation is only of a delete,
- * Skyve's messages answered as {@value AgentRefusal#INVALID}, what is logged of a conversation, and that what is not a refusal reaches the caller.
- * No database: the tools are called with arguments they refuse before they read anything.
+ * Skyve's messages answered as {@value AgentRefusal#INVALID}, what is logged of a conversation, and that what is not
+ * a refusal reaches the caller; and each fixed tool's annotations, and that a surfaced task's name is no fixed tool's.
+ * No database: the tools are called with arguments they refuse before they read anything, and a write principal's
+ * listing reads a mock customer with no modules.
  */
 @SuppressWarnings("static-method") // JUnit test methods are instance methods
 class AgentGateTest {
+	/** The annotations of a fixed tool that changes nothing. */
+	private static final AgentToolAnnotations READ_ONLY = new AgentToolAnnotations(Boolean.TRUE, null, null, Boolean.FALSE);
+	/** The annotations of a fixed tool that only adds or moves. */
+	private static final AgentToolAnnotations ADDITIVE = new AgentToolAnnotations(Boolean.FALSE, Boolean.FALSE, Boolean.FALSE, Boolean.FALSE);
+	/** The annotations of a fixed tool that may overwrite or remove, in this application only. */
+	private static final AgentToolAnnotations DESTRUCTIVE = new AgentToolAnnotations(Boolean.FALSE, Boolean.TRUE, Boolean.FALSE, Boolean.FALSE);
+	/** The annotations of a fixed tool whose effect is what it runs. */
+	private static final AgentToolAnnotations OPEN_WORLD = new AgentToolAnnotations(Boolean.FALSE, Boolean.TRUE, Boolean.FALSE, Boolean.TRUE);
+
 	private User user;
 	private DefaultAgentService service;
+	private ProvidedRepository originalRepository;
 
 	@BeforeEach
 	void bindTheUsersPersistence() {
@@ -55,6 +73,7 @@ class AgentGateTest {
 		// the gate asks the runner whether a reply's id is a task run's wait
 		TaskRunnerStaticSingleton.set(new DefaultTaskRunner());
 		service = new DefaultAgentService();
+		originalRepository = ProvidedRepositoryFactory.get();
 	}
 
 	@AfterEach
@@ -63,6 +82,7 @@ class AgentGateTest {
 		Field field = AbstractPersistence.class.getDeclaredField("threadLocalPersistence");
 		field.setAccessible(true);
 		((ThreadLocal<AbstractPersistence>) field.get(null)).remove();
+		ProvidedRepositoryFactory.set(originalRepository);
 	}
 
 	/**
@@ -86,6 +106,7 @@ class AgentGateTest {
 	 */
 	@Test
 	void aPrincipalWithTheWriteScopeHasTheTwentyEightToolsInOrder() {
+		noTasks();
 		List<String> names = new ArrayList<>();
 		for (AgentTool tool : service.tools(principal("a", AgentScope.read, AgentScope.write))) {
 			names.add(tool.name());
@@ -268,6 +289,104 @@ class AgentGateTest {
 					() -> assertEquals("m".repeat(DefaultAgentService.MAX_LOGGED_NAME), exact),
 					() -> assertFalse(forged.contains("\n"), forged),
 					() -> assertEquals("-", missing));
+	}
+
+	/**
+	 * Every fixed tool states its annotations, as decided one by one: what changes nothing is read-only and closed;
+	 * what only opens, zooms in or adds is additive; what may overwrite or remove in this application is destructive,
+	 * including selecting a row and zooming out, which run the view's handlers as setting does; an action, an answer
+	 * (which runs the call it answers) and a task run are open world; and {@value AgentToolNames#DRAFT_TASK}, which
+	 * saves nothing, states all four hints false.
+	 */
+	@Test
+	void everyFixedToolHasItsAnnotations() {
+		noTasks();
+		Map<String, AgentToolAnnotations> expected = new LinkedHashMap<>();
+		for (String name : List.of("describeSystem", "describeDocument", "searchMetadata", "query", "searchTasks", "describeTask",
+									"observe", "get", "find", "rows", "download")) {
+			expected.put(name, READ_ONLY);
+		}
+		for (String name : List.of("open", "zoomIn", "add")) {
+			expected.put(name, ADDITIVE);
+		}
+		for (String name : List.of("set", "select", "zoomOut", "save", "cancel", "delete", "remove", "ok", "attach")) {
+			expected.put(name, DESTRUCTIVE);
+		}
+		for (String name : List.of("action", "answer", "runTask", "endTask")) {
+			expected.put(name, OPEN_WORLD);
+		}
+		expected.put("draftTask", ADDITIVE);
+		Map<String, AgentToolAnnotations> actual = new LinkedHashMap<>();
+		for (AgentTool tool : service.tools(principal("a", AgentScope.read, AgentScope.write))) {
+			actual.put(tool.name(), tool.annotations());
+		}
+		assertEquals(expected, actual);
+	}
+
+	/**
+	 * A read-only tool states only {@code readOnlyHint} and {@code openWorldHint}: the destructive and idempotent hints
+	 * mean something only for a tool that is not read-only, so they are left out.
+	 */
+	@Test
+	void aReadOnlyToolStatesOnlyReadOnlyAndOpenWorld() {
+		noTasks();
+		List<Executable> checks = new ArrayList<>();
+		for (AgentTool tool : service.tools(principal("a", AgentScope.read, AgentScope.write))) {
+			AgentToolAnnotations annotations = tool.annotations();
+			if (Boolean.TRUE.equals(annotations.readOnlyHint())) {
+				String name = tool.name();
+				checks.add(() -> assertNull(annotations.destructiveHint(), name));
+				checks.add(() -> assertNull(annotations.idempotentHint(), name));
+				checks.add(() -> assertNotNull(annotations.openWorldHint(), name));
+			}
+		}
+		assertAll(checks);
+	}
+
+	/**
+	 * No fixed tool's name has {@value AgentToolNames#SURFACED_SEPARATOR}, so no surfaced task's name can equal one,
+	 * and a fixed name is never taken for a surfaced task's.
+	 */
+	@Test
+	void noFixedToolsNameIsASurfacedTasks() {
+		noTasks();
+		List<Executable> checks = new ArrayList<>();
+		for (AgentTool tool : service.tools(principal("a", AgentScope.read, AgentScope.write))) {
+			String name = tool.name();
+			checks.add(() -> assertFalse(name.contains(AgentToolNames.SURFACED_SEPARATOR), name));
+			checks.add(() -> assertFalse(SurfacedTasks.isSurfaced(tool), name));
+		}
+		checks.add(() -> assertTrue(SurfacedTasks.isSurfaced("kitchensink_SurfacedClaim")));
+		assertAll(checks);
+	}
+
+	/**
+	 * A surfaced task's name is not found by a principal with only the read scope, before any task is read, nor by a
+	 * write principal to whom no task makes it.
+	 */
+	@Test
+	void aSurfacedNameIsNotFoundWithoutTheWriteScopeOrATask() {
+		noTasks();
+		AgentPrincipal reader = principal("a", AgentScope.read);
+		AgentPrincipal writer = principal("a", AgentScope.read, AgentScope.write);
+		Map<String, Object> arguments = Map.of();
+		AgentAnswer read = service.call(reader, "kitchensink_SurfacedClaim", arguments);
+		AgentAnswer written = service.call(writer, "kitchensink_SurfacedClaim", arguments);
+		AgentAnswer unknown = service.call(writer, "deleteEverything", arguments);
+		assertAll(() -> assertRefused(AgentRefusal.NOT_FOUND, read),
+					() -> assertRefused(AgentRefusal.NOT_FOUND, written),
+					() -> assertEquals(unknown.message().replace("deleteEverything", "kitchensink_SurfacedClaim"), written.message()),
+					() -> assertEquals(written.message(), read.message()));
+	}
+
+	/**
+	 * Gives the mock user a customer with no modules, in a repository with no tasks, so that a write principal's
+	 * listing finds no surfaced task.
+	 */
+	private void noTasks() {
+		Customer customer = mock(Customer.class);
+		when(user.getCustomer()).thenReturn(customer);
+		ProvidedRepositoryFactory.set(mock(ProvidedRepository.class));
 	}
 
 	private AgentPrincipal principal(String key, AgentScope... scopes) {

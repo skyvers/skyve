@@ -114,7 +114,7 @@ class McpProtocolH2Test extends AbstractH2TestTruncate {
 					() -> assertEquals(Long.valueOf(McpServlet.CACHE_MILLIS), tools.get(TTL_MS)),
 					() -> assertEquals("private", tools.get(CACHE_SCOPE), "the tools follow the token"),
 					() -> assertEquals(List.of(DESCRIBE_SYSTEM, "describeDocument", SEARCH_METADATA, "query", "searchTasks", "describeTask"), names(tools)),
-					() -> assertEquals(Set.of("name", "title", "description", "inputSchema", "outputSchema"), list(tools, "tools").get(0).keySet()),
+					() -> assertEquals(Set.of("name", "title", "description", "inputSchema", "outputSchema", "annotations"), list(tools, "tools").get(0).keySet()),
 					() -> assertEquals("complete", call.get(RESULT_TYPE)),
 					() -> assertEquals(Boolean.FALSE, call.get(IS_ERROR)),
 					() -> assertEquals("aliceAgent", map(structured.get("user")).get("name")),
