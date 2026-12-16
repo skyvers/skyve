@@ -2,6 +2,7 @@ package org.skyve.impl.web.service.agent;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.skyve.impl.web.service.agent.AgentConversationClient.AGENT_USER;
@@ -60,6 +61,8 @@ class AgentDraftReplayH2Test extends AbstractSkyveTest {
 	private static final String CLAIM = "c-claim";
 	private static final String GRID = "c-grid";
 	private static final String ROW = AgentGridFixtureRow.DOCUMENT_NAME;
+	/** A list grid's record's document, as a frame names it. */
+	private static final String LISTED = AgentFixture.DOCUMENT_NAME;
 
 	private boolean originalAccessControl;
 	private boolean addedAgentRole;
@@ -278,6 +281,66 @@ class AgentDraftReplayH2Test extends AbstractSkyveTest {
 		assertAll(() -> assertEquals(same, AgentDrafts.compare(AgentDrafts.saved(removed), alpha).message(), "removed"),
 					() -> assertEquals(same, AgentDrafts.compare(AgentDrafts.saved(cancelled), alpha).message(), "cancelled"),
 					() -> assertEquals(same, AgentDrafts.compare(AgentDrafts.saved(unchanged), alpha).message(), "set back, and set to the value shown"));
+	}
+
+	/**
+	 * A cancel discards what the engine discards, so none of it is a record fewer: a list grid's record cancelled after
+	 * a row was filled under it discards the row too; a cancel in a zoomed row, the conversation's last call, discards
+	 * the whole conversation, its own record and earlier rows as well.
+	 */
+	@Test
+	@SuppressWarnings("static-method") // JUnit runs test methods on an instance
+	void aCancelDiscardsWhatTheEngineDiscards() {
+		Map<String, Object> blank = map("name", null, "amount", null);
+		List<DraftStep> listed = alphaThen(gridCall(7, AgentGridFixture.DOCUMENT_NAME, AgentToolNames.ZOOM_IN,
+														map(AgentToolNames.BINDING_KEY, "listed", AgentToolNames.ROW_KEY, "L1"), map("name", "L"), null),
+											gridCall(8, LISTED, AgentToolNames.ADD, map(AgentToolNames.BINDING_KEY, AgentGridFixture.rowsPropertyName), blank, "r5"),
+											gridCall(9, ROW, AgentToolNames.SET, map(), map("name", "X"), null),
+											gridCall(10, ROW, AgentToolNames.ZOOM_OUT, map(), map(), null),
+											gridCall(11, LISTED, AgentToolNames.CANCEL, map(), map(), null),
+											gridCall(12, AgentGridFixture.DOCUMENT_NAME, AgentToolNames.OBSERVE, map(), map(), null));
+		List<DraftStep> zoomed = new ArrayList<>(alphaThen(gridCall(7, AgentGridFixture.DOCUMENT_NAME, AgentToolNames.SET, map(),
+																	map(AgentGridFixture.namePropertyName, "Week 2"), null),
+															gridCall(8, AgentGridFixture.DOCUMENT_NAME, AgentToolNames.ADD,
+																	map(AgentToolNames.BINDING_KEY, AgentGridFixture.rowsPropertyName), blank, "r2"),
+															gridCall(9, ROW, AgentToolNames.SET, map(), map("name", "Beta"), null),
+															gridCall(10, ROW, AgentToolNames.CANCEL, map(), map(), null)));
+		zoomed.remove(zoomed.size() - 1); // the conversation ended at the cancel: no save
+
+		String listedMessage = AgentDrafts.compare(AgentDrafts.saved(listed), pending(pendingRow("Alpha", 1))).message();
+		String zoomedMessage = AgentDrafts.compare(AgentDrafts.saved(zoomed), List.of()).message();
+
+		assertAll(() -> assertEquals("A preview replay with the session's values would save the same 2 values as the session showed", listedMessage,
+										"a list grid's record cancelled"),
+					() -> assertTrue(zoomedMessage.startsWith("The replay with the session's values stopped before its first commit, but changed no value"),
+										"a zoomed row cancelled: " + zoomedMessage));
+	}
+
+	/**
+	 * A row entered twice is one record, whose first values are its first visit's: filled in two visits it is the
+	 * same as the replay's one row, and removed after two visits it is no record fewer.
+	 */
+	@Test
+	@SuppressWarnings("static-method") // JUnit runs test methods on an instance
+	void aRowVisitedTwiceIsOneRecord() {
+		DraftCall[] again = {gridCall(7, AgentGridFixture.DOCUMENT_NAME, AgentToolNames.ZOOM_IN,
+										map(AgentToolNames.BINDING_KEY, AgentGridFixture.rowsPropertyName, AgentToolNames.ROW_KEY, "r1"),
+										map("name", "Alpha", "amount", new BigDecimal("1")), null),
+								gridCall(8, ROW, AgentToolNames.SET, map(), map("amount", new BigDecimal("3")), null),
+								gridCall(9, ROW, AgentToolNames.ZOOM_OUT, map(), map(), null)};
+		List<DraftStep> twice = alphaThen(again);
+		List<DraftCall> thenRemoved = new ArrayList<>(List.of(again));
+		thenRemoved.add(gridCall(10, AgentGridFixture.DOCUMENT_NAME, AgentToolNames.REMOVE,
+									map(AgentToolNames.BINDING_KEY, AgentGridFixture.rowsPropertyName, AgentToolNames.ROW_KEY, "r1"), map(), null));
+		List<DraftStep> removed = alphaThen(thenRemoved.toArray(new DraftCall[0]));
+		List<AgentDrafts.ShownRecord> shown = AgentDrafts.saved(twice);
+
+		String twiceMessage = AgentDrafts.compare(shown, pending(pendingRow("Alpha", 3))).message();
+		String removedMessage = AgentDrafts.compare(AgentDrafts.saved(removed), List.of()).message();
+
+		assertAll(() -> assertEquals(2, shown.size(), shown::toString),
+					() -> assertEquals("A preview replay with the session's values would save the same 2 values as the session showed", twiceMessage),
+					() -> assertFalse(removedMessage.contains("fewer"), removedMessage));
 	}
 
 	/** A session with no step that names a module cannot be drafted: it is refused {@code invalid}, saying why. */

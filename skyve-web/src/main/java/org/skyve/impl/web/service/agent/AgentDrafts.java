@@ -520,9 +520,12 @@ final class AgentDrafts {
 	 * Returns what the session showed of each record its conversations' frames showed, in the order each was first
 	 * shown: the values each call's answer showed, kept for the record of the frame the conversation's next call acted
 	 * on (which is the answer's frame), the last call's for its own, with the values first shown; and the {@code set}
-	 * and {@code attach} calls that acted on it, forgotten when the session discarded them: a {@code cancel} of its
-	 * frame, or a {@code remove} of the row it stands for (the row an {@code add} made, or a {@code zoomIn} named, as it
-	 * entered the record). An inline grid's cells are set on the parent's frame, so an inline row is no record of its
+	 * and {@code attach} calls that acted on it, forgotten when the session discarded them. A {@code cancel} discards,
+	 * as the engine does, the record of its frame and every record of the conversation entered since (all the changes
+	 * of a list grid's record reached), and all the conversation's records when it is the conversation's last call (a
+	 * cancel of its own record or of a zoomed row ends it); a {@code remove} discards the row's record. A row's record is
+	 * the one the {@code add} that made it, or a {@code zoomIn} that named it, entered: entered again, it is the same
+	 * record, showing its first visit's values as its first. An inline grid's cells are set on the parent's frame, so an inline row is no record of its
 	 * own. A conversation's frames are a stack of records: a frame of the document of the record on top is that record;
 	 * one of the document of any record under it returns to that record (a {@code zoomOut}); any other enters a new
 	 * record (an {@code add} or {@code zoomIn} that zooms), so that each row added and filled is a record of its own,
@@ -539,30 +542,36 @@ final class AgentDrafts {
 		Map<String, DraftCall> previous = new LinkedHashMap<>();
 		// the record each row stands for, by the row's bizId
 		Map<String, ShownRecord> rows = new HashMap<>();
+		// each conversation's records, in the order its frames entered them (a record entered again, again)
+		Map<String, List<ShownRecord>> visits = new HashMap<>();
 		for (DraftStep step : span) {
 			if ((step instanceof DraftCall call) && (call.refusal() == null)) {
 				String conversation = call.conversation();
 				if (conversation != null) {
 					Deque<ShownRecord> stack = frames.computeIfAbsent(conversation, k -> new ArrayDeque<>());
-					int known = result.size();
-					ShownRecord shown = frameRecord(stack, call.module() + "." + call.document(), result);
+					List<ShownRecord> entered = visits.computeIfAbsent(conversation, k -> new ArrayList<>());
 					DraftCall before = previous.put(conversation, call);
+					String row = (before == null) ? null : enteredRow(before);
+					int entries = entered.size();
+					ShownRecord shown = frameRecord(stack, call.module() + "." + call.document(), result, entered, (row == null) ? null : rows.get(row));
 					if (before != null) {
 						shown(shown, before.changes());
-						String row = (result.size() > known) ? enteredRow(before) : null;
-						if (row != null) {
-							rows.put(row, shown);
-						}
+					}
+					if ((row != null) && (entered.size() > entries)) {
+						rows.put(row, shown);
 					}
 					String tool = call.tool();
 					if (AgentToolNames.SET.equals(tool) || AgentToolNames.ATTACH.equals(tool)) {
 						shown.writes().add(Integer.valueOf(call.sequence()));
 					}
 					else if (AgentToolNames.CANCEL.equals(tool)) {
-						shown.writes().clear();
+						// the engine discards the record cancelled and all its changes reached: the records entered since
+						for (int i = lastVisit(entered, shown); i < entered.size(); i++) {
+							entered.get(i).writes().clear();
+						}
 					}
-					else if (AgentToolNames.REMOVE.equals(tool) && (call.arguments().get(AgentToolNames.ROW_KEY) instanceof String row)) {
-						ShownRecord removed = rows.get(row);
+					else if (AgentToolNames.REMOVE.equals(tool) && (call.arguments().get(AgentToolNames.ROW_KEY) instanceof String gone)) {
+						ShownRecord removed = rows.get(gone);
 						if (removed != null) {
 							removed.writes().clear();
 						}
@@ -571,11 +580,35 @@ final class AgentDrafts {
 			}
 		}
 		for (Map.Entry<String, DraftCall> last : previous.entrySet()) {
+			String conversation = last.getKey();
+			DraftCall lastCall = last.getValue();
 			// the stack's top is the record of the last call's own frame
-			Deque<ShownRecord> stack = Objects.requireNonNull(frames.get(last.getKey()));
-			shown(Objects.requireNonNull(stack.peek()), last.getValue().changes());
+			Deque<ShownRecord> stack = Objects.requireNonNull(frames.get(conversation));
+			shown(Objects.requireNonNull(stack.peek()), lastCall.changes());
+			if (AgentToolNames.CANCEL.equals(lastCall.tool())) {
+				// a cancel that ended the conversation (of its own record, or of a zoomed row) discarded all of it
+				for (ShownRecord discarded : Objects.requireNonNull(visits.get(conversation))) {
+					discarded.writes().clear();
+				}
+			}
 		}
 		return result;
+	}
+
+	/**
+	 * Returns where a record was last entered among a conversation's visits.
+	 *
+	 * @param visits the conversation's records, in the order its frames entered them; never {@code null}
+	 * @param record the record, by identity; never {@code null}
+	 * @return its last index, or the visits' size when it is not among them
+	 */
+	private static int lastVisit(@Nonnull List<ShownRecord> visits, @Nonnull ShownRecord record) {
+		for (int i = visits.size() - 1; i >= 0; i--) {
+			if (visits.get(i) == record) {
+				return i;
+			}
+		}
+		return visits.size();
 	}
 
 	/**
@@ -636,14 +669,20 @@ final class AgentDrafts {
 
 	/**
 	 * Returns the record a conversation's frame shows, as {@link #saved} says, popping the records it returned from or
-	 * pushing the one it entered.
+	 * pushing the one it entered: the record of the row the entering call named, entered before, else a new one.
 	 *
 	 * @param stack the conversation's records, the current on top; never {@code null}
 	 * @param document the frame's module and document; never {@code null}
-	 * @param records receives a record entered; never {@code null}
+	 * @param records receives a new record; never {@code null}
+	 * @param visits receives a record entered; never {@code null}
+	 * @param again the record of the row the entering call named, if one was entered before, else {@code null}
 	 * @return the record; never {@code null}
 	 */
-	private static @Nonnull ShownRecord frameRecord(@Nonnull Deque<ShownRecord> stack, @Nonnull String document, @Nonnull List<ShownRecord> records) {
+	private static @Nonnull ShownRecord frameRecord(@Nonnull Deque<ShownRecord> stack,
+													@Nonnull String document,
+													@Nonnull List<ShownRecord> records,
+													@Nonnull List<ShownRecord> visits,
+													@Nullable ShownRecord again) {
 		int depth = 0;
 		for (ShownRecord candidate : stack) {
 			if (candidate.document().equals(document)) {
@@ -654,9 +693,13 @@ final class AgentDrafts {
 			}
 			depth++;
 		}
-		ShownRecord result = new ShownRecord(document, new HashMap<>(), new HashMap<>(), new ArrayList<>());
+		ShownRecord result = again;
+		if ((result == null) || (! result.document().equals(document))) {
+			result = new ShownRecord(document, new HashMap<>(), new HashMap<>(), new ArrayList<>());
+			records.add(result);
+		}
 		stack.push(result);
-		records.add(result);
+		visits.add(result);
 		return result;
 	}
 
