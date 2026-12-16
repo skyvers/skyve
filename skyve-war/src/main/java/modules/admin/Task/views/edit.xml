@@ -49,7 +49,11 @@
 		<column />
 		<row>
 			<item>
-				<combo binding="sharing" />
+				<combo binding="sharing">
+					<onChangedHandlers>
+						<rerender clientValidation="false" />
+					</onChangedHandlers>
+				</combo>
 			</item>
 		</row>
 		<row>
