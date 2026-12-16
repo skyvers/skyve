@@ -113,10 +113,10 @@ final class AgentDrafts {
 
 	/**
 	 * Returns the steps of the span drafted: the calls of the root conversation and of those opened from it, with the
-	 * steps naming no conversation that come just before the first of them or among them. With no root, the root is that of the conversation of the latest call the agent itself
-	 * worked in (neither refused nor a run's), up through {@link DraftCall#openedFrom()}; with
-	 * no such call, the span is the steps naming no conversation. The {@value AgentToolNames#DRAFT_TASK} calls are left
-	 * out.
+	 * steps naming no conversation that come just before the first of them or among them. With no root, the root is
+	 * that of the conversation of the latest call the agent itself worked in (neither refused nor a run's), up through
+	 * {@link DraftCall#openedFrom()}; with no such call, the span is the steps naming no conversation. The
+	 * {@value AgentToolNames#DRAFT_TASK} calls are left out.
 	 *
 	 * @param log the log, none of whose calls were dropped; never {@code null}
 	 * @param root the root conversation's key, or {@code null} for the latest
@@ -129,8 +129,9 @@ final class AgentDrafts {
 	/**
 	 * Returns the steps of the span drafted, as {@link #span(List, String)} does, from what a log kept: a step the log
 	 * kept as unresolved is taken by its own conversation ({@link AgentSessionLog.Kept#unresolvedIn()}), not by where it
-	 * lies, and if the log dropped calls the span would have held (a call of its conversations, or one naming none just before its first
-	 * step), the span starts with a {@link DraftUnresolved} that says so in their place, never with a silent gap.
+	 * lies, and if the log dropped calls the span would have held (a call of its conversations, or one naming none just
+	 * before its first step), the span starts with a {@link DraftUnresolved} that says so in their place, never with a
+	 * silent gap.
 	 *
 	 * @param kept what the log kept; never {@code null}
 	 * @param root the root conversation's key, or {@code null} for the latest

@@ -3008,7 +3008,9 @@ the run, which waits until it expires or `endTask` ends it; a declined question 
 A task whose `onFailure` reaches an `ask`, directly or through a `call`, is refused at validation.
 
 `describeSystem` also lists up to 20 of the user's tasks (`tasks`), and the instructions tell agents to look for a task
-before driving views. A read token now lists six tools and a write token 26. Each step's call is logged as before,
+before driving views. A read token now lists six tools and a write token 28 (with `draftTask`; see
+[Drafting a task from what an agent did](#drafting-a-task-from-what-an-agent-did)), and a write token also lists the
+surfaced tasks its user may run (see [Surfaced tasks](#surfaced-tasks)). Each step's call is logged as before,
 with the run's id and task (`taskRun`) after the user: `... as <user> in task run <id> <module>.<Task> ...`.
 
 A run is bounded by `skyve.json`'s optional `agent.task` block (Skyve's sample has it); each setting must be at least 1,
@@ -3062,7 +3064,8 @@ A task can now be kept as data, in admin's new "Agent Tasks" list (`admin.Task`)
   in "Agent Tasks", or has the agent delete it, which a person confirms.
 - **Overrides.** A user with the new `admin.AgentAdministrator` role sees every stored task of the customer in the
   "Agent Tasks" list and its Export, and with the `Override` action replaces a module's task file for their customer only (namespace `system`, one per
-  module and name). The override starts as the file's text, and its key is the file's. When the file changes after
+  module and name). The override starts as the file's text, without its `surface` attribute (a stored task is never surfaced; the
+  task file keeps its tool, which runs the override), and its key is the file's. When the file changes after
   the override was made, the startup check marks the override (`fileChangedTime`, the "File Changed" column);
   `Override` on the override again clears the mark and records the file's current text as the one it was made from,
   keeping the override's definition (or taking the file's, when the definition was cleared first). `Override` on a
@@ -3161,3 +3164,68 @@ create table ADM_Task (
 works for agents only when the customer's `<agentRoles>` lists one of the user's roles, as `admin.AgentUser` does.
 `admin.AgentUser` now also keeps its own stored tasks and shares them. Admin's menu has a new "Agent" group with
 "Agent Tasks", for both roles.
+
+#### Drafting a task from what an agent did
+
+An agent can now turn what it did by hand into a task. The new `draftTask` tool (`write` tokens) drafts task XML from
+the agent's own recent calls, and saves nothing. It answers the XML, a list of decisions for the agent and its person
+to settle, and the steps it could not draft:
+
+- every value the session typed becomes an input (a `personal` one is named, never written), records are found again
+  by their text with `find`, the saver's own identity becomes an expression, a literal `bizId` never appears, and rows
+  added to a grid in the same shape fold into a `forEach` over a collection input;
+- another task's run (by `runTask` or a surfaced tool) becomes a `<call>` of that task;
+- a step it cannot draft becomes an `<unresolved step="..." reason="..."/>` statement, which every store refuses and the
+  validator reports as `unresolved` until a person writes the statement it stands for;
+- for a draft confirmed `preview`, it replays the draft with the session's values, as a preview that saves nothing, and
+  compares the result with what the session showed.
+
+The agent saves a draft through the ordinary conversation tools as a private `admin.Task`, with no new save path: only
+a person shares it (see [Stored tasks](#stored-tasks)). The agent's instructions tell it to show its person the draft's
+decisions and settle them together before saving.
+
+**The session log.** For drafting, Skyve keeps a short log of each agent key's calls in the server's memory: at most 500
+calls and 4,194,304 characters of text a key, the oldest dropped first (a draft says when calls it would have used were
+dropped), each call at most 65,536 characters, forgotten when idle as an agent conversation is. It is never written to
+disk, the database or the log. A file is kept only as its size and SHA-256, and a refused call keeps none of its
+values. Revoking a token does not clear its log; the log expires.
+
+#### Surfaced tasks
+
+A task file can now offer itself as an MCP tool of its own with `surface="tool"`. It is listed as `<module>_<Name>` to
+`write` tokens of users the task catalogue shows it to (others get "Unknown tool", as for any name that does not exist).
+Its input schema is typed from the task's inputs and its output schema from its outputs, without `x-skyve`. A call
+runs the task exactly as `runTask` would, in one call, with the same confirmations, previews, questions and audit; a
+customer's override of the task is what runs. A Java task cannot call a surfaced tool.
+
+`generateDomain` refuses a surfaced task whose tool name is not a valid MCP tool name for Skyve: at most 128 ASCII
+letters, digits and underscores, with no underscore in the task's own name (problem `surfaceName`). At runtime, a
+surfaced task file whose tool name is not valid fails `tools/list` loudly; a call of any other tool still works, as a
+call looks up only the name it calls. `tools/list` now depends on the user's roles and the customer's task overrides as
+well as the token's scope; a client may keep it for up to 5 minutes, so it can lag a role change, but every call is
+checked as it is made. A stored task is never surfaced.
+
+**Tool annotations.** Every agent tool now carries MCP annotations (`readOnlyHint`, `destructiveHint`,
+`idempotentHint`, `openWorldHint`) in `tools/list`. They are hints for clients, never enforced: the read tools are
+read-only; `open`, `zoomIn`, `add` and `draftTask` add without destroying; `set`, `select`, `zoomOut`, `save`,
+`cancel`, `delete`, `remove`, `ok` and `attach` may destroy (they run the view's handlers); `action`, `answer`,
+`runTask` and `endTask` are open world. A surfaced task's hints follow the effect its file declares; for a Java task
+Skyve cannot read the steps, so a deployer who declares `effect="reads"` vouches that it only reads (clients such as
+Claude Code may run a read-only tool without asking).
+
+For implementers of `org.skyve.agent.AgentService`: `AgentTool` has a seventh component, `annotations`
+(`AgentToolAnnotations`, nullable), and its six-argument constructor is gone; `AgentService` has a new default method
+`tool(principal, name)`.
+
+#### Converting SAIL scripts to task drafts
+
+SAIL scripts can be converted to task drafts without running them. `SailTaskConverter.convert(customer, automation)`
+(skyve-sail, `org.skyve.sail.engine`) gives, for each part of an automation, the calls the engine executor would make
+and the task draft the draft builder makes of them. A step that cannot cross becomes an `<unresolved>` step saying
+why, which the validator refuses until it is written; a literal `bizId` becomes an input. A report line per step says
+what converted, what carried nothing and why, and what becomes an input or an output candidate. It needs a loaded
+repository, so it runs inside Skyve (a test, or later the cockpit), not from a shell.
+
+An oracle test holds the converter to the engine executor over the kitchen-sink and converters suites, and every draft
+to the validator, so a new SAIL step must also be taught to `SailStepMapper` (see `docs/sail.md`, "Adding an
+Op-code"). `DataEnter.getValue()` is now `@Nullable`: a `value=""` in a script reads as null.
