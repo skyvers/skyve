@@ -127,7 +127,7 @@ class TaskValidationTreeH2Test extends AbstractH2Test {
 			own = paths.map(path -> path.getFileName().toString().replace(".xml", "")).sorted().toList();
 		}
 		List<Executable> checks = new ArrayList<>();
-		checks.add(() -> assertEquals(13, own.size(), "the kitchen sink's own tasks, with the runner's Make Claim and Java Claim and the waits' Ask, Preview and Human fixtures"));
+		checks.add(() -> assertEquals(14, own.size(), "the kitchen sink's own tasks, with the runner's Make Claim and Java Claim, the waits' Ask, Preview and Human fixtures and the Surfaced Claim tool"));
 		for (String task : own) {
 			checks.add(() -> assertFalse(message.contains("\nTask kitchensink." + task + ' '), task + " has a problem in " + message));
 		}

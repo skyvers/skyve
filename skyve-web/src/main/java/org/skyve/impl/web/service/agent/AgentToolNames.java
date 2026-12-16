@@ -352,6 +352,12 @@ public final class AgentToolNames {
 	public static final String TOTAL_TASKS_KEY = "totalTasks";
 	/** The JSON Schema extension keyword {@value}: an input's Skyve shape, for a form drawn from the contract. */
 	public static final String X_SKYVE_KEY = "x-skyve";
+	/**
+	 * What parts a surfaced task's tool name, {@code <module>_<Name>}, the task's name having none (the validator's
+	 * {@code surfaceName} rule): the tools named here are camelCase and none has it, so a name that has it is a surfaced
+	 * task's, never a fixed tool's.
+	 */
+	public static final String SURFACED_SEPARATOR = "_";
 
 	// the limits the input schemas publish
 	/** The most rows a page of {@value #QUERY} answers. */

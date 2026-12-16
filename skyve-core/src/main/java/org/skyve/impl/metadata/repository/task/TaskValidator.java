@@ -113,6 +113,7 @@ public final class TaskValidator {
 		TaskStatements steps = task.getSteps();
 		TaskJava java = task.getJava();
 		implementation(task, steps, java, stored, result);
+		surfacedToolName(module, task, stored, result);
 		roles(module, task, result);
 		Set<String> names = new HashSet<>();
 		inputs(customer, module, task.getInputs(), "inputs", null, names, result);
@@ -1014,5 +1015,37 @@ public final class TaskValidator {
 	 */
 	private static @Nonnull String key(@Nonnull Module module, @Nonnull TaskMetaData task) {
 		return module.getName() + '.' + task.getName();
+	}
+
+	/**
+	 * Checks that a surfaced file task makes a valid MCP tool name, {@code <module>_<Name>} (P7 (c)): at most 128
+	 * characters, each an ASCII letter, digit or underscore (within what the MCP revisions 2025-11-25 and 2026-07-28 say
+	 * a tool name should use: letters, digits, underscore, hyphen and dot), with no underscore in the task's name, so
+	 * that the last underscore of a tool name parts its module from its task and no two surfaced tasks make one name.
+	 * A stored task is never surfaced, which {@link #implementation} checks.
+	 *
+	 * @param module the task's module; never {@code null}
+	 * @param task the task; never {@code null}
+	 * @param stored whether the task is stored
+	 * @param result the problems found so far, added to; never {@code null}
+	 */
+	private static void surfacedToolName(@Nonnull Module module, @Nonnull TaskMetaData task, boolean stored, @Nonnull List<TaskProblem> result) {
+		String name = task.getName();
+		if (stored || (task.getSurface() == null)) {
+			return;
+		}
+		String toolName = module.getName() + '_' + name;
+		int length = toolName.length();
+		boolean valid = (name.indexOf('_') < 0) && (length <= 128);
+		for (int i = 0; valid && (i < length); i++) {
+			char c = toolName.charAt(i);
+			valid = ((c >= 'a') && (c <= 'z')) || ((c >= 'A') && (c <= 'Z')) || ((c >= '0') && (c <= '9')) || (c == '_');
+		}
+		if (! valid) {
+			result.add(new TaskProblem(TASK + "@surface",
+										TaskProblem.SURFACE_NAME,
+										"The surfaced task's tool name " + toolName + " is not valid: at most 128 ASCII letters, digits and " +
+											"underscores, with no underscore in the task's name"));
+		}
 	}
 }

@@ -114,4 +114,9 @@ public record TaskProblem(@Nonnull String path, @Nonnull String code, @Nonnull S
 	 * or stored, so that a task still holding one never runs.
 	 */
 	public static final String UNRESOLVED = "unresolved";
+	/**
+	 * A surfaced file task whose tool name, {@code <module>_<Name>}, is not a valid MCP tool name: more than 128
+	 * characters, a character other than an ASCII letter, digit or underscore, or an underscore in the task's name.
+	 */
+	public static final String SURFACE_NAME = "surfaceName";
 }

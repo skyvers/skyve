@@ -52,7 +52,8 @@ public final class AgentSchemas {
 		}
 		Object properties = schema.get("properties");
 		if (properties != null) {
-			assertEquals(List.of("object"), types, path + ": properties of a non-object");
+			// an object, or a nullable object as a surfaced task's output may be
+			assertTrue(List.of("object").equals(types) || List.of("object", "null").equals(types), path + ": properties of a non-object " + types);
 			Map<?, ?> declared = assertInstanceOf(Map.class, properties, path);
 			for (Map.Entry<?, ?> property : declared.entrySet()) {
 				String name = assertInstanceOf(String.class, property.getKey(), path);
