@@ -101,11 +101,11 @@ public class StoredDefinitionCheckJob implements Job {
 	 * A row the check changed: newly invalid, or an override whose file task newly changed.
 	 *
 	 * @param ownerId the owner's user bizId; never {@code null}
-	 * @param task the task's module (its title, when the customer has it) and name, as its owner knows it; never
-	 * 			{@code null}
+	 * @param module the task's module; never {@code null}
+	 * @param name the task's name; never {@code null}
 	 * @param line what to tell of it, starting with its namespace, module and name; never {@code null}
 	 */
-	record Found(@Nonnull String ownerId, @Nonnull String task, @Nonnull String line) {
+	record Found(@Nonnull String ownerId, @Nonnull String module, @Nonnull String name, @Nonnull String line) {
 		// a value
 	}
 
@@ -254,14 +254,13 @@ public class StoredDefinitionCheckJob implements Job {
 			if (rowInvalid) {
 				invalid++;
 			}
-			String task = taskName(customer, moduleName, name);
 			if (StoredDefinitionStore.markStatus(StoredTasks.TASK_DOCUMENT_NAME, bizId, errors, now) && rowInvalid) {
-				newlyInvalid.add(new Found(ownerId, task, key + ": " + errors.replace("\n", "\n    ")));
+				newlyInvalid.add(new Found(ownerId, moduleName, name, key + ": " + errors.replace("\n", "\n    ")));
 			}
 			if (system &&
 					(! Objects.equals(fileDigest(customer, moduleName, name), row.overridesDigest())) &&
 					StoredDefinitionStore.markFileChanged(StoredTasks.TASK_DOCUMENT_NAME, bizId, now)) {
-				newlyStale.add(new Found(ownerId, task, key + ": the task file changed since the override was made from it"));
+				newlyStale.add(new Found(ownerId, moduleName, name, key + ": the task file changed since the override was made from it"));
 			}
 		}
 		return new Findings(rows.size(), invalid, newlyInvalid, newlyStale);
@@ -335,7 +334,9 @@ public class StoredDefinitionCheckJob implements Job {
 
 	/**
 	 * Tells the owners of the rows newly invalid (in the cockpit, or by email when they cannot use it), the customer's
-	 * agent administrators and the security log (emailed) what the check changed; nothing when it changed nothing.
+	 * agent administrators and the security log (emailed) what the check changed; nothing when it changed nothing. A
+	 * failure while telling one owner is logged at ERROR, and the other owners and the security log are still told: the
+	 * marks are committed, so the next check tells no one of these rows again.
 	 *
 	 * @param customer the customer; never {@code null}
 	 * @param findings what the check found; never {@code null}
@@ -365,22 +366,39 @@ public class StoredDefinitionCheckJob implements Job {
 			byOwner.computeIfAbsent(found.ownerId(), k -> new ArrayList<>()).add(found);
 		}
 		List<String> untold = new ArrayList<>();
+		String customerName = customer.getName();
 		for (Map.Entry<String, List<Found>> owner : byOwner.entrySet()) {
 			String ownerId = owner.getKey();
-			String untoldName = tellOwner(customer, ownerId, owner.getValue(), administratorIds.contains(ownerId));
-			if (untoldName != null) {
-				untold.add(untoldName);
+			try {
+				String untoldName = tellOwner(customer, ownerId, owner.getValue(), administratorIds.contains(ownerId));
+				if (untoldName != null) {
+					untold.add(untoldName);
+				}
+			}
+			catch (RuntimeException e) {
+				LOGGER.error("Owner {} of customer {} could not be told of their stored agent tasks newly invalid", ownerId, customerName, e);
 			}
 		}
 		// the security log's email is HTML, and the lines echo expressions and parser text, so they go escaped; the
 		// cockpit shows a notification's text as text, so it goes as it is
-		String notTold = untold.isEmpty() ?
-							"" :
-							"\nNot told, as they cannot use the cockpit and have no email address: " + OWASP.escapeHtml(String.join(", ", untold));
 		SecurityUtil.log(SECURITY_EVENT,
-							"The startup check found " + invalidCount + " stored agent task(s) of customer " + customer.getName() +
-								" newly invalid and " + staleCount + " override(s) newly stale:\n" + OWASP.escapeHtml(text(all)) + notTold,
+							"The startup check found " + invalidCount + " stored agent task(s) of customer " + customerName +
+								" newly invalid and " + staleCount + " override(s) newly stale:\n" + OWASP.escapeHtml(text(all)) + notTold(untold),
 							true);
+	}
+
+	/**
+	 * Returns the security log's line naming the owners not told, as they cannot use the cockpit and have no email
+	 * address, escaped for the log's HTML email: at most {@value #MAX_LINES} names and a count of the rest, or nothing
+	 * when every owner was told.
+	 *
+	 * @param untold the owners' user names; never {@code null}
+	 * @return the line, starting with a new line, or the empty string; never {@code null}
+	 */
+	static @Nonnull String notTold(@Nonnull List<String> untold) {
+		return untold.isEmpty() ?
+				"" :
+				"\nNot told, as they cannot use the cockpit and have no email address: " + OWASP.escapeHtml(text(untold).replace("\n", ", "));
 	}
 
 	/**
@@ -401,14 +419,12 @@ public class StoredDefinitionCheckJob implements Job {
 		if (owner == null) {
 			return null;
 		}
-		List<String> tasks = new ArrayList<>(found.size());
-		List<String> lines = new ArrayList<>(found.size());
-		for (Found row : found) {
-			tasks.add(row.task());
-			lines.add(row.line());
-		}
 		if (owner.canUseCockpit()) {
 			if (! administrator) {
+				List<String> lines = new ArrayList<>(found.size());
+				for (Found row : found) {
+					lines.add(row.line());
+				}
 				EXT.getCockpit().notify(owner).title(OWNER_TITLE).text(text(lines)).send();
 			}
 			return null;
@@ -416,6 +432,10 @@ public class StoredDefinitionCheckJob implements Job {
 		String email = email(ownerId);
 		if (email == null) {
 			return owner.getName();
+		}
+		List<String> tasks = new ArrayList<>(found.size());
+		for (Found row : found) {
+			tasks.add(taskName(customer, row.module(), row.name()));
 		}
 		EXT.getMailService().sendMailAsync(new Mail().addTo(email).subject(OWNER_TITLE).body(ownerMail(tasks)).html());
 		return null;

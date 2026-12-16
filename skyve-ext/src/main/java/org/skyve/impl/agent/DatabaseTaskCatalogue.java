@@ -39,9 +39,10 @@ import jakarta.annotation.Nullable;
  *
  * <p>A listing filters by module, text and effect in the query, reading no XML ({@link #heads}); it then reads the XML
  * of a page of rows at a time ({@link #entries}), and stops once it has as many tasks as asked for. A row's task is
- * parsed (against {@code task.xsd}) once per content: the parsed tasks are kept by the row's bizId and the SHA-256 of
- * its XML, the {@value #MAX_PARSED} used last, so that a search parses only what changed, and a change of the XML is
- * seen at the next read however it was written (a save, or a write past Skyve that leaves {@code bizVersion} alone).
+ * parsed (against {@code task.xsd}) once per content: the parsed tasks are kept by the row's bizId, module, name and
+ * the SHA-256 of its XML, the {@value #MAX_PARSED} used last, so that a search parses only what changed, and a change
+ * of the row is seen at the next read however it was written (a save, or a write past Skyve that leaves
+ * {@code bizVersion} alone).
  *
  * <p>A row that cannot be used as it is stays listed with an {@link UnreadableTask} stand-in carrying its problem, and
  * a run refuses it {@code taskInvalid}: XML that cannot be parsed or is refused before parsing (logged at WARN once
@@ -66,7 +67,10 @@ public final class DatabaseTaskCatalogue implements StoredTaskCatalogue {
 	/** The logger. */
 	private static final Logger LOGGER = SkyveLoggerFactory.getLogger(DatabaseTaskCatalogue.class);
 
-	/** The tasks parsed so far (stand-ins of XML that cannot be parsed included), by row bizId and XML digest. */
+	/**
+	 * The tasks parsed so far (stand-ins of XML that cannot be parsed included), by row bizId, module, name and XML
+	 * digest: the module and name too, as a stand-in carries the row's name and its warning the module.
+	 */
 	private static final Map<String, TaskMetaData> PARSED = Collections.synchronizedMap(new LeastRecentlyUsed(MAX_PARSED));
 
 	/**
@@ -411,9 +415,9 @@ public final class DatabaseTaskCatalogue implements StoredTaskCatalogue {
 	}
 
 	/**
-	 * Returns the task of a row's XML as kept for that content, or parses the XML and keeps the task, or for XML that
-	 * cannot be used an {@link UnreadableTask}, logged at WARN with the row's bizId (once per content, as the stand-in
-	 * is kept too).
+	 * Returns the task of a row's XML as kept for that content, module and name, or parses the XML and keeps the task,
+	 * or for XML that cannot be used an {@link UnreadableTask} of the row's name, logged at WARN with the row's bizId
+	 * (once per content, as the stand-in is kept too).
 	 *
 	 * <p>Complexity: O(c) in the XML's characters for its digest, and a parse when the content is not kept.
 	 *
@@ -424,7 +428,7 @@ public final class DatabaseTaskCatalogue implements StoredTaskCatalogue {
 	 * @return the task; never {@code null}
 	 */
 	private static @Nonnull TaskMetaData parsed(@Nonnull String bizId, @Nonnull String module, @Nonnull String name, @Nonnull String xml) {
-		String key = bizId + '#' + StoredTasks.digest(xml);
+		String key = bizId + '#' + module + '.' + name + '#' + StoredTasks.digest(xml);
 		TaskMetaData result = PARSED.get(key);
 		if (result != null) {
 			return result;

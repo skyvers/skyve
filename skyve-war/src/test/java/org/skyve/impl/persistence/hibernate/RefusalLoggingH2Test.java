@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.skyve.domain.messages.DomainException;
 import org.skyve.domain.messages.Message;
+import org.skyve.domain.messages.OptimisticLockException;
 import org.skyve.domain.messages.ReferentialConstraintViolationException;
 import org.skyve.domain.messages.UniqueConstraintViolationException;
 import org.skyve.domain.messages.ValidationException;
@@ -25,6 +26,7 @@ import org.skyve.util.Util;
 import org.slf4j.event.Level;
 
 import modules.test.AbstractSkyveTest;
+import modules.test.MappedExtensionSingleStrategy.MappedExtensionSingleStrategyExtension;
 import modules.test.domain.AllAttributesPersistent;
 import modules.test.domain.AllAttributesRequiredPersistent;
 import modules.test.domain.MappedExtensionSingleStrategy;
@@ -105,6 +107,42 @@ class RefusalLoggingH2Test extends AbstractSkyveTest {
 		assertAll(() -> assertEquals(DomainException.class, failure.getClass(), "thrown as before"),
 					() -> assertEquals(List.of(Level.ERROR), levels(logged)),
 					() -> assertNotNull(logged.get(0).throwable(), "with its stack trace"));
+	}
+
+	/**
+	 * A save that an optimistic lock refuses (a member of a composed collection moved to another owner without a flush),
+	 * which is a lost update and no mistake of the user's, is still logged at ERROR with its stack trace.
+	 */
+	@Test
+	void anOptimisticLockFailureIsStillLoggedAtError() throws Throwable {
+		MappedExtensionSingleStrategy source = p.save((MappedExtensionSingleStrategy) Util.constructRandomInstance(u, m, messd, 2));
+		MappedExtensionSingleStrategy destination = p.save((MappedExtensionSingleStrategy) Util.constructRandomInstance(u, m, messd, 2));
+		MappedExtensionSingleStrategyExtension element = source.getComposedCollection().remove(0);
+		destination.getComposedCollection().add(element);
+		List<OptimisticLockException> thrown = new ArrayList<>(1);
+
+		List<Logged> logged = capture(() -> thrown.add(assertThrows(OptimisticLockException.class, () -> p.save(source, destination))));
+
+		assertAll(() -> assertEquals(1, thrown.size()),
+					() -> assertEquals(List.of(Level.ERROR), levels(logged)),
+					() -> assertNotNull(logged.get(0).throwable(), "with its stack trace"));
+	}
+
+	/**
+	 * A capture opened while another is open fails, rather than taking the first one's logger over.
+	 */
+	@Test
+	@SuppressWarnings("static-method") // a JUnit test method is not static
+	void aCaptureInsideAnotherFails() throws Throwable {
+		List<IllegalStateException> thrown = new ArrayList<>(1);
+
+		List<Logged> logged = capture(() -> thrown.add(assertThrows(IllegalStateException.class,
+																		() -> CapturingLoggerProvider.capture("another", () -> { /* nothing */ }))));
+		List<Logged> after = CapturingLoggerProvider.capture("another", () -> { /* nothing */ });
+
+		assertAll(() -> assertEquals(1, thrown.size()),
+					() -> assertEquals(List.of(), logged),
+					() -> assertEquals(List.of(), after, "a capture after the first closed opens"));
 	}
 
 	/**

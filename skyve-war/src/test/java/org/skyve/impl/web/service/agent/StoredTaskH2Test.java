@@ -484,6 +484,31 @@ class StoredTaskH2Test extends AbstractSkyveTest {
 	}
 
 	/**
+	 * A rename past Skyve of a row whose XML cannot be read, which leaves the XML and bizVersion alone, is seen by the
+	 * next search: its stand-in carries the row's name as it is now, not the one it was parsed under.
+	 */
+	@Test
+	void aRenamePastSkyveOfAnUnreadableRowIsSeen() {
+		UserExtension aliceUser = agentUser(AGENT_USER, DEV);
+		String bizId = bizId(saved(aliceUser, SHARED, "Makes a shared claim.", Sharing.none, null));
+		User resolvedAlice = resolved(aliceUser);
+		DatabaseTaskCatalogue catalogue = new DatabaseTaskCatalogue();
+		sql("update ADM_Task set xml = '<task' where bizId = '" + bizId + "'");
+		TaskMetaData before = only(catalogue.search(resolvedAlice, null, KITCHEN_SINK, null)).task();
+		int version = bizVersion(bizId);
+		sql("update ADM_Task set name = 'RenamedClaim' where bizId = '" + bizId + "'");
+
+		int versionAfter = bizVersion(bizId);
+		TaskMetaData after = only(catalogue.search(resolvedAlice, null, KITCHEN_SINK, null)).task();
+
+		assertAll(() -> assertTrue(before instanceof org.skyve.agent.UnreadableTask, before::toString),
+					() -> assertEquals(SHARED, before.getName(), "the stand-in before the rename"),
+					() -> assertEquals(version, versionAfter, "the rename left bizVersion alone"),
+					() -> assertTrue(after instanceof org.skyve.agent.UnreadableTask, after::toString),
+					() -> assertEquals("RenamedClaim", after.getName(), "the stand-in after the rename"));
+	}
+
+	/**
 	 * A page of {@code searchTasks} counts every task the listing has and parses only its own saved tasks: the file
 	 * task first, then the saved tasks in order of module, name and owner; a page past the end is empty; a saved task
 	 * on the page that its roles hide from the user is left out of the page but counted (N7 of the phase review).

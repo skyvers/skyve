@@ -31,8 +31,10 @@ import jakarta.annotation.Nullable;
  * {@link #capture(String, Executable)}, which records each call it is given, at every level. So the other tests log
  * nothing and take no branch that only logging enables.
  *
- * <p>Threading: one capture at a time, as the logger it names is global; the recorded calls are guarded by the
- * class's lock.
+ * <p>Threading: one capture at a time, as the logger it names is global: a capture opened while another is open fails.
+ * A capture records the named logger's calls from every thread, not only the capturing one, so a test that asserts the
+ * exact calls relies on nothing else logging on that logger meanwhile (tests in a fork run one at a time); the
+ * recorded calls are guarded by the class's lock.
  */
 public final class CapturingLoggerProvider implements SLF4JServiceProvider {
 	/** The SLF4J API version this provider is written for. */
@@ -66,20 +68,25 @@ public final class CapturingLoggerProvider implements SLF4JServiceProvider {
 	 * @param loggerName the logger's name; must not be {@code null}
 	 * @param action what logs; must not be {@code null}
 	 * @return the calls, in order; never {@code null}
+	 * @throws IllegalStateException if a capture is open already
 	 * @throws Throwable whatever the action throws
 	 */
 	public static @Nonnull List<Logged> capture(@Nonnull String loggerName, @Nonnull Executable action) throws Throwable {
 		List<Logged> result = new ArrayList<>();
 		synchronized (CapturingLoggerProvider.class) {
+			String open = capturedName;
+			if (open != null) {
+				throw new IllegalStateException("A capture of logger " + open + " is open already, so " + loggerName + " cannot be captured too");
+			}
 			captured = result;
+			capturedName = loggerName;
 		}
-		capturedName = loggerName;
 		try {
 			action.execute();
 		}
 		finally {
-			capturedName = null;
 			synchronized (CapturingLoggerProvider.class) {
+				capturedName = null;
 				captured = null;
 			}
 		}

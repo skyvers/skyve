@@ -344,7 +344,8 @@ class TaskH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
-	 * An owner in a data group shares only with the active users of their data group (P16).
+	 * An owner in a data group shares only with the active users of their data group (P16): only they are offered, and a
+	 * share naming another data group's user, a user of no data group or the owner is refused.
 	 */
 	@Test
 	void anOwnerInADataGroupSharesOnlyWithItsUsers() throws Exception {
@@ -364,10 +365,22 @@ class TaskH2Test extends AbstractH2TestTruncate {
 		task.setSharing(Sharing.user);
 
 		List<String> userCodes = codes(new TaskBizlet().getDynamicDomainValues(StoredDefinition.sharedWithPropertyName, task));
+		String carolId = carol.getBizId();
+		String daveId = dave.getBizId();
+		task.setSharedWith(carolId);
+		List<String> otherDataGroup = shareRefusals(task);
+		task.setSharedWith(daveId);
+		List<String> noDataGroup = shareRefusals(task);
+		task.setSharedWith(aliceUser.getBizId());
+		List<String> owner = shareRefusals(task);
 
+		List<String> refused = List.of("sharedWith: Choose whom to share with from the list.");
 		assertAll(() -> assertEquals(List.of(bob.getBizId()), userCodes),
-					() -> assertFalse(userCodes.contains(carol.getBizId()), "not another data group's user"),
-					() -> assertFalse(userCodes.contains(dave.getBizId()), "not a user of no data group"));
+					() -> assertFalse(userCodes.contains(carolId), "not another data group's user"),
+					() -> assertFalse(userCodes.contains(daveId), "not a user of no data group"),
+					() -> assertEquals(refused, otherDataGroup, "a share with another data group's user"),
+					() -> assertEquals(refused, noDataGroup, "a share with a user of no data group"),
+					() -> assertEquals(refused, owner, "a share with the owner"));
 	}
 
 	/**

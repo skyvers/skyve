@@ -6,8 +6,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
@@ -31,6 +33,8 @@ import org.skyve.domain.PersistentBean;
 import org.skyve.domain.types.Timestamp;
 import org.skyve.impl.agent.StoredDefinitionCheckJob.Findings;
 import org.skyve.impl.agent.StoredDefinitionCheckJob.Found;
+import org.skyve.impl.cockpit.CockpitStaticSingleton;
+import org.skyve.impl.cockpit.InternalCockpit;
 import org.skyve.impl.mail.CaptureMailService;
 import org.skyve.impl.metadata.customer.CustomerImpl;
 import org.skyve.impl.metadata.repository.customer.CustomerModuleRoleMetaData;
@@ -45,12 +49,15 @@ import org.skyve.persistence.Persistence;
 import org.skyve.util.DataBuilder;
 import org.skyve.util.Mail;
 import org.skyve.util.test.SkyveFixture.FixtureType;
+import org.slf4j.event.Level;
 
 import modules.admin.User.UserExtension;
 import modules.admin.domain.AdminDocument;
 import modules.admin.domain.Task;
 import modules.admin.domain.UserRole;
 import util.AbstractH2TestTruncate;
+import util.CapturingLoggerProvider;
+import util.CapturingLoggerProvider.Logged;
 
 /**
  * Tests the startup check of stored agent tasks ({@link StoredDefinitionCheckJob}, decision 12's third validation
@@ -347,6 +354,116 @@ class StoredDefinitionCheckJobH2Test extends AbstractH2TestTruncate {
 				cockpitRoles.remove(BASIC_USER);
 			}
 		}
+	}
+
+	/**
+	 * An agent administrator who cannot use the cockpit is emailed their own rows newly invalid, as any owner is, and
+	 * not the rows of others, which their notification of every row would have named.
+	 */
+	@Test
+	void anAgentAdministratorOffTheCockpitIsMailedTheirOwnRows() {
+		cockpitRoles.remove(AGENT_USER);
+		CaptureMailService mail = new CaptureMailService();
+		mail.install();
+		try {
+			UserExtension alice = commit(withEmail(user("alice", AGENT_USER, DEV), "alice@example.com"));
+			UserExtension admin = commit(withEmail(user("admin", AGENT_USER, AGENT_ADMINISTRATOR, DEV), "admin@example.com"));
+			signIn(alice);
+			breakXml(commit(task(STEPS)).getBizId());
+			signIn(admin);
+			breakXml(commit(task(STEPS)).getBizId());
+
+			Findings findings = check();
+			Map<String, String> bodies = new TreeMap<>();
+			for (Mail sent : mail.getSent()) {
+				String body = String.valueOf(sent.getBody());
+				for (String recipient : sent.getRecipientEmailAddresses()) {
+					bodies.put(recipient, body);
+				}
+			}
+
+			String adminBody = String.valueOf(bodies.get("admin@example.com"));
+			String task = "Kitchen Sink." + NAME;
+			assertAll(() -> assertEquals(2, findings.newlyInvalid().size()),
+						() -> assertEquals(Set.of("admin@example.com", "alice@example.com"), bodies.keySet(), bodies::toString),
+						() -> assertEquals(1, adminBody.split(task, -1).length - 1, "only the administrator's own row: " + adminBody),
+						() -> assertEquals(0, notifications(admin), "not in the cockpit"));
+		}
+		finally {
+			mail.uninstall();
+		}
+	}
+
+	/**
+	 * A failure while telling one owner is logged at ERROR naming the owner, and the other owners and the security log
+	 * are still told.
+	 */
+	@Test
+	void aFailureTellingOneOwnerIsLoggedAndTheOthersAreStillTold() throws Throwable {
+		UserExtension alice = commit(user("alice", AGENT_USER, DEV));
+		UserExtension bob = commit(user("bobby", AGENT_USER, DEV));
+		signIn(alice);
+		breakXml(commit(task(STEPS)).getBizId());
+		signIn(bob);
+		breakXml(commit(task(STEPS)).getBizId());
+		InternalCockpit cockpit = CockpitStaticSingleton.get();
+		InternalCockpit failing = spy(cockpit);
+		IllegalStateException failure = new IllegalStateException("The cockpit is down");
+		doThrow(failure).when(failing).notify(argThat(user -> "alice".equals(user.getName())));
+		CockpitStaticSingleton.set(failing);
+		List<Logged> logged;
+		try {
+			logged = CapturingLoggerProvider.capture(StoredDefinitionCheckJob.class.getName(), this::check);
+		}
+		finally {
+			CockpitStaticSingleton.set(cockpit);
+		}
+
+		List<Logged> errors = new ArrayList<>();
+		for (Logged call : logged) {
+			if (Level.ERROR.equals(call.level())) {
+				errors.add(call);
+			}
+		}
+		assertEquals(1, errors.size(), logged::toString);
+		Logged error = errors.get(0);
+		assertAll(() -> assertEquals("Owner " + alice.getBizId() + " of customer " + CUSTOMER + " could not be told of their stored agent tasks newly invalid",
+										error.message()),
+					() -> assertSame(failure, error.throwable()),
+					() -> assertEquals(0, notifications(alice)),
+					() -> assertEquals(1, notifications(bob), "bob is still told"),
+					() -> assertEquals(1, securityLogs(), "the security log is still told"));
+	}
+
+	/**
+	 * The email to an owner escapes the tasks it names, whose module and name a write past Skyve can fill with markup,
+	 * one a line.
+	 */
+	@Test
+	void theOwnersMailEscapesTheTasksItNames() {
+		String body = StoredDefinitionCheckJob.ownerMail(List.of("<b>Module</b>.A&B", "Kitchen Sink.Other"));
+
+		assertAll(() -> assertTrue(body.contains("&lt;b&gt;Module&lt;/b&gt;.A&amp;B<br/>Kitchen Sink.Other"), body),
+					() -> assertFalse(body.contains("<b>"), body));
+	}
+
+	/**
+	 * The security log's line of the owners not told escapes their user names, and names at most
+	 * {@value StoredDefinitionCheckJob#MAX_LINES} of them and a count of the rest; it is empty when every owner was told.
+	 */
+	@Test
+	void theOwnersNotToldAreEscapedAndCapped() {
+		List<String> names = new ArrayList<>();
+		names.add("al&ice");
+		for (int i = 1; i < StoredDefinitionCheckJob.MAX_LINES + 5; i++) {
+			names.add("user" + i);
+		}
+
+		String line = StoredDefinitionCheckJob.notTold(names);
+
+		assertAll(() -> assertTrue(line.startsWith("\nNot told, as they cannot use the cockpit and have no email address: al&amp;ice, user1, "), line),
+					() -> assertTrue(line.endsWith(", user19, ... and 5 more"), line),
+					() -> assertEquals("", StoredDefinitionCheckJob.notTold(List.of())));
 	}
 
 	/**
