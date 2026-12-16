@@ -63,6 +63,11 @@ public final class AgentToolNames {
 	public static final String RUN_TASK = "runTask";
 	/** The tool that ends a task run: commits a previewed one by running the rest, or discards one that waits. */
 	public static final String END_TASK = "endTask";
+	/**
+	 * The tool that drafts a task from what the agent did in this session: the session log's calls of a conversation and
+	 * those it opened, as task XML with the decisions left to the agent and the person, and the steps it could not carry.
+	 */
+	public static final String DRAFT_TASK = "draftTask";
 
 	// the names of arguments and of the fields of results, which the tools share
 	/** The argument or result field {@value}. */
@@ -393,6 +398,17 @@ public final class AgentToolNames {
 	public static final int MAX_ROWS_LIMIT = 200;
 	/** The rows a page of {@value #ROWS} answers when the call does not say. */
 	public static final int DEFAULT_ROWS_LIMIT = MAX_GRID_ROWS;
+
+	/** The result field {@value}: a drafted task's XML. */
+	public static final String XML_KEY = "xml";
+	/** The result field {@value}: the decisions a draft leaves to the agent and the person. */
+	public static final String DECISIONS_KEY = "decisions";
+	/** The result field {@value}: the steps a draft could not carry, each written in it as an {@code <unresolved>}. */
+	public static final String UNRESOLVED_KEY = "unresolved";
+	/** The result field {@value}: why a step could not be carried. */
+	public static final String REASON_KEY = "reason";
+	/** The result field {@value}: the sequence numbers of the session log's calls a decision rests on. */
+	public static final String CALLS_KEY = "calls";
 
 	/**
 	 * Not instantiated: constants only.

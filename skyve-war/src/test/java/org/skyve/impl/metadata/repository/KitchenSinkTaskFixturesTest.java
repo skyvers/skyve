@@ -43,6 +43,7 @@ import org.skyve.impl.metadata.task.TaskSetStatement;
 import org.skyve.impl.metadata.task.TaskStatement;
 import org.skyve.impl.metadata.task.TaskStatementVisitor;
 import org.skyve.impl.metadata.task.TaskStatements;
+import org.skyve.impl.metadata.task.TaskUnresolvedStatement;
 import org.skyve.impl.metadata.task.TaskZoomInStatement;
 import org.skyve.impl.metadata.task.TaskZoomOutStatement;
 import org.skyve.metadata.module.Module;
@@ -276,6 +277,12 @@ class KitchenSinkTaskFixturesTest {
 		@Override
 		public void visit(TaskAskStatement statement) {
 			used.add("ask");
+		}
+
+		@Override
+		public void visit(TaskUnresolvedStatement statement) {
+			// no runnable fixture holds one: the validator refuses it, so seeing one here fails the expected set
+			used.add("unresolved");
 		}
 	}
 }

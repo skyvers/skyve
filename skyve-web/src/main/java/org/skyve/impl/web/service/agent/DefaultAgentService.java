@@ -321,19 +321,24 @@ public class DefaultAgentService implements AgentService {
 		}
 		long started = System.currentTimeMillis();
 		AgentAnswer result = null;
+		AgentTool agentTool = null;
 		try {
-			AgentTool agentTool = AgentTools.tool(tool);
-			AgentScope scope = (agentTool == null) ? null : agentTool.scope();
-			if ((scope == null) || (! principal.scopes().contains(scope))) {
+			AgentTool found = AgentTools.tool(principal, tool);
+			agentTool = found;
+			if ((found == null) || (! principal.scopes().contains(found.scope()))) {
 				throw new AgentRefusal(AgentRefusal.NOT_FOUND, "There is no tool " + tool);
 			}
+			AgentScope scope = found.scope();
+			boolean surfaced = SurfacedTasks.isSurfaced(found);
 			String runWait = runWait(principal, tool, arguments, reply);
 			if (runWait != null) {
 				result = resumeRun(principal, tool, arguments, reply, runWait);
 			}
-			else if ((reply != null) && ((scope != AgentScope.write) || isTaskTool(tool) || isRunAnswer(tool, arguments))) {
-				// a reply to a task run's wait that the runner no longer keeps (issued by runTask, endTask or an answer
-				// without c), or to a call that never waits
+			else if ((reply != null) &&
+						((scope != AgentScope.write) || isTaskTool(tool) || surfaced || AgentToolNames.DRAFT_TASK.equals(tool) ||
+							isRunAnswer(tool, arguments))) {
+				// a reply to a task run's wait that the runner no longer keeps (issued by runTask, endTask, a surfaced
+				// task's tool or an answer without c), or to a call that never waits (a read tool, or draftTask)
 				throw expired(reply.question());
 			}
 			else if ((reply == null) && isRunAnswer(tool, arguments)) {
@@ -346,6 +351,12 @@ public class DefaultAgentService implements AgentService {
 			else if (AgentToolNames.END_TASK.equals(tool)) {
 				result = endTask(principal, arguments);
 			}
+			else if (AgentToolNames.DRAFT_TASK.equals(tool)) {
+				result = new AgentAnswer(AgentDrafts.draftTask(principal, arguments), null, null);
+			}
+			else if (surfaced) {
+				result = SurfacedTasks.run(principal, found, arguments);
+			}
 			else {
 				Map<String, Object> answer = (scope == AgentScope.write) ?
 												converse(principal, tool, arguments, reply) :
@@ -357,9 +368,10 @@ public class DefaultAgentService implements AgentService {
 			result = refusal(e, replying(tool, reply));
 		}
 		finally {
-			log(principal, tool, arguments, result, System.currentTimeMillis() - started);
+			log(principal, tool, agentTool, arguments, result, System.currentTimeMillis() - started);
 		}
 		bindRunWait(principal, tool, arguments, result);
+		AgentSessionLog.record(principal, tool, arguments, reply, result);
 		return result;
 	}
 
@@ -1685,6 +1697,7 @@ public class DefaultAgentService implements AgentService {
 	 *
 	 * @param principal the agent; never {@code null}
 	 * @param tool the tool's name as called; never {@code null}
+	 * @param agentTool the tool the gate found by that name for the principal, or {@code null} if it found none
 	 * @param arguments the call's arguments, of which only the module, document and query names and the
 	 * 			conversation's key are logged; never {@code null}
 	 * @param answer the answer, or {@code null} if the call threw
@@ -1692,11 +1705,11 @@ public class DefaultAgentService implements AgentService {
 	 */
 	private static void log(@Nonnull AgentPrincipal principal,
 								@Nonnull String tool,
+								@Nullable AgentTool agentTool,
 								@Nonnull Map<String, Object> arguments,
 								@Nullable AgentAnswer answer,
 								long millis) {
 		Map<String, Object> result = (answer == null) ? null : answer.result();
-		AgentTool agentTool = AgentTools.tool(tool);
 		boolean conversation = (agentTool != null) && (agentTool.scope() == AgentScope.write);
 		String target = conversation ?
 							"in " + conversationKey(arguments, result) :

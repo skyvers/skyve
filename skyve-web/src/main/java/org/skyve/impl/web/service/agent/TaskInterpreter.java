@@ -48,6 +48,7 @@ import org.skyve.impl.metadata.task.TaskSetStatement;
 import org.skyve.impl.metadata.task.TaskStatement;
 import org.skyve.impl.metadata.task.TaskStatementVisitor;
 import org.skyve.impl.metadata.task.TaskStatements;
+import org.skyve.impl.metadata.task.TaskUnresolvedStatement;
 import org.skyve.impl.metadata.task.TaskWhere;
 import org.skyve.impl.metadata.task.TaskWhereOperator;
 import org.skyve.impl.metadata.task.TaskWhereValue;
@@ -1861,6 +1862,15 @@ final class TaskInterpreter implements TaskStatementVisitor {
 	public void visit(@Nonnull TaskFailStatement step) {
 		Object message = evaluate(step.getMessage());
 		throw new StepFailedException(DefaultTaskRunner.FAIL_CODE, (message == null) ? "The task failed" : message.toString(), null, path, statement);
+	}
+
+	/**
+	 * Fails the run at a draft's {@code <unresolved>} placeholder. The validator refuses one in every task, so a run
+	 * never meets one; this fails loudly if one does.
+	 */
+	@Override
+	public void visit(@Nonnull TaskUnresolvedStatement step) {
+		throw new StepFailedException(TaskProblem.UNRESOLVED, "The task holds an unresolved step " + step.getStep(), null, path, statement);
 	}
 
 	/**

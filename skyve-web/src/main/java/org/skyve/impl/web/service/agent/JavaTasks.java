@@ -29,20 +29,18 @@ import jakarta.annotation.Nonnull;
  * {@link TaskStepException}, and the run fails {@value DefaultTaskRunner#TASK_FAILED}, as no scan can show the person
  * what a Java task will reach.
  *
- * <p>The context refuses {@value AgentToolNames#RUN_TASK}, {@value AgentToolNames#END_TASK}, {@value #DRAFT_TASK},
- * {@value AgentToolNames#ANSWER} and the catalogue tools {@value AgentToolNames#SEARCH_TASKS} and
- * {@value AgentToolNames#DESCRIBE_TASK}, so that a Java task cannot run a task, answer for a person, or read the
+ * <p>The context refuses {@value AgentToolNames#RUN_TASK}, {@value AgentToolNames#END_TASK},
+ * {@value AgentToolNames#DRAFT_TASK}, {@value AgentToolNames#ANSWER} and the catalogue tools
+ * {@value AgentToolNames#SEARCH_TASKS} and {@value AgentToolNames#DESCRIBE_TASK}, so that a Java task cannot run a task, answer for a person, or read the
  * catalogue around its own contract.
  *
  * <p>Threading: one per run, on the run's thread.
  */
 final class JavaTasks {
-	/** The tool {@value}, reserved for drafting a task, which a Java task may not call. */
-	static final String DRAFT_TASK = "draftTask";
 	/** The tools a Java task may not call. */
 	static final Set<String> REFUSED = Set.of(AgentToolNames.RUN_TASK,
 												AgentToolNames.END_TASK,
-												DRAFT_TASK,
+												AgentToolNames.DRAFT_TASK,
 												AgentToolNames.ANSWER,
 												AgentToolNames.SEARCH_TASKS,
 												AgentToolNames.DESCRIBE_TASK);

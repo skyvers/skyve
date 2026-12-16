@@ -31,6 +31,7 @@ import java.util.Set;
 import org.skyve.agent.AgentPrincipal;
 import org.skyve.agent.AgentScope;
 import org.skyve.agent.AgentTool;
+import org.skyve.agent.AgentToolAnnotations;
 import org.skyve.dialog.Question.Button;
 import org.skyve.domain.Bean;
 import org.skyve.impl.metadata.repository.task.TaskConfirm;
@@ -137,7 +138,7 @@ final class AgentTools {
 
 	/**
 	 * The tools, in the order they are listed: the read tools, the conversation tools, then
-	 * {@value AgentToolNames#RUN_TASK} and {@value AgentToolNames#END_TASK}.
+	 * {@value AgentToolNames#RUN_TASK}, {@value AgentToolNames#END_TASK} and {@value AgentToolNames#DRAFT_TASK}.
 	 */
 	private static final List<AgentTool> TOOLS = tools();
 
@@ -149,7 +150,7 @@ final class AgentTools {
 
 	/**
 	 * Builds the tools, in the order they are listed: the six read tools, the nineteen conversation tools, then
-	 * {@value AgentToolNames#RUN_TASK} and {@value AgentToolNames#END_TASK}.
+	 * {@value AgentToolNames#RUN_TASK}, {@value AgentToolNames#END_TASK} and {@value AgentToolNames#DRAFT_TASK}.
 	 *
 	 * @return the tools, unmodifiable; never {@code null}
 	 */
@@ -162,6 +163,7 @@ final class AgentTools {
 																			describeTask())));
 		result.add(runTask());
 		result.add(endTask());
+		result.add(draftTask());
 		return List.copyOf(result);
 	}
 
@@ -182,6 +184,20 @@ final class AgentTools {
 			}
 		}
 		return result;
+	}
+
+	/**
+	 * Returns the tool of a name that a principal may see: the tool {@code DefaultAgentService.gate} runs a call by.
+	 *
+	 * <p>Seam (3c): S9 makes this per principal, so that a surfaced task's tool is found only for a principal its
+	 * {@link #tools(AgentPrincipal)} lists it to; until then it is {@link #tool(String)}, whose scope the gate checks.
+	 *
+	 * @param principal the agent; never {@code null}
+	 * @param name the tool's name; never {@code null}
+	 * @return the tool, or {@code null} if the principal has none of that name
+	 */
+	static @Nullable AgentTool tool(@Nonnull AgentPrincipal principal, @Nonnull String name) {
+		return tool(name);
 	}
 
 	/**
@@ -546,6 +562,33 @@ final class AgentTools {
 							"that has expired, or one of whose records was closed, is refused taskEnded.",
 						object(map(AgentToolNames.RUN_KEY, string(), AgentToolNames.COMMIT_KEY, bool()), AgentToolNames.RUN_KEY, AgentToolNames.COMMIT_KEY),
 						ran(List.of(AgentToolNames.DONE_STATUS, AgentToolNames.PREVIEWED_STATUS, AgentToolNames.DISCARDED_STATUS)));
+	}
+
+	/**
+	 * Builds the {@value AgentToolNames#DRAFT_TASK} tool. It saves nothing: it reads the principal's own session log, and
+	 * its preview replay check opens throwaway conversations of the principal's, so it is not read-only and not
+	 * idempotent.
+	 *
+	 * @return the tool; never {@code null}
+	 */
+	private static @Nonnull AgentTool draftTask() {
+		Map<String, Object> decision = object(map(AgentToolNames.CODE_KEY, string(), AgentToolNames.MESSAGE_KEY, string(),
+													AgentToolNames.CALLS_KEY, array(JsonSchemas.integer())),
+												AgentToolNames.CODE_KEY, AgentToolNames.MESSAGE_KEY, AgentToolNames.CALLS_KEY);
+		Map<String, Object> unresolved = object(map(DefaultTaskRunner.STEP_KEY, string(), AgentToolNames.REASON_KEY, string()),
+												DefaultTaskRunner.STEP_KEY, AgentToolNames.REASON_KEY);
+		return new AgentTool(AgentToolNames.DRAFT_TASK,
+								"Draft a task from this session",
+								"Drafts a task from what you did in this session: the calls of the conversation c (or your " +
+									"latest) and of those it opened. Answers the task's XML, the decisions left to you " +
+									"and your user, and the steps it could not carry, each written in the XML as an " +
+									"unresolved element that must be replaced before the task can be saved.",
+								freeze(object(map(AgentToolNames.CONVERSATION_KEY, string()))),
+								freeze(object(map(AgentToolNames.XML_KEY, string(), AgentToolNames.DECISIONS_KEY, array(decision),
+													AgentToolNames.UNRESOLVED_KEY, array(unresolved)),
+												AgentToolNames.XML_KEY, AgentToolNames.DECISIONS_KEY, AgentToolNames.UNRESOLVED_KEY)),
+								AgentScope.write,
+								new AgentToolAnnotations(Boolean.FALSE, Boolean.FALSE, Boolean.FALSE, Boolean.FALSE));
 	}
 
 	/**

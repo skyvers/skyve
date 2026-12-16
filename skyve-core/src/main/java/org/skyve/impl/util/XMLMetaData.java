@@ -1321,6 +1321,7 @@ public class XMLMetaData {
 			Map.entry("task:select", List.of("binding", "row")),
 			Map.entry("task:set", List.of("grid", "row", "binding", "expression")),
 			Map.entry("task:task", List.of("name", "effect", "confirm", "surface")),
+			Map.entry("task:unresolved", List.of("step", "reason")),
 			Map.entry("task:where", List.of("column", "op", "expression")),
 			Map.entry("task:with", List.of("input", "expression")),
 			Map.entry("task:zoomIn", List.of("binding", "row")),

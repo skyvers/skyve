@@ -75,6 +75,7 @@ class McpTaskH2Test extends AbstractH2TestTruncate {
 	private static final String DESCRIBE_TASK = "describeTask";
 	private static final String RUN_TASK = "runTask";
 	private static final String END_TASK = "endTask";
+	private static final String DRAFT_TASK = "draftTask";
 	private static final String PREVIEW_CLAIM = "PreviewClaim";
 	private static final String ASK_APPROVAL = "AskApproval";
 	private static final String HUMAN_GRID_ACTIONS = "HumanGridActions";
@@ -146,8 +147,8 @@ class McpTaskH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
-	 * A read token lists {@code searchTasks} and {@code describeTask} but not {@code runTask} or {@code endTask}; a
-	 * write token lists all four, {@code runTask} then {@code endTask} last.
+	 * A read token lists {@code searchTasks} and {@code describeTask} but not {@code runTask}, {@code endTask} or
+	 * {@code draftTask}; a write token lists all five, {@code runTask}, {@code endTask} then {@code draftTask} last.
 	 */
 	@Test
 	void theTaskToolsAreListedByScope() throws Exception {
@@ -158,8 +159,9 @@ class McpTaskH2Test extends AbstractH2TestTruncate {
 		assertAll(() -> assertTrue(read.containsAll(List.of(SEARCH_TASKS, DESCRIBE_TASK)), read.toString()),
 					() -> assertFalse(read.contains(RUN_TASK), read.toString()),
 					() -> assertFalse(read.contains(END_TASK), read.toString()),
+					() -> assertFalse(read.contains(DRAFT_TASK), read.toString()),
 					() -> assertTrue(write.containsAll(List.of(SEARCH_TASKS, DESCRIBE_TASK)), write.toString()),
-					() -> assertEquals(List.of(RUN_TASK, END_TASK), write.subList(writeSize - 2, writeSize), write.toString()));
+					() -> assertEquals(List.of(RUN_TASK, END_TASK, DRAFT_TASK), write.subList(writeSize - 3, writeSize), write.toString()));
 	}
 
 	/**

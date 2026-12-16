@@ -57,7 +57,7 @@ class AgentSchemaH2Test extends AbstractH2TestTruncate {
 			checks.add(() -> assertEquals("object", output.get("type"), name + " answers an object"));
 		}
 		assertAll(() -> assertEquals(6, AgentTools.tools(dev).size(), "the read tools"),
-					() -> assertEquals(27, tools.size(), "the read, conversation and task tools"),
+					() -> assertEquals(28, tools.size(), "the read, conversation and task tools"),
 					() -> assertEquals(List.of(AgentToolNames.ATTACH, AgentToolNames.DOWNLOAD),
 										tools.stream().map(AgentTool::name).filter(n -> n.equals(AgentToolNames.ATTACH) || n.equals(AgentToolNames.DOWNLOAD)).toList(),
 										"the content tools"));

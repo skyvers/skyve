@@ -109,4 +109,9 @@ public record TaskProblem(@Nonnull String path, @Nonnull String code, @Nonnull S
 	 * caller's visibility, which no validation has.
 	 */
 	public static final String STORED_CALL = "storedCall";
+	/**
+	 * An {@code <unresolved>} placeholder: a step a draft could not make a statement of. Refused in every task, file
+	 * or stored, so that a task still holding one never runs.
+	 */
+	public static final String UNRESOLVED = "unresolved";
 }

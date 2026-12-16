@@ -20,6 +20,7 @@ import java.io.File;
 import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -29,6 +30,7 @@ import java.util.Set;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
 import org.skyve.CORE;
 import org.skyve.impl.bind.TaskExpressionEvaluator;
@@ -1757,6 +1759,30 @@ class TaskValidatorH2Test extends AbstractH2Test {
 		List<TaskProblem> problems = validate(steps("reads", NEW_GRID + "<forEach binding=\"qNoSuchQuery\" var=\"listedId\" /><cancel />"));
 		assertAll(() -> assertEquals(List.of("steps[1].forEach@binding [binding]"), heads(problems)),
 					() -> assertTrue(problems.get(0).message().contains("qNoSuchQuery, which is not a query of module kitchensink"), problems.get(0).message()));
+	}
+
+	// ======== drafts (3c) ========
+
+	/**
+	 * A draft's {@code <unresolved>} placeholder is read wherever a statement goes (the steps, an if's branch, the
+	 * onFailure statements), written back by the marshaller, and refused at its place in every store, naming its step.
+	 */
+	@Test
+	void anUnresolvedStepIsReadAnywhereAndRefusedInEveryStore() {
+		String unresolved = "<unresolved step=\"listGridZoom\" reason=\"row found by text\" />";
+		TaskMetaData task = task("Unresolved", "effect=\"reads\"", "",
+									unresolved + "<if condition=\"{el:true}\"><then>" + unresolved + "</then></if>",
+									null, "<onFailure>" + unresolved + "</onFailure>");
+		String xml = XMLMetaData.marshalTask(task, false);
+		List<Executable> checks = new ArrayList<>();
+		for (TaskStore store : TaskStore.values()) {
+			List<TaskProblem> problems = TaskValidator.validate(c, kitchenSink, task, store);
+			List<TaskProblem> placeholders = problems.stream().filter(p -> TaskProblem.UNRESOLVED.equals(p.code())).toList();
+			checks.add(() -> assertEquals(3, placeholders.size(), store + ": " + heads(problems)));
+			checks.add(() -> assertTrue(placeholders.stream().allMatch(p -> p.message().contains("listGridZoom")), store + ": " + placeholders));
+		}
+		checks.add(() -> assertEquals(3, xml.split("<unresolved step=\"listGridZoom\" reason=\"row found by text\"", -1).length - 1, xml));
+		assertAll(checks);
 	}
 
 	// ======== helpers ========

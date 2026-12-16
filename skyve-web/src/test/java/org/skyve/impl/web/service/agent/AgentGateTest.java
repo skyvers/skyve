@@ -81,11 +81,11 @@ class AgentGateTest {
 	/**
 	 * A principal with the write scope, as a write token's holds read too, has the read tools then the nineteen
 	 * conversation tools, {@value AgentToolNames#ATTACH} and {@value AgentToolNames#DOWNLOAD} after
-	 * {@value AgentToolNames#ANSWER}, then {@value AgentToolNames#RUN_TASK} and {@value AgentToolNames#END_TASK} last:
-	 * twenty-seven.
+	 * {@value AgentToolNames#ANSWER}, then {@value AgentToolNames#RUN_TASK}, {@value AgentToolNames#END_TASK} and
+	 * {@value AgentToolNames#DRAFT_TASK} last: twenty-eight.
 	 */
 	@Test
-	void aPrincipalWithTheWriteScopeHasTheTwentySevenToolsInOrder() {
+	void aPrincipalWithTheWriteScopeHasTheTwentyEightToolsInOrder() {
 		List<String> names = new ArrayList<>();
 		for (AgentTool tool : service.tools(principal("a", AgentScope.read, AgentScope.write))) {
 			names.add(tool.name());
@@ -93,7 +93,7 @@ class AgentGateTest {
 		assertEquals(List.of("describeSystem", "describeDocument", "searchMetadata", "query", "searchTasks", "describeTask",
 								"open", "observe", "set", "get", "action", "find", "save", "cancel", "delete",
 								"zoomIn", "zoomOut", "add", "remove", "select", "rows", "ok", "answer", "attach", "download",
-								"runTask", "endTask"),
+								"runTask", "endTask", "draftTask"),
 						names);
 	}
 
@@ -120,6 +120,20 @@ class AgentGateTest {
 		assertAll(() -> assertRefused(AgentRefusal.CONFIRMATION_EXPIRED, service.confirm(writer, "id", AgentToolNames.SAVE, arguments)),
 					() -> assertRefused(AgentRefusal.CONFIRMATION_EXPIRED, service.confirm(writer, "id", AgentToolNames.ACTION, arguments)),
 					() -> assertRefused(AgentRefusal.CONFIRMATION_EXPIRED, service.confirm(writer, "id", AgentToolNames.DESCRIBE_SYSTEM, Map.of())));
+	}
+
+	/**
+	 * {@value AgentToolNames#DRAFT_TASK} is a write tool that never waits: a read principal does not find it, and a
+	 * person's confirmation or answer sent with it has expired, before the tool runs.
+	 */
+	@Test
+	void draftTaskIsAWriteToolThatNeverWaits() {
+		AgentPrincipal reader = principal("a", AgentScope.read);
+		AgentPrincipal writer = principal("a", AgentScope.read, AgentScope.write);
+		Map<String, Object> arguments = Map.of();
+		assertAll(() -> assertRefused(AgentRefusal.NOT_FOUND, service.call(reader, AgentToolNames.DRAFT_TASK, arguments)),
+					() -> assertRefused(AgentRefusal.CONFIRMATION_EXPIRED, service.confirm(writer, "id", AgentToolNames.DRAFT_TASK, arguments)),
+					() -> assertRefused(AgentRefusal.CONFIRMATION_EXPIRED, service.answer(writer, "id", "yes", AgentToolNames.DRAFT_TASK, arguments)));
 	}
 
 	/**

@@ -823,7 +823,7 @@ class AgentTaskRunnerH2Test extends AbstractSkyveTest {
 										"<java className=\"" + ReentrantTask.class.getName() + "\" />"));
 		List<String> tools = List.of(AgentToolNames.RUN_TASK,
 										AgentToolNames.END_TASK,
-										JavaTasks.DRAFT_TASK,
+										AgentToolNames.DRAFT_TASK,
 										AgentToolNames.ANSWER,
 										AgentToolNames.SEARCH_TASKS,
 										AgentToolNames.DESCRIBE_TASK);

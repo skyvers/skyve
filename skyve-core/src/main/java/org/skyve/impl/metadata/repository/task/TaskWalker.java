@@ -42,6 +42,7 @@ import org.skyve.impl.metadata.task.TaskSetStatement;
 import org.skyve.impl.metadata.task.TaskStatement;
 import org.skyve.impl.metadata.task.TaskStatementVisitor;
 import org.skyve.impl.metadata.task.TaskStatements;
+import org.skyve.impl.metadata.task.TaskUnresolvedStatement;
 import org.skyve.impl.metadata.task.TaskWhere;
 import org.skyve.impl.metadata.task.TaskWhereOperator;
 import org.skyve.impl.metadata.task.TaskWhereValue;
@@ -1072,6 +1073,17 @@ final class TaskWalker implements TaskStatementVisitor {
 			typeOrReport(at + AT_MESSAGE, text, currentDocument());
 		}
 		state.ended = true;
+	}
+
+	/**
+	 * Refuses a draft's {@code <unresolved>} placeholder, in every task: it names a step that never became a statement,
+	 * so a task holding one cannot run as its author meant.
+	 */
+	@Override
+	public void visit(@Nonnull TaskUnresolvedStatement statement) {
+		problem(at("unresolved"), TaskProblem.UNRESOLVED,
+				"A draft's step " + statement.getStep() + " could not become a statement (" + statement.getReason() +
+					"): write the statement it stands for, or remove it");
 	}
 
 	// ======== the walk's parts ========

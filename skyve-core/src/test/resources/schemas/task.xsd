@@ -41,6 +41,8 @@
 
   <xs:element name="task" type="tns:task"/>
 
+  <xs:element name="unresolved" type="tns:unresolved"/>
+
   <xs:element name="zoomIn" type="tns:zoomIn"/>
 
   <xs:element name="zoomOut" type="tns:zoomOut"/>
@@ -144,6 +146,7 @@
         <xs:element ref="tns:forEach"/>
         <xs:element ref="tns:call"/>
         <xs:element ref="tns:fail"/>
+        <xs:element ref="tns:unresolved"/>
       </xs:choice>
     </xs:sequence>
   </xs:complexType>
@@ -303,6 +306,7 @@
         <xs:element ref="tns:forEach"/>
         <xs:element ref="tns:call"/>
         <xs:element ref="tns:fail"/>
+        <xs:element ref="tns:unresolved"/>
       </xs:choice>
     </xs:sequence>
     <xs:attribute name="binding" type="xs:string"/>
@@ -335,6 +339,12 @@
   <xs:complexType name="fail">
     <xs:sequence/>
     <xs:attribute name="message" type="tns:nonBlank" use="required"/>
+  </xs:complexType>
+
+  <xs:complexType name="unresolved">
+    <xs:sequence/>
+    <xs:attribute name="step" type="tns:nonBlank" use="required"/>
+    <xs:attribute name="reason" type="tns:nonBlank" use="required"/>
   </xs:complexType>
 
   <xs:complexType name="java">

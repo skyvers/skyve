@@ -156,4 +156,12 @@ public interface TaskStatementVisitor {
 	 * @param statement the statement; never {@code null}
 	 */
 	void visit(@Nonnull TaskFailStatement statement);
+
+	/**
+	 * Visits {@code <unresolved>}: a draft's placeholder for a step that could not become a statement, which no task
+	 * may run.
+	 *
+	 * @param statement the statement; never {@code null}
+	 */
+	void visit(@Nonnull TaskUnresolvedStatement statement);
 }
