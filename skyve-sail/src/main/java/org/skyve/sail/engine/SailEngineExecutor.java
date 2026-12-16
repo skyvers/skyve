@@ -4290,13 +4290,14 @@ public final class SailEngineExecutor extends ContextualExecutor<EngineContext> 
 	}
 
 	/**
-	 * Makes a JSON round trip of a map, as an MCP transport writes and reads it.
+	 * Makes a JSON round trip of a map, as an MCP transport writes and reads it; the SAIL converter makes its typed
+	 * values the numbers the tools take and read back with it too.
 	 *
 	 * @param map the map; never {@code null}
 	 * @return the map as JSON reads it: strings, {@link Long}s, {@link java.math.BigDecimal}s, booleans, lists and
 	 * 			maps; never {@code null}
 	 */
-	private static @Nonnull Map<String, Object> json(@Nonnull Map<String, Object> map) {
+	static @Nonnull Map<String, Object> json(@Nonnull Map<String, Object> map) {
 		try {
 			return Objects.requireNonNull(JSON.unmarshall(JSON.marshall(map), Map.class));
 		}

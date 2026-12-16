@@ -16,6 +16,7 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import org.apache.commons.codec.digest.DigestUtils;
 import org.skyve.content.AttachmentContent;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.web.content.UploadCategory;
@@ -86,6 +87,17 @@ public final class AgentContent {
 	 * Prevents instances: the operations are static.
 	 */
 	private AgentContent() {
+	}
+
+	/**
+	 * Returns a file's SHA-256, in lower-case hexadecimal, as a draft call holds it under {@link #SHA256_KEY}: the one
+	 * digest the session log and the SAIL converter both name a file by.
+	 *
+	 * @param bytes the file's bytes; never {@code null}
+	 * @return the digest; never {@code null}
+	 */
+	public static @Nonnull String sha256(@Nonnull byte[] bytes) {
+		return DigestUtils.sha256Hex(bytes);
 	}
 
 	/**
