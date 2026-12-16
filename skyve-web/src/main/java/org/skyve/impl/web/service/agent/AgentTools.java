@@ -625,8 +625,9 @@ final class AgentTools {
 
 	/**
 	 * Builds the {@value AgentToolNames#DRAFT_TASK} tool. It saves nothing: it reads the principal's own session log, and
-	 * its preview replay check opens throwaway conversations of the principal's (and adds their calls to the log), so it
-	 * is not read-only and not idempotent; it is not destructive, and it reaches nothing outside the application.
+	 * its preview replay check opens throwaway conversations of the principal's (whose calls the log keeps nothing of,
+	 * but which count against the user's steps per minute), so it is not read-only and not idempotent; it is not
+	 * destructive, and it reaches nothing outside the application.
 	 *
 	 * @return the tool; never {@code null}
 	 */

@@ -64,7 +64,10 @@ import jakarta.annotation.Nullable;
 final class AgentDrafts {
 	/** The decision {@value}: the outcome of the preview replay check. */
 	static final String REPLAY_DECISION = "replay";
-	/** How the run id of a preview replay starts, which the session log keeps nothing of ({@link #isReplay}). */
+	/**
+	 * How the run id of a preview replay starts, which the session log keeps nothing of ({@link #isReplay}). Reserved:
+	 * every run id is made on the server, and no other task runner may start one with it.
+	 */
 	private static final String REPLAY_RUN_PREFIX = "draft:";
 
 	/**

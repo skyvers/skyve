@@ -3174,14 +3174,17 @@ An agent can now turn what it did by hand into a task. The new `draftTask` tool 
 the agent's own recent calls, and saves nothing. It answers the XML, a list of decisions for the agent and its person
 to settle, and the steps it could not draft:
 
-- every value the session typed becomes an input (a `personal` one is named, never written), records are found again
+- every value the session typed becomes an input (one the metadata marks personal, including a list column, a lookup's
+  text or a called task's input, is named, never written), records are found again
   by their text with `find`, the saver's own identity becomes an expression, a literal `bizId` never appears, and rows
   added to a grid in the same shape fold into a `forEach` over a collection input;
 - another task's run (by `runTask` or a surfaced tool) becomes a `<call>` of that task;
 - a step it cannot draft becomes an `<unresolved step="..." reason="..."/>` statement, which every store refuses and the
   validator reports as `unresolved` until a person writes the statement it stands for;
 - for a draft confirmed `preview`, it replays the draft with the session's values, as a preview that saves nothing, and
-  compares the result with what the session showed.
+  compares the result with what the session showed; it does not replay a draft whose steps make a view's handlers run
+  a server action (which may save through application code) or that calls a Java task, and its decisions say so. A
+  replay's calls count against the user's steps per minute.
 
 The agent saves a draft through the ordinary conversation tools as a private `admin.Task`, with no new save path: only
 a person shares it (see [Stored tasks](#stored-tasks)). The agent's instructions tell it to show its person the draft's
@@ -3191,7 +3194,8 @@ decisions and settle them together before saving.
 calls and 4,194,304 characters of text a key, the oldest dropped first (a draft says when calls it would have used were
 dropped), each call at most 65,536 characters, forgotten when idle as an agent conversation is. It is never written to
 disk, the database or the log. A file is kept only as its size and SHA-256, and a refused call keeps none of its
-values. Revoking a token does not clear its log; the log expires.
+values. A task's run (by `runTask` or a surfaced tool) and `draftTask`'s own replays take no place in the log. Revoking
+a token does not clear its log; the log expires.
 
 #### Surfaced tasks
 
