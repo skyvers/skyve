@@ -1145,19 +1145,21 @@ As phase 2, with the lighter-gates rules:
 
 3c:
 
-- [ ] After an agent makes a claim on `kitchensink.AgentFixture` by hand, `draftTask` gives a task with its fields as
+*Evidence for each item: "3c AI validation results" below and `checklist-evidence.md` in the phase gate's folder.*
+
+- [x] After an agent makes a claim on `kitchensink.AgentFixture` by hand, `draftTask` gives a task with its fields as
       inputs, the category as an input found through `find`, `amountTax` as a candidate output, no bizId, and
       `confirm="preview"`; saved and run by another user, it makes the same claim.
-- [ ] A session that adds three grid lines of the same shape drafts a `forEach` over a collection input.
-- [ ] The prototype's three tasks (`UploadExpenseClaim`, `FillTimesheet`, `InvoiceUninvoicedTime`), where their
+- [x] A session that adds three grid lines of the same shape drafts a `forEach` over a collection input.
+- [x] The prototype's three tasks (`UploadExpenseClaim`, `FillTimesheet`, `InvoiceUninvoicedTime`), where their
       documents exist in a fixture, are compared with the drafts of the sessions that made them; every difference is
       named.
-- [ ] The kitchen-sink and converters SAIL scripts convert with every step reported; the converted statements equal
+- [x] The kitchen-sink and converters SAIL scripts convert with every step reported; the converted statements equal
       the engine executor's calls for every convertible step; a step that cannot cross is an `<unresolved>` element
       that the validator refuses in a runnable task.
-- [ ] A file task with `surface="tool"` is listed as `<module>_<Name>` with typed schemas and runs in one call; the tool
+- [x] A file task with `surface="tool"` is listed as `<module>_<Name>` with typed schemas and runs in one call; the tool
       list's size is reported before and after.
-- [ ] Every tool carries annotations; a real client's behaviour with them is recorded.
+- [x] Every tool carries annotations; a real client's behaviour with them is recorded.
 
 ## Better engineering notes
 
@@ -1397,6 +1399,109 @@ it ran over an empty table), an eleventh run conversation from a real client (te
 Follow-ups noted, not built: the share-with list is uncapped (S6 D1); the parse cache does not see a write past Skyve
 that keeps `bizVersion` (S6 D25); an owner who cannot use the cockpit is not told their stored task became invalid
 (S6 D34); refused saves are logged at ERROR by `AbstractHibernatePersistence` (older than 3b).
+
+## 3c AI validation results
+
+Sub-phase 3c ("Save as a task, SAIL conversion, surfaced tasks") was built on branch `agent-3` on 16 and 17 December
+2026, from the 3c base 8a02e08ad9. It was built as:
+- a follow-ups stream for decision 176: the share-with cap, telling an owner who cannot use the cockpit, the
+  parse-cache key, and refusals logged below ERROR;
+- a seam commit (e0314a4135);
+- three streams:
+  - S7, the session log and `draftTask`;
+  - S8, the SAIL-to-task converter and its oracle;
+  - S9, surfaced tasks and MCP annotations.
+
+The final code is 06a15bd40f. The closing commit adds only these documents. The evidence is in
+`~/skyve-sail-work/agent-3/gates/final-3c/`, outside the repository; the item-by-item table is `checklist-evidence.md`.
+
+- **Reviews.** Each stream had one combined review, and its findings were fixed. The phase gate's reviews were these:
+  - **The Opus correctness review, with probes.** It found four should-fixes the stream reviews missed:
+    - a task run's own calls and `draftTask`'s own replays filled the session log and pushed out the session being
+      drafted;
+    - a surfaced `reads` task was marked read-only, although its `set` could run a view's server action;
+    - the preview replay ran a view's server actions again, which could commit;
+    - the SAIL oracle accepted `answerOf(n)` for a value found anywhere in call n's answer.
+  - **The rubric, PR and code-slop reviews.** They found a stale release-note figure, repeated literals, `catch`
+    blocks that turned a refusal into a skip, and similar items. These were fixed, or kept with the stream decision
+    that gives their reason (S8 D19).
+  - **The Opus re-checks.** They passed the follow-ups stream, S8 and S9 in one or two rounds.
+- **S7's draft replay.** A real-client run then found that the replay of three folded rows reported false
+  differences. S7 re-ran seven re-check rounds:
+  - the replay now compares each record the session showed with its own replayed record;
+  - it reports records the replay would save that the session never showed, and records the session wrote and kept
+    that it would not save;
+  - a write the session cancelled, removed or set back is not counted;
+  - a row visited twice is one record (S7 D45 to D50).
+- **Full suite** on 06a15bd40f: 28,115; two `DocumentNumberConcurrencyH2Test` cases lost to an H2 pool running out under load, as before, and passed alone tests, no failure. **ECJ** found 0 new problems against the base (915).
+  **Sonar** found no issue on changed lines beyond one older INFO note asking for `java.time` in
+  `AbstractHibernatePersistence`.
+- **Coverage:** every changed executable line (3,510 of 3,510).
+- **Reds on the final tree.** Each refusal's check was patched out and its test seen to fail:
+  - follow-ups 39, S7 63, S8 42 and S9 40, all RED;
+  - patches whose code had moved were re-aimed at it, and three S7 reds were retired, their lines
+    rewritten and pinned by newer reds;
+  - S7's later rounds added R67 to R86, each RED on its stream tree.
+- **Browser SAIL** on a deployed server (569f1f2766): PrimeFaces kitchen sink 8 of 8, SmartClient kitchen sink 9 of 9,
+  and the kitchen-sink suite, scenario, admin and converters suites all green.
+  - Expected refusals now log one INFO line ("Refused with ..."), not an ERROR.
+  - An override of the surfaced fixture task saves valid without `surface`.
+  - The run also found that the admin Task view never showed Shared With: the Sharing combo did not rerender. That
+    view was 3b's. It is fixed, and Shared With is cleared when Sharing changes.
+- **Real clients** (WildFly 41, H2, access control on, writes). The run was on 569f1f2766, then on 6840b9c7e4 for the
+  changes after it.
+  - Tool counts: 6 for a read token, and 29 for a write token that can run the surfaced fixture (3b's 27, plus
+    `draftTask` and `kitchensink_SurfacedClaim`). The only change to 3b's 27 tools is their annotations.
+  - The write list is 117,039 characters, against 3b's 109,777.
+  - MCP Inspector `--strict` gave 0 errors and 59 warnings.
+  - The TypeScript SDK 2.x, sdk 1.x and `mcpdo` each listed the surfaced tool and ran it in one call.
+  - A claim made by hand drafted a task with its fields as inputs, the category found through `find`, `amountTax` as
+    a candidate output, no bizId and `confirm="preview"`. A's agent saved it as a private task. A person shared it
+    with B, and it ran for B with B's permissions. A's later change to the shared row was refused, naming `Share`.
+  - Three grid rows drafted a `forEach` over a collection input. The saved draft, run with three new items, added
+    three rows. The replay of the folded rows reads "would save the same 9 values".
+  - Claude Code headless called the surfaced tool in one call, and called `draftTask` unprompted to turn a hand-made
+    claim into a task. In a second process, it removed the earlier call that the `takenBefore` decision named.
+  - Shared With was chosen and shared in both browsers.
+  - Every token was revoked and answered 401, and a scan found none in any evidence.
+
+Facts settled by running:
+
+5. **Tool names and annotations.** Claude Code 2.1.341 accepts `<module>_<Name>` tool names. It does not auto-approve
+   `readOnlyHint` tools in `-p`'s default permission mode: every MCP tool needs `--allowedTools`, read-only or not.
+   The release note says so.
+10. **`x-skyve` in a surfaced tool's schema.** A surfaced tool's input and output schemas carry no `x-skyve`. Every
+    client tried accepted them: the TypeScript SDK 2.x, sdk 1.x, the Inspector CLI `--strict`, `mcpdo` and Claude
+    Code.
+
+FOR-MIKE-3c. The orchestrator carried on with the recommendation of each item, for Mike to confirm or overrule
+(`~/skyve-sail-work/agent-3/FOR-MIKE-3c.md`):
+1. A share target past the cap of 100 cannot be chosen through the view. This is (a) for now; (b), a never-stored
+   search beside Shared With, is recommended.
+2. Override drops `surface` when it starts from the file.
+3. A tool call looks up only the surfaced task it names (built instead of accepting a lookup of all of them).
+4. Surfaced tool names stay narrower than the MCP spec.
+5. The converter has no command line.
+6. The converter's `rows` path, for a record the task did not make, waits for a later SAIL member.
+7. A person reviews a draft through the agent's instructions; the saved task is private, and only a person shares it.
+8. The session log has a 4 Mi character budget per key.
+9. A list row picked by its text, with no filter, drafts as `<unresolved>`.
+10. The prototype's three tasks are compared on kitchen-sink stand-ins, and on Apps' documents at the Apps upgrade.
+11. A draft's span keeps taking earlier conversation-less calls, named in a `takenBefore` decision.
+12. A refused PrimeFaces action's WARN with its trace is left as it is.
+
+Not verified:
+- the comparison of the prototype's three tasks on Apps' own documents (stand-ins only, FOR-MIKE-3c 10);
+- the receipt upload of `UploadExpenseClaim` (no persistent kitchen-sink document has a file field);
+- a converted SAIL part's draft run end to end (they are validated, and the oracle compares their calls);
+- the session log's budget under many busy keys at once (tested per key).
+
+Follow-ups noted, not built:
+- a search beside Shared With for targets past the cap (FOR-MIKE-3c 1 (b));
+- a SAIL member for the converter's `rows` path (FOR-MIKE-3c 6 (a));
+- `FacesAction` logging a refusal at WARN with its trace (FOR-MIKE-3c 12);
+- the desktop SmartClient bundle in the tree is older than its sources (the SAIL run's rebuilt `skyve-min.js`
+  differs).
 
 ## User validation suggestions
 

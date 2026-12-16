@@ -546,9 +546,33 @@ The EL gate run's questions (`~/skyve-sail-work/el-gate/FOR-MIKE.md`), answered 
      Skyve that keeps `bizVersion` is seen; log expected validation refusals in `AbstractHibernatePersistence` below
      ERROR.
 
+### Decisions provisional from 3c (17 December 2026), the orchestrator's carrying on with FOR-MIKE-3c, for Mike to confirm
+
+177. **The share-with list stays capped at 100 for now** (FOR-MIKE-3c 1 (a), carried on with). A target past the cap
+     cannot be chosen through the view. Recommended for Mike: (b), a never-stored search beside Shared With.
+178. **Override drops `surface` when it starts from the file** (FOR-MIKE-3c 2 (a)). A stored task is still never
+     surfaced.
+179. **A tool call looks up only the surfaced task it names** (FOR-MIKE-3c 3, built as (b)).
+180. **Surfaced tool names are `<module>_<Task>`** (FOR-MIKE-3c 4 (a)), with letters, digits and `_` only, and no `_`
+     in the task's name.
+181. **The SAIL-to-task converter has no command line** (FOR-MIKE-3c 5 (a)). It runs inside Skyve, from a test now
+     and from a cockpit action later.
+182. **The converter's `rows` path is covered by its own test until a later SAIL member meets it** (FOR-MIKE-3c 6).
+183. **A person reviews a draft through the agent** (FOR-MIKE-3c 7 (a)). The instructions tell the agent to settle the
+     draft's decisions with its person before saving. The saved task is private, and only a person shares it.
+184. **The session log has a budget of 4 Mi characters per key** (FOR-MIKE-3c 8 (b)), oldest first, and a draft says
+     when its span was cut. There is no global cap yet.
+185. **A list row picked by its text, with no filter, drafts as `<unresolved>`** (FOR-MIKE-3c 9 (a)).
+186. **The prototype's three tasks are compared on kitchen-sink stand-ins** (FOR-MIKE-3c 10 (a)), and on Apps'
+     documents when Apps is upgraded.
+187. **A draft's span takes conversation-less calls just before it, named in a `takenBefore` decision**
+     (FOR-MIKE-3c 11 (a)).
+188. **A refused PrimeFaces action keeps `FacesAction`'s WARN with its trace** (FOR-MIKE-3c 12 (a)). That is outside
+     phase 3's scope.
+
 ### Open decisions
 
-None.
+None. Decisions 177 to 188 are provisional until Mike confirms them.
 
 The statement table's exact names are settled in the phase 3 plan, within decision 44. That plan,
 [plan_agent_mcp_3.md](plan_agent_mcp_3.md), proposes them with P1 to P23, all answered by Mike on 11 December and
@@ -1677,6 +1701,69 @@ FOR-MIKE-3b 1 to 10 are decisions 165 to 174 (Mike kept each as built, 16 Decemb
 the four follow-ups, to build before 3c's seam, are 176. **Next: 3c**, from `~/skyve-sail-work/agent-3/KICKOFF-3c.md`,
 when Mike says.
 
+### Phase 3c results
+
+Sub-phase 3c ("Save as a task, SAIL conversion, surfaced tasks") was built on branch `agent-3` on 16 and 17 December
+2026, to [plan_agent_mcp_3.md](plan_agent_mcp_3.md). Its "3c AI validation results" give the evidence. Every item of
+the 3c acceptance checklist is met:
+- the prototype's comparison is on kitchen-sink stand-ins, as the item's wording allows (decision 186);
+- the programme item "a task that one user saved from a session runs for another user with that user's permissions and
+  no more" is ticked: a claim made by hand, drafted, saved and shared, ran for another user with that user's
+  permissions on a deployed server.
+
+What exists now:
+- **`draftTask`** (28 tools for a `write` token). It drafts task XML from the agent's own recent calls and saves
+  nothing. What the session typed becomes inputs, records are found again by their text, and rows of the same shape
+  fold into a `forEach`. Another task's run becomes a `<call>`. A step it cannot draft is an `<unresolved>` statement
+  that every store refuses. Decisions are listed for the agent and its person to settle.
+  - A preview replay of the draft is compared record by record with what the session showed.
+  - It is skipped when a view's handler would run a server action or a Java task is called.
+- **The agent session log.** It is kept in memory per key: at most 500 calls and 4 Mi characters, forgotten when idle,
+  never written anywhere. Personal values are named, never kept. A task's run and a replay take no place in it.
+- **The SAIL-to-task converter** (`SailTaskConverter`). A SAIL automation becomes the calls the engine executor makes,
+  and its draft. An oracle shows the converted calls equal the executor's over the kitchen-sink and converters suites,
+  with every difference and refusal named.
+- **Surfaced tasks.** A task file with `surface="tool"` is its own MCP tool, `<module>_<Task>`, with typed input and
+  output schemas (no `x-skyve`). It runs in one call, as `runTask` would. Only write tokens of users the catalogue
+  shows it to see it, and an administrator's override runs in its place.
+- **MCP annotations** on every tool: eleven read-only, the rest additive, destructive or open-world. A surfaced task's
+  annotations follow its declared effect, and a `reads` task whose steps run a server action is marked as updating.
+- **3b's follow-ups** (decision 176):
+  - the share-with list is capped at 100 (and the view's Shared With, which never showed, now does);
+  - an owner who cannot use the cockpit is mailed when their task becomes invalid, and named when the mail could not
+    be sent;
+  - the parse cache sees a write past Skyve;
+  - expected refusals log one INFO line.
+
+Gate: the final code (06a15bd40f) passed:
+- the whole suite (28,115; two `DocumentNumberConcurrencyH2Test` cases lost to an H2 pool running out under load, as before, and passed alone tests);
+- 0 new ECJ problems, and no Sonar issue on changed lines beyond one older INFO note;
+- every changed line covered;
+- every refusal red on the final tree (follow-ups 39, S7 63, S8 42, S9 40, and S7's later R67 to R86 on its tree);
+- browser SAIL green in both clients;
+- real-client runs with writes for every deployed checklist point.
+
+The Opus correctness review with probes found four bugs after the stream reviews, and the re-checks closed them. A
+false alarm in the draft replay, found by the real-client run, took S7 seven re-check rounds to make exact.
+
+Not verified: the prototype comparison on Apps' own documents, the receipt upload, a converted SAIL part's draft run
+end to end, and the session log's budget under many busy keys.
+
+FOR-MIKE-3c 1 to 12 are the provisional decisions 177 to 188, for Mike to confirm.
+
+### Phase 3 results
+
+Phase 3 (task metadata) is complete: 3a (task files, the validator and the runner), the EL gate, 3b (waits, preview and
+saved tasks) and 3c (drafting, SAIL conversion and surfaced tasks). It was merged into `cockpit` on 17 December 2026.
+Every 3a, 3b and 3c acceptance checklist item is met, and the programme checklist's task items are ticked.
+
+Left for later phases:
+- the Apps comparison and the Apps upgrade notes (`~/skyve-sail-work/APPS-UPGRADE-TODO.md`);
+- the follow-ups listed in each sub-phase's results;
+- confirming decisions 177 to 188.
+
+Flows (F1 to F3), processes and the ontology follow under their own plans.
+
 ### Later phases
 
 Each gets its own plan. Notes for them:
@@ -1749,7 +1836,7 @@ Programme (each phase's plan refines these):
 - [ ] An invalid process that contains an approval holds the saves that would start it, with a clear message.
 - [ ] An open flow that hits a stale definition is parked with the reason, and the user's save succeeds.
 - [ ] An agent completes an activity assigned to it, and the audit shows the agent.
-- [ ] A task that one user saved from a session runs for another user with that user's permissions and no more.
+- [x] A task that one user saved from a session runs for another user with that user's permissions and no more.
   *3b showed a saved and shared task running for another user with that user's permissions and no more, each part
   red; saving from a session (`draftTask`) is 3c's, which ticks this item.*
 - [ ] A person runs a task through the generic UI, giving every input up front, with the same result as an agent.
