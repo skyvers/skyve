@@ -267,13 +267,6 @@ class TaskH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
-	 * Sharing follows P16 (checklist item 11): an owner shares with one active user of their data group (any user
-	 * when they have none) but themselves, or one group they belong to, or back to private; only an agent
-	 * administrator shares with a role or the whole customer; a target that is not offered, a target with private or
-	 * whole-customer sharing, a {@code system} row or one whose namespace changed in the conversation, and a share by
-	 * someone who neither owns the task nor administers agent tasks, are refused. {@code Share} is held for a person when an agent runs it.
-	 */
-	/**
 	 * Changing the sharing in the view clears whom the task is shared with, as a target of one kind of sharing is no
 	 * target of another; a change of any other binding keeps it.
 	 */
@@ -283,16 +276,24 @@ class TaskH2Test extends AbstractH2TestTruncate {
 		task.setSharing(Sharing.user);
 		task.setSharedWith(A_BIZ_ID);
 		TaskBizlet bizlet = new TaskBizlet();
+		WebContext webContext = mock(WebContext.class);
 
-		bizlet.preRerender(StoredDefinition.namePropertyName, task, null);
+		bizlet.preRerender(StoredDefinition.namePropertyName, task, webContext);
 		String kept = task.getSharedWith();
 		task.setSharing(Sharing.group);
-		bizlet.preRerender(StoredDefinition.sharingPropertyName, task, null);
+		bizlet.preRerender(StoredDefinition.sharingPropertyName, task, webContext);
 
 		assertAll(() -> assertEquals(A_BIZ_ID, kept),
 					() -> assertNull(task.getSharedWith()));
 	}
 
+	/**
+	 * Sharing follows P16 (checklist item 11): an owner shares with one active user of their data group (any user
+	 * when they have none) but themselves, or one group they belong to, or back to private; only an agent
+	 * administrator shares with a role or the whole customer; a target that is not offered, a target with private or
+	 * whole-customer sharing, a {@code system} row or one whose namespace changed in the conversation, and a share by
+	 * someone who neither owns the task nor administers agent tasks, are refused. {@code Share} is held for a person when an agent runs it.
+	 */
 	@Test
 	void sharingFollowsP16() throws Exception {
 		GroupExtension team = commit(group("Team"));
