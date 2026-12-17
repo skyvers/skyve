@@ -546,33 +546,35 @@ The EL gate run's questions (`~/skyve-sail-work/el-gate/FOR-MIKE.md`), answered 
      Skyve that keeps `bizVersion` is seen; log expected validation refusals in `AbstractHibernatePersistence` below
      ERROR.
 
-### Decisions provisional from 3c (17 December 2026), the orchestrator's carrying on with FOR-MIKE-3c, for Mike to confirm
+### Decisions confirmed by Mike (18 December 2026, phase 3c)
 
-177. **The share-with list stays capped at 100 for now** (FOR-MIKE-3c 1 (a), carried on with). A target past the cap
-     cannot be chosen through the view. Recommended for Mike: (b), a never-stored search beside Shared With.
-178. **Override drops `surface` when it starts from the file** (FOR-MIKE-3c 2 (a)). A stored task is still never
-     surfaced.
-179. **A tool call looks up only the surfaced task it names** (FOR-MIKE-3c 3, built as (b)).
-180. **Surfaced tool names are `<module>_<Task>`** (FOR-MIKE-3c 4 (a)), with letters, digits and `_` only, and no `_`
-     in the task's name.
-181. **The SAIL-to-task converter has no command line** (FOR-MIKE-3c 5 (a)). It runs inside Skyve, from a test now
-     and from a cockpit action later.
-182. **The converter's `rows` path is covered by its own test until a later SAIL member meets it** (FOR-MIKE-3c 6).
-183. **A person reviews a draft through the agent** (FOR-MIKE-3c 7 (a)). The instructions tell the agent to settle the
-     draft's decisions with its person before saving. The saved task is private, and only a person shares it.
-184. **The session log has a budget of 4 Mi characters per key** (FOR-MIKE-3c 8 (b)), oldest first, and a draft says
-     when its span was cut. There is no global cap yet.
-185. **A list row picked by its text, with no filter, drafts as `<unresolved>`** (FOR-MIKE-3c 9 (a)).
+177. **Shared With gets a search** (FOR-MIKE-3c 1 (b)): a never-stored text beside Shared With narrows the targets
+     `shareTargets` lists by name (users, groups and roles alike), so a person or an agent can reach one past the cap
+     of 100. To build.
+178. **Override drops `surface` when it starts from the file** (FOR-MIKE-3c 2 (a)); a stored task is never surfaced.
+179. **A tool call looks up only the surfaced task it names** (FOR-MIKE-3c 3 (b), as built).
+180. **Surfaced tool names are `<module>_<Task>`** (FOR-MIKE-3c 4 (a)): letters, digits and `_` only, and no `_` in
+     the task's name.
+181. **The SAIL-to-task converter gets a headless main and a Maven goal** (FOR-MIKE-3c 5 (b)), each booting a
+     repository to convert a project's SAIL scripts outside a running server. To build.
+182. **A SAIL member meets the converter's `rows` path now** (FOR-MIKE-3c 6 (a), brought forward): a kitchen-sink member
+     that zooms into a grid row of a record the task did not make, so the oracle compares it. To build.
+183. **A person reviews a draft through the agent** (FOR-MIKE-3c 7 (a)): the instructions tell the agent to settle the
+     draft's decisions with its person before saving; the saved task is private and only a person shares it.
+184. **The session log has a budget of 4 Mi characters per key** (FOR-MIKE-3c 8 (b)), oldest first, a draft saying when
+     its span was cut; no global cap.
+185. **A list row picked by its text, with no filter, drafts as a `find` on the document's business key** (FOR-MIKE-3c
+     9 (b)), with the shown text, in place of `<unresolved>`; it can pick a record other than the one the list showed
+     first, so the draft says so in a decision. To build.
 186. **The prototype's three tasks are compared on kitchen-sink stand-ins** (FOR-MIKE-3c 10 (a)), and on Apps'
-     documents when Apps is upgraded.
+     documents at the Apps upgrade.
 187. **A draft's span takes conversation-less calls just before it, named in a `takenBefore` decision**
      (FOR-MIKE-3c 11 (a)).
-188. **A refused PrimeFaces action keeps `FacesAction`'s WARN with its trace** (FOR-MIKE-3c 12 (a)). That is outside
-     phase 3's scope.
+188. **A refused PrimeFaces action keeps `FacesAction`'s WARN with its trace** (FOR-MIKE-3c 12 (a)).
 
 ### Open decisions
 
-None. Decisions 177 to 188 are provisional until Mike confirms them.
+None. Decisions 177, 181, 182 and 185 are to build (a 3c answers round).
 
 The statement table's exact names are settled in the phase 3 plan, within decision 44. That plan,
 [plan_agent_mcp_3.md](plan_agent_mcp_3.md), proposes them with P1 to P23, all answered by Mike on 11 December and
@@ -1749,7 +1751,9 @@ false alarm in the draft replay, found by the real-client run, took S7 seven re-
 Not verified: the prototype comparison on Apps' own documents, the receipt upload, a converted SAIL part's draft run
 end to end, and the session log's budget under many busy keys.
 
-FOR-MIKE-3c 1 to 12 are the provisional decisions 177 to 188, for Mike to confirm.
+FOR-MIKE-3c 1 to 12 are decisions 177 to 188, confirmed by Mike on 18 December; 177, 181, 182 and 185 ask for work
+after the close (a search beside Shared With, a headless converter and Maven goal, a SAIL member for the `rows`
+path, and a business-key `find` for a list row picked by its text).
 
 ### Phase 3 results
 
@@ -1760,7 +1764,7 @@ Every 3a, 3b and 3c acceptance checklist item is met, and the programme checklis
 Left for later phases:
 - the Apps comparison and the Apps upgrade notes (`~/skyve-sail-work/APPS-UPGRADE-TODO.md`);
 - the follow-ups listed in each sub-phase's results;
-- confirming decisions 177 to 188.
+- building decisions 177, 181, 182 and 185.
 
 Flows (F1 to F3), processes and the ontology follow under their own plans.
 
