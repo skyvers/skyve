@@ -550,31 +550,42 @@ The EL gate run's questions (`~/skyve-sail-work/el-gate/FOR-MIKE.md`), answered 
 
 177. **Shared With gets a search** (FOR-MIKE-3c 1 (b)): a never-stored text beside Shared With narrows the targets
      `shareTargets` lists by name (users, groups and roles alike), so a person or an agent can reach one past the cap
-     of 100. To build.
+     of 100. Built in the 3c answers round.
 178. **Override drops `surface` when it starts from the file** (FOR-MIKE-3c 2 (a)); a stored task is never surfaced.
 179. **A tool call looks up only the surfaced task it names** (FOR-MIKE-3c 3 (b), as built).
 180. **Surfaced tool names are `<module>_<Task>`** (FOR-MIKE-3c 4 (a)): letters, digits and `_` only, and no `_` in
      the task's name.
 181. **The SAIL-to-task converter gets a headless main and a Maven goal** (FOR-MIKE-3c 5 (b)), each booting a
-     repository to convert a project's SAIL scripts outside a running server. To build.
+     repository to convert a project's SAIL scripts outside a running server. Built in the 3c answers round.
 182. **A SAIL member meets the converter's `rows` path now** (FOR-MIKE-3c 6 (a), brought forward): a kitchen-sink member
-     that zooms into a grid row of a record the task did not make, so the oracle compares it. To build.
+     that zooms into a grid row of a record the task did not make, so the oracle compares it. Built in the 3c answers
+     round.
 183. **A person reviews a draft through the agent** (FOR-MIKE-3c 7 (a)): the instructions tell the agent to settle the
      draft's decisions with its person before saving; the saved task is private and only a person shares it.
 184. **The session log has a budget of 4 Mi characters per key** (FOR-MIKE-3c 8 (b)), oldest first, a draft saying when
      its span was cut; no global cap.
 185. **A list row picked by its text, with no filter, drafts as a `find` on the document's business key** (FOR-MIKE-3c
      9 (b)), with the shown text, in place of `<unresolved>`; it can pick a record other than the one the list showed
-     first, so the draft says so in a decision. To build.
+     first, so the draft says so in a decision. Built in the 3c answers round.
 186. **The prototype's three tasks are compared on kitchen-sink stand-ins** (FOR-MIKE-3c 10 (a)), and on Apps'
      documents at the Apps upgrade.
 187. **A draft's span takes conversation-less calls just before it, named in a `takenBefore` decision**
      (FOR-MIKE-3c 11 (a)).
 188. **A refused PrimeFaces action keeps `FacesAction`'s WARN with its trace** (FOR-MIKE-3c 12 (a)).
 
+### Decisions from the 3c answers round (18 and 19 December 2026)
+
+189. **The Maven plugin depends on skyve-sail for `convertSail`** (FOR-MIKE-3c 13 (a), Mike, 18 December), leaving out
+     skyve-web's Faces, PrimeFaces, OmniFaces, Jasper servlet and Spring Security libraries, so CDI by discovery still
+     starts for the plugin's other goals.
+190. **The `convertSail` goal's success path is tested through `ConvertSail`'s main** (FOR-MIKE-3c 14 (a), Mike,
+     18 December), in skyve-war, and not in the plugin's own tests, which would need a project's repository.
+191. **`ConvertSail` keeps `run`, `read`, `write`, `Script` and `Refusal` package-private** (FOR-MIKE-3c 15 (a),
+     provisional): they are test seams, and the public entry points are `main` and `convert`.
+
 ### Open decisions
 
-None. Decisions 177, 181, 182 and 185 are to build (a 3c answers round).
+Decision 191 is provisional, for Mike to confirm.
 
 The statement table's exact names are settled in the phase 3 plan, within decision 44. That plan,
 [plan_agent_mcp_3.md](plan_agent_mcp_3.md), proposes them with P1 to P23, all answered by Mike on 11 December and
@@ -1764,9 +1775,58 @@ Every 3a, 3b and 3c acceptance checklist item is met, and the programme checklis
 Left for later phases:
 - the Apps comparison and the Apps upgrade notes (`~/skyve-sail-work/APPS-UPGRADE-TODO.md`);
 - the follow-ups listed in each sub-phase's results;
-- building decisions 177, 181, 182 and 185.
+- decisions 177, 181, 182 and 185, built in the 3c answers round (below).
 
 Flows (F1 to F3), processes and the ontology follow under their own plans.
+
+### 3c answers round results
+
+Decisions 177, 181, 182 and 185, which Mike asked on 18 December to be built, were built on 18 and 19 December 2026 in
+two streams from `agent-3` b240a81297. Each stream was reviewed, fixed, re-checked and merged into `agent-3` (stream B
+at e6c1fce178, stream A at 7a207721ba).
+- **A search beside Shared With (177).** A never-stored `Search Names` beside Shared With narrows what `shareTargets`
+  lists by name: users and groups in the query, before the cap of 100, and roles in memory. The task's own target
+  stays listed. `Share` checks the target as before and ignores the search. A change of Sharing clears both, and an
+  agent's `set` of Shared With is checked against the narrowed list.
+- **`ConvertSail` and the `convertSail` goal (181).**
+  - `org.skyve.sail.engine.ConvertSail <customer> <output> <suite|script|folder>...` boots the repository with CDI and
+    an in-memory H2. It reads every script first, writes each part's draft (`NN-<Task>.xml`) and one `report.txt` per
+    script, and validates every draft with no unresolved step.
+  - It exits 0 when converted, 1 when refused, 2 for usage and 3 when it fails.
+  - It refuses a path outside the output folder, a thread with a persistence bound, and a JVM with a session factory
+    already built.
+  - It closes the persistence, session factory and CDI it built, so a second conversion, or a later goal in the same
+    Maven run, works. For that, skyve-ext gains `AbstractHibernatePersistence.Factory` (`isBuilt`, `build`, `close`),
+    which changes no existing path.
+  - The `convertSail` goal runs it in a project (decision 189), and its success path is tested through the main
+    (decision 190).
+- **The grid-rows member (182).** `scenario/kitchensink-grid-rows.xml`, in PrimeFaces and in SmartClient, zooms into
+  the 55th row of a saved Ordered Grid Fixture (filled by its new `FillRows` action), past the 50 rows an observation
+  shows. The oracle compares the converter's `rows` call with the executor's (held to a floor of 4 rows chosen).
+- **A business-key find (185).** A list row picked by its text with no filter drafts as a `find` on the document's
+  business key, an input, with a `keyFinder` decision: `contains` for a script's row, `equals` for a session's. The
+  find is personal when the key is. A key that is not one text attribute stays `<unresolved>`, with the reason. The
+  oracle's `LIST_ROW_BY_TEXT` gap is gone, and 66 key finders are held as a floor.
+
+Gate: - **The full gate** on f39e079374 passed:
+  - the whole suite (28,168 tests, no failures or flakes);
+  - 360 of 367 changed lines covered (the 7 left are `main`'s `System.exit` and the goal's success path and catch,
+    decision 190);
+  - 0 new ECJ problems;
+  - no Sonar issue on changed lines beyond an older file-level INFO note.
+- **The browser SAIL suites** are green in both clients: PrimeFaces kitchen sink 8/8, SmartClient 9/9, the kitchen-sink
+  suite 6/6 (the grid-rows member included), the scenario, the admin suite (29) and the converters suite (12).
+- **Shared With search by hand** in SmartClient and PrimeFaces: the search narrows and widens the list, Share names a
+  narrowed target, and a change of Sharing clears both fields.
+- **Reviews:** each stream had a combined review, fixes and an Opus re-check. Stream A took four rounds, ending with
+  the converter closing the session factory it builds while a later goal can still build one.
+
+Not built (follow-ups):
+- The `keyFinder` decision does not name a run's refusal of more than 20 matches.
+- The key find could take enum, date and time keys.
+- A secret `dataEnter` drafts a `set` whose draft does not validate.
+- A suite member whose name differs only in case, on a case-insensitive file system.
+- The committed desktop `skyve-min.js` is stale (never rebuilt by a stream; Mike's to rebuild at release).
 
 ### Later phases
 
