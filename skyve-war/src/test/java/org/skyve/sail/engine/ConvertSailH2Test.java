@@ -137,11 +137,13 @@ class ConvertSailH2Test extends AbstractH2Test {
 		int partCount = parts;
 		int draftCount = drafts;
 		int validatedCount = validated;
+		int members = XMLMetaData.unmarshalSAILSuiteFile(file(KITCHEN_SINK).toString()).getAllMembers().size();
+		int allMembers = members + XMLMetaData.unmarshalSAILSuiteFile(file(CONVERTERS).toString()).getAllMembers().size();
 		checks.add(() -> assertEquals(List.of(Path.of("kitchensink/pf/pf-kitchensink-sail"), Path.of("converters/pf/pf-converters-dates")),
-										List.of(scripts.get(0).folder(), scripts.get(5).folder()),
+										List.of(scripts.get(0).folder(), scripts.get(members).folder()),
 										"each member's folder is its suite's and its file's"));
-		checks.add(() -> assertEquals(17, scripts.size(), "every member of both suites"));
-		checks.add(() -> assertEquals(List.of(Integer.valueOf(17), Integer.valueOf(partCount), Integer.valueOf(draftCount), Integer.valueOf(validatedCount)),
+		checks.add(() -> assertEquals(allMembers, scripts.size(), "every member of both suites"));
+		checks.add(() -> assertEquals(List.of(Integer.valueOf(allMembers), Integer.valueOf(partCount), Integer.valueOf(draftCount), Integer.valueOf(validatedCount)),
 										List.of(Integer.valueOf(summary.scripts()), Integer.valueOf(summary.parts()), Integer.valueOf(summary.drafts()), Integer.valueOf(summary.validated())),
 										"the summary counts what was written"));
 		checks.add(() -> assertTrue(validatedCount >= 18, validatedCount + " drafts validate as saved tasks, as the oracle has at least 18"));

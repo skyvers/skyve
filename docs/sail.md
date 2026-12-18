@@ -4821,8 +4821,8 @@ that does not validate is reported, never failed. Files the conversion writes
 replace those of the same name; nothing else is removed. A script or folder that
 does not exist, a script that does not parse (named with its line), or two
 scripts that would write to the same folder fail the run before anything is
-written. The run ends with a summary such as `Converted 17 SAIL script(s) to
-154 part(s): 98 task draft(s), 18 of them validating as saved tasks, and 270
+written. The run ends with a summary such as `Converted 18 SAIL script(s) to
+161 part(s): 102 task draft(s), 20 of them validating as saved tasks, and 270
 step(s) that cannot cross, written to target/task-drafts`.
 A `testValue` after a save with no change since is listed as an output
 candidate.
