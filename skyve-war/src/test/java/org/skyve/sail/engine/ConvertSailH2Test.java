@@ -439,9 +439,9 @@ class ConvertSailH2Test extends AbstractH2Test {
 	}
 
 	/**
-	 * Converting leaves nothing behind on the thread in a JVM that goes on, as Maven's does after the goal: no
-	 * persistence bound to it, and the data store and persistence classes it found (the session factory stays open, as
-	 * {@link ConvertSail#convert} says); so a second conversion in the JVM converts as the first did. An output that cannot be written leaves nothing behind either, and exits
+	 * Converting leaves nothing behind in a JVM that goes on, as Maven's does after the goal: no persistence bound to the
+	 * thread, no session factory built, and the data store and persistence classes it found; so a second conversion in
+	 * the JVM builds its factory again and converts as the first did. An output that cannot be written leaves nothing behind either, and exits
 	 * {@value ConvertSail#FAILED}, not as a refusal.
 	 */
 	@Test
@@ -459,7 +459,7 @@ class ConvertSailH2Test extends AbstractH2Test {
 		Path report = Path.of("sc-kitchensink-sail-find", ConvertSail.REPORT);
 		assertAll(() -> assertEquals(0, jvm.code(), output),
 					() -> assertEquals(List.of("before: " + before, "run 1: 0 " + before, "run 2: 0 " + before, "unwritable: 3 " + before), lines, output),
-					() -> assertTrue(before.startsWith("persistence false, "), before),
+					() -> assertTrue(before.startsWith("persistence false, factory false, "), "no persistence and no session factory, before and after each: " + before),
 					() -> assertEquals("", firstDifference(Files.readAllLines(first.resolve(report)), Files.readAllLines(second.resolve(report))), "the second run as the first"),
 					() -> assertTrue(output.contains("Could not write " + unwritable.resolve("sc-kitchensink-sail-find")), output));
 	}
@@ -511,14 +511,16 @@ class ConvertSailH2Test extends AbstractH2Test {
 
 	/**
 	 * A script whose folder, named after its file or its suite's, would not be a folder inside the output folder is
-	 * refused: a script named {@code ...xml} (its folder {@code ..}) or {@code .xml} (the output folder itself), a suite
-	 * named {@code ...suite.xml}, and a member {@code a/...xml} (its suite's own folder).
+	 * refused: a script named {@code ...xml} (its folder {@code ..}), {@code ..xml} (its folder {@code .}) or {@code .xml}
+	 * (the output folder itself), a suite named {@code ...suite.xml}, and a member {@code a/...xml} (its suite's own
+	 * folder).
 	 */
 	@Test
 	void aFolderNamedAfterAFileIsKeptInsideTheOutputFolder() throws Exception {
 		Path named = Files.createDirectories(tempDir.resolve("named"));
 		Path dots = Files.copy(file(FIND), named.resolve("...xml"));
 		Path empty = Files.copy(file(FIND), named.resolve(".xml"));
+		Path dot = Files.copy(file(FIND), named.resolve("..xml"));
 		Path suites = Files.createDirectories(tempDir.resolve("suites"));
 		Path member = Files.copy(file(FIND), suites.resolve("x.xml"));
 		Path aliasing = Files.copy(file(FIND), Files.createDirectories(suites.resolve("a")).resolve("...xml"));
@@ -529,11 +531,13 @@ class ConvertSailH2Test extends AbstractH2Test {
 
 		String dotsMessage = refusal(IllegalArgumentException.class, dots);
 		String emptyMessage = refusal(IllegalArgumentException.class, empty);
+		String dotMessage = refusal(IllegalArgumentException.class, dot);
 		String dotsSuiteMessage = refusal(IllegalArgumentException.class, dotsSuite);
 		String aliasingMessage = refusal(IllegalArgumentException.class, aliasingSuite);
 
 		assertAll(() -> assertEquals(notInside(dots, Path.of("..")), dotsMessage),
 					() -> assertEquals(notInside(empty, Path.of("")), emptyMessage),
+					() -> assertEquals(notInside(dot, Path.of(".")), dotMessage),
 					() -> assertEquals(notInside(member, Path.of("..", "x")), dotsSuiteMessage),
 					() -> assertEquals(notInside(aliasing, Path.of("s", "a", "..")), aliasingMessage));
 	}
@@ -560,6 +564,32 @@ class ConvertSailH2Test extends AbstractH2Test {
 		assertAll(() -> assertEquals(List.of(Path.of("scripts", "linked", "x")), folders, "the linked folder's script"),
 					() -> assertEquals("Could not list the SAIL folder " + looping, loopMessage),
 					() -> assertInstanceOf(FileSystemLoopException.class, loopCause));
+	}
+
+	/**
+	 * A conversion is refused in a JVM where a Skyve session factory is already built, as an earlier goal of a build can
+	 * leave one, rather than convert against its database: the command line exits {@value ConvertSail#FAILED} naming
+	 * why, and the factory is left as it was. Once that factory is closed, the conversion runs. Asking whether a factory
+	 * is built never builds one; building one twice builds it once, and closing it twice, or before it was built, is
+	 * harmless.
+	 */
+	@Test
+	void aConversionBesideABuiltFactoryIsRefused() throws Exception {
+		Path out = tempDir.resolve("out");
+
+		Jvm jvm = jvm(ConvertSailBesideAFactory.class, CUSTOMER, out.toString(), file(FIND).toString());
+
+		String output = jvm.output();
+		List<String> lines = output.lines().filter(line -> line.matches("[a-z ]+: .*factory (true|false)")).toList();
+		assertAll(() -> assertEquals(0, jvm.code(), output),
+					() -> assertEquals(List.of("start: factory false",
+												"closed before built: factory false",
+												"built twice: factory true",
+												"beside: " + ConvertSail.FAILED + " factory true",
+												"closed twice: factory false",
+												"after: " + ConvertSail.CONVERTED + " factory false"), lines, output),
+					() -> assertTrue(output.contains(IllegalStateException.class.getName() + ": A SAIL conversion builds Skyve's session factory over an empty in-memory database of its own"), output),
+					() -> assertTrue(Files.exists(out.resolve("sc-kitchensink-sail-find").resolve(ConvertSail.REPORT)), "converted once the factory was closed"));
 	}
 
 	/** What a JVM of its own gave: its exit code and its output. */

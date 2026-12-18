@@ -3268,9 +3268,12 @@ script's drafts go to a folder of their own (`NN-<TaskName>.xml`) beside a `repo
 whether each draft with no unresolved step validates as a saved task; a draft that does not is reported, not failed.
 A missing or unparsable script fails the run with its file and line before anything is written; a draft or report
 that cannot be written fails it then (the main exits 1 when it refused what it was given, 2 on a usage error and 3 on
-any other failure). Both refuse a thread that already has a Skyve persistence bound, as an earlier goal of the same
-build can leave, rather than convert against its database; the session factory a conversion builds, over an in-memory
-database, stays open for the JVM's life. The plugin now depends on skyve-sail, without its browser driver, test libraries or the web libraries
+any other failure). Both refuse a thread that already has a Skyve persistence bound, or a JVM where a Skyve session
+factory is already built, as an earlier goal of the same build can leave, rather than convert against its database; a
+conversion closes the session factory it built, so nothing of it is left in the JVM. For a JVM that goes on after
+using Skyve's persistence, `AbstractHibernatePersistence.Factory` (skyve-ext) adds `isBuilt()`, which never builds the
+factory, `build()` and `close()`, which closes it without building it again (as `disposeAllPersistenceInstances()`
+does). The plugin now depends on skyve-sail, without its browser driver, test libraries or the web libraries
 (Faces, PrimeFaces, OmniFaces, Jasper's servlets, Spring Security's configuration and OAuth2 client) that skyve-web
 brings, so a goal that starts CDI by discovery, as `flutterInit` does, still starts.
 

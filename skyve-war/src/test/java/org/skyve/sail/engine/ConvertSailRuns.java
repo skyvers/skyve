@@ -3,12 +3,14 @@ package org.skyve.sail.engine;
 import java.io.PrintStream;
 
 import org.skyve.impl.persistence.AbstractPersistence;
+import org.skyve.impl.persistence.hibernate.AbstractHibernatePersistence;
 import org.skyve.impl.util.UtilImpl;
 
 /**
  * A JVM of its own for {@code ConvertSailH2Test}: runs the command line twice over a script, then once into an output
  * that cannot be written, in one JVM, as a build's JVM goes on after the goal, and prints each exit code with what the
- * run left behind: whether a persistence is bound to the thread, and the data store and persistence classes.
+ * run left behind: whether a persistence is bound to the thread, whether a session factory is built, and the data store
+ * and persistence classes.
  */
 final class ConvertSailRuns {
 	/**
@@ -42,7 +44,8 @@ final class ConvertSailRuns {
 	 * @return the text
 	 */
 	private static String left() {
-		return "persistence " + AbstractPersistence.isPresent() + ", data store " + UtilImpl.DATA_STORE +
+		return "persistence " + AbstractPersistence.isPresent() + ", factory " + AbstractHibernatePersistence.Factory.isBuilt() +
+				", data store " + UtilImpl.DATA_STORE +
 				", persistence class " + AbstractPersistence.IMPLEMENTATION_CLASS + ", dynamic class " +
 				AbstractPersistence.DYNAMIC_IMPLEMENTATION_CLASS + ", DDL sync " + UtilImpl.DDL_SYNC;
 	}

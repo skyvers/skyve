@@ -27,6 +27,7 @@ import org.skyve.impl.metadata.repository.task.TaskValidator;
 import org.skyve.impl.metadata.user.SuperUser;
 import org.skyve.impl.persistence.AbstractPersistence;
 import org.skyve.impl.persistence.RDBMSDynamicPersistence;
+import org.skyve.impl.persistence.hibernate.AbstractHibernatePersistence;
 import org.skyve.impl.persistence.hibernate.HibernateNoContentPersistence;
 import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.util.XMLMetaData;
@@ -105,6 +106,46 @@ public final class ConvertSail {
 	}
 
 	/**
+	 * A refusal of what the converter was given (a script that is missing or does not parse, a folder outside the output
+	 * folder, two scripts to one folder, an unknown customer), which the command line exits {@value #REFUSED} for; any
+	 * other failure is not a refusal, an {@link IllegalArgumentException} included.
+	 */
+	static final class Refusal extends IllegalArgumentException {
+		private static final long serialVersionUID = 1L;
+
+		/**
+		 * Makes a refusal.
+		 *
+		 * @param message why, naming what was refused; never {@code null}
+		 */
+		Refusal(@Nonnull String message) {
+			super(message);
+		}
+
+		/**
+		 * Makes a refusal with its cause.
+		 *
+		 * @param message why, naming what was refused; never {@code null}
+		 * @param cause what found it; never {@code null}
+		 */
+		Refusal(@Nonnull String message, @Nonnull Throwable cause) {
+			super(message, cause);
+		}
+	}
+
+	/**
+	 * What a conversion closes once it ends, however it ends, which throws no checked exception.
+	 */
+	@FunctionalInterface
+	private interface Closing extends AutoCloseable {
+		/**
+		 * Closes it.
+		 */
+		@Override
+		void close();
+	}
+
+	/**
 	 * What a conversion wrote.
 	 *
 	 * @param scripts the scripts converted
@@ -161,12 +202,12 @@ public final class ConvertSail {
 			ProvidedRepositoryFactory.set(new LocalDesignRepository());
 			Customer customer = ProvidedRepositoryFactory.getNullSafe().getCustomer(args[0]);
 			if (customer == null) {
-				throw new IllegalArgumentException("Customer " + args[0] + " does not exist");
+				throw new Refusal("Customer " + args[0] + " does not exist");
 			}
 			out.println(convert(customer, paths, output).text(output));
 			return CONVERTED;
 		}
-		catch (IllegalArgumentException e) {
+		catch (Refusal e) {
 			err.println(e.getMessage());
 			return REFUSED;
 		}
@@ -182,28 +223,27 @@ public final class ConvertSail {
 
 	/**
 	 * Converts SAIL scripts for a customer in a JVM that is not running Skyve, once the repository of the customer's
-	 * metadata is set, on a thread with no Skyve persistence bound: reads every script ({@link #read}), so that a script
-	 * that is missing or does not parse fails before anything is booted or written, refuses a thread with a Skyve
-	 * persistence bound, then starts CDI ({@link #cdi}) and boots what the converter needs ({@link #boot}), writes the
-	 * drafts and reports ({@link #write}), and then closes the thread's persistence and unbinds it with its user, puts
-	 * back the data store and persistence classes it found, and stops CDI, whether the conversion ended or failed. So it
-	 * can run in a JVM that goes on, such as Maven's, and again in it.
-	 *
-	 * <p>Side effects: Skyve's Hibernate session factory is static, built once per JVM over the data store set when it
-	 * is first used, and Skyve has no call that closes it without building it again; so the factory the conversion
-	 * builds, over its empty in-memory database, stays open for the JVM's life, and a JVM in which a session factory was
-	 * already built converts over that one.
+	 * metadata is set, on a thread with no Skyve persistence bound and in a JVM with no Skyve session factory built:
+	 * reads every script ({@link #read}), so that a script that is missing or does not parse fails before anything is
+	 * booted or written, refuses a thread with a persistence bound or a JVM with a factory built (it would convert
+	 * against their database), then starts CDI ({@link #cdi}) and boots what the converter needs ({@link #boot}),
+	 * writes the drafts and reports ({@link #write}), and then closes the thread's persistence and unbinds it with its
+	 * user, closes the session factory it built, puts back the data store and persistence classes it found, and stops
+	 * CDI, whether the conversion ended or failed. So nothing of it is left in a JVM that goes on, such as Maven's, and
+	 * it can run again in it.
 	 *
 	 * @param customer the customer; never {@code null}
 	 * @param paths each suite, script or folder of scripts; never {@code null}
 	 * @param output the output folder, made if it does not exist; never {@code null}
 	 * @return what was written; never {@code null}
-	 * @throws IllegalArgumentException if there is no path, a path or a suite's member is missing, a file does not parse
+	 * @throws Refusal if there is no path, a path or a suite's member is missing, a file does not parse
 	 * 			(naming the file and the line), a suite's member is not a normalised path inside the suite's folder, a
 	 * 			script's folder would not be inside the output folder (a file named {@code ...xml}, say), or two scripts
 	 * 			would write to the same folder
 	 * @throws IllegalStateException if a Skyve persistence is bound to the thread (it would be converted against, its
-	 * 			user replaced, and committed), or Skyve could not boot or the conversion failed, with the cause
+	 * 			user replaced, and committed) or a Skyve session factory is built in the JVM (it would be converted
+	 * 			against); any other failure of Skyve's boot or the conversion is thrown as it is, never as a
+	 * 			{@link Refusal}
 	 * @throws UncheckedIOException if a file or folder cannot be read or written, leaving the files written before it
 	 */
 	public static @Nonnull Summary convert(@Nonnull Customer customer, @Nonnull List<Path> paths, @Nonnull Path output) {
@@ -213,28 +253,21 @@ public final class ConvertSail {
 			throw new IllegalStateException("A SAIL conversion boots a Skyve persistence of its own, over an empty in-memory database, so it runs only on a thread with none bound; " +
 												"this thread has one (an earlier goal in the build, say), which it would convert against and commit");
 		}
+		if (AbstractHibernatePersistence.Factory.isBuilt()) {
+			throw new IllegalStateException("A SAIL conversion builds Skyve's session factory over an empty in-memory database of its own, so it runs only in a JVM with none built; " +
+												"this JVM has one (an earlier goal in the build, say), whose database it would convert against");
+		}
 		DataStore dataStore = UtilImpl.DATA_STORE;
 		boolean ddlSync = UtilImpl.DDL_SYNC;
 		Class<? extends AbstractPersistence> persistence = AbstractPersistence.IMPLEMENTATION_CLASS;
 		Class<? extends DynamicPersistence> dynamicPersistence = AbstractPersistence.DYNAMIC_IMPLEMENTATION_CLASS;
-		try (WeldContainer cdi = cdi().initialize()) {
-			RuntimeException failure = null;
-			try {
-				boot(customer);
-				return write(customer, scripts, output);
-			}
-			catch (IllegalArgumentException e) {
-				// a script's refusals all come from read, so this is a failure of the boot or the conversion
-				failure = new IllegalStateException("Could not convert the SAIL scripts: " + e.getMessage(), e);
-				throw failure;
-			}
-			catch (RuntimeException e) {
-				failure = e;
-				throw e;
-			}
-			finally {
-				release(failure);
-			}
+		// closed in reverse: the thread's persistence, then the session factory, then CDI, each even if one before it
+		// fails, with a failure to close added to the conversion's own, if it failed, rather than hiding it
+		try (WeldContainer cdi = cdi().initialize();
+				Closing factory = AbstractHibernatePersistence.Factory::close;
+				Closing thread = ConvertSail::closePersistence) {
+			boot(customer);
+			return write(customer, scripts, output);
 		}
 		finally {
 			UtilImpl.DATA_STORE = dataStore;
@@ -263,8 +296,9 @@ public final class ConvertSail {
 	 * is set and CDI is started ({@link #cdi}): a super user of the customer for the calling thread, on a persistence over
 	 * an in-memory H2 database that holds nothing.
 	 *
-	 * <p>Side effects: sets Skyve's data store and persistence implementation for the JVM, and binds a persistence with
-	 * that user to the thread, all of which {@link #convert} puts back.
+	 * <p>Side effects: sets Skyve's data store and persistence implementation for the JVM, builds the session factory
+	 * over that data store, and binds a persistence with that user to the thread, all of which {@link #convert} closes or
+	 * puts back.
 	 *
 	 * @param customer the customer; never {@code null}
 	 */
@@ -273,6 +307,8 @@ public final class ConvertSail {
 		UtilImpl.DDL_SYNC = false;
 		AbstractPersistence.IMPLEMENTATION_CLASS = HibernateNoContentPersistence.class;
 		AbstractPersistence.DYNAMIC_IMPLEMENTATION_CLASS = RDBMSDynamicPersistence.class;
+		// the first time, initialising Skyve's persistence builds it; after an earlier conversion closed it, this does
+		AbstractHibernatePersistence.Factory.build();
 		SuperUser user = new SuperUser();
 		String name = ConvertSail.class.getSimpleName();
 		user.setCustomerName(customer.getName());
@@ -282,23 +318,11 @@ public final class ConvertSail {
 	}
 
 	/**
-	 * Closes the persistence that {@link #boot} bound to the thread, if it was bound, and unbinds it with its user; the
-	 * session factory stays open (see {@link #convert}). A failure to close is added to the conversion's own failure,
-	 * if it failed, rather than hiding it.
-	 *
-	 * @param failure what the conversion threw, or {@code null} if it ended
+	 * Closes the persistence that {@link #boot} bound to the thread, if it was bound, and unbinds it with its user.
 	 */
-	private static void release(@Nullable RuntimeException failure) {
+	private static void closePersistence() {
 		if (AbstractPersistence.isPresent()) {
-			try {
-				AbstractPersistence.get().commit(true);
-			}
-			catch (RuntimeException e) {
-				if (failure == null) {
-					throw e;
-				}
-				failure.addSuppressed(e);
-			}
+			AbstractPersistence.get().commit(true);
 		}
 	}
 
@@ -312,14 +336,14 @@ public final class ConvertSail {
 	 *
 	 * @param paths each suite, script or folder of scripts; never {@code null}
 	 * @return the scripts, in the order given; never {@code null}
-	 * @throws IllegalArgumentException if there is no path, a path or a suite's member is missing, a file does not parse
+	 * @throws Refusal if there is no path, a path or a suite's member is missing, a file does not parse
 	 * 			(naming the file and the line), a suite's member is not a normalised path inside the suite's folder, a
 	 * 			script's folder would not be inside the output folder (a file named {@code ...xml}, say), or two scripts
 	 * 			would write to the same folder
 	 */
 	static @Nonnull List<Script> read(@Nonnull List<Path> paths) {
 		if (paths.isEmpty()) {
-			throw new IllegalArgumentException("Name the SAIL suites, scripts or folders to convert");
+			throw new Refusal("Name the SAIL suites, scripts or folders to convert");
 		}
 		List<Script> result = new ArrayList<>();
 		for (Path path : paths) {
@@ -327,7 +351,7 @@ public final class ConvertSail {
 				folder(path, result);
 			}
 			else if (! Files.isRegularFile(path)) {
-				throw new IllegalArgumentException("The SAIL suite, script or folder " + path + " does not exist");
+				throw new Refusal("The SAIL suite, script or folder " + path + " does not exist");
 			}
 			else if (root(path) == SAILRoot.SUITE) {
 				suite(path, result);
@@ -343,7 +367,7 @@ public final class ConvertSail {
 			Path folder = script.folder();
 			checkInside(script.file(), folder);
 			if (! folders.add(folder)) {
-				throw new IllegalArgumentException("Two SAIL scripts would write to " + folder + ", the second " + script.file() + ": name them apart");
+				throw new Refusal("Two SAIL scripts would write to " + folder + ", the second " + script.file() + ": name them apart");
 			}
 		}
 		return result;
@@ -355,13 +379,13 @@ public final class ConvertSail {
 	 *
 	 * @param file the script's file; never {@code null}
 	 * @param folder its folder, relative to the output folder; never {@code null}
-	 * @throws IllegalArgumentException if the folder has such a name, naming the file and the folder
+	 * @throws Refusal if the folder has such a name, naming the file and the folder
 	 */
 	private static void checkInside(@Nonnull Path file, @Nonnull Path folder) {
 		for (Path name : folder) {
 			String text = name.toString();
 			if (text.isEmpty() || ".".equals(text) || "..".equals(text)) {
-				throw new IllegalArgumentException("The SAIL script " + file + " would write to the folder '" + folder +
+				throw new Refusal("The SAIL script " + file + " would write to the folder '" + folder +
 													"', which is not a folder inside the output folder: rename it, or its suite, so that no name without .xml is empty, . or ..");
 			}
 		}
@@ -415,7 +439,7 @@ public final class ConvertSail {
 			String file = member.getFile();
 			Path path = (parent == null) ? Path.of(file) : parent.resolve(file);
 			if (! Files.isRegularFile(path)) {
-				throw new IllegalArgumentException("The SAIL suite " + suite + " has the member " + file + ", which does not exist at " + path);
+				throw new Refusal("The SAIL suite " + suite + " has the member " + file + ", which does not exist at " + path);
 			}
 			scripts.add(new Script(path, base.resolve(withoutXml(Path.of(file))), scenario(path)));
 		}
@@ -426,7 +450,7 @@ public final class ConvertSail {
 	 *
 	 * @param file the file; never {@code null}
 	 * @return the root; never {@code null}
-	 * @throws IllegalArgumentException if the file is not SAIL, naming it and the line
+	 * @throws Refusal if the file is not SAIL, naming it and the line
 	 */
 	private static @Nonnull SAILRoot root(@Nonnull Path file) {
 		try {
@@ -442,7 +466,7 @@ public final class ConvertSail {
 	 *
 	 * @param file the script's file; never {@code null}
 	 * @return the script as a scenario; never {@code null}
-	 * @throws IllegalArgumentException if it does not parse, naming the file and the line
+	 * @throws Refusal if it does not parse, naming the file and the line
 	 */
 	private static @Nonnull Scenario scenario(@Nonnull Path file) {
 		try {
@@ -461,16 +485,16 @@ public final class ConvertSail {
 	 * @param e what the parser threw; never {@code null}
 	 * @return the failure; never {@code null}
 	 */
-	private static @Nonnull IllegalArgumentException unparsable(@Nonnull Path file, @Nonnull RuntimeException e) {
+	private static @Nonnull Refusal unparsable(@Nonnull Path file, @Nonnull RuntimeException e) {
 		Throwable cause = e;
 		while (cause != null) {
 			if (cause instanceof SAXParseException parse) {
-				return new IllegalArgumentException(file + ":" + parse.getLineNumber() + ':' + parse.getColumnNumber() + ": " + parse.getMessage(), e);
+				return new Refusal(file + ":" + parse.getLineNumber() + ':' + parse.getColumnNumber() + ": " + parse.getMessage(), e);
 			}
 			Throwable linked = (cause instanceof UnmarshalException unmarshal) ? unmarshal.getLinkedException() : null;
 			cause = (linked != null) ? linked : cause.getCause();
 		}
-		return new IllegalArgumentException(file + ": " + e.getMessage(), e);
+		return new Refusal(file + ": " + e.getMessage(), e);
 	}
 
 	/**

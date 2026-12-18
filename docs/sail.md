@@ -4854,13 +4854,13 @@ refused what it was given, 2 on a usage error and 3 on any other failure (a
 file or folder that cannot be read or written, Skyve's boot), naming it and its
 causes. Both boot what the converter needs: CDI, and a super user of the
 customer over an empty in-memory H2 database, and refuse to run on a thread
-that already has a Skyve persistence bound (an earlier goal of the same build,
-such as `systemDocumentation`, leaves one), rather than convert against its
-database. Once the conversion ends, however it ends, they close and unbind the
-thread's persistence and put back the persistence settings they changed, so a
-JVM can convert again; Skyve's session factory, built once per JVM, stays open
-over the in-memory database, as Skyve has no call that closes it without
-building it again.
+that already has a Skyve persistence bound or in a JVM where a Skyve session
+factory is already built (an earlier goal of the same build, such as
+`systemDocumentation`, leaves both), rather than convert against its database.
+Once the conversion ends, however it ends, they close and unbind the thread's
+persistence, close the session factory they built and put back the persistence
+settings they changed, so nothing of the conversion is left in the JVM and it
+can convert again.
 
 Each script gets a folder of its own under the output folder: a suite's member
 `sc/find.xml` of `kitchensink.suite.xml` goes to `kitchensink/sc/find`, a

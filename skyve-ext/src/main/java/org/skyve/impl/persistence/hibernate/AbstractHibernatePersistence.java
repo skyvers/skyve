@@ -249,6 +249,63 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 		catch (MetaDataException e) {
 			throw new IllegalStateException("Cannot initialize persistence", e);
 		}
+		Factory.initialised = true;
+	}
+
+	/**
+	 * The shared session factory's lifecycle for a JVM that goes on after using Skyve's persistence, such as a build's:
+	 * whether it is built, building it, and closing it without building it again (which
+	 * {@link #disposeAllPersistenceInstances()} does). A class of its own, so that asking whether the factory is built
+	 * never initialises {@link AbstractHibernatePersistence}, whose initialisation builds it over the data store set then.
+	 */
+	public static final class Factory {
+		/**
+		 * Whether {@link AbstractHibernatePersistence} has been initialised, which built the factory; until then its
+		 * fields are not read, so that reading them does not initialise it.
+		 */
+		private static volatile boolean initialised = false;
+
+		/**
+		 * Prevents instances.
+		 */
+		private Factory() {
+		}
+
+		/**
+		 * Indicates whether the shared session factory is built, without building it.
+		 *
+		 * @return {@code true} if {@link AbstractHibernatePersistence} has been initialised and its factory is open
+		 */
+		public static boolean isBuilt() {
+			return initialised && (sf != null);
+		}
+
+		/**
+		 * Builds the shared session factory over the data store set now ({@link UtilImpl#DATA_STORE}), if it is not
+		 * built: by initialising {@link AbstractHibernatePersistence} the first time, or after {@link #close()}.
+		 *
+		 * <p>Side effects: builds Hibernate's metadata from the repository and opens the data store's connections.
+		 */
+		public static synchronized void build() {
+			if (sf == null) {
+				configure();
+			}
+		}
+
+		/**
+		 * Closes the shared session factory, if it is built, without building it again, so that nothing of it is left
+		 * in the JVM: its connections are closed, and a persistence cannot be made until {@link #build()} is called.
+		 * The persistence bound to a thread should be closed first ({@code commit(true)}).
+		 */
+		public static synchronized void close() {
+			if (initialised) {
+				// closed at the end of the block unless there is none
+				try (SessionFactory factory = sf) {
+					sf = null;
+					metadata = null;
+				}
+			}
+		}
 	}
 
 	/**
