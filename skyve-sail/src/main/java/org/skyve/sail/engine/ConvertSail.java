@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.PrintStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileVisitOption;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -128,8 +129,8 @@ public final class ConvertSail {
 	/**
 	 * Converts SAIL scripts for a customer from the command line, and exits with {@value #CONVERTED} when every script
 	 * converted, {@value #REFUSED} when a script is missing or does not parse or the customer does not exist,
-	 * {@value #USAGE} with too few arguments, or {@value #FAILED} when a draft or report cannot be written (leaving the
-	 * files written before it).
+	 * {@value #USAGE} with too few arguments, or {@value #FAILED} when anything else fails: a file or folder that cannot
+	 * be read or written (leaving the files written before it), Skyve's boot, or the conversion.
 	 *
 	 * @param args the customer, the output folder, then each suite, script or folder of scripts
 	 */
@@ -169,45 +170,70 @@ public final class ConvertSail {
 			err.println(e.getMessage());
 			return REFUSED;
 		}
-		catch (UncheckedIOException e) {
-			err.println(e.getMessage());
+		catch (RuntimeException | LinkageError e) {
+			// not a refusal of what was given, so its type and causes, as a failure of Skyve's boot may have no message
+			err.println(e);
+			for (Throwable cause = e.getCause(); cause != null; cause = cause.getCause()) {
+				err.println("  caused by " + cause);
+			}
 			return FAILED;
 		}
 	}
 
 	/**
 	 * Converts SAIL scripts for a customer in a JVM that is not running Skyve, once the repository of the customer's
-	 * metadata is set: reads every script ({@link #read}), so that a script that is missing or does not parse fails
-	 * before anything is booted or written, then starts CDI ({@link #cdi}) and boots what the converter needs
-	 * ({@link #boot}), writes the drafts and reports ({@link #write}), and then releases the thread's persistence, its
-	 * user and the session factory, puts back the data store and persistence classes it found, and stops CDI, whether
-	 * the conversion ended or failed. So it can run in a JVM that goes on, such as Maven's, and again in it.
+	 * metadata is set, on a thread with no Skyve persistence bound: reads every script ({@link #read}), so that a script
+	 * that is missing or does not parse fails before anything is booted or written, refuses a thread with a Skyve
+	 * persistence bound, then starts CDI ({@link #cdi}) and boots what the converter needs ({@link #boot}), writes the
+	 * drafts and reports ({@link #write}), and then closes the thread's persistence and unbinds it with its user, puts
+	 * back the data store and persistence classes it found, and stops CDI, whether the conversion ended or failed. So it
+	 * can run in a JVM that goes on, such as Maven's, and again in it.
+	 *
+	 * <p>Side effects: Skyve's Hibernate session factory is static, built once per JVM over the data store set when it
+	 * is first used, and Skyve has no call that closes it without building it again; so the factory the conversion
+	 * builds, over its empty in-memory database, stays open for the JVM's life, and a JVM in which a session factory was
+	 * already built converts over that one.
 	 *
 	 * @param customer the customer; never {@code null}
 	 * @param paths each suite, script or folder of scripts; never {@code null}
 	 * @param output the output folder, made if it does not exist; never {@code null}
 	 * @return what was written; never {@code null}
 	 * @throws IllegalArgumentException if there is no path, a path or a suite's member is missing, a file does not parse
-	 * 			(naming the file and the line), a suite's member is not a normalised path inside the suite's folder (so
-	 * 			would write outside the output folder), or two scripts would write to the same folder
-	 * @throws UncheckedIOException if a file cannot be written, leaving the files written before it
+	 * 			(naming the file and the line), a suite's member is not a normalised path inside the suite's folder, a
+	 * 			script's folder would not be inside the output folder (a file named {@code ...xml}, say), or two scripts
+	 * 			would write to the same folder
+	 * @throws IllegalStateException if a Skyve persistence is bound to the thread (it would be converted against, its
+	 * 			user replaced, and committed), or Skyve could not boot or the conversion failed, with the cause
+	 * @throws UncheckedIOException if a file or folder cannot be read or written, leaving the files written before it
 	 */
 	public static @Nonnull Summary convert(@Nonnull Customer customer, @Nonnull List<Path> paths, @Nonnull Path output) {
 		List<Script> scripts = read(paths);
+		// before anything is booted or changed
+		if (AbstractPersistence.isPresent()) {
+			throw new IllegalStateException("A SAIL conversion boots a Skyve persistence of its own, over an empty in-memory database, so it runs only on a thread with none bound; " +
+												"this thread has one (an earlier goal in the build, say), which it would convert against and commit");
+		}
 		DataStore dataStore = UtilImpl.DATA_STORE;
 		boolean ddlSync = UtilImpl.DDL_SYNC;
 		Class<? extends AbstractPersistence> persistence = AbstractPersistence.IMPLEMENTATION_CLASS;
 		Class<? extends DynamicPersistence> dynamicPersistence = AbstractPersistence.DYNAMIC_IMPLEMENTATION_CLASS;
 		try (WeldContainer cdi = cdi().initialize()) {
+			RuntimeException failure = null;
 			try {
 				boot(customer);
 				return write(customer, scripts, output);
 			}
+			catch (IllegalArgumentException e) {
+				// a script's refusals all come from read, so this is a failure of the boot or the conversion
+				failure = new IllegalStateException("Could not convert the SAIL scripts: " + e.getMessage(), e);
+				throw failure;
+			}
+			catch (RuntimeException e) {
+				failure = e;
+				throw e;
+			}
 			finally {
-				// the thread's persistence and its user, and the session factory over the in-memory database
-				if (AbstractPersistence.isPresent()) {
-					AbstractPersistence.get().disposeAllPersistenceInstances();
-				}
+				release(failure);
 			}
 		}
 		finally {
@@ -256,6 +282,27 @@ public final class ConvertSail {
 	}
 
 	/**
+	 * Closes the persistence that {@link #boot} bound to the thread, if it was bound, and unbinds it with its user; the
+	 * session factory stays open (see {@link #convert}). A failure to close is added to the conversion's own failure,
+	 * if it failed, rather than hiding it.
+	 *
+	 * @param failure what the conversion threw, or {@code null} if it ended
+	 */
+	private static void release(@Nullable RuntimeException failure) {
+		if (AbstractPersistence.isPresent()) {
+			try {
+				AbstractPersistence.get().commit(true);
+			}
+			catch (RuntimeException e) {
+				if (failure == null) {
+					throw e;
+				}
+				failure.addSuppressed(e);
+			}
+		}
+	}
+
+	/**
 	 * Reads the scripts to convert: a suite's members (relative to its folder, its set-ups and restore included), a
 	 * script (a scenario or an automation), or each script in a folder and below it, in path order (a suite found in a
 	 * folder is not read again for its members, which are scripts in it). Each script's folder in the output is named
@@ -266,8 +313,9 @@ public final class ConvertSail {
 	 * @param paths each suite, script or folder of scripts; never {@code null}
 	 * @return the scripts, in the order given; never {@code null}
 	 * @throws IllegalArgumentException if there is no path, a path or a suite's member is missing, a file does not parse
-	 * 			(naming the file and the line), a suite's member is not a normalised path inside the suite's folder (so
-	 * 			would write outside the output folder), or two scripts would write to the same folder
+	 * 			(naming the file and the line), a suite's member is not a normalised path inside the suite's folder, a
+	 * 			script's folder would not be inside the output folder (a file named {@code ...xml}, say), or two scripts
+	 * 			would write to the same folder
 	 */
 	static @Nonnull List<Script> read(@Nonnull List<Path> paths) {
 		if (paths.isEmpty()) {
@@ -289,10 +337,11 @@ public final class ConvertSail {
 			}
 		}
 		// a suite's member is a normalised path inside the suite's folder (Suite refuses an absolute path and an empty,
-		// . or .. segment as it is read), so each script's folder is normalised and inside the output folder
+		// . or .. segment as it is read), but a folder named after a file (...xml or ...suite.xml is ..) need not be
 		Set<Path> folders = new HashSet<>();
 		for (Script script : result) {
 			Path folder = script.folder();
+			checkInside(script.file(), folder);
 			if (! folders.add(folder)) {
 				throw new IllegalArgumentException("Two SAIL scripts would write to " + folder + ", the second " + script.file() + ": name them apart");
 			}
@@ -301,18 +350,40 @@ public final class ConvertSail {
 	}
 
 	/**
-	 * Reads each script in a folder and below it.
+	 * Refuses a script's folder that would not be a folder inside the output folder: one with an empty, {@code .} or
+	 * {@code ..} name, as a folder named after a file can have ({@code ...xml} is {@code ..}).
+	 *
+	 * @param file the script's file; never {@code null}
+	 * @param folder its folder, relative to the output folder; never {@code null}
+	 * @throws IllegalArgumentException if the folder has such a name, naming the file and the folder
+	 */
+	private static void checkInside(@Nonnull Path file, @Nonnull Path folder) {
+		for (Path name : folder) {
+			String text = name.toString();
+			if (text.isEmpty() || ".".equals(text) || "..".equals(text)) {
+				throw new IllegalArgumentException("The SAIL script " + file + " would write to the folder '" + folder +
+													"', which is not a folder inside the output folder: rename it, or its suite, so that no name without .xml is empty, . or ..");
+			}
+		}
+	}
+
+	/**
+	 * Reads each script in a folder and below it, following linked folders.
 	 *
 	 * @param folder the folder; never {@code null}
 	 * @param scripts the scripts read, added to; never {@code null}
 	 */
 	private static void folder(@Nonnull Path folder, @Nonnull List<Script> scripts) {
 		List<Path> files;
-		try (Stream<Path> walk = Files.walk(folder)) {
+		try (Stream<Path> walk = Files.walk(folder, FileVisitOption.FOLLOW_LINKS)) {
 			files = walk.filter(file -> Files.isRegularFile(file) && file.getFileName().toString().endsWith(XML)).sorted().toList();
 		}
 		catch (IOException e) {
 			throw new UncheckedIOException("Could not list the SAIL folder " + folder, e);
+		}
+		catch (UncheckedIOException e) {
+			// a folder below it that cannot be listed, or a link that loops back
+			throw new UncheckedIOException("Could not list the SAIL folder " + folder, e.getCause());
 		}
 		Path name = folder.toAbsolutePath().normalize().getFileName();
 		Path base = (name == null) ? Path.of("") : name;

@@ -77,9 +77,11 @@ public class ConvertSailMojo extends AbstractSkyveMojo {
 	 * Reads and converts the SAIL scripts, and logs what was written.
 	 *
 	 * @throws MojoExecutionException when the scripts or the customer are not named, the customer does not exist, or the
-	 * 			conversion cannot run (a draft or report that cannot be written, leaving what was written before it)
-	 * @throws MojoFailureException when a script is missing or does not parse, or two would write to one folder, with
-	 * 			the reason
+	 * 			conversion cannot run: a Skyve persistence is bound to the thread (an earlier goal of the build, such as
+	 * 			{@code systemDocumentation}, can leave one), Skyve cannot boot, or a draft or report cannot be written
+	 * 			(leaving what was written before it)
+	 * @throws MojoFailureException when a script is missing or does not parse, would write outside the output folder, or
+	 * 			two would write to one folder, with the reason
 	 */
 	@Override
 	public void execute() throws MojoExecutionException, MojoFailureException {

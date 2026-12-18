@@ -3267,8 +3267,10 @@ script or folder>...` on a classpath that holds the project's metadata, its gene
 script's drafts go to a folder of their own (`NN-<TaskName>.xml`) beside a `report.txt` of every step, which also says
 whether each draft with no unresolved step validates as a saved task; a draft that does not is reported, not failed.
 A missing or unparsable script fails the run with its file and line before anything is written; a draft or report
-that cannot be written fails it then (the main exits 1 when it refused what it was given, 2 on a usage error and 3 on a
-write failure). The plugin now depends on skyve-sail, without its browser driver, test libraries or the web libraries
+that cannot be written fails it then (the main exits 1 when it refused what it was given, 2 on a usage error and 3 on
+any other failure). Both refuse a thread that already has a Skyve persistence bound, as an earlier goal of the same
+build can leave, rather than convert against its database; the session factory a conversion builds, over an in-memory
+database, stays open for the JVM's life. The plugin now depends on skyve-sail, without its browser driver, test libraries or the web libraries
 (Faces, PrimeFaces, OmniFaces, Jasper's servlets, Spring Security's configuration and OAuth2 client) that skyve-web
 brings, so a goal that starts CDI by discovery, as `flutterInit` does, still starts.
 

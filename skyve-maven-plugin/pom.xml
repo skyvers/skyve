@@ -110,7 +110,9 @@
 		<!-- The SAIL converter, for convertSail; without the browser driver, Faces and its component libraries, the test
 			engines and mocks, which only the browser harness and the web tier use. OmniFaces is a bean archive that needs
 			a web request, so it would also stop flutter-init's CDI, which discovers bean archives (ConvertSailMojoTest
-			pins both; ConvertSailH2Test converts in a JVM without these jars) -->
+			pins both; ConvertSailH2Test converts in a JVM without these jars). skyve-web now loads from the plugin's own
+			class loader, which is searched first and has none of these, so a project class that extends or calls a
+			skyve-web class using them cannot be linked by a goal that loads it (none does today) -->
 		<dependency>
 			<groupId>org.skyve</groupId>
 			<artifactId>skyve-sail</artifactId>

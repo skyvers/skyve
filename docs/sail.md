@@ -4850,11 +4850,17 @@ is the output folder (default `target/task-drafts`). Outside Maven, the main
 `org.skyve.sail.engine.ConvertSail <customer> <output folder> <suite, script or
 folder>...` does the same, on a classpath that holds the project's metadata,
 its generated domain and skyve-sail; it exits 0 when it converted, 1 when it
-refused what it was given, 2 on a usage error and 3 when a draft or report
-could not be written. Both boot what the converter needs: CDI, and a super user
-of the customer over an empty in-memory H2 database; once the conversion ends,
-however it ends, they release the database and put back the persistence
-settings they changed, so a JVM can convert again.
+refused what it was given, 2 on a usage error and 3 on any other failure (a
+file or folder that cannot be read or written, Skyve's boot), naming it and its
+causes. Both boot what the converter needs: CDI, and a super user of the
+customer over an empty in-memory H2 database, and refuse to run on a thread
+that already has a Skyve persistence bound (an earlier goal of the same build,
+such as `systemDocumentation`, leaves one), rather than convert against its
+database. Once the conversion ends, however it ends, they close and unbind the
+thread's persistence and put back the persistence settings they changed, so a
+JVM can convert again; Skyve's session factory, built once per JVM, stays open
+over the in-memory database, as Skyve has no call that closes it without
+building it again.
 
 Each script gets a folder of its own under the output folder: a suite's member
 `sc/find.xml` of `kitchensink.suite.xml` goes to `kitchensink/sc/find`, a
@@ -4869,10 +4875,11 @@ that does not validate is reported, never failed. Files the conversion writes
 replace those of the same name; nothing else is removed. A script or folder that
 does not exist, a script that does not parse (named with its line), a suite's
 member that is not a normalised path inside the suite's folder (the suite's own
-rule, so no script writes outside the output folder), or two scripts that would
-write to the same folder fail the run before anything is written; a draft or
-report that cannot be written fails it then, leaving the files written before
-it. The run ends with a summary such as `Converted 18 SAIL script(s) to
+rule), a script whose folder would not be inside the output folder (a file
+named `...xml`, whose folder would be `..`), or two scripts that would write to
+the same folder fail the run before anything is written; a draft or report that
+cannot be written fails it then, leaving the files written before it. A folder
+is read with the folders linked from it. The run ends with a summary such as `Converted 18 SAIL script(s) to
 161 part(s): 102 task draft(s), 20 of them validating as saved tasks, and 270
 step(s) that cannot cross, written to target/task-drafts`.
 

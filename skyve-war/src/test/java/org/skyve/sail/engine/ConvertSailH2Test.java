@@ -3,7 +3,9 @@ package org.skyve.sail.engine;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
@@ -17,6 +19,7 @@ import java.lang.management.ManagementFactory;
 import java.net.URISyntaxException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystemLoopException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermission;
@@ -27,6 +30,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterEach;
@@ -36,6 +40,8 @@ import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
 import org.skyve.CORE;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
+import org.skyve.impl.persistence.AbstractPersistence;
+import org.skyve.impl.util.UtilImpl;
 import org.skyve.impl.util.XMLMetaData;
 import org.skyve.impl.web.service.agent.draft.TaskDraft;
 import org.skyve.metadata.customer.Customer;
@@ -44,6 +50,8 @@ import org.skyve.metadata.sail.language.Automation;
 import org.skyve.metadata.sail.language.Interaction;
 import org.skyve.metadata.sail.language.Procedure;
 import org.skyve.metadata.sail.language.Scenario;
+import org.skyve.metadata.user.User;
+import org.skyve.persistence.DataStore;
 
 import jakarta.annotation.Nullable;
 import util.AbstractH2Test;
@@ -431,9 +439,9 @@ class ConvertSailH2Test extends AbstractH2Test {
 	}
 
 	/**
-	 * Converting leaves nothing behind in a JVM that goes on, as Maven's does after the goal: no persistence bound to
-	 * the thread, and the data store and persistence classes it found; so a second conversion in the JVM boots and
-	 * converts as the first did. An output that cannot be written leaves nothing behind either, and exits
+	 * Converting leaves nothing behind on the thread in a JVM that goes on, as Maven's does after the goal: no
+	 * persistence bound to it, and the data store and persistence classes it found (the session factory stays open, as
+	 * {@link ConvertSail#convert} says); so a second conversion in the JVM converts as the first did. An output that cannot be written leaves nothing behind either, and exits
 	 * {@value ConvertSail#FAILED}, not as a refusal.
 	 */
 	@Test
@@ -456,6 +464,104 @@ class ConvertSailH2Test extends AbstractH2Test {
 					() -> assertTrue(output.contains("Could not write " + unwritable.resolve("sc-kitchensink-sail-find")), output));
 	}
 
+	/**
+	 * A conversion refuses a thread with a Skyve persistence bound, as this test's thread has, rather than convert
+	 * against it, replace its user and commit it: the command line exits {@value ConvertSail#FAILED} naming why, and the
+	 * thread's persistence, its user and the data store are as they were, with nothing written.
+	 */
+	@Test
+	void aThreadWithAPersistenceBoundIsRefused() throws Exception {
+		AbstractPersistence bound = AbstractPersistence.get();
+		User user = bound.getUser();
+		DataStore dataStore = UtilImpl.DATA_STORE;
+		Path out = tempDir.resolve("out");
+		Customer customer = CORE.getCustomer();
+		Path find = file(FIND);
+		List<Path> paths = List.of(find);
+
+		String message = assertThrows(IllegalStateException.class, () -> ConvertSail.convert(customer, paths, out)).getMessage();
+		Run run = run(CUSTOMER, out.toString(), find.toString());
+
+		assertAll(() -> assertTrue(message.startsWith("A SAIL conversion boots a Skyve persistence of its own"), message),
+					() -> assertEquals(new Run(ConvertSail.FAILED, "", IllegalStateException.class.getName() + ": " + message + "\n"), run, "the command line"),
+					() -> assertSame(bound, AbstractPersistence.get(), "the thread's persistence"),
+					() -> assertSame(user, bound.getUser(), "its user"),
+					() -> assertSame(dataStore, UtilImpl.DATA_STORE, "the data store"),
+					() -> assertFalse(Files.exists(out), "nothing is written"));
+	}
+
+	/**
+	 * The command line exits {@value ConvertSail#FAILED}, not as a refusal, when Skyve cannot boot, naming the failure
+	 * and its causes: here, in a JVM with no H2 driver for the converter's in-memory database, Skyve's persistence
+	 * fails as its class is initialised.
+	 */
+	@Test
+	void aBootThatFailsExitsAsAFailure() throws Exception {
+		Path out = tempDir.resolve("out");
+		String classpath = Stream.of(pluginClasspath().split(File.pathSeparator))
+									.filter(entry -> ! entry.replace('\\', '/').contains("/com/h2database/"))
+									.collect(Collectors.joining(File.pathSeparator));
+
+		Jvm jvm = jvm(classpath, ConvertSail.class, CUSTOMER, out.toString(), file(FIND).toString());
+
+		String output = jvm.output();
+		assertAll(() -> assertEquals(ConvertSail.FAILED, jvm.code(), output),
+					() -> assertTrue(output.contains("\n" + ExceptionInInitializerError.class.getName() + "\n  caused by "), output));
+	}
+
+	/**
+	 * A script whose folder, named after its file or its suite's, would not be a folder inside the output folder is
+	 * refused: a script named {@code ...xml} (its folder {@code ..}) or {@code .xml} (the output folder itself), a suite
+	 * named {@code ...suite.xml}, and a member {@code a/...xml} (its suite's own folder).
+	 */
+	@Test
+	void aFolderNamedAfterAFileIsKeptInsideTheOutputFolder() throws Exception {
+		Path named = Files.createDirectories(tempDir.resolve("named"));
+		Path dots = Files.copy(file(FIND), named.resolve("...xml"));
+		Path empty = Files.copy(file(FIND), named.resolve(".xml"));
+		Path suites = Files.createDirectories(tempDir.resolve("suites"));
+		Path member = Files.copy(file(FIND), suites.resolve("x.xml"));
+		Path aliasing = Files.copy(file(FIND), Files.createDirectories(suites.resolve("a")).resolve("...xml"));
+		Path dotsSuite = suites.resolve("...suite.xml");
+		Files.writeString(dotsSuite, "<suite xmlns=\"http://www.skyve.org/xml/sail\"><member file=\"x.xml\"/></suite>");
+		Path aliasingSuite = suites.resolve("s.suite.xml");
+		Files.writeString(aliasingSuite, "<suite xmlns=\"http://www.skyve.org/xml/sail\"><member file=\"a/...xml\"/></suite>");
+
+		String dotsMessage = refusal(IllegalArgumentException.class, dots);
+		String emptyMessage = refusal(IllegalArgumentException.class, empty);
+		String dotsSuiteMessage = refusal(IllegalArgumentException.class, dotsSuite);
+		String aliasingMessage = refusal(IllegalArgumentException.class, aliasingSuite);
+
+		assertAll(() -> assertEquals(notInside(dots, Path.of("..")), dotsMessage),
+					() -> assertEquals(notInside(empty, Path.of("")), emptyMessage),
+					() -> assertEquals(notInside(member, Path.of("..", "x")), dotsSuiteMessage),
+					() -> assertEquals(notInside(aliasing, Path.of("s", "a", "..")), aliasingMessage));
+	}
+
+	/**
+	 * A folder's linked folder is read as the folders below it are, rather than skipped; a link that loops back fails
+	 * naming the folder, rather than being walked for ever.
+	 */
+	@Test
+	void aFoldersLinkedFolderIsRead() throws Exception {
+		Path real = Files.createDirectories(tempDir.resolve("real"));
+		Files.copy(file(FIND), real.resolve("x.xml"));
+		Path scripts = Files.createDirectories(tempDir.resolve("scripts"));
+		Files.createSymbolicLink(scripts.resolve("linked"), real);
+		Path looping = Files.createDirectories(tempDir.resolve("looping"));
+		Files.createSymbolicLink(looping.resolve("back"), looping);
+		List<Path> loops = List.of(looping);
+
+		List<Path> folders = ConvertSail.read(List.of(scripts)).stream().map(ConvertSail.Script::folder).toList();
+		UncheckedIOException loop = assertThrows(UncheckedIOException.class, () -> ConvertSail.read(loops));
+		String loopMessage = loop.getMessage();
+		Throwable loopCause = loop.getCause();
+
+		assertAll(() -> assertEquals(List.of(Path.of("scripts", "linked", "x")), folders, "the linked folder's script"),
+					() -> assertEquals("Could not list the SAIL folder " + looping, loopMessage),
+					() -> assertInstanceOf(FileSystemLoopException.class, loopCause));
+	}
+
 	/** What a JVM of its own gave: its exit code and its output. */
 	private record Jvm(int code, String output) {
 		// a value
@@ -470,6 +576,18 @@ class ConvertSailH2Test extends AbstractH2Test {
 	 * @return its exit code and output, once it has ended
 	 */
 	private Jvm jvm(Class<?> main, String... args) throws IOException, InterruptedException {
+		return jvm(pluginClasspath(), main, args);
+	}
+
+	/**
+	 * Runs a main class in a JVM of its own on a classpath, with this JVM's Java agents.
+	 *
+	 * @param classpath the classpath
+	 * @param main the main class
+	 * @param args its arguments
+	 * @return its exit code and output, once it has ended
+	 */
+	private Jvm jvm(String classpath, Class<?> main, String... args) throws IOException, InterruptedException {
 		Path log = Files.createTempFile(tempDir, "jvm", ".txt");
 		List<String> command = new ArrayList<>();
 		command.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
@@ -478,7 +596,7 @@ class ConvertSailH2Test extends AbstractH2Test {
 				command.add(argument);
 			}
 		}
-		command.addAll(List.of("-cp", pluginClasspath(), main.getName()));
+		command.addAll(List.of("-cp", classpath, main.getName()));
 		command.addAll(List.of(args));
 		Process process = new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(log.toFile()).start();
 		// a bound, not a pause: the JVM boots Hibernate over the whole metadata, which takes seconds, and ends itself
@@ -512,6 +630,12 @@ class ConvertSailH2Test extends AbstractH2Test {
 		}
 		assertEquals(new TreeSet<>(EXCLUDED_FROM_THE_PLUGIN), leftOut, "each excluded jar was on the classpath, and is left out");
 		return String.join(File.pathSeparator, kept);
+	}
+
+	/** Returns the refusal of a script whose folder would not be a folder inside the output folder. */
+	private static String notInside(Path file, Path folder) {
+		return "The SAIL script " + file + " would write to the folder '" + folder +
+				"', which is not a folder inside the output folder: rename it, or its suite, so that no name without .xml is empty, . or ..";
 	}
 
 	/** Returns where two texts' lines first differ, or nothing when they are the same. */
