@@ -193,14 +193,17 @@ class DraftReaderH2Test extends AbstractSkyveTest {
 	}
 
 	/**
-	 * A record chosen from rows nothing singles out, or chosen by a call's answer, or from a query with no module, or
-	 * with neither a query nor a document, cannot be found again: it is unresolved.
+	 * A record chosen from rows nothing singles out whose business key a find cannot search (a claim's is made by code),
+	 * or chosen by a call's answer with no text shown, or from a query with no module, or with neither a query nor a
+	 * document, cannot be found again: it is unresolved. (Decision 185 finds a record whose key can be searched by it:
+	 * see {@code DraftKeyFinderH2Test}.)
 	 */
 	@Test
 	void aRecordNoColumnSinglesOutIsUnresolved() {
 		Map<String, Object> list = map(AgentToolNames.MODULE_KEY, KITCHEN_SINK, AgentToolNames.DOCUMENT_KEY, CATEGORY);
-		TaskDraft draft = build(query(1, list, row("a", "name", "Fares"), row("b", "name", "Fares")),
-								openRecord(2, CLAIM, CATEGORY, "a"),
+		Map<String, Object> claims = map(AgentToolNames.MODULE_KEY, KITCHEN_SINK, AgentToolNames.DOCUMENT_KEY, AgentFixture.DOCUMENT_NAME);
+		TaskDraft draft = build(query(1, claims, row("a", "kind", "Travel"), row("b", "kind", "Travel")),
+								openRecord(2, CLAIM, AgentFixture.DOCUMENT_NAME, "a"),
 								query(3, list),
 								openRecord(4, "c-two", CATEGORY, DraftCall.answerOf(3)),
 								query(5, map(AgentToolNames.DOCUMENT_KEY, CATEGORY), row("d", "name", "Fares")),

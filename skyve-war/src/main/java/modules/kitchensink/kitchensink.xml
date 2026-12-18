@@ -150,7 +150,9 @@
 					<action name="DeleteRows" />
 					<action name="CountSelection" />
 				</document>
-				<document name="OrderedGridFixture" permission="CRUDD" />
+				<document name="OrderedGridFixture" permission="CRUDD">
+					<action name="FillRows" />
+				</document>
 				<document name="OrderedGridFixtureRow" permission="CRUDD" />
 				<document name="OrderedGridFixtureLine" permission="CRUDD" />
 				<document name="ConvertersFixture" permission="CRUDD" />

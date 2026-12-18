@@ -9,6 +9,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.skyve.agent.AgentAnswer;
 import org.skyve.domain.Bean;
@@ -19,14 +21,18 @@ import org.skyve.impl.metadata.repository.task.TaskInputType;
 import org.skyve.impl.metadata.repository.task.TaskMetaData;
 import org.skyve.impl.metadata.task.TaskWhereOperator;
 import org.skyve.impl.web.service.agent.AgentToolNames;
+import org.skyve.impl.web.service.agent.AgentValues;
 import org.skyve.metadata.MetaDataException;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.model.Attribute;
 import org.skyve.metadata.model.Attribute.AttributeType;
 import org.skyve.metadata.model.Attribute.Sensitivity;
+import org.skyve.metadata.model.Attribute.UsageType;
 import org.skyve.metadata.model.document.Document;
 import org.skyve.metadata.module.Module;
+import org.skyve.metadata.module.query.MetaDataQueryColumn;
 import org.skyve.metadata.module.query.MetaDataQueryDefinition;
+import org.skyve.metadata.module.query.MetaDataQueryProjectedColumn;
 import org.skyve.metadata.user.User;
 import org.skyve.util.Binder;
 import org.skyve.util.Binder.TargetMetaData;
@@ -69,6 +75,10 @@ final class DraftReader {
 	static final String OPENED_DECISION = "openedRecord";
 	/** The decision {@value}: a row found by its columns. */
 	static final String ROW_FINDER_DECISION = "rowFinder";
+	/** The decision {@value}: a row found by its document's business key and the text that chose it (decision 185). */
+	static final String KEY_FINDER_DECISION = "keyFinder";
+	/** How the reason of a record opened from rows no {@code find} can be written for starts. */
+	static final String CHOSEN_FROM_ROWS = "The record opened was chosen from rows the draft cannot find again";
 	/** The decision {@value}: the refused calls left out. */
 	static final String REFUSED_DECISION = "refused";
 	/** The decision {@value}: a question a call asked, which a run asks again. */
@@ -99,6 +109,11 @@ final class DraftReader {
 
 	/** The shortest text taken as one the application showed and the agent copied. */
 	private static final int MIN_ECHOED = 4;
+	/**
+	 * A business key's expression that is one attribute: one binding in braces, such as <code>{name}</code> or
+	 * <code>{contact.name}</code>. A malformed dotted binding matches no list column, so its key stays unresolved.
+	 */
+	private static final Pattern ONE_BINDING = Pattern.compile("\\{([A-Za-z_][\\w.]*)\\}");
 
 	/** The customer whose metadata types the values. */
 	private final @Nonnull Customer customer;
@@ -353,8 +368,9 @@ final class DraftReader {
 
 	/**
 	 * Maps an {@code open}: {@code new} with no bizId; with one, {@code open} by a record a list {@code find} finds
-	 * when a {@code query} of the session offered it, by the variable of a {@code get} that answered it, else by an
-	 * input the caller fills.
+	 * when a {@code query} of the session offered it ({@link #finder}), by the variable of a {@code get} that answered
+	 * it, else by an input the caller fills. A record chosen from rows that no {@code find} can be written for is
+	 * unresolved, saying why when the business key could not be searched.
 	 *
 	 * @param call the call; never {@code null}
 	 */
@@ -371,18 +387,20 @@ final class DraftReader {
 			return;
 		}
 		DraftCall query = queryOf(bizId);
-		String found = (query == null) ? null : finder(call, query, bizId);
+		Found found = (query == null) ? null : finder(call, query, bizId);
+		String variable = (found == null) ? null : found.value();
 		Integer answeredBy = DraftCall.answeredBy(bizId);
 		String answer = ((query == null) && (answeredBy != null)) ? answerVariables.get(answeredBy) : null;
 		DraftSlot slot;
-		if (found != null) {
-			slot = DraftSlot.fixed(variable(found));
+		if (variable != null) {
+			slot = DraftSlot.fixed(variable(variable));
 		}
 		else if (answer != null) {
 			slot = DraftSlot.fixed(variable(answer));
 		}
 		else if ((query != null) || (answeredBy != null)) {
-			markUnresolved(call, "The record opened was chosen from rows the draft cannot find again: " +
+			String why = (found == null) ? null : found.why();
+			markUnresolved(call, CHOSEN_FROM_ROWS + ((why == null) ? "" : ": " + why) + ": " +
 						"find it with <find document> and <where> terms, or take its bizId as an input");
 			return;
 		}
@@ -428,21 +446,23 @@ final class DraftReader {
 	/**
 	 * Adds a list {@code find} for a record a {@code query} offered: its filter's terms, each value an input; with no
 	 * term, the fewest of the chosen row's columns (one or two) whose values only it has among the rows the query
-	 * answered. The finder is a decision: a runner's data differs from the session's.
+	 * answered; with no such columns, its document's business key ({@link #keyFinder}). The finder is a decision: a
+	 * runner's data differs from the session's.
 	 *
 	 * @param call the call that used the record; never {@code null}
 	 * @param query the {@code query} call; never {@code null}
 	 * @param bizId the record's bizId, or an {@link DraftCall#answerOf(int)} value; never {@code null}
-	 * @return the variable the {@code find} sets, or {@code null} when no finder can be made
+	 * @return the variable the {@code find} sets, or none when no finder can be made, with why when the business key
+	 * 			could not be searched; never {@code null}
 	 */
-	private @Nullable String finder(@Nonnull DraftCall call, @Nonnull DraftCall query, @Nonnull Object bizId) {
+	private @Nonnull Found finder(@Nonnull DraftCall call, @Nonnull DraftCall query, @Nonnull Object bizId) {
 		Map<String, Object> arguments = query.arguments();
 		String module = text(arguments.get(AgentToolNames.MODULE_KEY));
 		String queryName = text(arguments.get(AgentToolNames.QUERY_KEY));
 		String document = text(arguments.get(AgentToolNames.DOCUMENT_KEY));
 		String driving = driving(module, queryName, document);
 		if ((module == null) || (driving == null)) {
-			return null;
+			return Found.NONE;
 		}
 		Integer querySequence = Integer.valueOf(query.sequence());
 		Integer sequence = Integer.valueOf(call.sequence());
@@ -450,14 +470,14 @@ final class DraftReader {
 							.attribute(DraftOp.MODULE_ATTRIBUTE, module).attribute(DraftOp.DOCUMENT_ATTRIBUTE, (queryName == null) ? driving : null)
 							.attribute(DraftOp.QUERY, queryName);
 		if (! filterWheres(find, querySequence, module, driving, arguments.get(AgentToolNames.FILTER_KEY))) {
-			return null;
+			return Found.NONE;
 		}
 		String by = "by the query's filter";
 		if (find.wheres.isEmpty()) {
 			List<Map<String, Object>> rows = query.rows();
 			List<String> columns = distinguishing(rows, bizId);
 			if (columns.isEmpty()) {
-				return null;
+				return keyFinder(call, query, find, bizId, module, driving, queryName);
 			}
 			Map<String, Object> chosen = cells(Objects.requireNonNull(rowOf(rows, bizId)));
 			for (String column : columns) {
@@ -473,7 +493,122 @@ final class DraftReader {
 				"The " + call.tool() + " used a row of " + ((queryName == null) ? driving : queryName) + " that the session's query offered: the draft finds it " +
 					by + ", and a run fails unless exactly one row matches: check this finds the record you mean for every run",
 				List.of(querySequence, sequence));
-		return variable;
+		return new Found(variable, null);
+	}
+
+	/**
+	 * What a finder found: a {@code find}'s variable, or a list's column of its document's business key; or why none
+	 * could be found.
+	 *
+	 * @param value the variable or column, or {@code null} when none was found
+	 * @param why why none was found, or {@code null} when one was, or when there is nothing more to say than that
+	 */
+	private record Found(@Nullable String value, @Nullable String why) {
+		/** Nothing found, with nothing more to say. */
+		static final Found NONE = new Found(null, null);
+	}
+
+	/**
+	 * Adds a list {@code find} for a record chosen from a {@code query}'s rows that no filter or column singles out
+	 * (decision 185): by its document's business key, when that is one attribute the list shows in a column a filter
+	 * can name, compared with the text that chose the row, an input. A row the session's query answered is found by a
+	 * key equal to the one the row showed; a script's row found by its text (the query not answered, the text in the
+	 * {@code open}'s {@code shown}, under {@code bizId}) by a key that contains the text, as the row contained it. Either can find a record other than the one the
+	 * list showed first, or several (a run then asks which), so a {@value #KEY_FINDER_DECISION} decision names the
+	 * document and the text, unless the text holds personal data.
+	 *
+	 * @param call the call that used the record; never {@code null}
+	 * @param query the {@code query} call; never {@code null}
+	 * @param find the {@code find}, with no term yet; never {@code null}
+	 * @param bizId the record's bizId, or an {@link DraftCall#answerOf(int)} value; never {@code null}
+	 * @param module the list's module; never {@code null}
+	 * @param driving the list's document; never {@code null}
+	 * @param queryName the list's query, or {@code null} for the document's own list
+	 * @return the variable the {@code find} sets, or why the business key cannot be searched; never {@code null}
+	 */
+	private @Nonnull Found keyFinder(@Nonnull DraftCall call,
+										@Nonnull DraftCall query,
+										@Nonnull DraftOp find,
+										@Nonnull Object bizId,
+										@Nonnull String module,
+										@Nonnull String driving,
+										@Nullable String queryName) {
+		String listName = (queryName == null) ? driving : queryName;
+		Found key;
+		try {
+			key = keyColumn(module, driving, queryName, listName);
+		}
+		catch (MetaDataException e) {
+			return new Found(null, listName + " does not resolve (" + e.getMessage() + "), so its business key cannot be searched");
+		}
+		String column = key.value();
+		if (column == null) {
+			return key;
+		}
+		// a session's query answered the row, whose key it showed; a script's did not, and the text that chose the row is shown
+		Map<String, Object> row = rowOf(query.rows(), bizId);
+		boolean answered = (row != null);
+		String text = (row != null) ? text(cells(row).get(column)) : call.shown().get(Bean.DOCUMENT_ID);
+		if (text == null) {
+			return new Found(null, "nothing shows the text of the row's " + column + ", " + driving + "'s business key, to find it by");
+		}
+		Integer querySequence = Integer.valueOf(query.sequence());
+		Integer sequence = Integer.valueOf(call.sequence());
+		DraftSlot slot = slot(querySequence, module, driving, column, text);
+		find.wheres.add(new DraftOp.Where(column, answered ? TaskWhereOperator.EQUALS : TaskWhereOperator.CONTAINS, slot));
+		String variable = newVariable(lowerFirst(driving) + "Id");
+		find.attribute(DraftOp.VARIABLE, variable);
+		find.calls.add(sequence);
+		add(find);
+		decide(KEY_FINDER_DECISION,
+				"The " + call.tool() + " used the row of " + listName + " that showed " + (slot.personal ? "a text that holds personal data" : "'" + text + "'") +
+					", which nothing else the session kept singles out: the draft finds the " + driving + " whose business key, " + column + ", " +
+					(answered ? "is" : "contains") + " that text, an input. It can find a record other than the one the list showed first: when several " +
+					"match, a run asks which, and when none does (the text was in another column, or the record is gone) the run fails: check it " +
+					"finds the record you mean",
+				List.of(querySequence, sequence));
+		return new Found(variable, null);
+	}
+
+	/**
+	 * Returns the column of a list that holds its document's business key: the one attribute the key's expression is,
+	 * when the list shows it in a filterable column an agent may see (as the {@code query} tool takes a filter).
+	 *
+	 * @param module the list's module; never {@code null}
+	 * @param driving the list's document; never {@code null}
+	 * @param queryName the list's query, or {@code null} for the document's own list
+	 * @param listName the list's name, for why: its query's, else its document's; never {@code null}
+	 * @return the column's binding, or why there is none; never {@code null}
+	 * @throws MetaDataException if the module, the document or the list does not resolve
+	 */
+	private @Nonnull Found keyColumn(@Nonnull String module, @Nonnull String driving, @Nullable String queryName, @Nonnull String listName) {
+		Module listModule = customer.getModule(module);
+		MetaDataQueryDefinition list = (queryName == null) ?
+											listModule.getDocumentDefaultQuery(customer, driving) :
+											Objects.requireNonNull(listModule.getMetaDataQuery(queryName));
+		Module documentModule = list.getDocumentModule(customer);
+		Document document = documentModule.getDocument(customer, driving);
+		String expression = document.getBizKeyExpression();
+		if (expression == null) {
+			return new Found(null, driving + "'s business key is made by code, so no column of " + listName + " holds it for a find to search");
+		}
+		Matcher key = ONE_BINDING.matcher(expression);
+		if (! key.matches()) {
+			return new Found(null, driving + "'s business key, " + expression + ", is not one attribute, so no one column of " + listName +
+								" holds it for a find to search");
+		}
+		String binding = key.group(1);
+		for (MetaDataQueryColumn column : list.getColumns()) {
+			if ((column instanceof MetaDataQueryProjectedColumn projected) && projected.isProjected() && projected.isFilterable() &&
+					binding.equals(projected.getBinding())) {
+				Attribute attribute = Binder.getMetaDataForBinding(customer, documentModule, document, binding).getAttribute();
+				if ((attribute != null) && (attribute.getSensitivity() != Sensitivity.secret) && (attribute.getUsage() != UsageType.view) &&
+						AgentValues.isSupported(attribute.getAttributeType())) {
+					return new Found(binding, null);
+				}
+			}
+		}
+		return new Found(null, listName + " has no column of " + driving + "'s business key, " + binding + ", that an agent may see and a find can filter by");
 	}
 
 	/**
