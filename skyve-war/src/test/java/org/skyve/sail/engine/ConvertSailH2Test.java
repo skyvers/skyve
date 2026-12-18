@@ -571,7 +571,8 @@ class ConvertSailH2Test extends AbstractH2Test {
 	 * leave one, rather than convert against its database: the command line exits {@value ConvertSail#FAILED} naming
 	 * why, and the factory is left as it was. Once that factory is closed, the conversion runs. Asking whether a factory
 	 * is built never builds one; building one twice builds it once, and closing it twice, or before it was built, is
-	 * harmless.
+	 * harmless. After a conversion, a later goal of the build gets a persistence, which builds a factory over the data
+	 * store that goal set; and a persistence whose factory was closed under it is disposed of, which builds one again.
 	 */
 	@Test
 	void aConversionBesideABuiltFactoryIsRefused() throws Exception {
@@ -587,7 +588,10 @@ class ConvertSailH2Test extends AbstractH2Test {
 												"built twice: factory true",
 												"beside: " + ConvertSail.FAILED + " factory true",
 												"closed twice: factory false",
-												"after: " + ConvertSail.CONVERTED + " factory false"), lines, output),
+												"after: " + ConvertSail.CONVERTED + " factory false",
+												"later goal: factory true",
+												"disposed after a close: persistence false factory true",
+												"end: factory false"), lines, output),
 					() -> assertTrue(output.contains(IllegalStateException.class.getName() + ": A SAIL conversion builds Skyve's session factory over an empty in-memory database of its own"), output),
 					() -> assertTrue(Files.exists(out.resolve("sc-kitchensink-sail-find").resolve(ConvertSail.REPORT)), "converted once the factory was closed"));
 	}

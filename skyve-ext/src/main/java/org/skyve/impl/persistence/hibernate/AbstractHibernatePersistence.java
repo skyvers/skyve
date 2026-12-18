@@ -294,8 +294,8 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 
 		/**
 		 * Closes the shared session factory, if it is built, without building it again, so that nothing of it is left
-		 * in the JVM: its connections are closed, and a persistence cannot be made until {@link #build()} is called.
-		 * The persistence bound to a thread should be closed first ({@code commit(true)}).
+		 * in the JVM: its connections are closed, and the next persistence made, or {@link #build()}, builds it again
+		 * over the data store set then. The persistence bound to a thread should be closed first ({@code commit(true)}).
 		 */
 		public static synchronized void close() {
 			if (initialised) {
@@ -350,6 +350,10 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 	 */
 	@SuppressWarnings("resource") // em/session are closed by close() lifecycle
 	protected AbstractHibernatePersistence() {
+		// the factory is missing only after Factory.close(): the next persistence builds one over the data store set now
+		if (sf == null) {
+			Factory.build();
+		}
 		em = sf.createEntityManager();
 		session = em.unwrap(Session.class);
 		session.setHibernateFlushMode(FlushMode.MANUAL);
@@ -387,7 +391,10 @@ public abstract class AbstractHibernatePersistence extends AbstractPersistence {
 		// remove this instance - and hopefully the only instance running
 		commit(true);
 
-		sf.close();
+		// the factory is missing only after Factory.close(); either way, it is built again below
+		if (sf != null) {
+			sf.close();
+		}
 		sf = null;
 		metadata = null;
 

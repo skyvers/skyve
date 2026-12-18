@@ -211,7 +211,7 @@ public final class ConvertSail {
 			err.println(e.getMessage());
 			return REFUSED;
 		}
-		catch (RuntimeException | LinkageError e) {
+		catch (RuntimeException | Error e) { // NOSONAR java:S1181 a command line's exit code: anything but a refusal, an Error included, is a failure, never the JVM's exit 1
 			// not a refusal of what was given, so its type and causes, as a failure of Skyve's boot may have no message
 			err.println(e);
 			for (Throwable cause = e.getCause(); cause != null; cause = cause.getCause()) {
