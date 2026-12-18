@@ -14,6 +14,9 @@
 	  which must not carry on after a failed check, so -Dsail.testStrategy=Verify (or None) is not applied to it.
 	- The scenario signs in with {var:password}, which the run supplies (sail.var.password); kitchensink-scenario.xml's
 	  testStrategy is the default for its automations.
+	- kitchensink-grid-rows.xml, a scenario of a PrimeFaces and a SmartClient automation, zooms into the 55th row of a
+	  record an earlier interaction saved, for the SAIL-to-task converter's rows path (decision 182). It is locked to its
+	  own strategy as the other scenario is: its checks depend on one another, and it ends by deleting its fixture.
 	No member requires another: each is independent, so none declares requires.
 -->
 <suite testStrategy="Verify" evidence="failures"
@@ -30,4 +33,5 @@
 	<member file="sc/sc-kitchensink-sail.xml"/>
 	<member file="sc/sc-kitchensink-sail-find.xml"/>
 	<member file="scenario/kitchensink-scenario.xml" lockTestStrategy="true"/>
+	<member file="scenario/kitchensink-grid-rows.xml" lockTestStrategy="true"/>
 </suite>

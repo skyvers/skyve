@@ -22,5 +22,6 @@
 	<listMembership binding="members" candidatesHeading="Lookup values" membersHeading="Members" />
 	<actions>
 		<defaults />
+		<action className="FillRows" displayName="Fill Rows" />
 	</actions>
 </view>

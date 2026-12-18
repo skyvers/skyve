@@ -3181,6 +3181,11 @@ to settle, and the steps it could not draft:
   text or a called task's input, is named, never written), records are found again
   by their text with `find`, the saver's own identity becomes an expression, a literal `bizId` never appears, and rows
   added to a grid in the same shape fold into a `forEach` over a collection input;
+- a record opened from a list's rows that no filter or shown column singles out (a SAIL script's row found by its text
+  is one) is found by its document's business key: a `find` whose key equals the text the row showed (or contains it,
+  for a script's row), an input, with a `keyFinder` decision naming the document and the text, as the find can pick
+  another record (a run asks which when several match, and fails when none does). A key made by code, one that is not
+  one text attribute, or one the list has in no filterable column stays `<unresolved>`, saying why;
 - another task's run (by `runTask` or a surfaced tool) becomes a `<call>` of that task;
 - a step it cannot draft becomes an `<unresolved step="..." reason="..."/>` statement, which every store refuses and the
   validator reports as `unresolved` until a person writes the statement it stands for;
@@ -3266,4 +3271,7 @@ depends on skyve-sail (without its browser driver).
 
 An oracle test holds the converter to the engine executor over the kitchen-sink and converters suites, and every draft
 to the validator, so a new SAIL step must also be taught to `SailStepMapper` (see `docs/sail.md`, "Adding an
-Op-code"). `DataEnter.getValue()` is now `@Nullable`: a `value=""` in a script reads as null.
+Op-code"). `DataEnter.getValue()` is now `@Nullable`: a `value=""` in a script reads as null. The kitchen-sink suite
+now zooms into a grid row, found by its text past an observation's first 50 rows, of a record the part did not make (a
+new `FillRows` action of `OrderedGridFixture` adds 55 rows), so the oracle also holds the `rows` read that finds such a
+row to the executor's.

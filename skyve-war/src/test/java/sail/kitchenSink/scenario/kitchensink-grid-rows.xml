@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!--
+	A member of kitchensink.suite.xml for the SAIL-to-task converter's rows path (decision 182): each automation makes an
+	Ordered Grid Fixture with 55 rows in one interaction, then, in the next, reopens it from its list and zooms into its
+	last row, found by its text. That record is one the second interaction's task did not make, so the converter reads
+	the grid's rows with the rows tool; and the row is past the 50 an observation of the grid shows, so the engine
+	executor reads them with the rows tool too, and SailConversionOracleH2Test compares the two calls.
+	The first automation runs in PrimeFaces' external UX/UI and the second in SmartClient, both as a desktop browser, as
+	kitchensink-scenario.xml does; each makes and deletes its own fixture. Both sign in with {var:password}, which the
+	run supplies. A run that fails before the second interaction's delete leaves its fixture behind; its name holds the
+	run's {run}, so no later run meets it.
+-->
+<scenario testStrategy="Assert"
+			xsi:schemaLocation="http://www.skyve.org/xml/sail ../../../../main/java/schemas/sail.xsd"
+			xmlns="http://www.skyve.org/xml/sail"
+			xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<description>A row past the first 50 of a saved record's grid is found by its text, changed and saved, in PrimeFaces and in SmartClient.</description>
+	<automation uxui="external" userAgentType="desktop">
+		<description>Signs in as admin in the PrimeFaces external UX/UI, makes an Ordered Grid Fixture with 55 rows, then reopens it and changes its 55th row.</description>
+		<before>
+			<login user="admin" password="{var:password}" />
+			<testSuccess />
+		</before>
+		<interaction name="PrimeFaces: make an ordered grid fixture with 55 rows">
+			<description>Makes an Ordered Grid Fixture, fills its Rows grid with 55 rows by its Fill Rows action, and saves it.</description>
+			<method>
+				<navigateList module="kitchensink" document="OrderedGridFixture" />
+				<listGridNew module="kitchensink" document="OrderedGridFixture" />
+				<dataEnter binding="name" value="SAIL grid rows pf {run}" />
+				<action name="FillRows" />
+				<save />
+				<ok />
+			</method>
+		</interaction>
+		<interaction name="PrimeFaces: change the 55th row of the saved fixture">
+			<description>Reopens the fixture from its list, zooms into the row named Row 55, renames it and saves, checks the saved name by zooming in again, then deletes the fixture.</description>
+			<method>
+				<navigateList module="kitchensink" document="OrderedGridFixture" />
+				<listGridZoom module="kitchensink" document="OrderedGridFixture" rowContaining="SAIL grid rows pf {run}" />
+				<dataGridZoom binding="rows" rowContaining="Row 55" />
+				<dataEnter binding="name" value="Row 55 changed {run}" />
+				<zoomOut />
+				<save />
+				<dataGridZoom binding="rows" rowContaining="Row 55 changed {run}" />
+				<testValue binding="name" value="Row 55 changed {run}" />
+				<zoomOut />
+				<delete />
+			</method>
+		</interaction>
+	</automation>
+	<automation uxui="desktop" userAgentType="desktop">
+		<description>Signs in as admin in the SmartClient desktop UX/UI, makes an Ordered Grid Fixture with 55 rows, then reopens it and changes its 55th row.</description>
+		<before>
+			<login user="admin" password="{var:password}" />
+			<switchMode />
+		</before>
+		<interaction name="SmartClient: make an ordered grid fixture with 55 rows">
+			<description>Makes an Ordered Grid Fixture, fills its Rows grid with 55 rows by its Fill Rows action, and saves it.</description>
+			<method>
+				<navigateMenu module="kitchensink" item="Ordered Grid Fixtures" />
+				<listGridNew module="kitchensink" document="OrderedGridFixture" />
+				<dataEnter binding="name" value="SAIL grid rows sc {run}" />
+				<action name="FillRows" />
+				<save />
+				<ok />
+			</method>
+		</interaction>
+		<interaction name="SmartClient: change the 55th row of the saved fixture">
+			<description>Reopens the fixture from its list, zooms into the row named Row 55, renames it and saves, checks the saved name by zooming in again, then deletes the fixture.</description>
+			<method>
+				<navigateMenu module="kitchensink" item="Ordered Grid Fixtures" />
+				<listGridZoom module="kitchensink" document="OrderedGridFixture" rowContaining="SAIL grid rows sc {run}" />
+				<dataGridZoom binding="rows" rowContaining="Row 55" />
+				<dataEnter binding="name" value="Row 55 changed {run}" />
+				<zoomOut />
+				<save />
+				<dataGridZoom binding="rows" rowContaining="Row 55 changed {run}" />
+				<testValue binding="name" value="Row 55 changed {run}" />
+				<zoomOut />
+				<delete />
+			</method>
+		</interaction>
+		<after>
+			<logout />
+		</after>
+	</automation>
+</scenario>

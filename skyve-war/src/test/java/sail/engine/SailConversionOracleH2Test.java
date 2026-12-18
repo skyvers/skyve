@@ -40,6 +40,7 @@ import org.skyve.impl.util.XMLMetaData;
 import org.skyve.impl.web.service.agent.AgentContent;
 import org.skyve.impl.web.service.agent.AgentToolNames;
 import org.skyve.impl.web.service.agent.draft.DraftCall;
+import org.skyve.impl.web.service.agent.draft.DraftDecision;
 import org.skyve.impl.web.service.agent.draft.DraftStep;
 import org.skyve.impl.web.service.agent.draft.DraftUnresolved;
 import org.skyve.impl.web.service.agent.draft.TaskDraft;
@@ -227,23 +228,21 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 	 * The named gaps of the task draft builder: a step the converter converts that the builder cannot carry, and so
 	 * writes as an {@code <unresolved>} element of its own, named by a pattern its reason starts with and the shape of
 	 * the call it leaves, with why and the most steps of both suites it may leave. A gap no name covers fails, and so
-	 * do a name no draft meets and a gap past its ceiling.
+	 * do a name no draft meets and a gap past its ceiling. A list's row found by its text with no filter was such a gap
+	 * (64 opens) until the builder found it by its document's business key (decision 185); no step of either suite is
+	 * left so, so its name is gone, and any that were would fail as unnamed.
 	 */
 	enum DraftGap {
-		/** A list's row found by its text with no filter: an open of a row of a query with no filter. */
-		LIST_ROW_BY_TEXT("The record opened was chosen from rows the draft cannot find again",
-							"a list's row found by text is the first row with the text in any column; a task's find names the column, " +
-								"which only a run's rows show, so with no filter to find it by the builder leaves the open to the person",
-							64) {
+		/** A grid's row, found by its text, of a record the part did not make: a zoomIn of a row a rows read answered. */
+		GRID_ROW_NOT_ADDED("A row the task did not add",
+							"a task finds a grid's rows by looping over them with forEach or adding them; the row a rows read found by its " +
+								"text is the person's to write",
+							4) {
 			@Override
 			boolean shapes(@Nonnull DraftCall call, @Nonnull Map<Integer, DraftCall> calls) {
-				if (! AgentToolNames.OPEN.equals(call.tool())) {
-					return false;
-				}
-				Integer answeredBy = DraftCall.answeredBy(call.arguments().get(Bean.DOCUMENT_ID));
-				DraftCall query = (answeredBy == null) ? null : calls.get(answeredBy);
-				return (query != null) && AgentToolNames.QUERY.equals(query.tool()) &&
-						(! (query.arguments().get(AgentToolNames.FILTER_KEY) instanceof List<?> terms) || terms.isEmpty());
+				Integer answeredBy = DraftCall.answeredBy(call.arguments().get(AgentToolNames.ROW_KEY));
+				DraftCall rows = (answeredBy == null) ? null : calls.get(answeredBy);
+				return AgentToolNames.ZOOM_IN.equals(call.tool()) && (rows != null) && AgentToolNames.ROWS.equals(rows.tool());
 			}
 		},
 		/** The zoomed row removed from inside its zoom. */
@@ -309,8 +308,14 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 		}
 	}
 
+	/**
+	 * The fewest opens of both suites' drafts that find a list's row, chosen by its text with no filter, by its
+	 * document's business key (decision 185): each such open is a {@code keyFinder} decision.
+	 */
+	private static final int KEY_FINDERS = 66;
+
 	/** The fewest parts of both suites with no step that cannot cross whose drafts validate as saved tasks. */
-	private static final int VALIDATED_DRAFTS = 18;
+	private static final int VALIDATED_DRAFTS = 20;
 
 	/**
 	 * What each suite's comparison is expected to find at least: a converter that compares fewer steps, carries fewer,
@@ -324,13 +329,15 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 	 * 			a step the executor fails grows it
 	 * @param chosen the answered rows whose text the converter showed that were compared with the row the executor
 	 * 			chose, at least
+	 * @param rowsChosen of those, the rows a {@code rows} read answered (a grid's row, found by its text, of a record the
+	 * 			part did not make, decision 182), at least
 	 */
-	private record Floors(int compared, int carriedNothing, int refused, int framed, int notCompared, int chosen) {}
+	private record Floors(int compared, int carriedNothing, int refused, int framed, int notCompared, int chosen, int rowsChosen) {}
 
 	/** The kitchen-sink suite's floors. */
-	private static final Floors KITCHEN_SINK_FLOORS = new Floors(446, 956, 105, 337, 56, 24);
+	private static final Floors KITCHEN_SINK_FLOORS = new Floors(472, 967, 105, 355, 56, 30, 4);
 	/** The converters suite's floors. */
-	private static final Floors CONVERTERS_FLOORS = new Floors(1174, 4632, 40, 1054, 0, 40);
+	private static final Floors CONVERTERS_FLOORS = new Floors(1174, 4632, 40, 1054, 0, 40, 0);
 
 	/**
 	 * A suite member converted and run.
@@ -365,6 +372,8 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 		private int framed;
 		/** The answered rows whose text the converter showed that were compared with the row the executor chose. */
 		private int chosen;
+		/** Of those, the rows a {@code rows} read answered. */
+		private int rowsChosen;
 		/** How often each named refusal was met. */
 		private final Map<Refusal, Integer> refusals = new EnumMap<>(Refusal.class);
 		/** Each refusal of a step the executor passed that no name covers. */
@@ -550,7 +559,7 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 	 */
 	private static void assertCallsEqual(@Nonnull String suite, @Nonnull Comparison comparison) {
 		LOGGER.info("SAIL conversion oracle {}: {} steps compared, {} converted steps whose executor step did not pass, {} carry nothing, " +
-						"{} refusals of steps the executor passed, {} calls' module and document compared, {} chosen rows compared, " +
+						"{} refusals of steps the executor passed, {} calls' module and document compared, {} chosen rows compared ({} of a rows read), " +
 						"named differences {}, named refusals {}",
 						suite,
 						Integer.valueOf(comparison.compared),
@@ -559,6 +568,7 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 						Integer.valueOf(comparison.refused),
 						Integer.valueOf(comparison.framed),
 						Integer.valueOf(comparison.chosen),
+						Integer.valueOf(comparison.rowsChosen),
 						comparison.met,
 						comparison.refusals);
 		assertTrue(comparison.compared > 0, "no converted step was compared");
@@ -586,14 +596,15 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 	 */
 	private static void assertFloors(@Nonnull String suite, @Nonnull Floors floors, @Nonnull Comparison comparison) {
 		Floors found = new Floors(comparison.compared, comparison.carriedNothing, comparison.refused, comparison.framed, comparison.notCompared,
-									comparison.chosen);
+									comparison.chosen, comparison.rowsChosen);
 		String message = suite + " found " + found + " against " + floors;
 		assertAll(() -> assertTrue(found.compared() >= floors.compared(), message),
 					() -> assertTrue(found.carriedNothing() >= floors.carriedNothing(), message),
 					() -> assertTrue(found.refused() <= floors.refused(), message),
 					() -> assertTrue(found.framed() >= floors.framed(), message),
 					() -> assertTrue(found.notCompared() <= floors.notCompared(), message),
-					() -> assertTrue(found.chosen() >= floors.chosen(), message));
+					() -> assertTrue(found.chosen() >= floors.chosen(), message),
+					() -> assertTrue(found.rowsChosen() >= floors.rowsChosen(), message));
 	}
 
 	/**
@@ -769,6 +780,40 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 		met.forEach((gap, count) -> checks.add(() -> assertTrue(count.intValue() <= gap.ceiling,
 																gap.name() + " leaves " + count + " steps, at most " + gap.ceiling + " expected")));
 		assertAll(checks);
+	}
+
+	/**
+	 * Every list row a script finds by its text with no filter is found by its document's business key (decision 185):
+	 * both suites' drafts hold at least {@link #KEY_FINDERS} {@code keyFinder} decisions, and each is a key that contains
+	 * the text, as a script's query is never answered. A builder that wrote these opens another way (a bizId input, an
+	 * unresolved step, an {@code equals}) fails here.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void aListRowFoundByItsTextIsFoundByItsBusinessKey() {
+		int keyFinders = 0;
+		List<String> notContains = new ArrayList<>();
+		for (Ran ran : converted()) {
+			for (List<SailConversion> automation : ran.conversions()) {
+				for (SailConversion conversion : automation) {
+					TaskDraft draft = conversion.draft();
+					if (draft != null) {
+						for (DraftDecision decision : draft.decisions()) {
+							if ("keyFinder".equals(decision.code())) {
+								keyFinders++;
+								String message = decision.message();
+								if (! message.contains(" contains that text, an input.")) {
+									notContains.add(ran.name() + " part " + conversion.name() + ": " + message);
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+		int found = keyFinders;
+		assertAll(() -> assertTrue(found >= KEY_FINDERS, found + " key finds, at least " + KEY_FINDERS + " expected"),
+					() -> assertEquals(List.of(), notContains, "a script's key find that does not contain the text"));
 	}
 
 	/**
@@ -1290,6 +1335,9 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 				return null;
 			}
 			comparison.chosen++;
+			if (AgentToolNames.ROWS.equals(tool)) {
+				comparison.rowsChosen++;
+			}
 			for (Map<String, Object> row : rows) {
 				if (contains(row, shown)) {
 					Object first = row.get(Bean.DOCUMENT_ID);

@@ -434,6 +434,34 @@ class SailTaskConverterH2Test extends AbstractH2Test {
 	}
 
 	/**
+	 * A list's row found by its text with no filter (decision 185) drafts as a {@code find} of the list's document whose
+	 * business key contains the text, an input, with a {@code keyFinder} decision naming the document and the text; the
+	 * open opens what it found, nothing is unresolved, the XML holds neither the text nor a bizId, and the draft
+	 * validates as a saved task.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void aListsRowFoundByTextWithNoFilterIsFoundByItsBusinessKey() {
+		SailConversion test = convert("<navigateList module=\"kitchensink\" document=\"AgentFixtureCategory\" />",
+										"<listGridZoom rowContaining=\"Taxi\" />",
+										"<dataEnter binding=\"taxRate\" value=\"0.2\" />",
+										"<save />").get(0);
+		TaskDraft draft = Objects.requireNonNull(test.draft());
+		String xml = draft.xml();
+		List<DraftDecision> keyFinders = draft.decisions().stream().filter(decision -> "keyFinder".equals(decision.code())).toList();
+		String message = keyFinders.isEmpty() ? "" : keyFinders.get(0).message();
+		assertAll(() -> assertEquals(List.of(), draft.unresolved(), xml),
+					() -> assertTrue(xml.contains("<find document=\"AgentFixtureCategory\" variable=\"agentFixtureCategoryId\">"), xml),
+					() -> assertTrue(xml.contains("<where column=\"name\" op=\"contains\" expression=\"{el:name}\"/>"), xml),
+					() -> assertTrue(xml.contains("<input name=\"name\" document=\"AgentFixtureCategory\" attribute=\"name\""), xml),
+					() -> assertFalse(xml.contains("Taxi"), xml),
+					() -> assertEquals(1, keyFinders.size(), draft.decisions()::toString),
+					() -> assertTrue(message.contains("'Taxi'") && message.contains("the draft finds the AgentFixtureCategory whose business key, name, " +
+																					"contains that text"), message),
+					() -> assertEquals(List.of(), problems(CORE.getUser().getCustomer(), draft), xml));
+	}
+
+	/**
 	 * A combo's option is typed from its constant domain, by label or by position; a lookup's text is a find whose
 	 * answer the set takes.
 	 */
