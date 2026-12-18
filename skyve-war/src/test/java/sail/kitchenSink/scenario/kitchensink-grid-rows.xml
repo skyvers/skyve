@@ -7,7 +7,8 @@
 	executor reads them with the rows tool too, and SailConversionOracleH2Test compares the two calls.
 	The first automation runs in PrimeFaces' external UX/UI and the second in SmartClient, both as a desktop browser, as
 	kitchensink-scenario.xml does; each makes and deletes its own fixture. Both sign in with {var:password}, which the
-	run supplies.
+	run supplies. A run that fails before the second interaction's delete leaves its fixture behind; its name holds the
+	run's {run}, so no later run meets it.
 -->
 <scenario testStrategy="Assert"
 			xsi:schemaLocation="http://www.skyve.org/xml/sail ../../../../main/java/schemas/sail.xsd"

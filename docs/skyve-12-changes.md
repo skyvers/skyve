@@ -3182,7 +3182,7 @@ to settle, and the steps it could not draft:
   is one) is found by its document's business key: a `find` whose key equals the text the row showed (or contains it,
   for a script's row), an input, with a `keyFinder` decision naming the document and the text, as the find can pick
   another record (a run asks which when several match, and fails when none does). A key made by code, one that is not
-  one attribute, or one the list has in no filterable column stays `<unresolved>`, saying why;
+  one text attribute, or one the list has in no filterable column stays `<unresolved>`, saying why;
 - another task's run (by `runTask` or a surfaced tool) becomes a `<call>` of that task;
 - a step it cannot draft becomes an `<unresolved step="..." reason="..."/>` statement, which every store refuses and the
   validator reports as `unresolved` until a person writes the statement it stands for;

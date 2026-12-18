@@ -31,6 +31,7 @@ import org.skyve.agent.AgentQuestion;
 import org.skyve.agent.StoredTaskCatalogue;
 import org.skyve.domain.Bean;
 import org.skyve.impl.metadata.model.AbstractAttribute;
+import org.skyve.impl.metadata.model.document.DocumentImpl;
 import org.skyve.impl.metadata.repository.task.TaskInput;
 import org.skyve.impl.metadata.repository.task.TaskMetaData;
 import org.skyve.impl.metadata.repository.task.TaskStore;
@@ -166,13 +167,14 @@ class DraftKeyFinderH2Test extends AbstractSkyveTest {
 		String xml = DraftSessions.xml(draft);
 		List<String> decisions = DraftSessions.decisions(draft, "keyFinder");
 		TaskMetaData task = DraftSessions.task(draft);
+		String decision = decisions.isEmpty() ? "" : decisions.get(0);
 
 		assertAll(() -> assertTrue(xml.contains("<where column=\"name\" op=\"equals\" expression=\"{el:name}\"/>"), xml),
 					() -> assertEquals(List.of(), DraftSessions.unresolved(draft)),
 					() -> assertEquals(1, decisions.size(), draft::toString),
-					() -> assertTrue(decisions.get(0).contains("'" + FARES + "'"), decisions::toString),
-					() -> assertTrue(decisions.get(0).contains("whose business key, name, is that text"), decisions::toString),
-					() -> assertTrue(decisions.get(0).contains("It can find a record other than the one the list showed first"), decisions::toString),
+					() -> assertTrue(decision.contains("'" + FARES + "'"), decisions::toString),
+					() -> assertTrue(decision.contains("whose business key, name, is that text"), decisions::toString),
+					() -> assertTrue(decision.contains("It can find a record other than the one the list showed first"), decisions::toString),
 					() -> assertFalse(UUID.matcher(xml).find(), xml),
 					() -> assertEquals(List.of(), TaskValidator.validate(c, c.getModule(KITCHEN_SINK), task, TaskStore.saved), xml));
 	}
@@ -236,8 +238,8 @@ class DraftKeyFinderH2Test extends AbstractSkyveTest {
 
 	/**
 	 * A business key a find cannot search leaves the open unresolved, saying why: one made by code, one that is not one
-	 * attribute, one in no filterable column of the list, a row that shows no text of it, and a list that does not
-	 * resolve.
+	 * attribute, one in no filterable column of the list, a row that shows no text of it, a document that does not
+	 * resolve, and a query the module does not have.
 	 */
 	@Test
 	void aKeyAFindCannotSearchLeavesTheOpenUnresolvedSayingWhy() {
@@ -246,6 +248,7 @@ class DraftKeyFinderH2Test extends AbstractSkyveTest {
 		Map<String, Object> associations = map(AgentToolNames.MODULE_KEY, AllAttributesPersistent.MODULE_NAME, AgentToolNames.QUERY_KEY, "qAssociations");
 		Map<String, Object> categories = map(AgentToolNames.MODULE_KEY, KITCHEN_SINK, AgentToolNames.DOCUMENT_KEY, CATEGORY);
 		Map<String, Object> none = map(AgentToolNames.MODULE_KEY, KITCHEN_SINK, AgentToolNames.DOCUMENT_KEY, "NoSuchDocument");
+		Map<String, Object> noQuery = map(AgentToolNames.MODULE_KEY, KITCHEN_SINK, AgentToolNames.DOCUMENT_KEY, CATEGORY, AgentToolNames.QUERY_KEY, "qNoSuch");
 		TaskDraft draft = TaskDraftBuilder.build(c, null, null, List.of(query(1, claims, row("a", "kind", "travel"), row("b", "kind", "travel")),
 																		open(2, "c-code", AgentFixture.DOCUMENT_NAME, "a", Map.of()),
 																		query(3, actions, row("c", "outcome", "x"), row("d", "outcome", "x")),
@@ -258,11 +261,13 @@ class DraftKeyFinderH2Test extends AbstractSkyveTest {
 																		query(9, categories, row("e", "kind", "Travel"), row("f", "kind", "Travel")),
 																		open(10, "c-cell", CATEGORY, "e", Map.of()),
 																		query(11, none, row("g", "name", "x"), row("h", "name", "x")),
-																		open(12, "c-none", CATEGORY, "g", Map.of())));
+																		open(12, "c-none", CATEGORY, "g", Map.of()),
+																		query(13, noQuery, row("i", "name", "x"), row("j", "name", "x")),
+																		open(14, "c-query", CATEGORY, "i", Map.of())));
 		List<String> reasons = draft.unresolved().stream().map(DraftUnresolved::reason).toList();
 		String chosen = "The record opened was chosen from rows the draft cannot find again: ";
 
-		assertAll(() -> assertEquals(6, reasons.size(), reasons::toString),
+		assertAll(() -> assertEquals(7, reasons.size(), reasons::toString),
 					() -> assertTrue(reasons.get(0).startsWith(chosen + "AgentFixture's business key is made by code, so no column of AgentFixture holds it"),
 										reasons::toString),
 					() -> assertTrue(reasons.get(1).startsWith(chosen + "ActionsFixture's business key, Actions Fixture, is not one attribute"), reasons::toString),
@@ -272,6 +277,8 @@ class DraftKeyFinderH2Test extends AbstractSkyveTest {
 					() -> assertTrue(reasons.get(3).startsWith(chosen + "nothing shows the text of the row's name"), reasons::toString),
 					() -> assertTrue(reasons.get(4).startsWith(chosen + "nothing shows the text of the row's name"), reasons::toString),
 					() -> assertTrue(reasons.get(5).startsWith(chosen + "NoSuchDocument does not resolve ("), reasons::toString),
+					() -> assertTrue(reasons.get(6).startsWith(chosen + "qNoSuch is not a query of kitchensink, so its business key cannot be searched"),
+										reasons::toString),
 					() -> assertTrue(draft.decisions().stream().noneMatch(decision -> "keyFinder".equals(decision.code())), draft.decisions()::toString));
 	}
 
@@ -291,6 +298,64 @@ class DraftKeyFinderH2Test extends AbstractSkyveTest {
 		}
 		finally {
 			name.setSensitivity(was);
+		}
+		String message = keyFinder(built.draft()).message();
+		Set<String> personal = built.personal();
+
+		assertAll(() -> assertFalse(message.contains(FARES), message),
+					() -> assertTrue(message.contains("a text that holds personal data"), message),
+					() -> assertTrue(personal.contains("name"), personal::toString));
+	}
+
+	/**
+	 * A business key that is one attribute of a type other than text (the category's key made its kind, an enumeration,
+	 * for the test only) cannot be searched for the text that chose the row, by a script's {@code contains} or a session's
+	 * {@code equals}: both paths leave the open unresolved, saying the key is not a text, and write no key find.
+	 */
+	@Test
+	void aKeyThatIsNotATextLeavesTheOpenUnresolvedOnBothPaths() {
+		DocumentImpl category = (DocumentImpl) c.getModule(KITCHEN_SINK).getDocument(c, CATEGORY);
+		String was = category.getBizKeyExpression();
+		Map<String, Object> categories = map(AgentToolNames.MODULE_KEY, KITCHEN_SINK, AgentToolNames.DOCUMENT_KEY, CATEGORY);
+		TaskDraft scripted;
+		TaskDraft session;
+		try {
+			category.setBizKeyExpression("{" + AgentFixtureCategory.kindPropertyName + "}");
+			scripted = TaskDraftBuilder.build(c, null, SCRIPTED, scripted("Travel"));
+			session = TaskDraftBuilder.build(c, null, SCRIPTED, List.of(query(1, categories, row("a", "kind", "Travel"), row("b", "kind", "Travel")),
+																		open(2, "c-a", CATEGORY, "a", Map.of())));
+		}
+		finally {
+			category.setBizKeyExpression(was);
+		}
+		String reason = "The record opened was chosen from rows the draft cannot find again: AgentFixtureCategory's business key, kind, is of " +
+							"type enumeration, not a text, so a find cannot search it for the text that chose the row";
+		List<String> scriptedReasons = scripted.unresolved().stream().map(DraftUnresolved::reason).toList();
+		List<String> sessionReasons = session.unresolved().stream().map(DraftUnresolved::reason).toList();
+
+		assertAll(() -> assertEquals(1, scriptedReasons.size(), scriptedReasons::toString),
+					() -> assertTrue(scriptedReasons.stream().allMatch(why -> why.startsWith(reason)), scriptedReasons::toString),
+					() -> assertEquals(1, sessionReasons.size(), sessionReasons::toString),
+					() -> assertTrue(sessionReasons.stream().allMatch(why -> why.startsWith(reason)), sessionReasons::toString),
+					() -> assertTrue(scripted.decisions().stream().noneMatch(decision -> "keyFinder".equals(decision.code())), scripted.decisions()::toString),
+					() -> assertTrue(session.decisions().stream().noneMatch(decision -> "keyFinder".equals(decision.code())), session.decisions()::toString));
+	}
+
+	/**
+	 * A business key the document marks {@code personal} (the category's bizKey made so for the test only, its name
+	 * attribute left as it is) is not repeated in the decision, and its input is marked personal.
+	 */
+	@Test
+	void aPersonalBusinessKeyIsNotRepeatedInTheDecision() {
+		DocumentImpl category = (DocumentImpl) c.getModule(KITCHEN_SINK).getDocument(c, CATEGORY);
+		Sensitivity was = category.getBizKeySensitity();
+		TaskDraftBuilder.Built built;
+		try {
+			category.setBizKeySensitity(Sensitivity.personal);
+			built = TaskDraftBuilder.draft(c, null, SCRIPTED, scripted(FARES));
+		}
+		finally {
+			category.setBizKeySensitity(was);
 		}
 		String message = keyFinder(built.draft()).message();
 		Set<String> personal = built.personal();

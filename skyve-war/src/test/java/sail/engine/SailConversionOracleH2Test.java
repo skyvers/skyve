@@ -40,6 +40,7 @@ import org.skyve.impl.util.XMLMetaData;
 import org.skyve.impl.web.service.agent.AgentContent;
 import org.skyve.impl.web.service.agent.AgentToolNames;
 import org.skyve.impl.web.service.agent.draft.DraftCall;
+import org.skyve.impl.web.service.agent.draft.DraftDecision;
 import org.skyve.impl.web.service.agent.draft.DraftStep;
 import org.skyve.impl.web.service.agent.draft.DraftUnresolved;
 import org.skyve.impl.web.service.agent.draft.TaskDraft;
@@ -306,6 +307,12 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 			return name() + " (" + why + ")";
 		}
 	}
+
+	/**
+	 * The fewest opens of both suites' drafts that find a list's row, chosen by its text with no filter, by its
+	 * document's business key (decision 185): each such open is a {@code keyFinder} decision.
+	 */
+	private static final int KEY_FINDERS = 66;
 
 	/** The fewest parts of both suites with no step that cannot cross whose drafts validate as saved tasks. */
 	private static final int VALIDATED_DRAFTS = 20;
@@ -773,6 +780,40 @@ class SailConversionOracleH2Test extends AbstractEngineSail {
 		met.forEach((gap, count) -> checks.add(() -> assertTrue(count.intValue() <= gap.ceiling,
 																gap.name() + " leaves " + count + " steps, at most " + gap.ceiling + " expected")));
 		assertAll(checks);
+	}
+
+	/**
+	 * Every list row a script finds by its text with no filter is found by its document's business key (decision 185):
+	 * both suites' drafts hold at least {@link #KEY_FINDERS} {@code keyFinder} decisions, and each is a key that contains
+	 * the text, as a script's query is never answered. A builder that wrote these opens another way (a bizId input, an
+	 * unresolved step, an {@code equals}) fails here.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void aListRowFoundByItsTextIsFoundByItsBusinessKey() {
+		int keyFinders = 0;
+		List<String> notContains = new ArrayList<>();
+		for (Ran ran : converted()) {
+			for (List<SailConversion> automation : ran.conversions()) {
+				for (SailConversion conversion : automation) {
+					TaskDraft draft = conversion.draft();
+					if (draft != null) {
+						for (DraftDecision decision : draft.decisions()) {
+							if ("keyFinder".equals(decision.code())) {
+								keyFinders++;
+								String message = decision.message();
+								if (! message.contains(" contains that text, an input.")) {
+									notContains.add(ran.name() + " part " + conversion.name() + ": " + message);
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+		int found = keyFinders;
+		assertAll(() -> assertTrue(found >= KEY_FINDERS, found + " key finds, at least " + KEY_FINDERS + " expected"),
+					() -> assertEquals(List.of(), notContains, "a script's key find that does not contain the text"));
 	}
 
 	/**
