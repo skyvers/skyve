@@ -1819,8 +1819,9 @@ to use it, the table of steps and what cannot cross are in [sail.md](sail.md#con
   mapper reads the metadata: a field's widget (option, lookup, membership or plain value), a grid's inline flag and
   columns, a constant domain's options, a document's queries. Values are typed through `DisplayText`, as the executor
   types them, so a step's calls are the executor's calls. It is package-private; the entry point is
-  `SailTaskConverter.convert(customer, automation)` on a thread whose user is of that customer, and there is no
-  `main`, because conversion needs a loaded repository.
+  `SailTaskConverter.convert(customer, automation)` on a thread whose user is of that customer. From a command line
+  or Maven, `org.skyve.sail.engine.ConvertSail` (a `main`, and the `convertSail` goal) boots the repository with CDI
+  and an in-memory H2, converts suites, scripts or folders to drafts and a report, and closes what it built.
 - **Three outcomes per step** — each step converts to `DraftCall`s (not answered), carries nothing with a reason (a
   sign-in, a check, a view change; a list's filter and sort are folded into its next finder), or cannot cross and
   becomes one `DraftUnresolved` naming the step and why. A step the metadata says would fail as the script stands
@@ -1837,7 +1838,9 @@ to use it, the table of steps and what cannot cross are in [sail.md](sail.md#con
 - **The draft** — `SailTaskConverter` hands each part's steps to `TaskDraftBuilder.build` (no saver, the task named
   from the part); a part whose calls name no module has none. The builder makes a literal bizId an input
   (`openedRecord`), each typed value a candidate input, and each step that cannot cross an `<unresolved>` step; it
-  also leaves unresolved a list row found by text with no filter and a zoomed row removed from inside its zoom, and
+  finds a list row chosen by its text by the document's business key when that key is a text (a `keyFinder`
+  decision), leaves it unresolved with the reason when it is not, leaves unresolved a zoomed row removed from inside
+  its zoom, and
   opens a record by a captured bizId by the variable of the capture's `get`.
 - **The oracle** — `SailConversionOracleH2Test` converts every member of the kitchen-sink and converters suites, runs
   each through the engine executor on H2 behind an endpoint that records its calls, and holds the converter's calls
@@ -1873,6 +1876,7 @@ from the gate), and `ExpressionScanJob` lists the stored rows the gate refuses. 
 |------|---------|
 | `DomainGenerator` | Validates all metadata, generates domain classes, enums, and HBM mappings |
 | `ValidateStoredDefinitionsMojo` | `validateStoredDefinitions`: validates an export of stored agent tasks, or a backup's, against the project's metadata |
+| `ConvertSailMojo` | `convertSail`: converts SAIL suites, scripts or folders to task drafts and a report, without running them |
 | `CompileJasperReportMojo` | Compiles `.jrxml` templates to `.jasper` |
 | `SystemDocumentationMojo` | Generates system documentation with PlantUML directives |
 | Scaffold mojos | Project generation and module scaffolding |

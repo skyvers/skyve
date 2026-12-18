@@ -460,7 +460,7 @@ name in upper snake case ([Settings](#settings)):
 | Variable | For |
 |---|---|
 | `SAIL_BASE_URL` | The disposable server, for example `http://localhost:8180/skyve/`. Required. |
-| `SAIL_VAR_PASSWORD` | `{var:password}` in an application's own scripts; `SAIL_VAR_<NAME>` for any other variable. In Skyve's own tests, `{var:password}` is used only by `kitchensink-scenario.xml` (supplied by `KitchenSinkSuiteSailIT` and `KitchenSinkLoadSailIT`) and by the recorder round trips' recordings (supplied by `PrimeFacesRecorderRoundTripSailIT` and `SmartClientRecorderRoundTripSailIT`), all in code as `admin`. The other shipped scripts hard-code `admin`/`admin`, so Skyve's own tiers need a server whose admin password is `admin`. |
+| `SAIL_VAR_PASSWORD` | `{var:password}` in an application's own scripts; `SAIL_VAR_<NAME>` for any other variable. In Skyve's own tests, `{var:password}` is used only by `kitchensink-scenario.xml` and `kitchensink-grid-rows.xml` (supplied by `KitchenSinkSuiteSailIT` and `KitchenSinkLoadSailIT`) and by the recorder round trips' recordings (supplied by `PrimeFacesRecorderRoundTripSailIT` and `SmartClientRecorderRoundTripSailIT`), all in code as `admin`. The other shipped scripts hard-code `admin`/`admin`, so Skyve's own tiers need a server whose admin password is `admin`. |
 | `SAIL_EVIDENCE`, `SAIL_KEEP_MEDIA` | What evidence to keep |
 | `SAIL_TIMEOUT_SECONDS` | The limit for each wait |
 | `SAIL_LOAD_USERS`, `SAIL_LOAD_DURATION`, ... | A load run's shape and thresholds ([Load Testing](#load-testing)) |
@@ -2104,7 +2104,7 @@ A `-pl skyve-war -am -Psail` run includes them too.
 
 | IT | Script | Renderer | Tags |
 |---|---|---|---|
-| `KitchenSinkSuiteSailIT` | `sail/kitchenSink/kitchensink.suite.xml`: the PF and SC conformance scripts, the PF row link script, the SC find script and a one-file scenario; see [Kitchen sink: conformance](#kitchen-sink-conformance). It supplies `{var:password}` in code. | both | `sail` `smoke` |
+| `KitchenSinkSuiteSailIT` | `sail/kitchenSink/kitchensink.suite.xml`: the PF and SC conformance scripts, the PF row link script, the SC find script and two one-file scenarios; see [Kitchen sink: conformance](#kitchen-sink-conformance). It supplies `{var:password}` in code. | both | `sail` `smoke` |
 | `PrimeFacesKitchenSinkSailIT` | the kitchen sink checks that need Java: a switch to SmartClient with PrimeFaces' user menu and `<switchMode/>` back (`switchModeFromSmartClient`), the find and option steps' failures (`unmatchedOptionsColumnsAndRowsFail`), and the window steps' and `listGridTool`'s failures (`windowAndToolFailures`) | PF, tablet | `sail` `smoke` |
 | `ConvertersSuiteSailIT` | `sail/kitchenSink/converters.suite.xml`: a member per group of converters and renderer (`pf/pf-converters-*.xml`, `sc/sc-converters-*.xml`): entry in fields and inline grid cells, then Vue list grid and data table filters (PF) or list grid filters (SC); see [Kitchen sink: converters](#kitchen-sink-converters) | both, PF tablet | `sail` |
 | `CockpitSuiteSailIT` | `sail/kitchenSink/cockpit.suite.xml`: the cockpit in each renderer (`pf/pf-cockpit.xml`, `sc/sc-cockpit.xml`): a push to the badge, docking, staying open across a page load, refused record links (SC), mark read; see [Kitchen sink: cockpit](#kitchen-sink-cockpit) | both, PF tablet | `sail` |
@@ -3065,6 +3065,7 @@ fixtures. They are the members of the kitchen sink suite,
 | `sc/sc-kitchensink-sail.xml` | SmartClient conformance (below) |
 | `sc/sc-kitchensink-sail-find.xml` | SmartClient: finding by content: list grid filters and sorting, values the server generates (`captureValue`, one with a `pattern`, and `{var:name}`), combo and radio options by code or label, lookup rows by their text, a model's list grid (filtered, sorted and read by `captureCell`), and a delete refused because another record refers to the row. Its own `testStrategy="Assert"`. |
 | `scenario/kitchensink-scenario.xml` | A one-file scenario: PrimeFaces' external UX/UI makes a lookup value and keeps its number, then SmartClient, in the same browser, finds it by the number and `{run}` and deletes it. Locked (`lockTestStrategy="true"`). |
+| `scenario/kitchensink-grid-rows.xml` | A one-file scenario, in PrimeFaces' external UX/UI and then in SmartClient: makes an Ordered Grid Fixture with 55 rows by its Fill Rows action, reopens it from its list, and changes, saves and checks its 55th row, found by its text past the 50 rows an observation shows; then deletes it. It gives the SAIL-to-task converter's oracle a row read with the `rows` tool. Locked (`lockTestStrategy="true"`). |
 
 The suite shows the suite features that the admin suite does not need:
 
@@ -3076,14 +3077,16 @@ The suite shows the suite features that the admin suite does not need:
   failure. The find and row link scripts state their own `Assert`, which wins.
   Run on their own, outside the suite, the conformance scripts run under
   Assert, the default.
-- **A lock.** The scenario member is locked: its second automation deletes the
-  row it found, which must not carry on after a failed check, so a run's
-  `-Dsail.testStrategy` is not applied to it. The scenario's own
+- **A lock.** The scenario members are locked: `kitchensink-scenario.xml`'s
+  second automation deletes the row it found, and each automation of
+  `kitchensink-grid-rows.xml` checks what it changed and deletes its fixture,
+  which must not carry on after a failed check, so a run's
+  `-Dsail.testStrategy` is not applied to them. Each scenario's own
   `testStrategy="Assert"` is the default for its automations.
 - **Evidence.** `evidence="failures"` keeps a screenshot and the page of each
   failure in `target/sail/failures`, unless the run names a directory or asks
   for more with `sail.evidence`.
-- **A supplied variable.** The scenario signs in with `{var:password}`.
+- **A supplied variable.** The scenarios sign in with `{var:password}`.
   `KitchenSinkSuiteSailIT` supplies it in code,
   `settings().variable("password", "admin")`; `-Dsail.var.password` or
   `SAIL_VAR_PASSWORD` beats that, and is how `SailRunIT` supplies it:
@@ -4745,9 +4748,12 @@ after the part (`Lookup values: zoom and delete` is
 everything the builder cannot know (each typed value a candidate input, the
 confirmation, the name) and an `<unresolved>` step for each step that cannot
 cross, which the validator refuses until it is written or removed. The builder
-may leave a converted step unresolved too: a list's row found by its text with
-no filter (a task's `find` names the column), and the remove of a zoomed row
-from inside its zoom. A record opened by a bizId a capture took is opened by the
+finds a list's row found by its text with no filter by the document's
+business key: a `find` whose key contains the text, an input, with a
+`keyFinder` decision, as the find can pick another record. A key made by code,
+one that is not one text attribute, or one the list has in no filterable column
+leaves the step unresolved, saying why; so does the remove of a zoomed row from
+inside its zoom. A record opened by a bizId a capture took is opened by the
 variable of the capture's `get`. To convert scripts to files from a shell or a
 build, see [Converting from the command line](#converting-from-the-command-line).
 
