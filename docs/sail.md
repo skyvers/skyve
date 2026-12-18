@@ -4789,41 +4789,6 @@ contains it in any column"): a parsed script keeps no recorded comment that
 would say a text matched several rows. `{run}` and a `{var:x}` the script is
 given from outside stay as written, and the report says each becomes an input.
 
-#### Converting from the command line
-
-The Maven goal `convertSail` converts a project's scripts against its metadata,
-with no server (it compiles the project first):
-
-```
-mvn skyve:convertSail -DsailScripts=src/test/sail/kitchensink.suite.xml -Dcustomer=acme
-```
-
-`sailScripts` takes suites, scripts or folders of scripts, separated by commas;
-`customer` is the project's only customer when not set; `taskDrafts` is the
-output folder (default `target/task-drafts`). Outside Maven, the main
-`org.skyve.sail.engine.ConvertSail <customer> <output folder> <suite, script or
-folder>...` does the same, on a classpath that holds the project's metadata,
-its generated domain and skyve-sail; it exits 0 when it converted, 1 when it
-refused what it was given and 2 on a usage error. Both boot what the converter
-needs: CDI, and a super user of the customer over an empty in-memory H2
-database.
-
-Each script gets a folder of its own under the output folder: a suite's member
-`sc/find.xml` of `kitchensink.suite.xml` goes to `kitchensink/sc/find`, a
-script in a named folder `scripts` to `scripts/<its path in it>` (suites in the
-folder are skipped, as their members are already there), and a named script to
-its file name without `.xml`. The folder holds a draft per part with a call that
-names a module, `NN-<TaskName>.xml` numbered from `01` in the script's order,
-and `report.txt`: each part's report, then its draft's decisions, and whether
-the draft validates as a saved task of the module of its first call (one with an
-unresolved step is not validated until the step is written or removed). A draft
-that does not validate is reported, never failed. Files the conversion writes
-replace those of the same name; nothing else is removed. A script or folder that
-does not exist, a script that does not parse (named with its line), or two
-scripts that would write to the same folder fail the run before anything is
-written. The run ends with a summary such as `Converted 18 SAIL script(s) to
-161 part(s): 102 task draft(s), 20 of them validating as saved tasks, and 270
-step(s) that cannot cross, written to target/task-drafts`.
 A `testValue` after a save with no change since is listed as an output
 candidate.
 
@@ -4868,6 +4833,48 @@ converted part's draft validates as a saved task; and no draft holds a bizId the
 run saw. `SailTaskConverterH2Test` pins each rule on a short script, including
 the rules the suites do not reach (a row of a record the task did not make,
 read with `rows`).
+
+#### Converting from the command line
+
+The Maven goal `convertSail` converts a project's scripts against its metadata,
+with no server (it compiles the project first):
+
+```
+mvn skyve:convertSail -DsailScripts=src/test/sail/kitchensink.suite.xml -Dcustomer=acme
+```
+
+`sailScripts` takes suites, scripts or folders of scripts, separated by commas;
+`customer` is the project's only customer when not set (asked for when it has
+several, and the goal refuses to run when none is named or found); `taskDrafts`
+is the output folder (default `target/task-drafts`). Outside Maven, the main
+`org.skyve.sail.engine.ConvertSail <customer> <output folder> <suite, script or
+folder>...` does the same, on a classpath that holds the project's metadata,
+its generated domain and skyve-sail; it exits 0 when it converted, 1 when it
+refused what it was given, 2 on a usage error and 3 when a draft or report
+could not be written. Both boot what the converter needs: CDI, and a super user
+of the customer over an empty in-memory H2 database; once the conversion ends,
+however it ends, they release the database and put back the persistence
+settings they changed, so a JVM can convert again.
+
+Each script gets a folder of its own under the output folder: a suite's member
+`sc/find.xml` of `kitchensink.suite.xml` goes to `kitchensink/sc/find`, a
+script in a named folder `scripts` to `scripts/<its path in it>` (suites in the
+folder are skipped, as their members are already there), and a named script to
+its file name without `.xml`. The folder holds a draft per part with a call that
+names a module, `NN-<TaskName>.xml` numbered from `01` in the script's order,
+and `report.txt`: each part's report, then its draft's decisions, and whether
+the draft validates as a saved task of the module of its first call (one with an
+unresolved step is not validated until the step is written or removed). A draft
+that does not validate is reported, never failed. Files the conversion writes
+replace those of the same name; nothing else is removed. A script or folder that
+does not exist, a script that does not parse (named with its line), a suite's
+member that is not a normalised path inside the suite's folder (the suite's own
+rule, so no script writes outside the output folder), or two scripts that would
+write to the same folder fail the run before anything is written; a draft or
+report that cannot be written fails it then, leaving the files written before
+it. The run ends with a summary such as `Converted 18 SAIL script(s) to
+161 part(s): 102 task draft(s), 20 of them validating as saved tasks, and 270
+step(s) that cannot cross, written to target/task-drafts`.
 
 ## Adding an Op-code
 

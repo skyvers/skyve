@@ -53,6 +53,7 @@ import org.skyve.persistence.Persistence;
 import modules.admin.Group.GroupExtension;
 import modules.admin.StoredDefinition.StoredDefinitions;
 import modules.admin.User.UserExtension;
+import modules.admin.domain.DataGroup;
 import modules.admin.domain.Group;
 import modules.admin.domain.GroupRole;
 import modules.admin.domain.StoredDefinition;
@@ -849,6 +850,45 @@ class StoredTaskH2Test extends AbstractSkyveTest {
 					() -> assertEquals("Run Share? This shares Kitchen Sink." + SHARED + " with the user zz-past.", asked.message()),
 					() -> assertEquals(Sharing.none, whileAsked, "nothing is shared before the person confirms"),
 					() -> assertEquals(List.of(Sharing.user, pastId), List.of(shared.getSharing(), shared.getSharedWith()), "shared with the user past the cap"));
+	}
+
+	/**
+	 * The search never widens whom an agent may share with: after a search that matches them, an agent's set of Shared
+	 * With to a user of another data group or an inactive user is still refused {@code notOffered}, as the search only
+	 * narrows the users P16 offers; a matching active user of the owner's data group is accepted.
+	 */
+	@Test
+	void anAgentsSearchNeverOffersAUserP16Refuses() {
+		DataGroup ours = AgentFixtures.dataGroup("Ours");
+		DataGroup theirs = AgentFixtures.dataGroup("Theirs");
+		AgentFixtures.commit();
+		UserExtension other = AgentFixtures.user("match-theirs", AGENT_USER, DEV);
+		other.setDataGroup(theirs);
+		String otherId = AgentFixtures.commit(other).getBizId();
+		UserExtension inactive = AgentFixtures.user("match-inactive", AGENT_USER, DEV);
+		inactive.setDataGroup(ours);
+		inactive.setInactive(Boolean.TRUE);
+		String inactiveId = AgentFixtures.commit(inactive).getBizId();
+		UserExtension same = AgentFixtures.user("match-ours", AGENT_USER, DEV);
+		same.setDataGroup(ours);
+		String sameId = AgentFixtures.commit(same).getBizId();
+		UserExtension aliceUser = AgentFixtures.user("alice", AGENT_USER, DEV);
+		aliceUser.setDataGroup(ours);
+		AgentFixtures.commit(aliceUser);
+		AgentConversationClient alice = new AgentConversationClient(u, aliceUser);
+		String bizId = bizId(saved(aliceUser, SHARED, "Makes a shared claim.", Sharing.none, null));
+
+		String conversation = c(ok(alice.call(AgentToolNames.OPEN, AgentConversationClient.open(Task.MODULE_NAME, Task.DOCUMENT_NAME, bizId))));
+		conversation = c(ok(alice.set(conversation, StoredDefinition.sharingPropertyName, "user")));
+		conversation = c(ok(alice.set(conversation, StoredDefinition.shareSearchPropertyName, "match")));
+		AgentAnswer otherDataGroup = alice.set(conversation, StoredDefinition.sharedWithPropertyName, otherId);
+		String otherDataGroupCode = otherDataGroup.code();
+		AgentAnswer inactiveUser = alice.set(conversation, StoredDefinition.sharedWithPropertyName, inactiveId);
+		String inactiveUserCode = inactiveUser.code();
+		ok(alice.set(conversation, StoredDefinition.sharedWithPropertyName, sameId));
+
+		assertAll(() -> assertEquals(AgentRefusal.NOT_OFFERED, otherDataGroupCode, otherDataGroup::message),
+					() -> assertEquals(AgentRefusal.NOT_OFFERED, inactiveUserCode, inactiveUser::message));
 	}
 
 	/**

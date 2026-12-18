@@ -6,8 +6,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.io.UncheckedIOException;
@@ -20,9 +22,9 @@ import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermission;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -35,7 +37,6 @@ import org.junit.jupiter.api.io.TempDir;
 import org.skyve.CORE;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.util.XMLMetaData;
-import org.skyve.impl.web.service.agent.draft.DraftCall;
 import org.skyve.impl.web.service.agent.draft.TaskDraft;
 import org.skyve.metadata.customer.Customer;
 import org.skyve.metadata.repository.ProvidedRepository;
@@ -58,6 +59,22 @@ import util.AbstractH2Test;
 class ConvertSailH2Test extends AbstractH2Test {
 	/** A report line of a step: two spaces, the procedure and step number, the step's name, its result. */
 	private static final Pattern REPORT_STEP = Pattern.compile("  [^#]+#[0-9]+ [a-zA-Z]+: .*");
+	/**
+	 * The jars that skyve-maven-plugin's pom.xml leaves out of its dependency on skyve-sail, by the folder of each in
+	 * the Maven repository.
+	 */
+	private static final List<String> EXCLUDED_FROM_THE_PLUGIN = List.of("/com/codeborne/selenide/",
+																		"/org/seleniumhq/selenium/",
+																		"/org/glassfish/jakarta.faces/",
+																		"/org/primefaces/primefaces/",
+																		"/org/primefaces/extensions/",
+																		"/org/primefaces/themes/",
+																		"/org/omnifaces/",
+																		"/net/sf/jasperreports/jasperreports-servlets/",
+																		"/org/springframework/security/spring-security-config/",
+																		"/org/springframework/security/spring-security-oauth2-client/",
+																		"/org/springframework/spring-test/",
+																		"/org/junit/vintage/");
 	private static final String KITCHEN_SINK = "sail/kitchenSink/kitchensink.suite.xml";
 	private static final String CONVERTERS = "sail/kitchenSink/converters.suite.xml";
 	/** A short member of the kitchen sink suite, whose draft validates. */
@@ -109,15 +126,17 @@ class ConvertSailH2Test extends AbstractH2Test {
 		int drafts = 0;
 		int validated = 0;
 		for (ConvertSail.Script script : scripts) {
-			Path folder = tempDir.resolve(script.folder());
+			Path named = script.folder();
+			Path folder = tempDir.resolve(named);
 			Scenario scenario = script.scenario();
 			List<String> expected = new ArrayList<>();
 			int part = 0;
 			for (Automation automation : scenario.getAutomations()) {
 				for (SailConversion conversion : SailTaskConverter.convert(customer, automation)) {
 					part++;
-					if (conversion.draft() != null) {
-						String name = String.format("%02d-%s.xml", Integer.valueOf(part), Objects.requireNonNull(conversion.draft()).task().getName());
+					TaskDraft draft = conversion.draft();
+					if (draft != null) {
+						String name = String.format("%02d-%s.xml", Integer.valueOf(part), draft.task().getName());
 						expected.add(name);
 						String xml = Files.readString(folder.resolve(name));
 						checks.add(() -> assertEquals(name.substring(3, name.length() - 4), XMLMetaData.unmarshalTaskString(xml).getName(), folder + "/" + name + " is the part's task"));
@@ -131,8 +150,8 @@ class ConvertSailH2Test extends AbstractH2Test {
 			int steps = steps(scenario);
 			int reported = (int) report.lines().filter(line -> REPORT_STEP.matcher(line).matches()).count();
 			List<String> written = xmlFiles(folder);
-			checks.add(() -> assertEquals(expected, written, script.folder() + ": one draft for each part that has one"));
-			checks.add(() -> assertEquals(steps, reported, script.folder() + ": a report line for every step of the script"));
+			checks.add(() -> assertEquals(expected, written, named + ": one draft for each part that has one"));
+			checks.add(() -> assertEquals(steps, reported, named + ": a report line for every step of the script"));
 		}
 		int partCount = parts;
 		int draftCount = drafts;
@@ -248,8 +267,8 @@ class ConvertSailH2Test extends AbstractH2Test {
 	}
 
 	/**
-	 * A suite that does not parse is refused with its file and line, a file that is not XML with its file and the
-	 * parser's reason (the root's reader gives no SAX line), and a folder that cannot be listed with its path.
+	 * A suite that does not parse is refused with its file and line, and a file that is not XML with its file and the
+	 * parser's reason (the root's reader gives no SAX line).
 	 */
 	@Test
 	void aSuiteOrFileThatCannotBeReadIsRefused() throws Exception {
@@ -257,66 +276,95 @@ class ConvertSailH2Test extends AbstractH2Test {
 		Files.writeString(suite, "<suite xmlns=\"http://www.skyve.org/xml/sail\">\n<nonsense/>\n</suite>");
 		Path text = tempDir.resolve("notes.xml");
 		Files.writeString(text, "not XML at all");
-		Path locked = Files.createDirectories(tempDir.resolve("locked"));
-		Set<PosixFilePermission> permissions = Files.getPosixFilePermissions(locked);
 
 		String suiteMessage = refusal(IllegalArgumentException.class, suite);
 		String textMessage = refusal(IllegalArgumentException.class, text);
+
+		assertAll(() -> assertTrue(suiteMessage.startsWith(suite + ":2:"), suiteMessage),
+					() -> assertTrue(suiteMessage.contains("nonsense"), suiteMessage),
+					() -> assertTrue(textMessage.startsWith(text + ": "), textMessage),
+					() -> assertFalse(textMessage.startsWith(text + ":1:"), textMessage));
+	}
+
+	/**
+	 * A folder that cannot be listed fails with its path, rather than being read as empty. Where the user reads every
+	 * folder (root, say), no folder can be locked, and the test does not apply.
+	 */
+	@Test
+	void aFolderThatCannotBeListedFails() throws Exception {
+		Path locked = Files.createDirectories(tempDir.resolve("locked"));
+		Set<PosixFilePermission> permissions = Files.getPosixFilePermissions(locked);
 		Files.setPosixFilePermissions(locked, Set.of());
-		String lockedMessage;
+		String message;
 		try {
-			lockedMessage = refusal(UncheckedIOException.class, locked);
+			assumeFalse(Files.isReadable(locked), "the folder can still be read");
+			message = refusal(UncheckedIOException.class, locked);
 		}
 		finally {
 			Files.setPosixFilePermissions(locked, permissions);
 		}
 
-		String lockedText = lockedMessage;
-		assertAll(() -> assertTrue(suiteMessage.startsWith(suite + ":2:"), suiteMessage),
-					() -> assertTrue(suiteMessage.contains("nonsense"), suiteMessage),
-					() -> assertTrue(textMessage.startsWith(text + ": "), textMessage),
-					() -> assertFalse(textMessage.startsWith(text + ":1:"), textMessage),
-					() -> assertEquals("Could not list the SAIL folder " + locked, lockedText));
+		assertEquals("Could not list the SAIL folder " + locked, message);
 	}
 
 	/**
-	 * A draft with nothing unresolved that does not validate is reported with each problem, and not counted as
-	 * validating; a part with a draft but no call that names a module is a broken invariant, not a guess at one.
+	 * A draft with nothing unresolved that does not validate as a saved task is reported with each of its problems,
+	 * and is not counted as validating: a part that enters a password, a secret attribute that a stored task never binds.
 	 */
 	@Test
-	@SuppressWarnings("static-method")
 	void aDraftThatDoesNotValidateIsReportedWithItsProblems() throws Exception {
-		Customer customer = CORE.getCustomer();
-		SailConversion validating = null;
-		for (Automation automation : XMLMetaData.unmarshalSAILScenarioFile(file(FIND).toString()).getAutomations()) {
-			for (SailConversion conversion : SailTaskConverter.convert(customer, automation)) {
-				TaskDraft draft = conversion.draft();
-				if ((validating == null) && (draft != null) && draft.unresolved().isEmpty() && draft.xml().contains("binding=\"")) {
-					validating = conversion;
-				}
-			}
-		}
-		SailConversion part = Objects.requireNonNull(validating, "a part of the find script whose draft validates and sets a binding");
-		TaskDraft draft = Objects.requireNonNull(part.draft());
-		String xml = draft.xml().replaceFirst("binding=\"[^\"]+\"", "binding=\"noSuchBinding\"");
-		TaskDraft broken = new TaskDraft(draft.task(), xml, draft.decisions(), draft.unresolved());
-		StringBuilder good = new StringBuilder();
-		StringBuilder bad = new StringBuilder();
+		Path script = tempDir.resolve("password.xml");
+		Files.writeString(script, """
+				<?xml version="1.0" encoding="UTF-8"?>
+				<automation uxui="desktop" userAgentType="desktop" testStrategy="Assert" xmlns="http://www.skyve.org/xml/sail">
+					<interaction name="Password">
+						<method>
+							<navigateEdit module="admin" document="User" />
+							<dataEnter binding="newPassword" value="Secret-123" />
+							<save />
+						</method>
+					</interaction>
+				</automation>
+				""");
+		Path output = tempDir.resolve("out");
 
-		boolean goodValidates = ConvertSail.draft(good, "01-Good.xml", customer, part, draft);
-		boolean badValidates = ConvertSail.draft(bad, "01-Bad.xml", customer, part, broken);
-		DraftCall moduleless = new DraftCall(1, false, null, null, null, null, "query", Map.of(), null, false, null, Map.of(), Map.of(), List.of());
-		SailConversion noModule = new SailConversion(part.name(), List.of(moduleless), part.report(), draft);
-		String invariant = assertThrows(IllegalStateException.class, () -> ConvertSail.module(noModule)).getMessage();
+		ConvertSail.Summary summary = ConvertSail.write(CORE.getCustomer(), ConvertSail.read(List.of(script)), output);
 
-		String module = ConvertSail.module(part);
-		String report = bad.toString();
-		assertAll(() -> assertTrue(goodValidates, good.toString()),
-					() -> assertFalse(badValidates, report),
-					() -> assertTrue(report.startsWith("  Draft: 01-Bad.xml\n"), report),
-					() -> assertTrue(report.contains("  Does not validate as a saved task of " + module + ":\n    "), report),
-					() -> assertTrue(report.contains("noSuchBinding"), report),
-					() -> assertEquals("The part " + part.name() + " has a draft but no call that names a module", invariant));
+		String report = Files.readString(output.resolve("password").resolve(ConvertSail.REPORT));
+		assertAll(() -> assertEquals(List.of(Integer.valueOf(1), Integer.valueOf(0)), List.of(Integer.valueOf(summary.drafts()), Integer.valueOf(summary.validated())), "a draft, not validating"),
+					() -> assertTrue(report.contains("  Draft: 01-Password.xml\n"), report),
+					() -> assertTrue(report.contains("  Does not validate as a saved task of admin:\n    "), report),
+					() -> assertTrue(report.contains("newPassword is secret"), report),
+					() -> assertFalse(report.contains("Validates as a saved task"), report));
+	}
+
+	/**
+	 * A suite's member that would write outside the output folder is refused as the suite is read, by a path that
+	 * climbs out of the suite's folder or an absolute one; so is a member naming another member's file by a different
+	 * path, whose folder would be the other's, as a member's path must be normalised.
+	 */
+	@Test
+	void aSuitesMemberIsKeptInsideTheOutputFolder() throws Exception {
+		Path suites = Files.createDirectories(tempDir.resolve("a/b"));
+		Path outside = tempDir.resolve("x.xml");
+		Files.copy(file(FIND), outside);
+		Files.copy(file(FIND), suites.resolve("x.xml"));
+		Files.createDirectories(suites.resolve("c"));
+		Path climbing = suites.resolve("climbing.suite.xml");
+		Files.writeString(climbing, "<suite xmlns=\"http://www.skyve.org/xml/sail\"><member file=\"../../x.xml\"/></suite>");
+		Path absolute = suites.resolve("absolute.suite.xml");
+		Files.writeString(absolute, "<suite xmlns=\"http://www.skyve.org/xml/sail\"><member file=\"" + outside + "\"/></suite>");
+		Path aliases = suites.resolve("aliases.suite.xml");
+		Files.writeString(aliases, "<suite xmlns=\"http://www.skyve.org/xml/sail\"><member file=\"x.xml\"/><member file=\"c/../x.xml\"/></suite>");
+
+		String climbs = refusal(IllegalArgumentException.class, climbing);
+		String absolutely = refusal(IllegalArgumentException.class, absolute);
+		String aliased = refusal(IllegalArgumentException.class, aliases);
+
+		String notNormalised = " has an empty, . or .. segment; it must be a normalised path within the suite's folder";
+		assertAll(() -> assertEquals(climbing + ": SAIL suite " + climbing + ": <member> file ../../x.xml" + notNormalised, climbs),
+					() -> assertEquals(absolute + ": SAIL suite " + absolute + ": <member> file " + outside + " is absolute; it must be relative to the suite's folder", absolutely),
+					() -> assertEquals(aliases + ": SAIL suite " + aliases + ": <member> file c/../x.xml" + notNormalised, aliased));
 	}
 
 	/**
@@ -363,14 +411,66 @@ class ConvertSailH2Test extends AbstractH2Test {
 	/**
 	 * The command line converts in a JVM of its own, where nothing has booted Skyve, as a shell or build runs it: it
 	 * boots the repository from the classpath, CDI and a user on an in-memory database, converts the kitchen-sink suite
-	 * as this JVM does (a Bizlet that CDI injects into included), and exits 0. The JVM gets this one's Java agents, so
-	 * that a coverage agent counts what it runs.
+	 * as this JVM does (a Bizlet that CDI injects into included), and exits 0. Its classpath has none of the jars that
+	 * skyve-maven-plugin leaves out of its dependency on skyve-sail, as the goal's has none.
 	 */
 	@Test
 	void theMainConvertsInAJvmOfItsOwn() throws Exception {
 		Path out = tempDir.resolve("out");
-		Path log = tempDir.resolve("log.txt");
 		Path suite = file(KITCHEN_SINK);
+
+		Jvm jvm = jvm(ConvertSail.class, CUSTOMER, out.toString(), suite.toString());
+
+		Path here = tempDir.resolve("here");
+		ConvertSail.Summary summary = ConvertSail.write(CORE.getCustomer(), ConvertSail.read(List.of(suite)), here);
+		Path find = Path.of("kitchensink", "sc", "sc-kitchensink-sail-find", ConvertSail.REPORT);
+		String output = jvm.output();
+		assertAll(() -> assertEquals(0, jvm.code(), output),
+					() -> assertTrue(output.contains(summary.text(out)), output),
+					() -> assertEquals("", firstDifference(Files.readAllLines(here.resolve(find)), Files.readAllLines(out.resolve(find))), "the same report as this JVM's"));
+	}
+
+	/**
+	 * Converting leaves nothing behind in a JVM that goes on, as Maven's does after the goal: no persistence bound to
+	 * the thread, and the data store and persistence classes it found; so a second conversion in the JVM boots and
+	 * converts as the first did. An output that cannot be written leaves nothing behind either, and exits
+	 * {@value ConvertSail#FAILED}, not as a refusal.
+	 */
+	@Test
+	void twoConversionsInOneJvmLeaveNothingBehind() throws Exception {
+		Path first = tempDir.resolve("first");
+		Path second = tempDir.resolve("second");
+		Path unwritable = Files.writeString(tempDir.resolve("unwritable"), "a file, not a folder");
+		Path script = file(FIND);
+
+		Jvm jvm = jvm(ConvertSailRuns.class, CUSTOMER, first.toString(), second.toString(), unwritable.toString(), script.toString());
+
+		String output = jvm.output();
+		List<String> lines = output.lines().filter(line -> line.startsWith("before: ") || line.startsWith("run ") || line.startsWith("unwritable: ")).toList();
+		String before = (lines.isEmpty()) ? "" : lines.get(0).substring("before: ".length());
+		Path report = Path.of("sc-kitchensink-sail-find", ConvertSail.REPORT);
+		assertAll(() -> assertEquals(0, jvm.code(), output),
+					() -> assertEquals(List.of("before: " + before, "run 1: 0 " + before, "run 2: 0 " + before, "unwritable: 3 " + before), lines, output),
+					() -> assertTrue(before.startsWith("persistence false, "), before),
+					() -> assertEquals("", firstDifference(Files.readAllLines(first.resolve(report)), Files.readAllLines(second.resolve(report))), "the second run as the first"),
+					() -> assertTrue(output.contains("Could not write " + unwritable.resolve("sc-kitchensink-sail-find")), output));
+	}
+
+	/** What a JVM of its own gave: its exit code and its output. */
+	private record Jvm(int code, String output) {
+		// a value
+	}
+
+	/**
+	 * Runs a main class in a JVM of its own, with this JVM's Java agents (so that a coverage agent counts what it runs)
+	 * and this JVM's classpath without the jars that skyve-maven-plugin leaves out of its dependency on skyve-sail.
+	 *
+	 * @param main the main class
+	 * @param args its arguments
+	 * @return its exit code and output, once it has ended
+	 */
+	private Jvm jvm(Class<?> main, String... args) throws IOException, InterruptedException {
+		Path log = Files.createTempFile(tempDir, "jvm", ".txt");
 		List<String> command = new ArrayList<>();
 		command.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
 		for (String argument : ManagementFactory.getRuntimeMXBean().getInputArguments()) {
@@ -378,22 +478,40 @@ class ConvertSailH2Test extends AbstractH2Test {
 				command.add(argument);
 			}
 		}
-		command.addAll(List.of("-cp", classpath(), ConvertSail.class.getName(), CUSTOMER, out.toString(), suite.toString()));
+		command.addAll(List.of("-cp", pluginClasspath(), main.getName()));
+		command.addAll(List.of(args));
 		Process process = new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(log.toFile()).start();
 		// a bound, not a pause: the JVM boots Hibernate over the whole metadata, which takes seconds, and ends itself
 		boolean ended = process.waitFor(5, TimeUnit.MINUTES);
 		if (! ended) {
 			process.destroyForcibly();
 		}
-		String output = Files.readString(log);
+		assertTrue(ended, main.getName() + " ended");
+		return new Jvm(process.exitValue(), Files.readString(log));
+	}
 
-		Path here = tempDir.resolve("here");
-		ConvertSail.Summary summary = ConvertSail.write(CORE.getCustomer(), ConvertSail.read(List.of(suite)), here);
-		Path find = Path.of("kitchensink", "sc", "sc-kitchensink-sail-find", ConvertSail.REPORT);
-		assertAll(() -> assertTrue(ended, "ended"),
-					() -> assertEquals(0, process.exitValue(), output),
-					() -> assertTrue(output.contains(summary.text(out)), output),
-					() -> assertEquals("", firstDifference(Files.readAllLines(here.resolve(find)), Files.readAllLines(out.resolve(find))), "the same report as this JVM's"));
+	/**
+	 * Returns this JVM's classpath without the jars that skyve-maven-plugin's pom.xml leaves out of its dependency on
+	 * skyve-sail (the browser driver, Faces and its component libraries, the web tier's security, the test engines and
+	 * mocks), failing if there were none to leave out, so that a JVM on it converts as the goal's would.
+	 *
+	 * @return the classpath
+	 */
+	private static String pluginClasspath() {
+		List<String> kept = new ArrayList<>();
+		Set<String> leftOut = new TreeSet<>();
+		for (String entry : classpath().split(File.pathSeparator)) {
+			String path = entry.replace('\\', '/');
+			List<String> matched = EXCLUDED_FROM_THE_PLUGIN.stream().filter(path::contains).toList();
+			if (matched.isEmpty()) {
+				kept.add(entry);
+			}
+			else {
+				leftOut.addAll(matched);
+			}
+		}
+		assertEquals(new TreeSet<>(EXCLUDED_FROM_THE_PLUGIN), leftOut, "each excluded jar was on the classpath, and is left out");
+		return String.join(File.pathSeparator, kept);
 	}
 
 	/** Returns where two texts' lines first differ, or nothing when they are the same. */

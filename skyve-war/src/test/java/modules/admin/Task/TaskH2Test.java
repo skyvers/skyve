@@ -16,6 +16,7 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -280,18 +281,16 @@ class TaskH2Test extends AbstractH2TestTruncate {
 
 		task.setShareSearch("bob");
 		bizlet.preRerender(StoredDefinition.namePropertyName, task, webContext);
-		String kept = task.getSharedWith();
-		String keptSearch = task.getShareSearch();
+		List<String> afterName = sharedWithAndSearch(task);
 		bizlet.preRerender(StoredDefinition.shareSearchPropertyName, task, webContext);
-		String keptBySearch = task.getSharedWith();
+		List<String> afterSearch = sharedWithAndSearch(task);
 		task.setSharing(Sharing.group);
 		bizlet.preRerender(StoredDefinition.sharingPropertyName, task, webContext);
+		List<String> afterSharing = sharedWithAndSearch(task);
 
-		assertAll(() -> assertEquals(A_BIZ_ID, kept),
-					() -> assertEquals("bob", keptSearch),
-					() -> assertEquals(A_BIZ_ID, keptBySearch, "a change of the search keeps whom it is shared with"),
-					() -> assertNull(task.getSharedWith()),
-					() -> assertNull(task.getShareSearch(), "the search is cleared with it"));
+		assertAll(() -> assertEquals(Arrays.asList(A_BIZ_ID, "bob"), afterName, "a change of another binding keeps both"),
+					() -> assertEquals(Arrays.asList(A_BIZ_ID, "bob"), afterSearch, "a change of the search keeps whom it is shared with"),
+					() -> assertEquals(Arrays.asList(null, null), afterSharing, "a change of the sharing clears both"));
 	}
 
 	/**
@@ -735,6 +734,70 @@ class TaskH2Test extends AbstractH2TestTruncate {
 
 		assertAll(() -> assertEquals(List.of(carolId, bobId), listed, "the search's, then the task's own"),
 					() -> assertEquals(daveId, reread(sharedId).getSharedWith(), "a target the search does not list is shared with"));
+	}
+
+	/**
+	 * The search only narrows whom P16 offers, never widens it: a user whose user name it matches is not offered when
+	 * they are of another data group, of no data group (to an owner in one), inactive, or the owner; a group it
+	 * matches is not offered when the owner is not in it; and a role search by a user who does not administer agent
+	 * tasks offers no role.
+	 */
+	@Test
+	void theSearchNeverWidensWhomItOffers() throws Exception {
+		DataGroup ours = commit(dataGroup("Ours"));
+		DataGroup theirs = commit(dataGroup("Theirs"));
+		UserExtension same = user("match-ours", AGENT_USER, DEV);
+		same.setDataGroup(ours);
+		String sameId = commit(same).getBizId();
+		UserExtension other = user("match-theirs", AGENT_USER, DEV);
+		other.setDataGroup(theirs);
+		commit(other);
+		commit(user("match-none", AGENT_USER, DEV));
+		UserExtension inactive = user("match-inactive", AGENT_USER, DEV);
+		inactive.setDataGroup(ours);
+		inactive.setInactive(Boolean.TRUE);
+		commit(inactive);
+		GroupExtension in = commit(group("match in"));
+		commit(group("match out"));
+		UserExtension aliceUser = user("match-alice", AGENT_USER, DEV);
+		aliceUser.setDataGroup(ours);
+		aliceUser.addGroupsElement(in);
+		signIn(commit(aliceUser));
+		Task task = save(task(NAME, "creates", "Shared.", STEPS));
+		task.setShareSearch("match");
+
+		task.setSharing(Sharing.user);
+		List<String> users = codes(new TaskBizlet().getDynamicDomainValues(StoredDefinition.sharedWithPropertyName, task));
+		task.setSharing(Sharing.group);
+		List<String> groups = codes(new TaskBizlet().getDynamicDomainValues(StoredDefinition.sharedWithPropertyName, task));
+		task.setShareSearch("AgentAdmin");
+		task.setSharing(Sharing.role);
+		List<String> roles = codes(new TaskBizlet().getDynamicDomainValues(StoredDefinition.sharedWithPropertyName, task));
+
+		assertAll(() -> assertEquals(List.of(sameId), users, "only the active user of the owner's data group, not the owner"),
+					() -> assertEquals(List.of(in.getBizId()), groups, "only the group the owner is in"),
+					() -> assertEquals(List.of(), roles, "no role to a user who does not administer agent tasks"));
+	}
+
+	/**
+	 * When the search matches a full list and the task's own target is not among the matches, the target is listed
+	 * in place of the last match, which gives way, so the view still names it.
+	 */
+	@Test
+	void aFullSearchedListKeepsTheTasksOwnTargetInPlaceOfTheLast() throws Exception {
+		List<String> fillers = fillers(StoredDefinitions.MAX_SHARE_TARGETS);
+		String bobId = commit(user("bobby", AGENT_USER, DEV)).getBizId();
+		signIn(commit(user("alice", AGENT_USER, DEV)));
+		Task task = save(task(NAME, "creates", "Shared.", STEPS));
+		task.setSharing(Sharing.user);
+		task.setSharedWith(bobId);
+		task.setShareSearch("a0");
+
+		List<String> listed = codes(new TaskBizlet().getDynamicDomainValues(StoredDefinition.sharedWithPropertyName, task));
+
+		List<String> expected = new ArrayList<>(fillers.subList(0, StoredDefinitions.MAX_SHARE_TARGETS - 1));
+		expected.add(bobId);
+		assertEquals(expected, listed, "the first matches, then the task's own in place of the last");
 	}
 
 	/**
@@ -1559,6 +1622,11 @@ class TaskH2Test extends AbstractH2TestTruncate {
 		p.evictAllCached();
 		p.begin();
 		return result;
+	}
+
+	/** Returns whom a task is shared with and its search, either {@code null}. */
+	private static List<String> sharedWithAndSearch(Task task) {
+		return Arrays.asList(task.getSharedWith(), task.getShareSearch());
 	}
 
 	/** Builds a data group, unsaved. */

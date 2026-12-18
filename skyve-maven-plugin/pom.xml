@@ -107,8 +107,10 @@
 			<artifactId>skyve-tools</artifactId>
 			<version>${skyve.version}</version>
 		</dependency>
-		<!-- The SAIL converter, for convertSail; without the browser driver, Faces, test engines and mocks, which only the
-			browser harness uses -->
+		<!-- The SAIL converter, for convertSail; without the browser driver, Faces and its component libraries, the test
+			engines and mocks, which only the browser harness and the web tier use. OmniFaces is a bean archive that needs
+			a web request, so it would also stop flutter-init's CDI, which discovers bean archives (ConvertSailMojoTest
+			pins both; ConvertSailH2Test converts in a JVM without these jars) -->
 		<dependency>
 			<groupId>org.skyve</groupId>
 			<artifactId>skyve-sail</artifactId>
@@ -133,6 +135,34 @@
 				<exclusion>
 					<groupId>org.springframework</groupId>
 					<artifactId>spring-test</artifactId>
+				</exclusion>
+				<exclusion>
+					<groupId>org.primefaces</groupId>
+					<artifactId>primefaces</artifactId>
+				</exclusion>
+				<exclusion>
+					<groupId>org.primefaces.extensions</groupId>
+					<artifactId>primefaces-extensions</artifactId>
+				</exclusion>
+				<exclusion>
+					<groupId>org.primefaces.themes</groupId>
+					<artifactId>all-themes</artifactId>
+				</exclusion>
+				<exclusion>
+					<groupId>org.omnifaces</groupId>
+					<artifactId>omnifaces</artifactId>
+				</exclusion>
+				<exclusion>
+					<groupId>net.sf.jasperreports</groupId>
+					<artifactId>jasperreports-servlets</artifactId>
+				</exclusion>
+				<exclusion>
+					<groupId>org.springframework.security</groupId>
+					<artifactId>spring-security-config</artifactId>
+				</exclusion>
+				<exclusion>
+					<groupId>org.springframework.security</groupId>
+					<artifactId>spring-security-oauth2-client</artifactId>
 				</exclusion>
 			</exclusions>
 		</dependency>

@@ -3266,8 +3266,11 @@ The conversion also runs from a shell, against a project's metadata, with no ser
 script or folder>...` on a classpath that holds the project's metadata, its generated domain and skyve-sail. Each
 script's drafts go to a folder of their own (`NN-<TaskName>.xml`) beside a `report.txt` of every step, which also says
 whether each draft with no unresolved step validates as a saved task; a draft that does not is reported, not failed.
-A missing or unparsable script fails the run with its file and line before anything is written. The plugin now
-depends on skyve-sail (without its browser driver).
+A missing or unparsable script fails the run with its file and line before anything is written; a draft or report
+that cannot be written fails it then (the main exits 1 when it refused what it was given, 2 on a usage error and 3 on a
+write failure). The plugin now depends on skyve-sail, without its browser driver, test libraries or the web libraries
+(Faces, PrimeFaces, OmniFaces, Jasper's servlets, Spring Security's configuration and OAuth2 client) that skyve-web
+brings, so a goal that starts CDI by discovery, as `flutterInit` does, still starts.
 
 An oracle test holds the converter to the engine executor over the kitchen-sink and converters suites, and every draft
 to the validator, so a new SAIL step must also be taught to `SailStepMapper` (see `docs/sail.md`, "Adding an

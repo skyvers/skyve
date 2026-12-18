@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -16,6 +17,7 @@ import java.net.URLClassLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermission;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Stream;
@@ -24,10 +26,14 @@ import org.apache.maven.artifact.DependencyResolutionRequiredException;
 import org.apache.maven.plugin.MojoExecutionException;
 import org.apache.maven.plugin.MojoFailureException;
 import org.apache.maven.project.MavenProject;
+import org.codehaus.plexus.components.interactivity.Prompter;
+import org.jboss.weld.environment.se.Weld;
+import org.jboss.weld.environment.se.WeldContainer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.skyve.impl.cdi.SkyveCDIProducer;
 import org.skyve.impl.metadata.repository.LocalDesignRepository;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.util.UtilImpl;
@@ -49,17 +55,26 @@ class ConvertSailMojoTest {
 	/** The context class loader before a test, which the goal's classpath replaces. */
 	private ClassLoader contextClassLoader;
 
+	/**
+	 * Remembers the context class loader, which the goal's classpath replaces.
+	 */
 	@BeforeEach
 	void rememberClassLoader() {
 		contextClassLoader = Thread.currentThread().getContextClassLoader();
 	}
 
+	/**
+	 * Clears the repository the goal set and puts the context class loader back.
+	 */
 	@AfterEach
 	void clearRepository() {
 		ProvidedRepositoryFactory.set(null);
 		Thread.currentThread().setContextClassLoader(contextClassLoader);
 	}
 
+	/**
+	 * The goal with no scripts named is refused, naming the parameter.
+	 */
 	@Test
 	@SuppressWarnings("static-method")
 	void refusesWithoutTheScripts() {
@@ -67,11 +82,79 @@ class ConvertSailMojoTest {
 		assertTrue(message.contains("-DsailScripts"), message);
 	}
 
+	/**
+	 * An empty list of scripts is refused as no scripts are, naming the parameter.
+	 */
 	@Test
 	void refusesAnEmptyListOfScripts() throws Exception {
 		TestMojo mojo = new TestMojo(List.of(), "demo");
 		String message = assertThrows(MojoExecutionException.class, mojo::execute).getMessage();
 		assertTrue(message.contains("-DsailScripts"), message);
+	}
+
+	/**
+	 * When no customer is named and none is chosen at the prompt (a project with no customer folder, and a prompt that
+	 * answers nothing, as in batch mode), the goal is refused naming the parameter, not a customer called null.
+	 */
+	@Test
+	void refusesWithoutACustomer() throws Exception {
+		Files.createDirectories(tempDir.resolve("src/customers"));
+		TestMojo mojo = new TestMojo(List.of(tempDir.resolve("scripts")), null);
+		when(((MavenProject) ReflectionTestUtils.getField(mojo, "project")).getCompileSourceRoots()).thenReturn(List.of(tempDir.resolve("src").toString()));
+		ReflectionTestUtils.setField(mojo, "prompter", mock(Prompter.class));
+		String message = assertThrows(MojoExecutionException.class, mojo::execute).getMessage();
+		assertEquals("Name the customer whose metadata the scripts are converted against: -Dcustomer=<customer>", message);
+	}
+
+	/**
+	 * CDI starts in the plugin as {@code flutter-init} starts it, discovering the bean archives on the plugin's
+	 * classpath: the libraries that convertSail's dependency on skyve-sail would bring, such as OmniFaces, a bean
+	 * archive that needs a web request, are excluded from it.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void cdiStartsAsFlutterInitStartsIt() {
+		Weld weld = new Weld();
+		weld.addPackage(true, SkyveCDIProducer.class);
+		try (WeldContainer container = weld.initialize()) {
+			assertTrue(container.isRunning());
+		}
+	}
+
+	/**
+	 * The browser driver, Faces and its component libraries, and the web tier's security, which skyve-sail and skyve-web
+	 * depend on and the converter does not need, are not on the plugin's classpath.
+	 */
+	@Test
+	@SuppressWarnings("static-method")
+	void theHarnessAndWebLibrariesAreNotOnThePluginsClasspath() {
+		ClassLoader loader = ConvertSailMojoTest.class.getClassLoader();
+		List<String> loadable = new ArrayList<>();
+		for (String name : List.of("com.codeborne.selenide.Selenide",
+									"org.openqa.selenium.WebDriver",
+									"com.sun.faces.util.Util",
+									"org.primefaces.PrimeFaces",
+									"org.omnifaces.util.Faces",
+									"org.springframework.security.config.annotation.web.builders.HttpSecurity",
+									"org.springframework.security.oauth2.client.registration.ClientRegistration",
+									"org.junit.vintage.engine.VintageTestEngine")) {
+			try {
+				Class.forName(name, false, loader);
+				loadable.add(name);
+			}
+			catch (@SuppressWarnings("unused") ClassNotFoundException e) {
+				// not on the classpath, as wanted
+			}
+		}
+		// jars known by their Maven descriptor: PrimeFaces Extensions, the PrimeFaces themes and the Jasper servlets
+		for (String descriptor : List.of("META-INF/maven/org.primefaces.extensions/primefaces-extensions/pom.properties",
+											"META-INF/maven/org.primefaces.themes/afterdark/pom.properties",
+											"META-INF/maven/net.sf.jasperreports/jasperreports-servlets/pom.properties")) {
+			if (loader.getResource(descriptor) != null) {
+				loadable.add(descriptor);
+			}
+		}
+		assertEquals(List.of(), loadable);
 	}
 
 	/**
@@ -131,6 +214,8 @@ class ConvertSailMojoTest {
 		Set<PosixFilePermission> permissions = Files.getPosixFilePermissions(locked);
 		TestMojo mojo = new TestMojo(List.of(locked), "demo");
 		Files.setPosixFilePermissions(locked, Set.of());
+		// a user who reads every folder, such as root, cannot be refused one
+		assumeFalse(Files.isReadable(locked), "the folder can still be read");
 		MojoExecutionException e;
 		try {
 			e = assertThrows(MojoExecutionException.class, mojo::execute);

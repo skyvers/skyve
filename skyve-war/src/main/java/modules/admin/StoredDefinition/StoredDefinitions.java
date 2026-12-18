@@ -341,7 +341,8 @@ public final class StoredDefinitions {
 	 * first {@value #MAX_SHARE_TARGETS} is reached by searching for it. When there are more, the first
 	 * {@value #MAX_SHARE_TARGETS} are listed, and nothing says that there are more (a dynamic domain cannot); but a
 	 * target the definition already has, and may still have, is always listed, so that the view shows its name and a
-	 * save of the view keeps it: after the others, in place of the last when the list is full.
+	 * save of the view keeps it: after the others, in place of the last when the list is full (so the last of a
+	 * search's {@value #MAX_SHARE_TARGETS} matches gives way to it, and a narrower search lists it again).
 	 *
 	 * <p>Complexity: one query for the targets (two for users: the owner's data group, then the users), and, only when
 	 * the cap is reached or a search narrowed them without the definition's target, one more for that target.
@@ -536,6 +537,9 @@ public final class StoredDefinitions {
 	/**
 	 * Returns a {@code like} pattern that matches any text containing a text: its {@code %}, {@code _} and
 	 * {@value #LIKE_ESCAPE} escaped with {@value #LIKE_ESCAPE} (the query's {@code escape} clause), between {@code %}s.
+	 * SQL Server's {@code like} also reads {@code [...]} as a class of characters, which is not escaped (Oracle refuses
+	 * an escape before an ordinary character), so there a search with {@code [} may match more names than it says, but
+	 * only among the targets the share rule already allows.
 	 *
 	 * @param text the text; never {@code null}
 	 * @return the pattern; never {@code null}
