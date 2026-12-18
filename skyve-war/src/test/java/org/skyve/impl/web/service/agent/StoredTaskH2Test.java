@@ -816,6 +816,42 @@ class StoredTaskH2Test extends AbstractSkyveTest {
 	}
 
 	/**
+	 * An agent reaches a user past the cap of {@value StoredDefinitions#MAX_SHARE_TARGETS} by setting the search beside
+	 * Shared With first: the engine checks its set of Shared With against the choices as the search narrowed them, so the
+	 * user it refused {@code notOffered} before the search is accepted after it; the agent's Share is then held, and
+	 * shares with that user once the person confirms.
+	 */
+	@Test
+	void anAgentSearchesThenSetsATargetPastTheCapAndAPersonConfirmsTheShare() {
+		Persistence persistence = CORE.getPersistence();
+		for (int i = 0; i < StoredDefinitions.MAX_SHARE_TARGETS; i++) {
+			persistence.save(AgentFixtures.user(String.format("a%03d", Integer.valueOf(i)), AGENT_USER, DEV));
+		}
+		AgentFixtures.commit();
+		String pastId = AgentFixtures.commit(AgentFixtures.user("zz-past", AGENT_USER, DEV)).getBizId();
+		UserExtension aliceUser = agentUser(AGENT_USER, DEV);
+		AgentConversationClient alice = new AgentConversationClient(u, aliceUser);
+		String bizId = bizId(saved(aliceUser, SHARED, "Makes a shared claim.", Sharing.none, null));
+
+		String conversation = c(ok(alice.call(AgentToolNames.OPEN, AgentConversationClient.open(Task.MODULE_NAME, Task.DOCUMENT_NAME, bizId))));
+		conversation = c(ok(alice.set(conversation, StoredDefinition.sharingPropertyName, "user")));
+		AgentAnswer beforeSearch = alice.set(conversation, StoredDefinition.sharedWithPropertyName, pastId);
+		String beforeSearchCode = beforeSearch.code();
+		conversation = c(ok(alice.set(conversation, StoredDefinition.shareSearchPropertyName, "zz-p")));
+		conversation = c(ok(alice.set(conversation, StoredDefinition.sharedWithPropertyName, pastId)));
+		Map<String, Object> shareArgs = args(conversation, AgentToolNames.NAME_KEY, "Share", AgentToolNames.CONFIRMED_KEY, Boolean.TRUE);
+		AgentConfirmation asked = confirmation(alice.call(AgentToolNames.ACTION, shareArgs));
+		Sharing whileAsked = sharing(bizId);
+		ok(alice.confirm(asked.id(), AgentToolNames.ACTION, shareArgs));
+		Task shared = stored(bizId);
+
+		assertAll(() -> assertEquals(AgentRefusal.NOT_OFFERED, beforeSearchCode, beforeSearch::message),
+					() -> assertEquals("Run Share? This shares Kitchen Sink." + SHARED + " with the user zz-past.", asked.message()),
+					() -> assertEquals(Sharing.none, whileAsked, "nothing is shared before the person confirms"),
+					() -> assertEquals(List.of(Sharing.user, pastId), List.of(shared.getSharing(), shared.getSharedWith()), "shared with the user past the cap"));
+	}
+
+	/**
 	 * A held action's question is its {@code agentConfirm} formatted against the record only when every part in braces
 	 * reads what an agent may see, as plain text: a template naming a {@code secret} attribute is never formatted, and
 	 * the action's confirmation text is asked instead; markup in the template or a value is not kept; an action with
@@ -973,11 +1009,16 @@ class StoredTaskH2Test extends AbstractSkyveTest {
 
 	/** Returns a task's sharing as committed. */
 	private static Sharing sharing(String bizId) {
+		return stored(bizId).getSharing();
+	}
+
+	/** Returns a task as committed. */
+	private static Task stored(String bizId) {
 		Persistence p = CORE.getPersistence();
 		p.evictAllCached();
 		Task task = p.retrieve(Task.MODULE_NAME, Task.DOCUMENT_NAME, bizId);
 		assertNotNull(task);
-		return task.getSharing();
+		return task;
 	}
 
 	/** Returns the number of system rows. */

@@ -135,7 +135,8 @@ public class TaskBizlet extends Bizlet<Task> {
 
 	/**
 	 * Gives whom the task may be shared with, as its sharing says, for {@code sharedWith}: at most
-	 * {@value StoredDefinitions#MAX_SHARE_TARGETS}, the task's own target among them ({@link StoredDefinitions#shareTargets}).
+	 * {@value StoredDefinitions#MAX_SHARE_TARGETS} whose names contain its {@code shareSearch}, the task's own target among
+	 * them ({@link StoredDefinitions#shareTargets}).
 	 *
 	 * @param attributeName the attribute
 	 * @param bean the task
@@ -151,8 +152,10 @@ public class TaskBizlet extends Bizlet<Task> {
 	}
 
 	/**
-	 * Clears whom the task is shared with when its sharing changes in the view, as a target of one kind of sharing is no
-	 * target of another: Share would refuse it, and SmartClient would show it as its raw code beside the new choices.
+	 * Clears whom the task is shared with, and the search that narrows the choices, when its sharing changes in the view,
+	 * as a target of one kind of sharing is no target of another (Share would refuse it, and SmartClient would show it as
+	 * its raw code beside the new choices), and a search typed for one kind names nothing of another. A change of the
+	 * search leaves whom it is shared with, which stays among the choices.
 	 *
 	 * @param source the binding that changed
 	 * @param bean the task
@@ -162,6 +165,7 @@ public class TaskBizlet extends Bizlet<Task> {
 	public void preRerender(String source, Task bean, WebContext webContext) throws Exception {
 		if (StoredDefinition.sharingPropertyName.equals(source)) {
 			bean.setSharedWith(null);
+			bean.setShareSearch(null);
 		}
 		super.preRerender(source, bean, webContext);
 	}

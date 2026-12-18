@@ -267,8 +267,8 @@ class TaskH2Test extends AbstractH2TestTruncate {
 	}
 
 	/**
-	 * Changing the sharing in the view clears whom the task is shared with, as a target of one kind of sharing is no
-	 * target of another; a change of any other binding keeps it.
+	 * Changing the sharing in the view clears whom the task is shared with and the search, as a target of one kind of
+	 * sharing is no target of another; a change of any other binding, the search's included, keeps them.
 	 */
 	@Test
 	void changingTheSharingClearsWhomItIsSharedWith() throws Exception {
@@ -278,13 +278,20 @@ class TaskH2Test extends AbstractH2TestTruncate {
 		TaskBizlet bizlet = new TaskBizlet();
 		WebContext webContext = mock(WebContext.class);
 
+		task.setShareSearch("bob");
 		bizlet.preRerender(StoredDefinition.namePropertyName, task, webContext);
 		String kept = task.getSharedWith();
+		String keptSearch = task.getShareSearch();
+		bizlet.preRerender(StoredDefinition.shareSearchPropertyName, task, webContext);
+		String keptBySearch = task.getSharedWith();
 		task.setSharing(Sharing.group);
 		bizlet.preRerender(StoredDefinition.sharingPropertyName, task, webContext);
 
 		assertAll(() -> assertEquals(A_BIZ_ID, kept),
-					() -> assertNull(task.getSharedWith()));
+					() -> assertEquals("bob", keptSearch),
+					() -> assertEquals(A_BIZ_ID, keptBySearch, "a change of the search keeps whom it is shared with"),
+					() -> assertNull(task.getSharedWith()),
+					() -> assertNull(task.getShareSearch(), "the search is cleared with it"));
 	}
 
 	/**
@@ -595,6 +602,139 @@ class TaskH2Test extends AbstractH2TestTruncate {
 		assertAll(() -> assertEquals(roleNames.subList(0, StoredDefinitions.MAX_SHARE_TARGETS), offered, "the first, in the modules' order"),
 					() -> assertEquals(expected, offeredWithPast, "a role past the cap that the task has, in place of the last"),
 					() -> assertDoesNotThrow(() -> StoredDefinitions.checkShare(task, administrator), "a role past the cap is shared with"));
+	}
+
+	/**
+	 * A user past the cap of {@value StoredDefinitions#MAX_SHARE_TARGETS}, whom the list does not offer, is offered once
+	 * the search names them, as the search narrows the users before the cap is taken; and so they can be chosen and
+	 * shared with.
+	 */
+	@Test
+	void aUserPastTheCapIsReachedBySearch() throws Exception {
+		fillers(StoredDefinitions.MAX_SHARE_TARGETS);
+		String pastId = commit(user("zz-past", AGENT_USER, DEV)).getBizId();
+		signIn(commit(user("alice", AGENT_USER, DEV)));
+		Task task = save(task(NAME, "creates", "Shared.", STEPS));
+		task.setSharing(Sharing.user);
+		List<String> unsearched = codes(new TaskBizlet().getDynamicDomainValues(StoredDefinition.sharedWithPropertyName, task));
+
+		task.setShareSearch("past");
+		List<String> searched = codes(new TaskBizlet().getDynamicDomainValues(StoredDefinition.sharedWithPropertyName, task));
+		task.setSharedWith(pastId);
+		String sharedId = share(task).getBizId();
+
+		assertAll(() -> assertEquals(StoredDefinitions.MAX_SHARE_TARGETS, unsearched.size(), "the cap without a search"),
+					() -> assertFalse(unsearched.contains(pastId), "past the cap without a search"),
+					() -> assertEquals(List.of(pastId), searched, "the search narrows before the cap"),
+					() -> assertEquals(pastId, reread(sharedId).getSharedWith(), "chosen from the narrowed list and shared with"));
+	}
+
+	/**
+	 * The search narrows each kind of target by the name the list shows, case ignored: users by user name, groups by
+	 * name, and roles by {@code <module>.<role>}; each keeps its order.
+	 */
+	@Test
+	void theSearchNarrowsEachKindByName() throws Exception {
+		String bobId = commit(user("Bobo", AGENT_USER, DEV)).getBizId();
+		String bobbyId = commit(user("bobby", AGENT_USER, DEV)).getBizId();
+		commit(user("carol", AGENT_USER, DEV));
+		GroupExtension red = commit(group("Team Red"));
+		GroupExtension blue = commit(group("team blue"));
+		GroupExtension other = commit(group("Other"));
+		UserExtension aliceUser = user("alice", AGENT_USER, DEV);
+		aliceUser.addGroupsElement(red);
+		aliceUser.addGroupsElement(blue);
+		aliceUser.addGroupsElement(other);
+		signIn(commit(aliceUser));
+		Task task = save(task(NAME, "creates", "Shared.", STEPS));
+		task.setShareSearch("BOB");
+		task.setSharing(Sharing.user);
+		List<String> users = codes(new TaskBizlet().getDynamicDomainValues(StoredDefinition.sharedWithPropertyName, task));
+		task.setShareSearch("TEAM");
+		task.setSharing(Sharing.group);
+		List<String> groups = codes(new TaskBizlet().getDynamicDomainValues(StoredDefinition.sharedWithPropertyName, task));
+		signIn(commit(user("admin", AGENT_ADMINISTRATOR, DEV)));
+		task.setShareSearch("AgentAdmin");
+		task.setSharing(Sharing.role);
+		List<String> roles = codes(new TaskBizlet().getDynamicDomainValues(StoredDefinition.sharedWithPropertyName, task));
+
+		assertAll(() -> assertEquals(List.of(bobId, bobbyId), users, "users whose user name has bob, by user name"),
+					() -> assertEquals(List.of(red.getBizId(), blue.getBizId()), groups, "groups whose name has team, by name"),
+					() -> assertEquals(List.of(AGENT_ADMINISTRATOR), roles, "roles whose name has agentadmin"));
+	}
+
+	/**
+	 * An empty or blank search lists the targets as no search does.
+	 */
+	@Test
+	void anEmptySearchListsAsBefore() throws Exception {
+		String bobId = commit(user("bobby", AGENT_USER, DEV)).getBizId();
+		String carolId = commit(user("carol", AGENT_USER, DEV)).getBizId();
+		signIn(commit(user("alice", AGENT_USER, DEV)));
+		Task task = save(task(NAME, "creates", "Shared.", STEPS));
+		task.setSharing(Sharing.user);
+		List<String> none = codes(new TaskBizlet().getDynamicDomainValues(StoredDefinition.sharedWithPropertyName, task));
+		task.setShareSearch("");
+		List<String> empty = codes(new TaskBizlet().getDynamicDomainValues(StoredDefinition.sharedWithPropertyName, task));
+		task.setShareSearch("   ");
+		List<String> blank = codes(new TaskBizlet().getDynamicDomainValues(StoredDefinition.sharedWithPropertyName, task));
+
+		assertAll(() -> assertTrue(none.containsAll(List.of(bobId, carolId)), none::toString),
+					() -> assertEquals(none, empty, "an empty search"),
+					() -> assertEquals(none, blank, "a blank search"));
+	}
+
+	/**
+	 * The search's {@code like} wildcards ({@code %}, {@code _}) and the escape character match only themselves: a
+	 * search is text, never a pattern.
+	 */
+	@Test
+	void theSearchsWildcardsMatchOnlyThemselves() throws Exception {
+		List<GroupExtension> groups = new ArrayList<>();
+		for (String name : List.of("50% off", "50 cents off", "a_b", "axb", "x!y", "xy")) {
+			groups.add(commit(group(name)));
+		}
+		UserExtension aliceUser = user("alice", AGENT_USER, DEV);
+		for (GroupExtension group : groups) {
+			aliceUser.addGroupsElement(group);
+		}
+		signIn(commit(aliceUser));
+		Task task = save(task(NAME, "creates", "Shared.", STEPS));
+		task.setSharing(Sharing.group);
+
+		task.setShareSearch("50%");
+		List<String> percent = codes(new TaskBizlet().getDynamicDomainValues(StoredDefinition.sharedWithPropertyName, task));
+		task.setShareSearch("a_b");
+		List<String> underscore = codes(new TaskBizlet().getDynamicDomainValues(StoredDefinition.sharedWithPropertyName, task));
+		task.setShareSearch("x!y");
+		List<String> escape = codes(new TaskBizlet().getDynamicDomainValues(StoredDefinition.sharedWithPropertyName, task));
+
+		assertAll(() -> assertEquals(List.of(groups.get(0).getBizId()), percent, "% is a percent sign"),
+					() -> assertEquals(List.of(groups.get(2).getBizId()), underscore, "_ is an underscore"),
+					() -> assertEquals(List.of(groups.get(4).getBizId()), escape, "the escape character is itself"));
+	}
+
+	/**
+	 * The task's own target is listed though the search leaves it out, after the targets the search lists, so that
+	 * the view still names it; and Share tests a chosen target itself, whatever the search lists.
+	 */
+	@Test
+	void theTasksOwnTargetIsListedPastTheSearch() throws Exception {
+		String bobId = commit(user("bobby", AGENT_USER, DEV)).getBizId();
+		String carolId = commit(user("carol", AGENT_USER, DEV)).getBizId();
+		String daveId = commit(user("dave", AGENT_USER, DEV)).getBizId();
+		signIn(commit(user("alice", AGENT_USER, DEV)));
+		Task task = save(task(NAME, "creates", "Shared.", STEPS));
+		task.setSharing(Sharing.user);
+		task.setSharedWith(bobId);
+		task.setShareSearch("carol");
+
+		List<String> listed = codes(new TaskBizlet().getDynamicDomainValues(StoredDefinition.sharedWithPropertyName, task));
+		task.setSharedWith(daveId);
+		String sharedId = share(task).getBizId();
+
+		assertAll(() -> assertEquals(List.of(carolId, bobId), listed, "the search's, then the task's own"),
+					() -> assertEquals(daveId, reread(sharedId).getSharedWith(), "a target the search does not list is shared with"));
 	}
 
 	/**

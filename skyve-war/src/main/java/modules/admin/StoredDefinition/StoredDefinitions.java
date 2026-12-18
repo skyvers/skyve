@@ -3,6 +3,7 @@ package modules.admin.StoredDefinition;
 import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Function;
@@ -52,7 +53,8 @@ public final class StoredDefinitions {
 	/**
 	 * The most targets {@link #shareTargets} lists, so that a customer of many users, groups or roles does not read and
 	 * send them all at each render of the view. A target past the cap is still shared with ({@link #checkShare} tests the
-	 * target itself), and the target a definition already has is listed (see {@link #shareTargets}).
+	 * target itself), is reached by narrowing the list with {@code shareSearch}, and the target a definition already has
+	 * is listed (see {@link #shareTargets}).
 	 */
 	public static final int MAX_SHARE_TARGETS = 100;
 
@@ -62,6 +64,12 @@ public final class StoredDefinitions {
 	private static final String OWNER = "owner";
 	/** The query parameter of the one share target looked for. */
 	private static final String TARGET = "target";
+	/** The query parameter of the pattern that a share target's name is like, when the search narrows the targets. */
+	private static final String SEARCH = "search";
+	/** The character that escapes a wildcard of the search in its {@code like} pattern. */
+	private static final char LIKE_ESCAPE = '!';
+	/** The {@code escape} clause of a {@code like} whose pattern {@link #likeContaining} made. */
+	private static final String ESCAPE_CLAUSE = " escape '" + LIKE_ESCAPE + '\'';
 	/** The properties that define what a stored definition is and who runs it, which a withdrawal leaves alone. */
 	private static final List<String> DEFINING = List.of(StoredDefinition.namespacePropertyName,
 															StoredDefinition.modulePropertyName,
@@ -328,25 +336,35 @@ public final class StoredDefinitions {
 	 * customer's, when the owner has none) but the owner, by user name; for {@code group}, the groups the owner belongs
 	 * to, by name; for {@code role}, the roles of the customer's modules ({@code <module>.<role>}) in the modules' order,
 	 * but only to an {@code admin.AgentAdministrator}; else no one, as private and whole-customer sharing name no one.
-	 * When there are more, the first {@value #MAX_SHARE_TARGETS} are listed, and nothing says that there are more (a
-	 * dynamic domain cannot); but a target the definition already has, and may still have, is always listed, in place
-	 * of the last, so that the view shows its name and a save of the view keeps it.
+	 * The definition's {@code shareSearch}, when it has one, narrows them to those whose name (the user name, group name
+	 * or {@code <module>.<role>} the list shows) contains it, case ignored, before the cap is taken: so a target past the
+	 * first {@value #MAX_SHARE_TARGETS} is reached by searching for it. When there are more, the first
+	 * {@value #MAX_SHARE_TARGETS} are listed, and nothing says that there are more (a dynamic domain cannot); but a
+	 * target the definition already has, and may still have, is always listed, so that the view shows its name and a
+	 * save of the view keeps it: after the others, in place of the last when the list is full.
 	 *
 	 * <p>Complexity: one query for the targets (two for users: the owner's data group, then the users), and, only when
-	 * the cap is reached without the definition's target, one more for that target.
+	 * the cap is reached or a search narrowed them without the definition's target, one more for that target.
 	 *
 	 * @param bean the definition; never {@code null}
 	 * @param user the user who shares it; never {@code null}
 	 * @return the targets, each the {@code sharedWith} code and its description; never {@code null}
 	 */
 	public static @Nonnull List<DomainValue> shareTargets(@Nonnull StoredDefinition bean, @Nonnull User user) {
-		List<DomainValue> result = targets(bean, user, null);
+		String search = Util.processStringValue(bean.getShareSearch());
+		List<DomainValue> result = targets(bean, user, null, (search == null) ? null : search.toLowerCase(Locale.ROOT));
 		String sharedWith = bean.getSharedWith();
-		if ((sharedWith != null) && (result.size() == MAX_SHARE_TARGETS) && (! hasCode(result, sharedWith))) {
-			List<DomainValue> current = targets(bean, user, sharedWith);
+		boolean full = (result.size() == MAX_SHARE_TARGETS);
+		if ((sharedWith != null) && (full || (search != null)) && (! hasCode(result, sharedWith))) {
+			List<DomainValue> current = targets(bean, user, sharedWith, null);
 			if (! current.isEmpty()) {
-				// past the listed ones in the same order, so the order holds
-				result.set(MAX_SHARE_TARGETS - 1, current.get(0));
+				// after the listed ones, so their order holds
+				if (full) {
+					result.set(MAX_SHARE_TARGETS - 1, current.get(0));
+				}
+				else {
+					result.add(current.get(0));
+				}
 			}
 		}
 		return result;
@@ -354,25 +372,30 @@ public final class StoredDefinitions {
 
 	/**
 	 * Returns whom a definition may be shared with as its {@code sharing} says (see {@link #shareTargets}): the first
-	 * {@value #MAX_SHARE_TARGETS}, or only the one target asked for, when it is one of them by the same rule.
+	 * {@value #MAX_SHARE_TARGETS} whose name contains the search, or only the one target asked for, when it is one of
+	 * them by the same rule.
 	 *
 	 * @param bean the definition; never {@code null}
 	 * @param user the user who shares it; never {@code null}
 	 * @param target the one {@code sharedWith} code to look for, or {@code null} for the first targets
+	 * @param search the lower-case text that a listed target's name contains, or {@code null} for any name
 	 * @return a new, changeable list of the targets, each the {@code sharedWith} code and its description, or an
 	 * 			unchangeable empty list when the sharing names no one; never {@code null}
 	 */
-	private static @Nonnull List<DomainValue> targets(@Nonnull StoredDefinition bean, @Nonnull User user, @Nullable String target) {
+	private static @Nonnull List<DomainValue> targets(@Nonnull StoredDefinition bean,
+														@Nonnull User user,
+														@Nullable String target,
+														@Nullable String search) {
 		Sharing sharing = bean.getSharing();
 		String ownerId = Objects.requireNonNull(bean.getBizUserId(), "A stored definition has an owner");
 		if (Sharing.user.equals(sharing)) {
-			return users(ownerId, target);
+			return users(ownerId, target, search);
 		}
 		if (Sharing.group.equals(sharing)) {
-			return groups(ownerId, target);
+			return groups(ownerId, target, search);
 		}
 		if (Sharing.role.equals(sharing) && StoredDefinitionStore.isAdministrator(user)) {
-			return roles(user.getCustomer(), target);
+			return roles(user.getCustomer(), target, search);
 		}
 		return List.of();
 	}
@@ -424,20 +447,22 @@ public final class StoredDefinitions {
 			}
 			return;
 		}
-		if ((sharedWith == null) || targets(bean, user, sharedWith).isEmpty()) {
+		if ((sharedWith == null) || targets(bean, user, sharedWith, null).isEmpty()) {
 			throw new ValidationException(new Message(StoredDefinition.sharedWithPropertyName, Util.nullSafeI18n("admin.storedDefinition.shareTarget")));
 		}
 	}
 
 	/**
 	 * Returns the first {@value #MAX_SHARE_TARGETS} active users of an owner's data group (any of the customer's, when
-	 * the owner has none) but the owner, by user name, or only the one asked for when they are one of them by that rule.
+	 * the owner has none) but the owner whose user name contains the search, by user name, or only the one asked for when
+	 * they are one of them by that rule.
 	 *
 	 * @param ownerId the owner's bizId; never {@code null}
 	 * @param target the one user's bizId to look for, or {@code null} for the first users
+	 * @param search the lower-case text that a user name contains, or {@code null} for any
 	 * @return the users, each their bizId and user name; never {@code null}
 	 */
-	private static @Nonnull List<DomainValue> users(@Nonnull String ownerId, @Nullable String target) {
+	private static @Nonnull List<DomainValue> users(@Nonnull String ownerId, @Nullable String target, @Nullable String search) {
 		String user = "{" + AppConstants.ADMIN_MODULE_NAME + '.' + AppConstants.USER_DOCUMENT_NAME + '}';
 		Persistence persistence = CORE.getPersistence();
 		return persistence.withDocumentPermissionScopes(DocumentPermissionScope.customer, p -> {
@@ -453,28 +478,33 @@ public final class StoredDefinitions {
 			if (target != null) {
 				bizQL.append(" and bean.bizId = :").append(TARGET);
 			}
+			if (search != null) {
+				bizQL.append(" and lower(bean.").append(AppConstants.USER_NAME_ATTRIBUTE_NAME).append(") like :").append(SEARCH).append(ESCAPE_CLAUSE);
+			}
 			bizQL.append(" order by bean.").append(AppConstants.USER_NAME_ATTRIBUTE_NAME);
 			BizQL query = p.newBizQL(bizQL.toString()).putParameter(OWNER, ownerId);
 			if (dataGroupId != null) {
 				query.putParameter("dataGroup", dataGroupId);
 			}
-			return values(target(query, target).setMaxResults(MAX_SHARE_TARGETS).tupleResults());
+			return values(search(target(query, target), search).setMaxResults(MAX_SHARE_TARGETS).tupleResults());
 		});
 	}
 
 	/**
-	 * Returns the first {@value #MAX_SHARE_TARGETS} groups an owner belongs to, by name, or only the one asked for when
-	 * the owner belongs to it.
+	 * Returns the first {@value #MAX_SHARE_TARGETS} groups an owner belongs to whose name contains the search, by name,
+	 * or only the one asked for when the owner belongs to it.
 	 *
 	 * @param ownerId the owner's bizId; never {@code null}
 	 * @param target the one group's bizId to look for, or {@code null} for the first groups
+	 * @param search the lower-case text that a group's name contains, or {@code null} for any
 	 * @return the groups, each its bizId and name; never {@code null}
 	 */
-	private static @Nonnull List<DomainValue> groups(@Nonnull String ownerId, @Nullable String target) {
+	private static @Nonnull List<DomainValue> groups(@Nonnull String ownerId, @Nullable String target, @Nullable String search) {
 		String bizQL = "select g.bizId, g.name from {" + AppConstants.ADMIN_MODULE_NAME + '.' + AppConstants.USER_DOCUMENT_NAME +
 						"} as u inner join u." + AppConstants.GROUPS_ATTRIBUTE_NAME + " as g where u.bizId = :" + OWNER +
-						((target == null) ? "" : " and g.bizId = :" + TARGET) + " order by g.name";
-		Function<Persistence, List<DomainValue>> select = p -> values(target(p.newBizQL(bizQL).putParameter(OWNER, ownerId), target)
+						((target == null) ? "" : " and g.bizId = :" + TARGET) +
+						((search == null) ? "" : " and lower(g.name) like :" + SEARCH + ESCAPE_CLAUSE) + " order by g.name";
+		Function<Persistence, List<DomainValue>> select = p -> values(search(target(p.newBizQL(bizQL).putParameter(OWNER, ownerId), target), search)
 																			.setMaxResults(MAX_SHARE_TARGETS)
 																			.tupleResults());
 		return CORE.getPersistence().withDocumentPermissionScopes(DocumentPermissionScope.customer, select);
@@ -492,20 +522,53 @@ public final class StoredDefinitions {
 	}
 
 	/**
-	 * Returns the first {@value #MAX_SHARE_TARGETS} roles of the customer's modules, named {@code <module>.<role>}, in
-	 * the modules' order, or only the one asked for when the customer has it.
+	 * Puts the pattern that a target's name is like, if a search narrows the targets: the search's own wildcards match
+	 * only themselves, and it is never part of the query's text.
+	 *
+	 * @param query the query, naming {@value #SEARCH} when there is a search; never {@code null}
+	 * @param search the lower-case text that a target's name contains, or {@code null} for none
+	 * @return the query; never {@code null}
+	 */
+	private static @Nonnull BizQL search(@Nonnull BizQL query, @Nullable String search) {
+		return (search == null) ? query : query.putParameter(SEARCH, likeContaining(search));
+	}
+
+	/**
+	 * Returns a {@code like} pattern that matches any text containing a text: its {@code %}, {@code _} and
+	 * {@value #LIKE_ESCAPE} escaped with {@value #LIKE_ESCAPE} (the query's {@code escape} clause), between {@code %}s.
+	 *
+	 * @param text the text; never {@code null}
+	 * @return the pattern; never {@code null}
+	 */
+	private static @Nonnull String likeContaining(@Nonnull String text) {
+		int length = text.length();
+		StringBuilder result = new StringBuilder(length + 8).append('%');
+		for (int i = 0; i < length; i++) {
+			char c = text.charAt(i);
+			if ((c == '%') || (c == '_') || (c == LIKE_ESCAPE)) {
+				result.append(LIKE_ESCAPE);
+			}
+			result.append(c);
+		}
+		return result.append('%').toString();
+	}
+
+	/**
+	 * Returns the first {@value #MAX_SHARE_TARGETS} roles of the customer's modules whose name, {@code <module>.<role>},
+	 * contains the search, in the modules' order, or only the one asked for when the customer has it.
 	 *
 	 * @param customer the customer; never {@code null}
 	 * @param target the one role to look for, as {@code <module>.<role>}, or {@code null} for the first roles
+	 * @param search the lower-case text that a role's name contains, or {@code null} for any
 	 * @return the roles; never {@code null}
 	 */
-	private static @Nonnull List<DomainValue> roles(@Nonnull Customer customer, @Nullable String target) {
+	private static @Nonnull List<DomainValue> roles(@Nonnull Customer customer, @Nullable String target, @Nullable String search) {
 		List<DomainValue> result = new ArrayList<>();
 		for (Module module : customer.getModules()) {
 			String moduleName = module.getName();
 			for (Role role : module.getRoles()) {
 				String name = moduleName + '.' + role.getName();
-				if ((target == null) || target.equals(name)) {
+				if (((target == null) || target.equals(name)) && ((search == null) || name.toLowerCase(Locale.ROOT).contains(search))) {
 					result.add(new DomainValue(name, name));
 				}
 			}

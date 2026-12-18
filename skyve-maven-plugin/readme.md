@@ -24,6 +24,7 @@ mvn skyve:assemble -DskyveDir=/path/to/skyve -Dcustomer=skyve
 | `skyve:assemble` | Assemble/update a project from a Skyve source directory (or template project) and perform pre-assemble cleanup. | Requires `-DskyveDir` and `-Dcustomer`. Optional `-DtemplateDir`. |
 | `skyve:clearBeforeAssemble` | Run the cleanup step used before assemble. | Requires `-Dcustomer`. |
 | `skyve:compileJasperReport` | Compile one or more `.jrxml` reports to `.jasper`. | Prompts for report name. |
+| `skyve:convertSail` | Convert SAIL scripts to agent task drafts and a report of every step, validating each draft with nothing unresolved as a saved task. | Requires `-DsailScripts` (suites, scripts or folders, comma separated). Optional `customer` and `taskDrafts` (default `target/task-drafts`). |
 | `skyve:flutter-init` | Generate a baseline Flutter client from a Skyve project. | Prompts for missing `targetDir`, `uxui`, `projectName`, `customer`. Supports `overwrite` and `modocWhitelist`. |
 | `skyve:generateDefaultQueries` | Generate default query definitions for a module/customer. | Uses config or prompts for customer/module. |
 | `skyve:generateDomain` | Validate metadata and generate domain/test code. | Requires `generateDomainConfig`. Set its `validate` option to `false` only to bootstrap missing generated classes, then compile and rerun with validation enabled. |

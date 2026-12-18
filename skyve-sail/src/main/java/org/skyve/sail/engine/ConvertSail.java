@@ -1,0 +1,561 @@
+package org.skyve.sail.engine;
+
+import java.io.IOException;
+import java.io.PrintStream;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.stream.Stream;
+
+import org.apache.deltaspike.core.api.provider.BeanManagerProvider;
+import org.jboss.weld.environment.se.Weld;
+import org.jboss.weld.environment.se.WeldContainer;
+import org.skyve.impl.agent.StoredTasks;
+import org.skyve.impl.cdi.SkyveCDIProducer;
+import org.skyve.impl.metadata.repository.LocalDesignRepository;
+import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
+import org.skyve.impl.metadata.repository.task.TaskProblem;
+import org.skyve.impl.metadata.repository.task.TaskStore;
+import org.skyve.impl.metadata.repository.task.TaskValidator;
+import org.skyve.impl.metadata.user.SuperUser;
+import org.skyve.impl.persistence.AbstractPersistence;
+import org.skyve.impl.persistence.RDBMSDynamicPersistence;
+import org.skyve.impl.persistence.hibernate.HibernateNoContentPersistence;
+import org.skyve.impl.util.UtilImpl;
+import org.skyve.impl.util.XMLMetaData;
+import org.skyve.impl.util.XMLMetaData.SAILRoot;
+import org.skyve.impl.web.service.agent.draft.DraftCall;
+import org.skyve.impl.web.service.agent.draft.DraftDecision;
+import org.skyve.impl.web.service.agent.draft.DraftStep;
+import org.skyve.impl.web.service.agent.draft.TaskDraft;
+import org.skyve.metadata.customer.Customer;
+import org.skyve.metadata.sail.language.Automation;
+import org.skyve.metadata.sail.language.Scenario;
+import org.skyve.metadata.sail.language.Suite;
+import org.skyve.metadata.sail.language.SuiteMember;
+import org.skyve.persistence.DataStore;
+import org.xml.sax.SAXParseException;
+
+import jakarta.annotation.Nonnull;
+import jakarta.xml.bind.UnmarshalException;
+
+/**
+ * Converts a project's SAIL scripts to task drafts outside a running server (decision 181): the command line
+ * {@code ConvertSail <customer> <output folder> <suite, script or folder>...}, and what the {@code convertSail} goal of
+ * skyve-maven-plugin runs. It boots a repository over the project's metadata, as {@code generateDomain} does, then
+ * what the converter needs to read it as a server does ({@link #cdi}, {@link #boot}), and writes, for each script, a folder holding
+ * each part's task draft and a report of every step.
+ *
+ * <p>Each script is read before anything is converted or written, and a script that is missing or does not parse
+ * fails the run, naming its file and the line. A step that cannot cross is a line of the report, not a failure. Each
+ * draft with no {@code <unresolved>} step is validated as a saved task, and the report gives its problems; a draft
+ * with one is not, as the validator refuses it until the step is written. Nothing is sent anywhere: the conversion is
+ * local.
+ *
+ * <p>The conversion starts CDI ({@link #cdi}), which a Bizlet's instantiation injects into, and gives the thread a super user of the
+ * customer on a persistence over an in-memory H2 database that holds nothing, as {@code systemDocumentation} and
+ * {@code flutter-init} do: the converter reads only metadata, but the executors' context steps find the customer
+ * through the thread's user.
+ *
+ * <p>Threading: the conversion runs on the calling thread, whose persistence the boot gives the user.
+ */
+public final class ConvertSail {
+	/** The exit code of a run that converted every script. */
+	static final int CONVERTED = 0;
+	/** The exit code of a run refused for what it was given: a missing or unparsable script, an unknown customer. */
+	static final int REFUSED = 1;
+	/** The exit code of a run with too few arguments. */
+	static final int USAGE = 2;
+	/** The name of each script's report in its folder. */
+	public static final String REPORT = "report.txt";
+
+	/** What the command line takes. */
+	private static final String USAGE_TEXT = "Usage: ConvertSail <customer> <output folder> <suite, script or folder>...";
+	/** A SAIL file's extension. */
+	private static final String XML = ".xml";
+	/** The in-memory database of the user's persistence, which nothing writes. */
+	private static final String DATABASE_URL = "jdbc:h2:mem:convertSail";
+
+	/**
+	 * Prevents instances.
+	 */
+	private ConvertSail() {
+	}
+
+	/**
+	 * A script read for conversion.
+	 *
+	 * @param file the script's file; never {@code null}
+	 * @param folder the folder its drafts and report go in, relative to the output folder; never {@code null}
+	 * @param scenario the script, as a scenario of one automation or more; never {@code null}
+	 */
+	record Script(@Nonnull Path file, @Nonnull Path folder, @Nonnull Scenario scenario) {
+		// a value
+	}
+
+	/**
+	 * What a conversion wrote.
+	 *
+	 * @param scripts the scripts converted
+	 * @param parts the parts of their automations
+	 * @param drafts the parts that have a task draft, each written
+	 * @param validated the drafts with no unresolved step that validate as saved tasks
+	 * @param cannotCross the steps that cannot cross
+	 */
+	public record Summary(int scripts, int parts, int drafts, int validated, int cannotCross) {
+		/**
+		 * Returns the summary as a sentence.
+		 *
+		 * @param output the output folder; never {@code null}
+		 * @return the sentence; never {@code null}
+		 */
+		public @Nonnull String text(@Nonnull Path output) {
+			return "Converted " + scripts + " SAIL script(s) to " + parts + " part(s): " + drafts + " task draft(s), " + validated +
+					" of them validating as saved tasks, and " + cannotCross + " step(s) that cannot cross, written to " + output;
+		}
+	}
+
+	/**
+	 * Converts SAIL scripts for a customer from the command line, and exits with {@value #CONVERTED} when every script
+	 * converted, {@value #REFUSED} when a script is missing or does not parse or the customer does not exist, or
+	 * {@value #USAGE} with too few arguments.
+	 *
+	 * @param args the customer, the output folder, then each suite, script or folder of scripts
+	 */
+	@SuppressWarnings("java:S106") // the command line's output, as DomainGenerator's: a shell reads it, with no logging set up
+	public static void main(@Nonnull String[] args) {
+		System.exit(run(args, System.out, System.err));
+	}
+
+	/**
+	 * Converts SAIL scripts for a customer, as {@link #main} does, without exiting.
+	 *
+	 * @param args the customer, the output folder, then each suite, script or folder of scripts; never {@code null}
+	 * @param out where the summary goes; never {@code null}
+	 * @param err where a refusal goes; never {@code null}
+	 * @return the exit code: {@value #CONVERTED}, {@value #REFUSED} or {@value #USAGE}
+	 */
+	static int run(@Nonnull String[] args, @Nonnull PrintStream out, @Nonnull PrintStream err) {
+		if (args.length < 3) {
+			err.println(USAGE_TEXT);
+			return USAGE;
+		}
+		List<Path> paths = new ArrayList<>(args.length - 2);
+		for (int i = 2; i < args.length; i++) {
+			paths.add(Path.of(args[i]));
+		}
+		Path output = Path.of(args[1]);
+		try {
+			ProvidedRepositoryFactory.set(new LocalDesignRepository());
+			Customer customer = ProvidedRepositoryFactory.getNullSafe().getCustomer(args[0]);
+			if (customer == null) {
+				throw new IllegalArgumentException("Customer " + args[0] + " does not exist");
+			}
+			out.println(convert(customer, paths, output).text(output));
+			return CONVERTED;
+		}
+		catch (IllegalArgumentException e) {
+			err.println(e.getMessage());
+			return REFUSED;
+		}
+	}
+
+	/**
+	 * Converts SAIL scripts for a customer in a JVM that is not running Skyve, once the repository of the customer's
+	 * metadata is set: reads every script ({@link #read}), so that a missing or unparsable one fails before anything is
+	 * booted or written, then starts CDI ({@link #cdi}) and boots what the converter needs ({@link #boot}), writes the
+	 * drafts and reports ({@link #write}), and stops CDI.
+	 *
+	 * @param customer the customer; never {@code null}
+	 * @param paths each suite, script or folder of scripts; never {@code null}
+	 * @param output the output folder, made if it does not exist; never {@code null}
+	 * @return what was written; never {@code null}
+	 * @throws IllegalArgumentException if there is no path, a path or a suite's member is missing, a file does not parse
+	 * 			(naming the file and the line), or two scripts would write to the same folder
+	 * @throws UncheckedIOException if a file cannot be written
+	 */
+	public static @Nonnull Summary convert(@Nonnull Customer customer, @Nonnull List<Path> paths, @Nonnull Path output) {
+		List<Script> scripts = read(paths);
+		try (WeldContainer cdi = cdi().initialize()) {
+			boot(customer);
+			return write(customer, scripts, output);
+		}
+	}
+
+	/**
+	 * Returns the CDI that the converter needs, which a Bizlet's instantiation injects into: Skyve's producers and
+	 * DeltaSpike's bean manager provider, which injection finds the container through, only, as a project's classpath
+	 * holds bean archives, such as OmniFaces', that need a web request.
+	 *
+	 * @return the CDI, not yet started; never {@code null}
+	 */
+	static @Nonnull Weld cdi() {
+		Weld weld = new Weld().disableDiscovery();
+		weld.addPackage(true, SkyveCDIProducer.class);
+		weld.addExtension(new BeanManagerProvider());
+		return weld;
+	}
+
+	/**
+	 * Boots what the converter needs in a JVM that is not running Skyve, once the repository of the customer's metadata
+	 * is set and CDI is started ({@link #cdi}): a super user of the customer for the calling thread, on a persistence over
+	 * an in-memory H2 database that holds nothing.
+	 *
+	 * <p>Side effects: sets Skyve's data store and persistence implementation for the JVM, and the user of the thread's
+	 * persistence.
+	 *
+	 * @param customer the customer; never {@code null}
+	 */
+	static void boot(@Nonnull Customer customer) {
+		UtilImpl.DATA_STORE = new DataStore("org.h2.Driver", DATABASE_URL, "user", "password", "org.skyve.impl.persistence.hibernate.dialect.H2SpatialDialect");
+		UtilImpl.DDL_SYNC = false;
+		AbstractPersistence.IMPLEMENTATION_CLASS = HibernateNoContentPersistence.class;
+		AbstractPersistence.DYNAMIC_IMPLEMENTATION_CLASS = RDBMSDynamicPersistence.class;
+		SuperUser user = new SuperUser();
+		String name = ConvertSail.class.getSimpleName();
+		user.setCustomerName(customer.getName());
+		user.setName(name);
+		user.setId(name);
+		AbstractPersistence.get().setUser(user);
+	}
+
+	/**
+	 * Reads the scripts to convert: a suite's members (relative to its folder, its set-ups and restore included), a
+	 * script (a scenario or an automation), or each script in a folder and below it, in path order (a suite found in a
+	 * folder is not read again for its members, which are scripts in it). Each script's folder in the output is named
+	 * after the suite, script or folder it came from and its path there, without {@code .xml}.
+	 *
+	 * <p>Complexity: O(f) in the files read, each parsed once.
+	 *
+	 * @param paths each suite, script or folder of scripts; never {@code null}
+	 * @return the scripts, in the order given; never {@code null}
+	 * @throws IllegalArgumentException if there is no path, a path or a suite's member is missing, a file does not parse
+	 * 			(naming the file and the line), or two scripts would write to the same folder
+	 */
+	static @Nonnull List<Script> read(@Nonnull List<Path> paths) {
+		if (paths.isEmpty()) {
+			throw new IllegalArgumentException("Name the SAIL suites, scripts or folders to convert");
+		}
+		List<Script> result = new ArrayList<>();
+		for (Path path : paths) {
+			if (Files.isDirectory(path)) {
+				folder(path, result);
+			}
+			else if (! Files.isRegularFile(path)) {
+				throw new IllegalArgumentException("The SAIL suite, script or folder " + path + " does not exist");
+			}
+			else if (root(path) == SAILRoot.SUITE) {
+				suite(path, result);
+			}
+			else {
+				result.add(new Script(path, Path.of(stem(path)), scenario(path)));
+			}
+		}
+		Set<Path> folders = new HashSet<>();
+		for (Script script : result) {
+			Path folder = script.folder();
+			if (! folders.add(folder)) {
+				throw new IllegalArgumentException("Two SAIL scripts would write to " + folder + ", the second " + script.file() + ": name them apart");
+			}
+		}
+		return result;
+	}
+
+	/**
+	 * Reads each script in a folder and below it.
+	 *
+	 * @param folder the folder; never {@code null}
+	 * @param scripts the scripts read, added to; never {@code null}
+	 */
+	private static void folder(@Nonnull Path folder, @Nonnull List<Script> scripts) {
+		List<Path> files;
+		try (Stream<Path> walk = Files.walk(folder)) {
+			files = walk.filter(file -> Files.isRegularFile(file) && file.getFileName().toString().endsWith(XML)).sorted().toList();
+		}
+		catch (IOException e) {
+			throw new UncheckedIOException("Could not list the SAIL folder " + folder, e);
+		}
+		Path name = folder.toAbsolutePath().normalize().getFileName();
+		Path base = (name == null) ? Path.of("") : name;
+		for (Path file : files) {
+			if (root(file) != SAILRoot.SUITE) {
+				Path relative = folder.relativize(file);
+				scripts.add(new Script(file, base.resolve(withoutXml(relative)), scenario(file)));
+			}
+		}
+	}
+
+	/**
+	 * Reads a suite's members.
+	 *
+	 * @param suite the suite's file; never {@code null}
+	 * @param scripts the scripts read, added to; never {@code null}
+	 */
+	private static void suite(@Nonnull Path suite, @Nonnull List<Script> scripts) {
+		Suite parsed;
+		try {
+			parsed = XMLMetaData.unmarshalSAILSuiteFile(suite.toString());
+		}
+		catch (RuntimeException e) {
+			throw unparsable(suite, e);
+		}
+		Path parent = suite.toAbsolutePath().getParent();
+		Path base = Path.of(stem(suite));
+		for (SuiteMember member : parsed.getAllMembers()) {
+			String file = member.getFile();
+			Path path = (parent == null) ? Path.of(file) : parent.resolve(file);
+			if (! Files.isRegularFile(path)) {
+				throw new IllegalArgumentException("The SAIL suite " + suite + " has the member " + file + ", which does not exist at " + path);
+			}
+			scripts.add(new Script(path, base.resolve(withoutXml(Path.of(file))), scenario(path)));
+		}
+	}
+
+	/**
+	 * Returns a SAIL file's root element.
+	 *
+	 * @param file the file; never {@code null}
+	 * @return the root; never {@code null}
+	 * @throws IllegalArgumentException if the file is not SAIL, naming it and the line
+	 */
+	private static @Nonnull SAILRoot root(@Nonnull Path file) {
+		try {
+			return XMLMetaData.sailRootOfFile(file.toString());
+		}
+		catch (RuntimeException e) {
+			throw unparsable(file, e);
+		}
+	}
+
+	/**
+	 * Parses a script.
+	 *
+	 * @param file the script's file; never {@code null}
+	 * @return the script as a scenario; never {@code null}
+	 * @throws IllegalArgumentException if it does not parse, naming the file and the line
+	 */
+	private static @Nonnull Scenario scenario(@Nonnull Path file) {
+		try {
+			return XMLMetaData.unmarshalSAILScenarioFile(file.toString());
+		}
+		catch (RuntimeException e) {
+			throw unparsable(file, e);
+		}
+	}
+
+	/**
+	 * Returns the failure of a file that does not parse, naming the file and, where the parser gives one, the line and
+	 * column: {@code <file>:<line>:<column>: <message>}.
+	 *
+	 * @param file the file; never {@code null}
+	 * @param e what the parser threw; never {@code null}
+	 * @return the failure; never {@code null}
+	 */
+	private static @Nonnull IllegalArgumentException unparsable(@Nonnull Path file, @Nonnull RuntimeException e) {
+		Throwable cause = e;
+		while (cause != null) {
+			if (cause instanceof SAXParseException parse) {
+				return new IllegalArgumentException(file + ":" + parse.getLineNumber() + ':' + parse.getColumnNumber() + ": " + parse.getMessage(), e);
+			}
+			cause = (cause instanceof UnmarshalException unmarshal && (unmarshal.getLinkedException() != null)) ?
+						unmarshal.getLinkedException() :
+						cause.getCause();
+		}
+		return new IllegalArgumentException(file + ": " + e.getMessage(), e);
+	}
+
+	/**
+	 * Converts scripts read by {@link #read} and writes, in each script's folder under the output folder, each part's task
+	 * draft ({@code <nn>-<task name>.xml}, numbered from 01 across the script's automations) and {@value #REPORT}: for
+	 * each part, every step as the converter reports it, then its draft's file, decisions and validation. A file of the
+	 * same name is replaced; no other file is touched. The thread must have a user of the customer.
+	 *
+	 * <p>Complexity: O(s) in the scripts' steps, as {@link SailTaskConverter#convert} is, plus a validation of each draft
+	 * with no unresolved step.
+	 *
+	 * @param customer the customer whose metadata the scripts are converted against; never {@code null}
+	 * @param scripts the scripts; never {@code null}
+	 * @param output the output folder, made if it does not exist; never {@code null}
+	 * @return what was written; never {@code null}
+	 * @throws UncheckedIOException if a file cannot be written
+	 */
+	static @Nonnull Summary write(@Nonnull Customer customer, @Nonnull List<Script> scripts, @Nonnull Path output) {
+		Tally tally = new Tally();
+		for (Script script : scripts) {
+			write(customer, script, output.resolve(script.folder()), tally);
+		}
+		return new Summary(scripts.size(), tally.parts, tally.drafts, tally.validated, tally.cannotCross);
+	}
+
+	/**
+	 * What {@link #write(Customer, List, Path)} has written so far.
+	 */
+	private static final class Tally {
+		/** The parts converted. */
+		private int parts;
+		/** The drafts written. */
+		private int drafts;
+		/** The drafts that validate as saved tasks. */
+		private int validated;
+		/** The steps that cannot cross. */
+		private int cannotCross;
+	}
+
+	/**
+	 * Converts a script and writes its drafts and {@value #REPORT} to its folder.
+	 *
+	 * @param customer the customer; never {@code null}
+	 * @param script the script; never {@code null}
+	 * @param folder its folder; never {@code null}
+	 * @param tally what was written, added to; never {@code null}
+	 * @throws UncheckedIOException if a file cannot be written
+	 */
+	private static void write(@Nonnull Customer customer, @Nonnull Script script, @Nonnull Path folder, @Nonnull Tally tally) {
+		StringBuilder report = new StringBuilder(4096);
+		report.append(script.file()).append('\n');
+		int part = 0;
+		for (Automation automation : script.scenario().getAutomations()) {
+			for (SailConversion conversion : SailTaskConverter.convert(customer, automation)) {
+				part++;
+				report.append('\n').append(conversion.text());
+				tally.cannotCross += cannotCross(conversion);
+				TaskDraft draft = conversion.draft();
+				if (draft == null) {
+					report.append("  No draft: no call of the part names a module.\n");
+				}
+				else {
+					String file = String.format("%02d-%s.xml", Integer.valueOf(part), draft.task().getName());
+					writeFile(folder.resolve(file), draft.xml());
+					tally.drafts++;
+					if (draft(report, file, customer, conversion, draft)) {
+						tally.validated++;
+					}
+				}
+			}
+		}
+		tally.parts += part;
+		writeFile(folder.resolve(REPORT), report.toString());
+	}
+
+	/**
+	 * Returns how many of a part's steps cannot cross.
+	 *
+	 * @param conversion the part; never {@code null}
+	 * @return the count
+	 */
+	private static int cannotCross(@Nonnull SailConversion conversion) {
+		int result = 0;
+		for (SailStepReport line : conversion.report()) {
+			if (line.result() == SailStepReport.Result.CANNOT_CROSS) {
+				result++;
+			}
+		}
+		return result;
+	}
+
+	/**
+	 * Reports a part's draft: its file, its decisions, and its validation as a saved task when it has no unresolved
+	 * step.
+	 *
+	 * @param report the report, added to; never {@code null}
+	 * @param file the draft's file name; never {@code null}
+	 * @param customer the customer; never {@code null}
+	 * @param conversion the part; never {@code null}
+	 * @param draft its draft; never {@code null}
+	 * @return {@code true} if the draft has no unresolved step and validates as a saved task
+	 */
+	static boolean draft(@Nonnull StringBuilder report,
+									@Nonnull String file,
+									@Nonnull Customer customer,
+									@Nonnull SailConversion conversion,
+									@Nonnull TaskDraft draft) {
+		report.append("  Draft: ").append(file).append('\n');
+		for (DraftDecision decision : draft.decisions()) {
+			report.append("  Decision ").append(decision.code()).append(": ").append(decision.message()).append('\n');
+		}
+		int unresolved = draft.unresolved().size();
+		if (unresolved > 0) {
+			report.append("  Not validated: ").append(unresolved).append(" unresolved step(s) to write or remove first.\n");
+			return false;
+		}
+		String module = module(conversion);
+		List<TaskProblem> problems = TaskValidator.validate(customer,
+															customer.getModule(module),
+															XMLMetaData.unmarshalTaskString(draft.xml()),
+															TaskStore.saved);
+		if (problems.isEmpty()) {
+			report.append("  Validates as a saved task of ").append(module).append(".\n");
+			return true;
+		}
+		report.append("  Does not validate as a saved task of ").append(module).append(":\n");
+		for (TaskProblem problem : problems) {
+			report.append("    ").append(StoredTasks.line(problem)).append('\n');
+		}
+		return false;
+	}
+
+	/**
+	 * Returns the module of a part's first call that names one, which is its draft's module.
+	 *
+	 * @param conversion a part that has a draft; never {@code null}
+	 * @return the module; never {@code null}
+	 */
+	static @Nonnull String module(@Nonnull SailConversion conversion) {
+		for (DraftStep step : conversion.steps()) {
+			if (step instanceof DraftCall call) {
+				String module = call.module();
+				if (module != null) {
+					return module;
+				}
+			}
+		}
+		throw new IllegalStateException("The part " + conversion.name() + " has a draft but no call that names a module");
+	}
+
+	/**
+	 * Writes a file as UTF-8, making its folder.
+	 *
+	 * @param file the file; never {@code null}
+	 * @param text the text; never {@code null}
+	 * @throws UncheckedIOException if it cannot be written
+	 */
+	private static void writeFile(@Nonnull Path file, @Nonnull String text) {
+		try {
+			Path parent = file.getParent();
+			if (parent != null) {
+				Files.createDirectories(parent);
+			}
+			Files.writeString(file, text, StandardCharsets.UTF_8);
+		}
+		catch (IOException e) {
+			throw new UncheckedIOException("Could not write " + file, e);
+		}
+	}
+
+	/**
+	 * Returns a file's name without its {@code .xml}, and a suite's without {@code .suite.xml}.
+	 *
+	 * @param file the file; never {@code null}
+	 * @return the name; never {@code null}
+	 */
+	private static @Nonnull String stem(@Nonnull Path file) {
+		String name = withoutXml(file.getFileName()).toString();
+		return name.endsWith(".suite") ? name.substring(0, name.length() - 6) : name;
+	}
+
+	/**
+	 * Returns a relative path without its file's {@code .xml}.
+	 *
+	 * @param path the path; never {@code null}
+	 * @return the path; never {@code null}
+	 */
+	private static @Nonnull Path withoutXml(@Nonnull Path path) {
+		String text = path.toString();
+		return Path.of(text.endsWith(XML) ? text.substring(0, text.length() - XML.length()) : text);
+	}
+}

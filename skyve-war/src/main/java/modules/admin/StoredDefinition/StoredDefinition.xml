@@ -81,6 +81,12 @@
 			<domain>dynamic</domain>
 			<length>100</length>
 		</text>
+		<text name="shareSearch" persistent="false" audited="false" trackChanges="false">
+			<documentation>Never stored: text that narrows whom sharedWith lists to the users, groups or roles whose names contain it, case ignored, so that a person or an agent can reach one past the first 100. Cleared when sharing changes.</documentation>
+			<displayName>admin.storedDefinition.shareSearch.displayName</displayName>
+			<description>admin.storedDefinition.shareSearch.description</description>
+			<length>100</length>
+		</text>
 		<enum name="state" required="true" audited="false">
 			<documentation>Whether the definition validated against the customer's metadata when it was last checked: at its save, or by the startup check.</documentation>
 			<displayName>admin.storedDefinition.state.displayName</displayName>

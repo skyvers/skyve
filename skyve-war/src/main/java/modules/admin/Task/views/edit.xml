@@ -58,6 +58,15 @@
 		</row>
 		<row>
 			<item>
+				<textField binding="shareSearch" invisible="notSharedWithOne">
+					<onChangedHandlers>
+						<rerender clientValidation="false" />
+					</onChangedHandlers>
+				</textField>
+			</item>
+		</row>
+		<row>
+			<item>
 				<combo binding="sharedWith" invisible="notSharedWithOne" />
 			</item>
 		</row>

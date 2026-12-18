@@ -4748,8 +4748,8 @@ cross, which the validator refuses until it is written or removed. The builder
 may leave a converted step unresolved too: a list's row found by its text with
 no filter (a task's `find` names the column), and the remove of a zoomed row
 from inside its zoom. A record opened by a bizId a capture took is opened by the
-variable of the capture's `get`. There is no command line: the converter needs a loaded
-repository, so it runs inside Skyve.
+variable of the capture's `get`. To convert scripts to files from a shell or a
+build, see [Converting from the command line](#converting-from-the-command-line).
 
 A step converts to exactly the calls the engine executor makes for it, with what
 the metadata tells in place of what an observation would (a field's widget, a
@@ -4788,6 +4788,42 @@ among them with no call. Every row found by text is said ("the first row that
 contains it in any column"): a parsed script keeps no recorded comment that
 would say a text matched several rows. `{run}` and a `{var:x}` the script is
 given from outside stay as written, and the report says each becomes an input.
+
+#### Converting from the command line
+
+The Maven goal `convertSail` converts a project's scripts against its metadata,
+with no server (it compiles the project first):
+
+```
+mvn skyve:convertSail -DsailScripts=src/test/sail/kitchensink.suite.xml -Dcustomer=acme
+```
+
+`sailScripts` takes suites, scripts or folders of scripts, separated by commas;
+`customer` is the project's only customer when not set; `taskDrafts` is the
+output folder (default `target/task-drafts`). Outside Maven, the main
+`org.skyve.sail.engine.ConvertSail <customer> <output folder> <suite, script or
+folder>...` does the same, on a classpath that holds the project's metadata,
+its generated domain and skyve-sail; it exits 0 when it converted, 1 when it
+refused what it was given and 2 on a usage error. Both boot what the converter
+needs: CDI, and a super user of the customer over an empty in-memory H2
+database.
+
+Each script gets a folder of its own under the output folder: a suite's member
+`sc/find.xml` of `kitchensink.suite.xml` goes to `kitchensink/sc/find`, a
+script in a named folder `scripts` to `scripts/<its path in it>` (suites in the
+folder are skipped, as their members are already there), and a named script to
+its file name without `.xml`. The folder holds a draft per part with a call that
+names a module, `NN-<TaskName>.xml` numbered from `01` in the script's order,
+and `report.txt`: each part's report, then its draft's decisions, and whether
+the draft validates as a saved task of the module of its first call (one with an
+unresolved step is not validated until the step is written or removed). A draft
+that does not validate is reported, never failed. Files the conversion writes
+replace those of the same name; nothing else is removed. A script or folder that
+does not exist, a script that does not parse (named with its line), or two
+scripts that would write to the same folder fail the run before anything is
+written. The run ends with a summary such as `Converted 17 SAIL script(s) to
+154 part(s): 98 task draft(s), 18 of them validating as saved tasks, and 270
+step(s) that cannot cross, written to target/task-drafts`.
 A `testValue` after a save with no change since is listed as an output
 candidate.
 

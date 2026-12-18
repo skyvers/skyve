@@ -82,6 +82,9 @@ public abstract class StoredDefinition extends AbstractPersistentBean {
 	public static final String sharedWithPropertyName = "sharedWith";
 
 	/** @hidden */
+	public static final String shareSearchPropertyName = "shareSearch";
+
+	/** @hidden */
 	public static final String statePropertyName = "state";
 
 	/** @hidden */
@@ -382,6 +385,15 @@ public abstract class StoredDefinition extends AbstractPersistentBean {
 	private String sharedWith;
 
 	/**
+	 * Search Names
+	 * <br/>
+	 * Lists only the users, groups or roles whose names contain this text, so that one past the first 100 can be chosen.
+	 * <br/>
+	 * Never stored: text that narrows whom sharedWith lists to the users, groups or roles whose names contain it, case ignored, so that a person or an agent can reach one past the first 100. Cleared when sharing changes.
+	 **/
+	private String shareSearch;
+
+	/**
 	 * State
 	 * <br/>
 	 * Whether the definition validated against the customer's metadata when it was last checked: at its save, or by the startup check.
@@ -618,6 +630,23 @@ public abstract class StoredDefinition extends AbstractPersistentBean {
 	public void setSharedWith(String sharedWith) {
 		preset(sharedWithPropertyName, sharedWith);
 		this.sharedWith = sharedWith;
+	}
+
+	/**
+	 * {@link #shareSearch} accessor.
+	 * @return	The value.
+	 **/
+	public String getShareSearch() {
+		return shareSearch;
+	}
+
+	/**
+	 * {@link #shareSearch} mutator.
+	 * @param shareSearch	The new value.
+	 **/
+	@XmlElement
+	public void setShareSearch(String shareSearch) {
+		this.shareSearch = shareSearch;
 	}
 
 	/**

@@ -107,6 +107,35 @@
 			<artifactId>skyve-tools</artifactId>
 			<version>${skyve.version}</version>
 		</dependency>
+		<!-- The SAIL converter, for convertSail; without the browser driver, Faces, test engines and mocks, which only the
+			browser harness uses -->
+		<dependency>
+			<groupId>org.skyve</groupId>
+			<artifactId>skyve-sail</artifactId>
+			<version>${skyve.version}</version>
+			<exclusions>
+				<exclusion>
+					<groupId>com.codeborne</groupId>
+					<artifactId>selenide</artifactId>
+				</exclusion>
+				<exclusion>
+					<groupId>org.glassfish</groupId>
+					<artifactId>jakarta.faces</artifactId>
+				</exclusion>
+				<exclusion>
+					<groupId>org.junit.jupiter</groupId>
+					<artifactId>junit-jupiter-engine</artifactId>
+				</exclusion>
+				<exclusion>
+					<groupId>org.junit.vintage</groupId>
+					<artifactId>junit-vintage-engine</artifactId>
+				</exclusion>
+				<exclusion>
+					<groupId>org.springframework</groupId>
+					<artifactId>spring-test</artifactId>
+				</exclusion>
+			</exclusions>
+		</dependency>
 		<dependency>
 			<groupId>net.sf.jasperreports</groupId>
 			<artifactId>jasperreports</artifactId>

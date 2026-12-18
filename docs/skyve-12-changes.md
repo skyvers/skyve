@@ -3054,8 +3054,11 @@ A task can now be kept as data, in admin's new "Agent Tasks" list (`admin.Task`)
   place, and with its owner's name. It is private until its owner shares it with the `Share` action: with a user of
   their data group or a group they belong to. An agent administrator also shares with a role or the whole customer.
   "Shared With" offers at most 100 users, groups or roles (users and groups by name, roles in the modules' order), and
-  the task's own target when it is past them. A user, group or role past the first 100 cannot be chosen in the view
-  yet, by a person or by an agent's `set`; a task already shared with one keeps it. A
+  the task's own target when it is past them. "Search Names" beside it (`shareSearch`, never stored) narrows the list
+  to the users, groups or roles whose names contain its text, case ignored (`%`, `_` and `!` match only themselves),
+  so a person, or an agent by `set`ting `shareSearch` first, reaches one past the first 100; the task's own target
+  stays listed. Changing "Sharing" clears the search as well as "Shared With"; `Share` checks the target against every
+  choice, whatever the search. A
   plain save never changes the sharing or the namespace. An agent cannot change the module, name or definition of a
   task its user has shared, nor enable it again once disabled: the save is refused, naming `Share`, which a person
   confirms; the owner makes the change in "Agent Tasks". A shared task runs as the user who runs it, with their
@@ -3250,8 +3253,16 @@ SAIL scripts can be converted to task drafts without running them. `SailTaskConv
 (skyve-sail, `org.skyve.sail.engine`) gives, for each part of an automation, the calls the engine executor would make
 and the task draft the draft builder makes of them. A step that cannot cross becomes an `<unresolved>` step saying
 why, which the validator refuses until it is written; a literal `bizId` becomes an input. A report line per step says
-what converted, what carried nothing and why, and what becomes an input or an output candidate. It needs a loaded
-repository, so it runs inside Skyve (a test, or later the cockpit), not from a shell.
+what converted, what carried nothing and why, and what becomes an input or an output candidate.
+
+The conversion also runs from a shell, against a project's metadata, with no server: the new goal
+`mvn skyve:convertSail -DsailScripts=<suite, script or folder>[,...] [-Dcustomer=<customer>] [-DtaskDrafts=<folder>]`
+(default folder `target/task-drafts`), or the main `org.skyve.sail.engine.ConvertSail <customer> <output folder> <suite,
+script or folder>...` on a classpath that holds the project's metadata, its generated domain and skyve-sail. Each
+script's drafts go to a folder of their own (`NN-<TaskName>.xml`) beside a `report.txt` of every step, which also says
+whether each draft with no unresolved step validates as a saved task; a draft that does not is reported, not failed.
+A missing or unparsable script fails the run with its file and line before anything is written. The plugin now
+depends on skyve-sail (without its browser driver).
 
 An oracle test holds the converter to the engine executor over the kitchen-sink and converters suites, and every draft
 to the validator, so a new SAIL step must also be taught to `SailStepMapper` (see `docs/sail.md`, "Adding an
