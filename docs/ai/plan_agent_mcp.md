@@ -581,11 +581,11 @@ The EL gate run's questions (`~/skyve-sail-work/el-gate/FOR-MIKE.md`), answered 
 190. **The `convertSail` goal's success path is tested through `ConvertSail`'s main** (FOR-MIKE-3c 14 (a), Mike,
      18 December), in skyve-war, and not in the plugin's own tests, which would need a project's repository.
 191. **`ConvertSail` keeps `run`, `read`, `write`, `Script` and `Refusal` package-private** (FOR-MIKE-3c 15 (a),
-     provisional): they are test seams, and the public entry points are `main` and `convert`.
+     Mike, 19 December): they are test seams, and the public entry points are `main` and `convert`.
 
 ### Open decisions
 
-Decision 191 is provisional, for Mike to confirm.
+None.
 
 The statement table's exact names are settled in the phase 3 plan, within decision 44. That plan,
 [plan_agent_mcp_3.md](plan_agent_mcp_3.md), proposes them with P1 to P23, all answered by Mike on 11 December and
