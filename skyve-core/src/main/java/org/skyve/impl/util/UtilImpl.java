@@ -392,6 +392,8 @@ public class UtilImpl {
 	public static String CLOUDFLARE_TURNSTILE_SECRET_KEY = null;
 	public static String CKEDITOR_CONFIG_FILE_URL = "";
 	public static String GEO_IP_KEY = null;
+	// Path to a local IP2Location BIN database, either LITE (for example DB1) or a commercial database, used by org.skyve.impl.geoip.IP2Location
+	public static String GEO_IP_DATABASE_PATH = null;
 	// NB This is a thread-safe set because it can be changed in setup UI on the fly
 	@SuppressWarnings("java:S1319") // Expose the thread-safe implementation
 	public static CopyOnWriteArraySet<String> GEO_IP_COUNTRY_CODES = null;
@@ -967,6 +969,7 @@ public class UtilImpl {
     	CLOUDFLARE_TURNSTILE_SECRET_KEY = null;
     	CKEDITOR_CONFIG_FILE_URL = "";
     	GEO_IP_KEY = null;
+    	GEO_IP_DATABASE_PATH = null;
     	GEO_IP_COUNTRY_CODES = null;
     	GEO_IP_WHITELIST = true;
 

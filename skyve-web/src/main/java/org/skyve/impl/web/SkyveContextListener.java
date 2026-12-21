@@ -858,6 +858,7 @@ public class SkyveContextListener implements ServletContextListener {
 		UtilImpl.CLOUDFLARE_TURNSTILE_SITE_KEY = getOptionalString("cloudflareTurnstileSiteKey", api);
 		UtilImpl.CLOUDFLARE_TURNSTILE_SECRET_KEY = getOptionalString("cloudflareTurnstileSecretKey", api);
 		UtilImpl.GEO_IP_KEY = getOptionalString("geoIPKey", api);
+		UtilImpl.GEO_IP_DATABASE_PATH = getOptionalString("geoIPDatabasePath", api);
 
 		String geoIpCountryCodes = getOptionalString("geoIPCountryCodes", api);
 		if (geoIpCountryCodes != null) {
