@@ -132,6 +132,13 @@
 			<artifactId>browscap-java</artifactId>
 			<scope>compile</scope>
 		</dependency>
+		<!-- Reads local IP2Location BIN database files for org.skyve.impl.geoip.IP2Location -->
+		<dependency>
+			<groupId>com.ip2location</groupId>
+			<artifactId>ip2location-java</artifactId>
+			<version>${ip2location-java.version}</version>
+			<scope>compile</scope>
+		</dependency>
 		<dependency>
 			<groupId>net.coobird</groupId>
 			<artifactId>thumbnailator</artifactId>

@@ -43,6 +43,7 @@
 		<hibernate.version>5.6.15.Final</hibernate.version>
 		<hibernate-entitymanager.version>5.6.15.Final</hibernate-entitymanager.version>
 		<hibernate-spatial.version>5.6.15.Final</hibernate-spatial.version>
+		<ip2location-java.version>8.13.0</ip2location-java.version>
 		<ireport.version>4.7.0</ireport.version>
 		<jackson.version>2.18.11</jackson.version>
 		<jasperreports.version>7.0.7</jasperreports.version>
