@@ -81,7 +81,7 @@ public class SubscriptionService {
 	/**
 	 * Checks for the existence of a subscription public user and creates one if it doesn't exist.
 	 * If the public user doesn't exist, this method will create both the contact and security
-	 * user records within a transaction.
+	 * user records within a transaction, commit it, and begin a new transaction for the caller.
 	 * 
 	 * @param persistence the persistence context for database operations
 	 * @param bizCustomer the bizCustomer identifier for which to check/create the public user
@@ -168,6 +168,8 @@ public class SubscriptionService {
 				sqlInsUser.execute();
 
 				persistence.commit(false);
+				// leave a transaction open for the caller, which still has work to do such as storing the unsubscribe
+				persistence.begin();
 				result = true;
 			} else {
 				result = true;
