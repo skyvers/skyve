@@ -12,6 +12,7 @@ import jakarta.inject.Inject;
 import jakarta.inject.Named;
 import modules.admin.Communication.CommunicationService;
 import modules.admin.Subscription.SubscriptionService;
+import modules.admin.domain.Communication;
 
 /**
  * Processes public unsubscribe requests for email communications.
@@ -44,6 +45,9 @@ public class UnsubscribeView extends PublicFacesView {
 	 */
 	@Override
 	public void preRender() {
+		// Name a module so that the harness doesn't look for a home module.
+		// It throws when the public user's roles give access to no menu, as with admin's Anonymous role.
+		setBizModuleParameter(Communication.MODULE_NAME);
 		super.preRender();
 		
 		new FacesAction<Void>() {
@@ -75,5 +79,15 @@ public class UnsubscribeView extends PublicFacesView {
 				return null;
 			}
 		}.execute();
+	}
+
+	/**
+	 * Does nothing, as this page has no document or list to load.
+	 * The bizId parameter identifies a communication, not a record of the public user's home document.
+	 * {@link #preRender()} initialises the view.
+	 */
+	@Override
+	protected void coldHit() {
+		// nothing to load
 	}
 }
