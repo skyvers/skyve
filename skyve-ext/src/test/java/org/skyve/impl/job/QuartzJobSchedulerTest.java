@@ -16,6 +16,7 @@ import static org.mockito.Mockito.when;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.time.LocalDateTime;
 import java.util.Collections;
 import java.util.Date;
 import java.util.List;
@@ -46,6 +47,7 @@ import org.skyve.domain.DynamicBean;
 import org.skyve.domain.app.AppConstants;
 import org.skyve.domain.messages.DomainException;
 import org.skyve.domain.messages.ValidationException;
+import org.skyve.domain.types.DateTime;
 import org.skyve.impl.backup.RestoreJob;
 import org.skyve.impl.metadata.repository.ProvidedRepositoryFactory;
 import org.skyve.impl.persistence.AbstractPersistence;
@@ -265,6 +267,23 @@ class QuartzJobSchedulerTest {
 		scheduleJob(YEAR_2099, null, new Date(System.currentTimeMillis() + TWO_DAYS));
 
 		verify(scheduler, never()).scheduleJob(any(Trigger.class));
+	}
+
+	@Test
+	void scheduleJobSkipsWhenOnlyPastRunsAreInsideStartAndEndTimes() throws Exception {
+		scheduleJob("0 0 12 1 1 ? 2020,2099", date(2019), new Date(System.currentTimeMillis() + TWO_DAYS));
+
+		verify(scheduler, never()).scheduleJob(any(Trigger.class));
+	}
+
+	@Test
+	void scheduleJobKeepsARunAtTheEndTime() throws Exception {
+		Date endTime = date(2099);
+		scheduleJob(YEAR_2099, null, endTime);
+
+		Trigger trigger = scheduledTrigger();
+		assertThat(trigger.getStartTime(), is(endTime));
+		assertThat(trigger.getEndTime(), is(endTime));
 	}
 
 	@Test
@@ -704,6 +723,10 @@ class QuartzJobSchedulerTest {
 		finally {
 			thread.setContextClassLoader(original);
 		}
+	}
+
+	private static Date date(int year) {
+		return new DateTime(LocalDateTime.of(year, 1, 1, 12, 0));
 	}
 
 	private static JobSchedule schedule(String cronExpression, Date startTime, Date endTime) {
