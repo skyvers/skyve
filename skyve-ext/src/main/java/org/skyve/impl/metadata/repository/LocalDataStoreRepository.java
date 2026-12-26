@@ -18,6 +18,8 @@ import org.skyve.domain.app.AppConstants;
 import org.skyve.domain.messages.DomainException;
 import org.skyve.domain.messages.SecurityException;
 import org.skyve.domain.messages.SkyveException;
+import org.skyve.domain.types.DateTime;
+import org.skyve.impl.bind.BindUtil;
 import org.skyve.impl.metadata.repository.customer.CustomerRoleMetaData;
 import org.skyve.impl.metadata.user.RoleImpl;
 import org.skyve.impl.metadata.user.UserImpl;
@@ -307,8 +309,8 @@ public class LocalDataStoreRepository extends LocalDesignRepository {
 				JobSchedule jobSchedule = new JobSchedule();
 				jobSchedule.setUuid((String) row[0]);
 				jobSchedule.setJobName((String) row[2]);
-				jobSchedule.setStartTime((Date) row[3]);
-				jobSchedule.setEndTime((Date) row[4]);
+				jobSchedule.setStartTime((Date) BindUtil.convert(DateTime.class, row[3]));
+				jobSchedule.setEndTime((Date) BindUtil.convert(DateTime.class, row[4]));
 				jobSchedule.setCronExpression((String) row[5]);
 
 				if (user == null) {
@@ -366,8 +368,8 @@ public class LocalDataStoreRepository extends LocalDesignRepository {
 				JobSchedule jobSchedule = new JobSchedule();
 				jobSchedule.setUuid((String) row[0]);
 				jobSchedule.setJobName((String) row[2]);
-				jobSchedule.setStartTime((Date) row[3]);
-				jobSchedule.setStartTime((Date) row[4]);
+				jobSchedule.setStartTime((Date) BindUtil.convert(DateTime.class, row[3]));
+				jobSchedule.setEndTime((Date) BindUtil.convert(DateTime.class, row[4]));
 				jobSchedule.setCronExpression((String) row[5]);
 
 				if (user == null) {

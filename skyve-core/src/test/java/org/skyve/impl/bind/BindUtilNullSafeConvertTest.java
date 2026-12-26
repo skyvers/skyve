@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.util.Date;
 
 import org.junit.jupiter.api.Test;
@@ -233,6 +234,13 @@ class BindUtilNullSafeConvertTest {
 	}
 
 	@Test
+	void nullSafeConvertDateOnlyFromLocalDateTime() {
+		LocalDateTime localDateTime = LocalDateTime.of(2030, 3, 17, 9, 30, 15);
+		Object result = BindUtil.nullSafeConvert(DateOnly.class, localDateTime);
+		assertEquals(new DateOnly(localDateTime), result);
+	}
+
+	@Test
 	void nullSafeConvertDateOnlyAlreadyDateOnly() {
 		DateOnly original = new DateOnly(1_000_000L);
 		Object result = BindUtil.nullSafeConvert(DateOnly.class, original);
@@ -248,6 +256,13 @@ class BindUtilNullSafeConvertTest {
 		Date plainDate = new Date(2_000_000L);
 		Object result = BindUtil.nullSafeConvert(TimeOnly.class, plainDate);
 		assertInstanceOf(TimeOnly.class, result);
+	}
+
+	@Test
+	void nullSafeConvertTimeOnlyFromLocalDateTime() {
+		LocalDateTime localDateTime = LocalDateTime.of(2030, 3, 17, 9, 30, 15);
+		Object result = BindUtil.nullSafeConvert(TimeOnly.class, localDateTime);
+		assertEquals(new TimeOnly(localDateTime), result);
 	}
 
 	@Test
@@ -269,6 +284,13 @@ class BindUtilNullSafeConvertTest {
 	}
 
 	@Test
+	void nullSafeConvertDateTimeFromLocalDateTime() {
+		LocalDateTime localDateTime = LocalDateTime.of(2030, 3, 17, 9, 30, 15);
+		Object result = BindUtil.nullSafeConvert(DateTime.class, localDateTime);
+		assertEquals(new DateTime(localDateTime), result);
+	}
+
+	@Test
 	void nullSafeConvertDateTimeAlreadyDateTime() {
 		DateTime original = new DateTime(3_000_000L);
 		Object result = BindUtil.nullSafeConvert(DateTime.class, original);
@@ -284,6 +306,13 @@ class BindUtilNullSafeConvertTest {
 		Date plainDate = new Date(4_000_000L);
 		Object result = BindUtil.nullSafeConvert(Timestamp.class, plainDate);
 		assertInstanceOf(Timestamp.class, result);
+	}
+
+	@Test
+	void nullSafeConvertTimestampFromLocalDateTime() {
+		LocalDateTime localDateTime = LocalDateTime.of(2030, 3, 17, 9, 30, 15);
+		Object result = BindUtil.nullSafeConvert(Timestamp.class, localDateTime);
+		assertEquals(new Timestamp(localDateTime), result);
 	}
 
 	@Test
