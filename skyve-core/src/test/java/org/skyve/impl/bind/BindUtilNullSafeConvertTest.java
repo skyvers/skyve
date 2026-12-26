@@ -237,6 +237,7 @@ class BindUtilNullSafeConvertTest {
 	void nullSafeConvertDateOnlyFromLocalDateTime() {
 		LocalDateTime localDateTime = LocalDateTime.of(2030, 3, 17, 9, 30, 15);
 		Object result = BindUtil.nullSafeConvert(DateOnly.class, localDateTime);
+		assertInstanceOf(DateOnly.class, result);
 		assertEquals(new DateOnly(localDateTime), result);
 	}
 
@@ -262,6 +263,7 @@ class BindUtilNullSafeConvertTest {
 	void nullSafeConvertTimeOnlyFromLocalDateTime() {
 		LocalDateTime localDateTime = LocalDateTime.of(2030, 3, 17, 9, 30, 15);
 		Object result = BindUtil.nullSafeConvert(TimeOnly.class, localDateTime);
+		assertInstanceOf(TimeOnly.class, result);
 		assertEquals(new TimeOnly(localDateTime), result);
 	}
 
@@ -287,6 +289,7 @@ class BindUtilNullSafeConvertTest {
 	void nullSafeConvertDateTimeFromLocalDateTime() {
 		LocalDateTime localDateTime = LocalDateTime.of(2030, 3, 17, 9, 30, 15);
 		Object result = BindUtil.nullSafeConvert(DateTime.class, localDateTime);
+		assertInstanceOf(DateTime.class, result);
 		assertEquals(new DateTime(localDateTime), result);
 	}
 
@@ -312,6 +315,7 @@ class BindUtilNullSafeConvertTest {
 	void nullSafeConvertTimestampFromLocalDateTime() {
 		LocalDateTime localDateTime = LocalDateTime.of(2030, 3, 17, 9, 30, 15);
 		Object result = BindUtil.nullSafeConvert(Timestamp.class, localDateTime);
+		assertInstanceOf(Timestamp.class, result);
 		assertEquals(new Timestamp(localDateTime), result);
 	}
 

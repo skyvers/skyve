@@ -68,6 +68,10 @@ import org.skyve.metadata.user.User;
  */
 @SuppressWarnings({"static-method", "boxing"})
 class QuartzJobSchedulerTest {
+	private static final long TWO_DAYS = 172_800_000L;
+	private static final String DAILY = "0 0 12 * * ?";
+	private static final String YEAR_2099 = "0 0 12 1 1 ? 2099";
+
 	private Scheduler originalScheduler;
 	private Scheduler scheduler;
 
@@ -145,7 +149,7 @@ class QuartzJobSchedulerTest {
 		schedule.setJobName("mod.job");
 		schedule.setCronExpression("0 0 12 * * ?");
 		schedule.setStartTime(new Date(System.currentTimeMillis() + 60_000L));
-		schedule.setEndTime(new Date(System.currentTimeMillis() + 120_000L));
+		schedule.setEndTime(new Date(System.currentTimeMillis() + TWO_DAYS));
 		JobMetaData job = job("mod", "job", "Display");
 		Module module = mock(Module.class);
 		when(module.getJob("job")).thenReturn(job);
@@ -247,6 +251,52 @@ class QuartzJobSchedulerTest {
 		new QuartzJobScheduler().scheduleJob(schedule, user);
 
 		verify(scheduler, never()).scheduleJob(any(Trigger.class));
+	}
+
+	@Test
+	void scheduleJobSkipsWhenEndTimeHasPassedWithNoStartTime() throws Exception {
+		scheduleJob(DAILY, null, new Date(System.currentTimeMillis() - 60_000L));
+
+		verify(scheduler, never()).scheduleJob(any(Trigger.class));
+	}
+
+	@Test
+	void scheduleJobSkipsWhenNoRunIsLeftBeforeEndTime() throws Exception {
+		scheduleJob(YEAR_2099, null, new Date(System.currentTimeMillis() + TWO_DAYS));
+
+		verify(scheduler, never()).scheduleJob(any(Trigger.class));
+	}
+
+	@Test
+	void scheduleReportSkipsWhenEndTimeHasPassedWithNoStartTime() throws Exception {
+		scheduleReport(schedule(DAILY, null, new Date(System.currentTimeMillis() - 60_000L)));
+
+		verify(scheduler, never()).scheduleJob(any(JobDetail.class), any(Trigger.class));
+	}
+
+	@Test
+	void scheduleReportSkipsWhenNoRunIsLeftBeforeEndTime() throws Exception {
+		scheduleReport(schedule(YEAR_2099, null, new Date(System.currentTimeMillis() + TWO_DAYS)));
+
+		verify(scheduler, never()).scheduleJob(any(JobDetail.class), any(Trigger.class));
+	}
+
+	@Test
+	void scheduleReportSkipsWhenEndTimeIsBeforeStartTime() throws Exception {
+		long now = System.currentTimeMillis();
+		scheduleReport(schedule(DAILY, new Date(now + TWO_DAYS), new Date(now + 60_000L)));
+
+		verify(scheduler, never()).scheduleJob(any(JobDetail.class), any(Trigger.class));
+	}
+
+	@Test
+	void scheduleReportKeepsEndTimeWhenARunIsLeft() throws Exception {
+		Date endTime = new Date(System.currentTimeMillis() + TWO_DAYS);
+		scheduleReport(schedule(DAILY, null, endTime));
+
+		ArgumentCaptor<Trigger> trigger = ArgumentCaptor.forClass(Trigger.class);
+		verify(scheduler).scheduleJob(any(JobDetail.class), trigger.capture());
+		assertThat(trigger.getValue().getEndTime(), is(endTime));
 	}
 
 	@Test
@@ -626,6 +676,44 @@ class QuartzJobSchedulerTest {
 			}
 			throw e;
 		}
+	}
+
+	private static void scheduleJob(String cronExpression, Date startTime, Date endTime) {
+		JobMetaData job = job("mod", "job", "Display");
+		Module module = mock(Module.class);
+		when(module.getJob("job")).thenReturn(job);
+		User user = user("customer");
+		when(user.getCustomer().getModule("mod")).thenReturn(module);
+
+		new QuartzJobScheduler().scheduleJob(schedule(cronExpression, startTime, endTime), user);
+	}
+
+	private static void scheduleReport(JobSchedule schedule) {
+		// The report job class is in skyve-war, so stand in for it here
+		Thread thread = Thread.currentThread();
+		ClassLoader original = thread.getContextClassLoader();
+		thread.setContextClassLoader(new ClassLoader(original) {
+			@Override
+			public Class<?> loadClass(String name) throws ClassNotFoundException {
+				return "modules.admin.ReportTemplate.jobs.ReportJob".equals(name) ? TestQuartzJob.class : super.loadClass(name);
+			}
+		});
+		try {
+			new QuartzJobScheduler().scheduleReport(schedule, user("customer"));
+		}
+		finally {
+			thread.setContextClassLoader(original);
+		}
+	}
+
+	private static JobSchedule schedule(String cronExpression, Date startTime, Date endTime) {
+		JobSchedule result = new JobSchedule();
+		result.setUuid("schedule-id");
+		result.setJobName("mod.job");
+		result.setCronExpression(cronExpression);
+		result.setStartTime(startTime);
+		result.setEndTime(endTime);
+		return result;
 	}
 
 	private static JobMetaData job(String moduleName, String jobName, String displayName) {
