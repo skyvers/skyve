@@ -405,10 +405,28 @@ public class QuartzJobScheduler implements JobScheduler {
 		}
 		Date endTime = jobSchedule.getEndTime();
 		if (endTime != null) {
+			if (! hasRunBefore(tb, endTime)) {
+				LOGGER.info("No scheduling required (no run before end time = {}) of job {} with trigger {}/{}",
+								endTime, jobSchedule.getJobName(), customer.getName(), jobSchedule.getUuid());
+				return;
+			}
 			tb.endAt(endTime);
 		}
 		
 		scheduleJob(job, null, user, tb.build(), null);
+	}
+
+	/**
+	 * Determines if a schedule has a run left before its end time.
+	 * Quartz throws when asked to schedule a trigger that will never fire, or that ends before it starts.
+	 *
+	 * @param tb	The trigger builder, with any start time set but without the end time.
+	 * @param endTime	The end time of the schedule.
+	 * @return	true if the next run is at or before the end time.
+	 */
+	private static boolean hasRunBefore(@Nonnull TriggerBuilder<CronTrigger> tb, @Nonnull Date endTime) {
+		Date nextRun = tb.build().getFireTimeAfter(new Date());
+		return (nextRun != null) && (! nextRun.after(endTime));
 	}
 	
 	@SuppressWarnings("java:S3776") // Complexity OK
@@ -521,6 +539,11 @@ public class QuartzJobScheduler implements JobScheduler {
 			}
 			Date endTime = reportSchedule.getEndTime();
 			if (endTime != null) {
+				if (! hasRunBefore(tb, endTime)) {
+					LOGGER.info("No scheduling required (no run before end time = {}) of report {} with trigger {}/{}",
+									endTime, reportName, customerName, uuid);
+					return;
+				}
 				tb.endAt(endTime);
 			}
 	

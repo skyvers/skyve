@@ -9,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.text.ParseException;
+import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
@@ -725,6 +726,10 @@ public final class BindUtil {
 	}
 
 	private static @Nonnull Object convertTemporalType(@Nonnull Class<?> type, @Nonnull Object value) {
+		// Some JDBC drivers (eg MySQL) return LocalDateTime from ResultSet.getObject() for a datetime column
+		if (value instanceof LocalDateTime localDateTime) {
+			return convertTemporalType(type, new DateTime(localDateTime));
+		}
 		if (! (value instanceof Date date)) {
 			return value;
 		}

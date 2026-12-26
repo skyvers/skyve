@@ -160,7 +160,8 @@ here.
 - **`Observer.dataTierReady(Customer)`** is called once the data tier is up, with a
   super-user persistence available.
 - **Jobs:** `JobSchedule` for job and report scheduling, and `Job.shouldBeSilent()`. A job's
-  persistence is always closed.
+  persistence is always closed. On MySQL, a schedule with a start or end time no longer stops
+  the app from starting.
 - **Push configuration:** the `push` stanza sets keep-alive, queue size, per-user and total
   receiver limits, and the stale receiver timeout.
 - **No more JVM switches** for Skyve's Byte Buddy proxies, which now use `MethodHandles`.
