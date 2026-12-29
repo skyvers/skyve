@@ -126,6 +126,60 @@ class ConfigurationBizletTest extends AbstractH2Test {
 		assertEquals(1, e.getMessages().size());
 	}
 
+	@Test
+	void testValidateWithDefaultPasswordResetBodyProducesNoErrors() throws Exception {
+		ConfigurationExtension result = bizlet.newInstance(configuration);
+		ValidationException e = new ValidationException();
+		bizlet.validate(result, e);
+		assertTrue(e.getMessages().isEmpty());
+	}
+
+	@Test
+	void testValidateWithPasswordResetBodyMissingResetLinkProducesError() throws Exception {
+		configuration.setPasswordResetEmailBody("<p>Please contact us to reset your password.</p>");
+		ValidationException e = new ValidationException();
+		bizlet.validate(configuration, e);
+		assertEquals(1, e.getMessages().size());
+		assertEquals(Configuration.passwordResetEmailBodyPropertyName, e.getMessages().get(0).getBindings().iterator().next());
+		assertTrue(e.getMessages().get(0).getText().contains("{#resetPasswordUrl}"));
+	}
+
+	@Test
+	void testValidateWithPasswordResetBodyUsingOnlyLegacyUrlProducesError() throws Exception {
+		configuration.setPasswordResetEmailBody("<a href=\"{url}\">Reset Password</a>");
+		ValidationException e = new ValidationException();
+		bizlet.validate(configuration, e);
+		assertTrue(e.getMessages().stream()
+				.anyMatch(m -> m.getText().contains("{#resetPasswordUrl}")));
+	}
+
+	@Test
+	void testValidateWithBackslashEscapedQuotesAroundResetLinkProducesError() throws Exception {
+		// the backslashes are stored as real characters, as when pasted from an escaped Java string
+		configuration.setPasswordResetEmailBody("<a href=\\\"{#resetPasswordUrl}\\\">Reset Password</a>");
+		ValidationException e = new ValidationException();
+		bizlet.validate(configuration, e);
+		assertEquals(1, e.getMessages().size());
+		assertEquals(Configuration.passwordResetEmailBodyPropertyName, e.getMessages().get(0).getBindings().iterator().next());
+	}
+
+	@Test
+	void testValidatePasswordResetLinkRejectsEscapedQuoteOnEitherSide() {
+		assertNotNull(ConfigurationBizlet.validatePasswordResetLink("<a href=\\\"{#resetPasswordUrl}\">x</a>"));
+		assertNotNull(ConfigurationBizlet.validatePasswordResetLink("<a href=\"{#resetPasswordUrl}\\\">x</a>"));
+		assertNotNull(ConfigurationBizlet.validatePasswordResetLink("<a href=\\'{#resetPasswordUrl}\\'>x</a>"));
+		assertNotNull(ConfigurationBizlet.validatePasswordResetLink("<a href=\"{#resetPasswordUrl}&amp;x=1\\\">x</a>"));
+	}
+
+	@Test
+	void testValidatePasswordResetLinkAcceptsWorkingLinks() {
+		assertNull(ConfigurationBizlet.validatePasswordResetLink("<a href=\"{#resetPasswordUrl}\">x</a>"));
+		assertNull(ConfigurationBizlet.validatePasswordResetLink("<a href='{#resetPasswordUrl}'>x</a>"));
+		assertNull(ConfigurationBizlet.validatePasswordResetLink("Copy this link: {#resetPasswordUrl}"));
+		// a backslash elsewhere in the body is not the reset link's concern
+		assertNull(ConfigurationBizlet.validatePasswordResetLink("C:\\path \\\"quoted\\\" <a href=\"{#resetPasswordUrl}\">x</a>"));
+	}
+
 	// ===== preRerender() — twoFactorType/email branch (no H2 needed for bean modifications) =====
 
 	@SuppressWarnings("null") // passes null on purpose
