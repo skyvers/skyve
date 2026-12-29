@@ -20,6 +20,18 @@ import jakarta.annotation.Nonnull;
  * IP2Location Java library documents as safe for multi-threaded use.
  *
  * <p>Only the country code is populated, which is all {@link IPGeolocation#isBlocked()} needs.
+ *
+ * <p>The IP2Location Java library is an optional dependency of {@code skyve-ext}.
+ * Applications that use this offline service must add {@code com.ip2location:ip2location-java}
+ * to their own {@code pom.xml}:
+ * <pre>{@code
+ * <dependency>
+ *     <groupId>com.ip2location</groupId>
+ *     <artifactId>ip2location-java</artifactId>
+ *     <version>8.13.0</version>
+ * </dependency>
+ * }</pre>
+ * The online {@link IP2LocationIo} service does not need this dependency.
  */
 public class IP2Location extends AbstractCachingGeoIPService {
 	private static final Logger LOGGER = SkyveLoggerFactory.getLogger(IP2Location.class);
