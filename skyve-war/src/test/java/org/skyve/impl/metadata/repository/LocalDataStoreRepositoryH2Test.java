@@ -4,18 +4,26 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
+import java.util.List;
+
 import org.junit.jupiter.api.Test;
 import org.skyve.CORE;
+import org.skyve.domain.types.DateTime;
 import org.skyve.impl.metadata.user.UserImpl;
+import org.skyve.job.UserJobSchedule;
 import org.skyve.util.DataBuilder;
 import org.skyve.util.test.SkyveFixture.FixtureType;
 
 import modules.admin.Startup.StartupBizlet;
 import modules.admin.Configuration.ConfigurationExtension;
 import modules.admin.Group.GroupExtension;
+import modules.admin.JobSchedule.JobScheduleExtension;
+import modules.admin.ReportTemplate.ReportTemplateExtension;
 import modules.admin.User.UserExtension;
+import modules.admin.UserProxy.UserProxyExtension;
 import modules.admin.domain.AdminDocument;
 import modules.admin.domain.GroupRole;
+import modules.admin.domain.JobSchedule;
 import modules.admin.domain.UserRole;
 import util.AbstractH2Test;
 
@@ -93,6 +101,69 @@ class LocalDataStoreRepositoryH2Test extends AbstractH2Test {
 
 		assertNotNull(result);
 		assertNull(result.getLegacyId());
+	}
+
+	@Test
+	void retrieveAllScheduledJobsLoadsStartAndEndTimes() {
+		DateTime startTime = new DateTime(1_900_000_000_000L);
+		DateTime endTime = new DateTime(1_900_086_400_000L);
+		JobScheduleExtension schedule = JobSchedule.newInstance();
+		schedule.setJobName("admin.TestJob");
+		schedule.setDisabled(Boolean.FALSE);
+		schedule.setStartTime(startTime);
+		schedule.setEndTime(endTime);
+		schedule.setRunAs(runAs().toUserProxy());
+		schedule = CORE.getPersistence().save(schedule);
+		CORE.getPersistence().commit(false);
+		CORE.getPersistence().begin();
+
+		org.skyve.job.JobSchedule result = find(new LocalDataStoreRepository().retrieveAllScheduledJobsForAllCustomers(), schedule.getBizId());
+
+		assertEquals(startTime, result.getStartTime());
+		assertEquals(endTime, result.getEndTime());
+	}
+
+	@Test
+	void retrieveAllScheduledReportsLoadsStartAndEndTimes() {
+		DateTime startTime = new DateTime(1_900_000_000_000L);
+		DateTime endTime = new DateTime(1_900_086_400_000L);
+		ReportTemplateExtension report = new DataBuilder().fixture(FixtureType.crud).build(AdminDocument.REPORT_TEMPLATE);
+		report.setAllHours("*");
+		report.setAllDays("*");
+		report.setAllMonths("*");
+		report.setAllWeekdays("*");
+		report.setScheduled(Boolean.TRUE);
+		report.setStartTime(startTime);
+		report.setEndTime(endTime);
+		UserProxyExtension runAs = runAs().toUserProxy();
+		report.setRunAs(runAs);
+		report.addUsersToEmailElement(runAs);
+		report = CORE.getPersistence().save(report);
+		CORE.getPersistence().commit(false);
+		CORE.getPersistence().begin();
+
+		org.skyve.job.JobSchedule result = find(new LocalDataStoreRepository().retrieveAllScheduledReportsForAllCustomers(), report.getBizId());
+
+		assertEquals(startTime, result.getStartTime());
+		assertEquals(endTime, result.getEndTime());
+	}
+
+	private static UserExtension runAs() {
+		UserExtension result = user("schedule.runas." + System.nanoTime(), null);
+		UserRole role = UserRole.newInstance();
+		role.setRoleName("admin.BasicUser");
+		result.addRolesElement(role);
+		return saveAndCommit(result);
+	}
+
+	private static org.skyve.job.JobSchedule find(List<UserJobSchedule> schedules, String bizId) {
+		for (UserJobSchedule schedule : schedules) {
+			org.skyve.job.JobSchedule result = schedule.getJobSchedule();
+			if (bizId.equals(result.getUuid())) {
+				return result;
+			}
+		}
+		throw new AssertionError("No schedule found for " + bizId);
 	}
 
 	private static UserExtension user(String userName, String legacyId) {
