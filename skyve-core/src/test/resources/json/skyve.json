@@ -387,6 +387,8 @@
 		"cloudflareTurnstileSiteKey": null,
 		"cloudflareTurnstileSecretKey": null,
 		"geoIPKey": null,
+		// Path to a local IP2Location BIN database, either LITE (for example DB1) or a commercial database, used when factories.geoIPServiceClass is org.skyve.impl.geoip.IP2Location
+		"geoIPDatabasePath": null,
 		"geoIPCountryCodes": null,
 		"geoIPWhitelist": null,
 		"ckEditorConfigFileUrl": null

@@ -858,6 +858,7 @@ public class SkyveContextListener implements ServletContextListener {
 		UtilImpl.CLOUDFLARE_TURNSTILE_SITE_KEY = getOptionalString("cloudflareTurnstileSiteKey", api);
 		UtilImpl.CLOUDFLARE_TURNSTILE_SECRET_KEY = getOptionalString("cloudflareTurnstileSecretKey", api);
 		UtilImpl.GEO_IP_KEY = getOptionalString("geoIPKey", api);
+		UtilImpl.GEO_IP_DATABASE_PATH = getOptionalString("geoIPDatabasePath", api);
 
 		String geoIpCountryCodes = getOptionalString("geoIPCountryCodes", api);
 		if (geoIpCountryCodes != null) {
@@ -1116,9 +1117,23 @@ public class SkyveContextListener implements ServletContextListener {
 			GeoIPServiceStaticSingleton.setDefault();
 		}
 		else {
-			GeoIPService geoIpService = instantiateFactory(GeoIPService.class,
-															UtilImpl.SKYVE_GEOIP_SERVICE_CLASS,
-															"factories.geoIPServiceClass");
+			GeoIPService geoIpService;
+			try {
+				geoIpService = instantiateFactory(GeoIPService.class,
+													UtilImpl.SKYVE_GEOIP_SERVICE_CLASS,
+													"factories.geoIPServiceClass");
+			}
+			catch (IllegalStateException | LinkageError e) {
+				if ("org.skyve.impl.geoip.IP2Location".equals(UtilImpl.SKYVE_GEOIP_SERVICE_CLASS) &&
+						isMissingClass(e)) {
+					throw new IllegalStateException("Cannot create factories.geoIPServiceClass "
+													+ UtilImpl.SKYVE_GEOIP_SERVICE_CLASS
+													+ ". The offline IP2Location service requires the optional "
+													+ "Maven dependency com.ip2location:ip2location-java:8.13.0. "
+													+ "Add this dependency to your application's pom.xml.", e);
+				}
+				throw e;
+			}
 			GeoIPServiceStaticSingleton.set(geoIpService);
 		}
 
@@ -1210,6 +1225,17 @@ public class SkyveContextListener implements ServletContextListener {
 		catch (Exception e) {
 			throw new IllegalStateException("Could not create " + propertyKey + ' ' + className, e);
 		}
+	}
+
+	private static boolean isMissingClass(@Nonnull Throwable error) {
+		Throwable current = error;
+		while (current != null) {
+			if ((current instanceof ClassNotFoundException) || (current instanceof NoClassDefFoundError)) {
+				return true;
+			}
+			current = current.getCause();
+		}
+		return false;
 	}
 
 	private static void applyOptionalInt(@Nonnull Map<String, Object> properties, @Nonnull String key, @Nonnull String name, @Nonnull IntConsumer setter) {
