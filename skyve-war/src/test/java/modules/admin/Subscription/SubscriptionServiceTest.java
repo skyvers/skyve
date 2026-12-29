@@ -4,12 +4,14 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.RETURNS_DEFAULTS;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 import org.skyve.domain.Bean;
 import org.skyve.domain.messages.DomainException;
 import org.skyve.persistence.Persistence;
@@ -53,10 +55,13 @@ class SubscriptionServiceTest {
 
 		assertTrue(service.anonymouslyCheckSubscriptionPublicUser(persistence, CUSTOMER));
 
-		verify(persistence).begin();
-		verify(insertContact).execute();
-		verify(insertUser).execute();
-		verify(persistence).commit(false);
+		// a new transaction is left open for the caller after the commit
+		InOrder inOrder = inOrder(persistence, insertContact, insertUser);
+		inOrder.verify(persistence).begin();
+		inOrder.verify(insertContact).execute();
+		inOrder.verify(insertUser).execute();
+		inOrder.verify(persistence).commit(false);
+		inOrder.verify(persistence).begin();
 		verify(insertContact).putParameter(Bean.CUSTOMER_NAME, CUSTOMER, false);
 		verify(insertUser).putParameter(Bean.CUSTOMER_NAME, CUSTOMER, false);
 	}
